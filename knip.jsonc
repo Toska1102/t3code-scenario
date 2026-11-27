@@ -66,6 +66,8 @@
         "src/provider/testFixtures/*.mjs",
         // graphqlgen reads its config.
         "graphql.config.ts",
+        // Mounted into layerMakeRoutes by the workbench integration ticket.
+        "src/workbench/workbenchAgentConnections.ts",
       ],
       // The generated operations export every selection's class.
       "ignoreIssues": { "**/*.graphql.ts": ["exports", "types", "namespaceMembers"] },
