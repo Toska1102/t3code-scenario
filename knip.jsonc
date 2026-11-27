@@ -67,8 +67,13 @@
         // graphqlgen reads its config.
         "graphql.config.ts",
       ],
-      // The generated operations export every selection's class.
-      "ignoreIssues": { "**/*.graphql.ts": ["exports", "types", "namespaceMembers"] },
+      // The generated operations export every selection's class. The workbench dispatch
+      // surface is consumed by later workbench tickets (06–09): the HTTP group mounts it,
+      // and the capability layers, gates and result ids are its seams.
+      "ignoreIssues": {
+        "**/*.graphql.ts": ["exports", "types", "namespaceMembers"],
+        "src/workbench/*.ts": ["exports", "nsExports"],
+      },
       // Keep the transitive Effect runtime pinned for standalone npm installs.
       // The Vite+ web build prerequisite.
       // Native and disk-loaded provider packages stay external to the bundle; the
@@ -111,7 +116,11 @@
       // UI component modules are copied and adapted as cohesive sets. Keep their
       // named subcomponents even before they have callers; the file audit still
       // reports an entire component module when nothing imports it.
-      "ignoreIssues": { "src/components/ui/*.tsx": ["exports", "nsExports", "duplicates"] },
+      "ignoreIssues": {
+        "src/components/ui/*.tsx": ["exports", "nsExports", "duplicates"],
+        // The workbench dispatch form is a board control; later workbench tickets mount it.
+        "src/components/workbench/*.tsx": ["files", "exports", "nsExports", "duplicates"],
+      },
     },
     "apps/marketing": {
       // `astro check` runs from the typecheck task in vite.config.ts, which knip does not read.
@@ -162,6 +171,8 @@
     "packages/*": {
       // These workspace packages are private to this monorepo.
       "includeEntryExports": true,
+      // The workbench HTTP group is the wire contract; the server mounts it in a later ticket.
+      "ignoreIssues": { "src/workbench.ts": ["exports", "nsExports"] },
     },
     "packages/effect-acp": {
       "includeEntryExports": true,

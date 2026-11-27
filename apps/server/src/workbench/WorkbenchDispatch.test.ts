@@ -1,0 +1,622 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as Result from "effect/Result";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as TestClock from "effect/testing/TestClock";
+
+import { layerKeyValues } from "../workflows/stepServices.ts";
+import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
+import * as WorkflowEngine from "../workflows/WorkflowEngine.ts";
+import { unavailable, WorkflowForge } from "../workflows/WorkflowForge.ts";
+import * as Workflows from "../workflows/Workflows.ts";
+import WorkflowsMigration from "../persistence/Migrations/110_Workflows.ts";
+import WorkflowSkippedRunsMigration from "../persistence/Migrations/113_WorkflowSkippedRuns.ts";
+import WorkflowRunTagsMigration from "../persistence/Migrations/115_WorkflowRunTags.ts";
+import WorkflowMailSenderMigration from "../persistence/Migrations/117_WorkflowMailSender.ts";
+import WorkflowPoolsMigration from "../persistence/Migrations/118_WorkflowPools.ts";
+import { layersOf, workbenchExecutor } from "../workflows/workbenchExecutor.ts";
+import {
+  WorkbenchDispatch,
+  WorkbenchCapabilities,
+  layer as workbenchDispatchLayer,
+} from "./WorkbenchDispatch.ts";
+import {
+  WorkbenchDispatchStore,
+  layer as workbenchDispatchStoreLayer,
+} from "./WorkbenchDispatchStore.ts";
+import {
+  DispatchFormDefinition,
+  ExecutionSnapshot,
+  HardLimit,
+  SnapshotReview,
+  SnapshotStep,
+} from "./WorkbenchSchema.ts";
+
+/** An agent seam that finishes every turn at once, saying back the prompt it was given. */
+const immediateAgents = () => {
+  const prompts = new Map<string, string>();
+  const service = WorkflowAgents.of({
+    start: (input) =>
+      Effect.map(
+        Effect.sync(() => prompts.set(input.key, input.prompt)),
+        () => ({
+          threadId: `thread/${input.key}`,
+          turnId: input.key,
+        }),
+      ),
+    result: (turn) => {
+      const reply = prompts.get(turn.turnId) ?? "";
+      // With a `returns`, the step reads the structured `output`, not the reply.
+      return Effect.succeed({ ending: "completed" as const, detail: "", reply, output: reply });
+    },
+    interrupt: () => Effect.succeed("ended" as const),
+  });
+  return { service, prompts };
+};
+
+// The executor never touches the forge; the engine only needs the service to exist.
+const noForge = Layer.succeed(WorkflowForge, unavailable);
+
+const everyCapabilityHolds = Layer.succeed(
+  WorkbenchCapabilities,
+  WorkbenchCapabilities.of({ enforces: () => true, instanceAvailable: () => true }),
+);
+// Instances are up, but nothing is proven enforceable: the hard-limit gate must refuse.
+const limitsUnenforceable = Layer.succeed(
+  WorkbenchCapabilities,
+  WorkbenchCapabilities.of({ enforces: () => false, instanceAvailable: () => true }),
+);
+
+const resumeForm = new DispatchFormDefinition({
+  title: "派发简历审核",
+  description: "使用简历审核 v1。每次填写岗位、要求和简历，提交后创建独立任务。",
+  fields: [
+    { id: "role", label: "岗位", kind: "shortText", required: true },
+    { id: "requirements", label: "岗位要求", kind: "longText", required: true },
+    { id: "resume", label: "待审核简历", kind: "file", required: true },
+  ],
+});
+
+const snapshot = (overrides?: Partial<ConstructorParameters<typeof ExecutionSnapshot>[0]>) =>
+  new ExecutionSnapshot({
+    workflowVersionId: "resume-review@1",
+    teamId: "team-1",
+    projectId: "proj-1",
+    steps: [
+      new SnapshotStep({
+        id: "criteria",
+        name: "明确岗位审核标准",
+        agentInstanceId: "inst-1",
+        model: "m",
+        brief: "为岗位 {role} 制定审核标准，要求：{requirements}。",
+      }),
+      new SnapshotStep({
+        id: "screen",
+        name: "初审简历",
+        agentInstanceId: "inst-1",
+        model: "m",
+        brief: "用已定标准初审简历 {resume}。",
+        dependsOn: ["criteria"],
+      }),
+    ],
+    ...overrides,
+  });
+
+const input = { role: "产品经理", requirements: "需求调研、产品规划", resume: "li-si.pdf" };
+
+/** The engine, the store and the dispatch service over one SQLite file, as a server would be. */
+const harness = Effect.fnUntraced(function* (
+  capabilities: Layer.Layer<WorkbenchCapabilities> = everyCapabilityHolds,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-workbench-" });
+  const database = NodeSqliteClient.layer({ filename: path.join(directory, "state.sqlite") });
+  yield* Effect.provide(
+    Effect.andThen(WorkflowsMigration, WorkflowSkippedRunsMigration).pipe(
+      Effect.andThen(WorkflowRunTagsMigration),
+      Effect.andThen(WorkflowMailSenderMigration),
+      Effect.andThen(WorkflowPoolsMigration),
+    ),
+    database,
+  );
+  const agents = immediateAgents();
+  const storeLayer = workbenchDispatchStoreLayer.pipe(
+    Layer.provide(layerKeyValues),
+    Layer.provide(database),
+    Layer.provide(SecureRandom.layerWebCrypto),
+  );
+  // Built once, so a test can look at tasks through the store itself.
+  const store = yield* Effect.map(Layer.build(storeLayer), (context) =>
+    Context.get(context, WorkbenchDispatchStore),
+  );
+  const dispatch = workbenchDispatchLayer.pipe(
+    Layer.provide(Layer.succeed(WorkbenchDispatchStore, store)),
+    Layer.provide(capabilities),
+  );
+  // One database file, so a second engine built from it is the server after a restart.
+  const engine = WorkflowEngine.layer([workbenchExecutor]).pipe(
+    Layer.provide(Layer.succeed(WorkflowAgents, agents.service)),
+    Layer.provide(noForge),
+    Layer.provide(database),
+    Layer.provide(NodeCrypto.layer),
+  );
+  const all = Layer.provideMerge(dispatch, engine);
+  // The engine polls on the clock, so a test races its work against the clock moving.
+  const boot = <A, E, R>(use: Effect.Effect<A, E, R | WorkbenchDispatch | Workflows.Workflows>) =>
+    Effect.raceFirst(
+      Effect.scoped(Effect.provide(use, all)),
+      Effect.forever(TestClock.adjust("1 second")),
+    );
+  return { agents, boot, store };
+});
+
+const ended = (run: { readonly status: string }) =>
+  run.status !== "running" && run.status !== "waiting";
+
+it.effect("a dispatch key is one task and one run, pinned to the exact versions it recorded", () =>
+  Effect.gen(function* () {
+    const { boot, store } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workbench = yield* WorkbenchDispatch;
+        const workflows = yield* Workflows.Workflows;
+        const first = yield* workbench.dispatch({
+          dispatchKey: "proj-1/task-1",
+          form: resumeForm.fields,
+          input,
+          snapshot: snapshot(),
+        });
+        assert.isTrue(first.created);
+        const again = yield* workbench.dispatch({
+          dispatchKey: "proj-1/task-1",
+          form: resumeForm.fields,
+          input,
+          snapshot: snapshot(),
+        });
+        assert.isFalse(again.created);
+        assert.equal(again.task.taskId, first.task.taskId);
+        assert.equal(again.runId, first.runId);
+        // The exact pinned versions, never "latest" of either.
+        assert.equal(first.task.workflowVersionId, "resume-review@1");
+        assert.equal(first.task.executorName, "t3-workbench/task-executor");
+        assert.equal(first.task.executorVersion, 1);
+
+        const endedRun = yield* workflows.waitFor(first.runId!, ended);
+        assert.equal(endedRun.status, "completed");
+        yield* workbench.recover();
+        const task = yield* store.get(first.task.taskId);
+        assert.equal(task.status, "completed");
+        const result = yield* store.result(first.task.taskId);
+        assert.equal(result?.resultId, `result/${first.task.taskId}`);
+        // The formal text carries the dispatch input, filled into the last step's brief.
+        assert.equal(result?.text, `用已定标准初审简历 ${input.resume}。`);
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "gates refuse before anything is registered: no team, missing input, unenforceable limits",
+  () =>
+    Effect.gen(function* () {
+      const { boot, store } = yield* harness(limitsUnenforceable);
+      yield* boot(
+        Effect.gen(function* () {
+          const workbench = yield* WorkbenchDispatch;
+
+          const noTeam = yield* Effect.result(
+            workbench.dispatch({
+              dispatchKey: "k-team",
+              form: resumeForm.fields,
+              input,
+              snapshot: snapshot({ teamId: " " }),
+            }),
+          );
+          assert.isTrue(Result.isFailure(noTeam));
+          assert.equal((noTeam as { failure: { reason: string } }).failure.reason, "team");
+
+          const missing = yield* Effect.result(
+            workbench.dispatch({
+              dispatchKey: "k-input",
+              form: resumeForm.fields,
+              input: { role: "产品经理" },
+              snapshot: snapshot(),
+            }),
+          );
+          assert.equal((missing as { failure: { reason: string } }).failure.reason, "input");
+
+          const limited = yield* Effect.result(
+            workbench.dispatch({
+              dispatchKey: "k-limit",
+              form: resumeForm.fields,
+              input,
+              snapshot: snapshot({
+                hardLimits: [new HardLimit({ kind: "token", value: "100000", stepId: "screen" })],
+              }),
+            }),
+          );
+          const limitFailure = limited as {
+            failure: { reason: string; stepId?: string };
+          };
+          assert.equal(limitFailure.failure.reason, "limit");
+          assert.equal(limitFailure.failure.stepId, "screen");
+
+          const structured = yield* Effect.result(
+            workbench.dispatch({
+              dispatchKey: "k-structure",
+              form: resumeForm.fields,
+              input,
+              snapshot: snapshot({
+                steps: [
+                  new SnapshotStep({
+                    id: "a",
+                    name: "悬空占位",
+                    agentInstanceId: "inst-1",
+                    model: "m",
+                    brief: "检查 {nowhere}。",
+                  }),
+                ],
+              }),
+            }),
+          );
+          assert.equal((structured as { failure: { reason: string } }).failure.reason, "structure");
+
+          // Nothing was registered, nothing waits to start, and no external run went out.
+          assert.isUndefined(yield* store.byKey("k-team"));
+          assert.isUndefined(yield* store.byKey("k-input"));
+          assert.isUndefined(yield* store.byKey("k-limit"));
+          assert.isUndefined(yield* store.byKey("k-structure"));
+          assert.isEmpty(yield* store.intents);
+          const workflows = yield* Workflows.Workflows;
+          assert.isEmpty(
+            (yield* workflows.list()).filter(
+              (run) => run.workflow === "t3-workbench/task-executor",
+            ),
+          );
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("two concurrent dispatches on one key are one task and one run", () =>
+  Effect.gen(function* () {
+    const { boot, store } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workbench = yield* WorkbenchDispatch;
+        const workflows = yield* Workflows.Workflows;
+        const command = {
+          dispatchKey: "proj-1/task-7",
+          form: resumeForm.fields,
+          input,
+          snapshot: snapshot(),
+        };
+        const [left, right] = yield* Effect.all(
+          [workbench.dispatch(command), workbench.dispatch(command)],
+          { concurrency: 2 },
+        );
+        assert.equal(left.task.taskId, right.task.taskId);
+        assert.equal(left.runId, right.runId);
+        assert.equal([left.created, right.created].filter((created) => created).length, 1);
+        const runs = yield* workflows.list();
+        assert.lengthOf(
+          runs.filter((run) => run.workflow === "t3-workbench/task-executor"),
+          1,
+        );
+        yield* workflows.waitFor(left.runId!, ended);
+        const task = yield* store.get(left.task.taskId);
+        assert.equal(task.status, "completed");
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "a committed start survives a restart: recovery takes the outbox to the same run and settles",
+  () =>
+    Effect.gen(function* () {
+      const { boot, store } = yield* harness();
+      // The business transaction committed, then the process died before the start went out.
+      yield* boot(
+        Effect.gen(function* () {
+          const { task } = yield* store.register({
+            dispatchKey: "proj-1/task-2",
+            workflowVersionId: "resume-review@1",
+            input,
+            snapshot: snapshot(),
+          });
+          return task.taskId;
+        }),
+      );
+
+      yield* boot(
+        Effect.gen(function* () {
+          const workbench = yield* WorkbenchDispatch;
+          const workflows = yield* Workflows.Workflows;
+
+          const first = yield* workbench.recover();
+          assert.equal(first.launched, 1);
+          const launched = yield* store.byKey("proj-1/task-2");
+          assert.isDefined(launched?.runId);
+
+          // Recovery again is not a second run.
+          yield* workbench.recover();
+          const runs = yield* workflows.list();
+          const mine = runs.filter((run) => run.workflow === "t3-workbench/task-executor");
+          assert.lengthOf(mine, 1);
+          assert.equal(mine[0]?.runId, launched?.runId);
+
+          const endedRun = yield* workflows.waitFor(launched!.runId!, ended);
+          assert.equal(endedRun.status, "completed");
+          // Either this recovery or the run watcher the earlier recovery left behind settles
+          // the task; whoever gets there first, exactly one settles it.
+          const settled = yield* workbench.recover();
+          assert.isAtMost(settled.settled, 1);
+          const done = yield* store.get(launched!.taskId);
+          assert.equal(done.status, "completed");
+          const result = yield* store.result(launched!.taskId);
+          assert.isDefined(result);
+          // Settling again changes nothing.
+          yield* workbench.recover();
+          const again = yield* store.result(launched!.taskId);
+          assert.equal(again?.savedAt, result?.savedAt);
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "a committed but unlaunched dispatch retries with the payload it recorded, not a newer one",
+  () =>
+    Effect.gen(function* () {
+      const { boot, store } = yield* harness();
+      // The business transaction committed the intent, then the process died before the start.
+      yield* boot(
+        Effect.gen(function* () {
+          const { task } = yield* store.register({
+            dispatchKey: "proj-1/task-5",
+            workflowVersionId: "resume-review@1",
+            input,
+            snapshot: snapshot(),
+          });
+          return task.taskId;
+        }),
+      );
+
+      yield* boot(
+        Effect.gen(function* () {
+          const workbench = yield* WorkbenchDispatch;
+          const workflows = yield* Workflows.Workflows;
+
+          // The same key comes back, but the caller's newer input must not replace the record.
+          const retried = yield* workbench.dispatch({
+            dispatchKey: "proj-1/task-5",
+            form: resumeForm.fields,
+            input: { role: "别的岗位", requirements: "别的要求", resume: "other.pdf" },
+            snapshot: snapshot(),
+          });
+          assert.isFalse(retried.created);
+          assert.equal(retried.task.taskId, retried.task.taskId);
+
+          const endedRun = yield* workflows.waitFor(retried.runId!, ended);
+          assert.equal(endedRun.status, "completed");
+          yield* workbench.recover();
+          const result = yield* store.result(retried.task.taskId);
+          // The formal text carries the input the task was registered with.
+          assert.equal(result?.text, `用已定标准初审简历 ${input.resume}。`);
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("structural faults in a snapshot are refused before anything is registered", () =>
+  Effect.gen(function* () {
+    const { boot, store } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workbench = yield* WorkbenchDispatch;
+        const step = (id: string, brief = "b", dependsOn?: string[]) =>
+          new SnapshotStep({
+            id,
+            name: id,
+            agentInstanceId: "inst-1",
+            model: "m",
+            brief,
+            dependsOn,
+          });
+
+        const cases: Array<[string, ExecutionSnapshot]> = [
+          ["empty", snapshot({ steps: [] })],
+          ["duplicate", snapshot({ steps: [step("a"), step("a")] })],
+          ["dangling", snapshot({ steps: [step("a", "b", ["ghost"])] })],
+          ["cycle", snapshot({ steps: [step("a", "b", ["b"]), step("b", "a", ["a"])] })],
+          [
+            "review",
+            snapshot({
+              steps: [step("a")],
+              review: new SnapshotReview({ title: "复核", stepId: "ghost" }),
+            }),
+          ],
+        ];
+        for (const [key, bad] of cases) {
+          const refused = yield* Effect.result(
+            workbench.dispatch({
+              dispatchKey: `k-bad-${key}`,
+              form: resumeForm.fields,
+              input,
+              snapshot: bad,
+            }),
+          );
+          const failure = refused as { failure?: { reason?: string } };
+          assert.equal(failure.failure?.reason, "structure", key);
+          assert.isUndefined(yield* store.byKey(`k-bad-${key}`), key);
+        }
+        assert.isEmpty(yield* store.intents);
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "a downstream step brief reads its upstream's output, and a run settles without another recover",
+  () =>
+    Effect.gen(function* () {
+      const { boot, store } = yield* harness();
+      yield* boot(
+        Effect.gen(function* () {
+          const workbench = yield* WorkbenchDispatch;
+          const workflows = yield* Workflows.Workflows;
+
+          const first = yield* workbench.dispatch({
+            dispatchKey: "proj-1/task-6",
+            form: resumeForm.fields,
+            input,
+            snapshot: snapshot({
+              steps: [
+                new SnapshotStep({
+                  id: "criteria",
+                  name: "明确岗位审核标准",
+                  agentInstanceId: "inst-1",
+                  model: "m",
+                  brief: "为岗位 {role} 制定审核标准。",
+                }),
+                new SnapshotStep({
+                  id: "screen",
+                  name: "初审简历",
+                  agentInstanceId: "inst-1",
+                  model: "m",
+                  brief: "按上游标准初审简历 {resume}，标准原文：{criteria}。",
+                  dependsOn: ["criteria"],
+                }),
+              ],
+            }),
+          });
+          const endedRun = yield* workflows.waitFor(first.runId!, ended);
+          assert.equal(endedRun.status, "completed");
+
+          // The settle watcher survives the dispatch call: no second recover is needed.
+          const task = yield* store.get(first.task.taskId);
+          assert.equal(task.status, "completed");
+          const result = yield* store.result(first.task.taskId);
+          // The downstream brief saw the upstream step's actual output, not a placeholder.
+          assert.include(result?.text ?? "", "为岗位 产品经理 制定审核标准。");
+          assert.notInclude(result?.text ?? "", "{criteria}");
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "a review gate holds completion until a person approves, and a return fails the task once",
+  () =>
+    Effect.gen(function* () {
+      const { boot, store } = yield* harness();
+      yield* boot(
+        Effect.gen(function* () {
+          const workbench = yield* WorkbenchDispatch;
+          const workflows = yield* Workflows.Workflows;
+
+          const waitName = "review/screen";
+          const first = yield* workbench.dispatch({
+            dispatchKey: "proj-1/task-3",
+            form: resumeForm.fields,
+            input,
+            snapshot: snapshot({
+              review: new SnapshotReview({ title: "复核初审建议", stepId: "screen" }),
+            }),
+          });
+          const held = yield* workflows.waitFor(first.runId!, (run) => run.detail === waitName);
+          assert.equal(held.status, "waiting");
+
+          // One answer per question: a second is refused, not kept for later.
+          yield* workflows.answer(
+            first.runId!,
+            waitName,
+            { choice: "approve" },
+            {
+              label: "HR 总督",
+            },
+          );
+          // A second answer wakes nothing and adds nothing; the run still completes once.
+          yield* Effect.ignore(
+            workflows.answer(first.runId!, waitName, { choice: "approve" }, { label: "HR 总督" }),
+          );
+          const approved = yield* workflows.waitFor(first.runId!, ended);
+          assert.equal(approved.status, "completed");
+          yield* workbench.recover();
+          assert.equal((yield* store.get(first.task.taskId)).status, "completed");
+
+          // A returned review ends the run without a result, and the task stays failed.
+          const second = yield* workbench.dispatch({
+            dispatchKey: "proj-1/task-4",
+            form: resumeForm.fields,
+            input,
+            snapshot: snapshot({
+              review: new SnapshotReview({ title: "复核初审建议", stepId: "screen" }),
+            }),
+          });
+          yield* workflows.waitFor(second.runId!, (run) => run.detail === waitName);
+          yield* workflows.answer(
+            second.runId!,
+            waitName,
+            { choice: "return", reason: "漏了实习项" },
+            {
+              label: "HR 总督",
+            },
+          );
+          const returned = yield* workflows.waitFor(second.runId!, ended);
+          assert.equal(returned.status, "stopped");
+          yield* workbench.recover();
+          const failed = yield* store.get(second.task.taskId);
+          assert.equal(failed.status, "failed");
+          assert.include(failed.failureReason ?? "", "漏了实习项");
+          assert.isUndefined(yield* store.result(second.task.taskId));
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a snapshot whose steps do not order is refused by the layer check", () =>
+  Effect.sync(() => {
+    const cycled = [
+      new SnapshotStep({
+        id: "a",
+        name: "A",
+        agentInstanceId: "i",
+        model: "m",
+        brief: "b",
+        dependsOn: ["b"],
+      }),
+      new SnapshotStep({
+        id: "b",
+        name: "B",
+        agentInstanceId: "i",
+        model: "m",
+        brief: "a",
+        dependsOn: ["a"],
+      }),
+    ];
+    assert.typeOf(layersOf(cycled), "string");
+    assert.typeOf(
+      layersOf([
+        new SnapshotStep({
+          id: "a",
+          name: "A",
+          agentInstanceId: "i",
+          model: "m",
+          brief: "b",
+          dependsOn: ["ghost"],
+        }),
+      ]),
+      "string",
+    );
+  }),
+);
