@@ -13,7 +13,9 @@ export async function verifyManualDispatch({
 }) {
   const workflows = `${base}/projects/${projectId}/workflows`;
   const request = page.request;
-  const createConfirmed = async (policy = {}) => {
+  const historical = process.env.WORKBENCH_TEST_VERSION_REUSE === "1";
+  const expectedBytes = "Historical input evidence.\n原始凭据\n";
+  const createConfirmed = async (policy = {}, attach = false) => {
     const created = await request.post(workflows, {
       data: {
         submissionKey: NodeCrypto.randomUUID(),
@@ -38,6 +40,17 @@ export async function verifyManualDispatch({
               description: "",
               required: true,
             },
+            ...(attach
+              ? [
+                  {
+                    key: "evidence",
+                    label: "原始凭据",
+                    kind: "file",
+                    required: false,
+                    description: "",
+                  },
+                ]
+              : []),
           ],
           steps: [
             {
@@ -48,7 +61,8 @@ export async function verifyManualDispatch({
               dependsOn: [],
               position: { x: 0, y: 0 },
               config: {
-                prompt: "Return the supplied reference verbatim in a short receipt.",
+                prompt:
+                  'The receipt number is {reference}. Set the output text to exactly "Receipt {reference}" and the files array to []. The attachment is archival evidence.',
                 inputRefs: [{ kind: "dispatch", fieldKey: "reference" }],
                 outputKey: "receipt",
                 outputLabel: "编号回执",
@@ -89,19 +103,49 @@ export async function verifyManualDispatch({
       `Confirmation failed: ${confirmed.problems?.map((issue) => issue.code).join(",")}`,
     );
     return {
+      workflowId: draft.id,
       dispatch: `${workflows}/${draft.id}/versions/1/dispatch`,
       route: `${origin}/#/projects/${projectId}/workflows/${draft.id}/versions/1/dispatch`,
       detail: `${workflows}/${draft.id}/versions/1`,
     };
   };
-  const { dispatch, route } = await createConfirmed();
+  const { dispatch, route, workflowId } = await createConfirmed({}, historical);
+  let sourceMaterial;
   const taskIds = new Set();
   const runIds = new Set();
   const savedResults = [];
+  async function waitForResult(resultUrl) {
+    const deadline = Date.now() + 240_000;
+    let result;
+    do {
+      const fetched = await request.get(resultUrl);
+      NodeAssert.ok(fetched.ok(), `Result returned ${fetched.status()}`);
+      result = await fetched.json();
+      if (result.receipt) break;
+      NodeAssert.ok(
+        !["failed", "cancelled"].includes(result.taskStatus),
+        `Manual task stopped in ${result.taskStatus}`,
+      );
+      await NodeTimersPromises.setTimeout(1000);
+    } while (Date.now() < deadline);
+    NodeAssert.ok(result.receipt, `No persisted result (last status ${result.taskStatus})`);
+    return result;
+  }
   for (let index = 0; index < 2; index++) {
     const marker = NodeCrypto.randomUUID();
     await page.goto(route);
     await page.getByRole("textbox", { name: /回执编号/ }).fill(marker);
+    if (historical && index === 0) {
+      await page
+        .getByRole("dialog")
+        .locator('input[type="file"]')
+        .first()
+        .setInputFiles({
+          name: "historical-evidence.txt",
+          mimeType: "text/plain",
+          buffer: Buffer.from(expectedBytes),
+        });
+    }
     const accepted = page.waitForResponse(
       (response) => response.url() === dispatch && response.request().method() === "POST",
     );
@@ -113,6 +157,10 @@ export async function verifyManualDispatch({
       `Dispatch returned ${response.status()} (${receipt.error?.code ?? "unknown"})`,
     );
     NodeAssert.ok(receipt.taskId && receipt.runId);
+    if (historical && index === 0) {
+      sourceMaterial = response.request().postDataJSON().materialIds?.[0];
+      NodeAssert.ok(sourceMaterial);
+    }
     taskIds.add(receipt.taskId);
     runIds.add(receipt.runId);
     await page.waitForURL((url) => url.hash.endsWith(`/tasks/${receipt.taskId}`));
@@ -142,20 +190,7 @@ export async function verifyManualDispatch({
       NodeAssert.equal(approved?.attempt, index === 0 ? 2 : 1);
     }
     const resultUrl = `${base}/projects/${projectId}/tasks/${receipt.taskId}/result`;
-    const deadline = Date.now() + 240_000;
-    let result;
-    do {
-      const fetched = await request.get(resultUrl);
-      NodeAssert.ok(fetched.ok(), `Result returned ${fetched.status()}`);
-      result = await fetched.json();
-      if (result.receipt) break;
-      NodeAssert.ok(
-        !["failed", "cancelled"].includes(result.taskStatus),
-        `Manual task stopped in ${result.taskStatus}`,
-      );
-      await NodeTimersPromises.setTimeout(1000);
-    } while (Date.now() < deadline);
-    NodeAssert.ok(result.receipt, `No persisted result (last status ${result.taskStatus})`);
+    const result = await waitForResult(resultUrl);
     NodeAssert.ok(JSON.stringify(result.receipt).includes(marker));
     await page.reload();
     NodeAssert.deepEqual((await (await request.get(resultUrl)).json()).receipt, result.receipt);
@@ -166,6 +201,28 @@ export async function verifyManualDispatch({
   console.log(
     "PASS first dispatch and redispatch of one confirmed version produced two durable, independent receipts",
   );
+  if (historical) {
+    const { verifyHistoricalRedispatch } = await import("./historical-redispatch-browser.mjs");
+    const marker = NodeCrypto.randomUUID();
+    const taskId = await verifyHistoricalRedispatch({
+      page,
+      origin,
+      base,
+      projectId,
+      workflowId,
+      sourceTaskId: [...taskIds][0],
+      materialId: sourceMaterial,
+      expectedBytes,
+      marker,
+    });
+    if (reviewerId)
+      await page.getByRole("button", { name: "通过", exact: true }).click({ timeout: 240_000 });
+    const result = await waitForResult(`${base}/projects/${projectId}/tasks/${taskId}/result`);
+    NodeAssert.ok(JSON.stringify(result.receipt).includes(marker));
+    console.log(
+      "PASS historical task switched to its second confirmed version, required new input and explicitly reused the original file bytes",
+    );
+  }
   const defaults = await (await request.get(orgUrl)).json();
   NodeAssert.ok(
     defaults.organization.nodes.every((node) => node.tools === null && node.tokenLimit === null),
