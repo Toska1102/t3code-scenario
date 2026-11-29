@@ -3,6 +3,7 @@ import { act } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
 import { renderDom } from "../../test/renderDom";
+import type { TaskDetailSnapshot } from "../workbench/task-detail/domain";
 import { ProductApp } from "./ProductApp";
 
 const task = {
@@ -25,6 +26,7 @@ const task = {
 
 it("mounts the real task detail with scoped reads, read-only history, pinned redispatch and event resync", async () => {
   window.history.replaceState({}, "", "/#/projects/project-a/tasks/manual-2");
+  let status: TaskDetailSnapshot["status"] = "paused";
   let reads = 0;
   let historyReads = 0;
   let events: ReadableStreamDefaultController<Uint8Array> | undefined;
@@ -81,11 +83,7 @@ it("mounts the real task detail with scoped reads, read-only history, pinned red
       });
     if (path === "/api/workbench/projects/project-a/tasks/manual-2") {
       reads += 1;
-      return Response.json({
-        ...task,
-        completedSteps: reads > 2 ? 1 : 0,
-        status: reads > 2 ? "done" : "running",
-      });
+      return Response.json({ ...task, status });
     }
     if (path === "/api/workbench/projects/project-a/tasks") return Response.json([task]);
     if (path.endsWith("/workflow-version"))
@@ -144,6 +142,14 @@ it("mounts the real task detail with scoped reads, read-only history, pinned red
     await vi.waitFor(() =>
       expect(screen.container.querySelector("h1")?.textContent).toBe(task.title),
     );
+    const taskStatus = () => screen.container.querySelector(".task-title .task-status-badge");
+    expect(taskStatus()?.textContent).toBe("已暂停 · 0 / 1 步完成");
+    expect(
+      screen.container.querySelector('[data-task-id="manual-2"] .task-status-badge')?.textContent,
+    ).toBe("已暂停");
+    await vi.waitFor(() =>
+      expect(screen.container.textContent).toContain("任务已暂停，尚未取得正式结果。"),
+    );
     await vi.waitFor(() => expect(screen.container.textContent).toContain("初审记录 1"));
     expect(screen.container.querySelector("textarea")).toBeNull();
     expect(screen.container.querySelectorAll("header")).toHaveLength(1);
@@ -153,9 +159,14 @@ it("mounts the real task detail with scoped reads, read-only history, pinned red
         'a[href="#/projects/project-a/workflows/hiring/versions/2/dispatch?fromVersion=2&fromTask=manual-2"]',
       ),
     ).not.toBeNull();
+    const resync = async () => {
+      await act(() => events!.enqueue(new TextEncoder().encode("event: resync\ndata: {}\n\n")));
+    };
     const before = reads;
-    await act(() => events!.enqueue(new TextEncoder().encode("event: resync\ndata: {}\n\n")));
-    await vi.waitFor(() => expect(reads).toBeGreaterThan(before));
+    status = "running";
+    await resync();
+    await vi.waitFor(() => expect(taskStatus()?.textContent).toBe("进行中 · 0 / 1 步完成"));
+    expect(reads).toBeGreaterThan(before);
     await vi.waitFor(() => expect(historyReads).toBeGreaterThan(1));
     expect(transport.mock.calls.some(([path]) => String(path).includes("afterPosition="))).toBe(
       false,
@@ -170,7 +181,9 @@ it("mounts the real task detail with scoped reads, read-only history, pinned red
       ),
     );
     const beforeNextRefresh = historyReads;
-    await act(() => events!.enqueue(new TextEncoder().encode("event: resync\ndata: {}\n\n")));
+    status = "failed";
+    await resync();
+    await vi.waitFor(() => expect(taskStatus()?.textContent).toBe("失败 · 0 / 1 步完成"));
     await vi.waitFor(() => expect(historyReads).toBeGreaterThan(beforeNextRefresh));
     expect(
       String(

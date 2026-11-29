@@ -29,7 +29,17 @@ NodeTest.test(
       const record = await fixture.store.getVersion(workflow.id, Number(workflow.version));
       NodeAssert.equal(Boolean(record), workflow.state === "confirmed");
     }
+    NodeAssert.deepEqual(
+      fixture.activity.workflows
+        .filter((workflow) => workflow.name === fixture.version.name)
+        .map(({ id, version }) => [id, version]),
+      [[fixture.version.workflowId, String(fixture.version.versionNumber)]],
+    );
+    NodeAssert.equal(fixture.activity.tasks.length, 3);
+    NodeAssert.equal(new Set(fixture.activity.tasks.map((task) => task.id)).size, 3);
     for (const task of fixture.activity.tasks) {
+      NodeAssert.equal(task.workflow.id, fixture.version.workflowId);
+      NodeAssert.equal(task.workflow.version, String(fixture.version.versionNumber));
       const record = await fixture.store.getVersion(
         task.workflow.id,
         Number(task.workflow.version),

@@ -225,6 +225,18 @@ export async function createNativeFixtures() {
     actor: () => "fixture",
   });
 
+  const resume = {
+    id: version.workflowId,
+    version: String(version.versionNumber),
+    name: version.name,
+  };
+  const onboarding = {
+    id: "resume1",
+    version: "1",
+    name: "新人入职清单",
+    description: "SSC 入转调离准备入职材料，社保公积金完成登记，HR 总管确认。",
+    state: "draft" as const,
+  };
   const activity: ProjectActivity = {
     tasks: ["已完成", "待评审", "已完成"].map((statusLabel, index) => ({
       kind: "manual",
@@ -235,35 +247,23 @@ export async function createNativeFixtures() {
       statusLabel,
       hasOpenReview: index === 1,
       pendingReviews: index === 1 ? [{ stepId: "review", attempt: 1 }] : [],
-      workflow: { id: index === 2 ? "resume2" : "resume", version: "1", name: draft.name },
+      workflow: resume,
     })),
-    workflows: [draft.name, "新人入职清单", draft.name].map((name, index) => ({
-      id: `resume${index || ""}`,
-      version: "1",
-      name,
-      description: [
-        "让 OD 明确岗位审核标准，招聘并行初审简历、汇总待核实项，再交 HR 总管复核。",
-        "SSC 入转调离准备入职材料，社保公积金完成登记，HR 总管确认。",
-        description,
-      ][index]!,
-      state: index === 1 ? "draft" : "confirmed",
-    })),
+    workflows: [
+      {
+        ...resume,
+        description: "让 OD 明确岗位审核标准，招聘并行初审简历、汇总待核实项，再交 HR 总管复核。",
+        state: "confirmed",
+      },
+      onboarding,
+    ],
   };
-  for (const workflow of activity.workflows.filter((entry) => entry.id !== draft.id)) {
-    await store.saveDraft({
-      ...draft,
-      id: workflow.id,
-      name: workflow.name,
-      description: workflow.description,
-      status: workflow.state === "draft" ? "draft" : "confirmed",
-    });
-    if (workflow.state === "confirmed")
-      await store.appendVersion({
-        ...version,
-        workflowId: workflow.id,
-        name: workflow.name,
-        description: workflow.description,
-      });
-  }
+  await store.saveDraft({
+    ...draft,
+    id: onboarding.id,
+    name: onboarding.name,
+    description: onboarding.description,
+    status: onboarding.state,
+  });
   return { agents, graph, draft, version, workflows, store, activity };
 }

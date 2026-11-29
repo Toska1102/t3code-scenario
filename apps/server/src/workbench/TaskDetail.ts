@@ -222,9 +222,9 @@ const make = Effect.gen(function* () {
     );
     const failed =
       record.status === "failed" ||
-      detail?.run.status === "paused" ||
       detail?.run.status === "stopped" ||
       detail?.run.status === "cancelled";
+    const paused = detail?.run.status === "paused";
     const pendingDelivery = !saved && detail?.run.status === "completed";
     const conversations: TaskDetailSnapshot["conversations"][number][] = [];
     if (Option.isSome(root)) {
@@ -314,11 +314,13 @@ const make = Effect.gen(function* () {
         ? "done"
         : failed
           ? "failed"
-          : pendingDelivery
-            ? "pending-delivery"
-            : review
-              ? "awaiting-review"
-              : "running",
+          : paused
+            ? "paused"
+            : pendingDelivery
+              ? "pending-delivery"
+              : review
+                ? "awaiting-review"
+                : "running",
       completedSteps: steps.filter((step) => step.status === "done").length,
       totalSteps: steps.length,
       graph: {

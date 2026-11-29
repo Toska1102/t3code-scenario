@@ -1,5 +1,6 @@
 export type ResultPanelTaskStatus =
   | "running"
+  | "paused"
   | "awaiting-review"
   | "awaiting-rework"
   | "pending"

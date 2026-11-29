@@ -48,6 +48,7 @@ const TASK_BADGE_STYLE: Record<TaskSummary["status"], string> = {
   done: "text-[#1cca5b]",
   "awaiting-review": "text-[#ffcf66]",
   "pending-delivery": "text-[#ffcf66]",
+  paused: "text-[#ffcf66]",
   running: "text-cyan-300",
   failed: "text-red-300",
 };
@@ -81,6 +82,7 @@ export function TaskDetailPage({
   const t = useCopy();
   const statusLabels = {
     running: t("进行中", "Running"),
+    paused: t("已暂停", "Paused"),
     "awaiting-review": t("待评审", "Awaiting review"),
     "pending-delivery": t("待保存正式结果", "Waiting to save formal results"),
     done: t("已完成", "Completed"),

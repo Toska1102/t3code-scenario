@@ -1,15 +1,19 @@
-import type {
-  TaskDetailHistoryCursor,
-  TaskDetailHistoryPage,
-  TaskDetailResult,
+import {
+  TaskDetailStatus,
+  type TaskDetailHistoryCursor,
+  type TaskDetailHistoryPage,
+  type TaskDetailResult,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import type { WorkflowDispatchDefinition } from "../../../../../packages/workbench-contracts/src/workflow/dispatch";
 import { workbenchFetch } from "../../http";
 import { readResponse } from "../../projects/productClient";
 import type { ChatMessage } from "./conversations";
 import type { ConversationScope, TaskDetailSnapshot } from "./domain";
 import type { TaskDetailEventPort, TaskDetailPorts, TaskSummary } from "./ports";
+
+const isTaskDetailStatus = Schema.is(TaskDetailStatus);
 
 export async function readTaskHistory(
   path: string,
@@ -67,9 +71,7 @@ export function createTaskDetailClient(
       !Array.isArray(value.graph.edges) ||
       !Array.isArray(value.activities) ||
       !Array.isArray(value.conversations) ||
-      !["running", "awaiting-review", "pending-delivery", "done", "failed"].includes(
-        value.status,
-      ) ||
+      !isTaskDetailStatus(value.status) ||
       value.conversations.some((entry) => entry.scope.taskId !== taskId)
     )
       throw new Error("任务数据不完整或不属于当前任务，请重新读取。");

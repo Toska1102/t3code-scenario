@@ -22,7 +22,9 @@ export function ResultPanel(props: {
     return (
       <section aria-label={t("结果", "Results")} className="flex flex-col gap-2">
         <p className="text-muted-foreground text-xs">
-          {t("运行中：尚未取得正式结果。", "Running. Formal results are pending.")}
+          {props.input.taskStatus === "paused"
+            ? t("任务已暂停，尚未取得正式结果。", "Task paused. No formal results yet.")
+            : t("运行中：尚未取得正式结果。", "Running. Formal results are pending.")}
         </p>
         {state.stageOutputs.length > 0 ? (
           <ul className="flex flex-col gap-1 text-xs">

@@ -562,16 +562,31 @@ it.effect(
           projectId: "project-b",
           snapshot: { ...savedRecord.snapshot, projectId: "project-b" },
         });
-        const list = yield* Effect.promise(() =>
-          web.handler(
-            new Request("http://localhost/api/workbench/projects/project-a/tasks", {
-              headers: { cookie },
-            }),
-          ),
-        );
-        expect(yield* Effect.promise(() => list.json())).toEqual([
+        const listTasks = () =>
+          Effect.promise(async () => {
+            const response = await web.handler(
+              new Request("http://localhost/api/workbench/projects/project-a/tasks", {
+                headers: { cookie },
+              }),
+            );
+            return response.json();
+          });
+        expect(yield* listTasks()).toEqual([
           { taskId: "task-025", title: "Actual task", status: "running" },
         ]);
+        yield* store.runPaused("run-025", "Review checkpoint busy");
+        const paused = yield* get("project-a");
+        expect(yield* Effect.promise(() => paused.json())).toMatchObject({ status: "paused" });
+        expect(yield* listTasks()).toEqual([
+          { taskId: "task-025", title: "Actual task", status: "paused" },
+        ]);
+        yield* seed("workbench/task/task-025", { ...savedRecord, status: "failed" });
+        const failed = yield* get("project-a");
+        expect(yield* Effect.promise(() => failed.json())).toMatchObject({ status: "failed" });
+        yield* seed("workbench/task/task-025", savedRecord);
+        expect(yield* store.runUnpaused("run-025")).toBe(true);
+        const resumed = yield* get("project-a");
+        expect(yield* Effect.promise(() => resumed.json())).toMatchObject({ status: "running" });
         const initialResult = yield* get("project-a", "/execution/result");
         expect(yield* Effect.promise(() => initialResult.json())).toBeNull();
         yield* store.runEnded("run-025", "completed", null, null);

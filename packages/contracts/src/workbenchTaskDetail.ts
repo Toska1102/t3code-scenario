@@ -92,12 +92,15 @@ export const TaskDetailReviewOutput = Schema.Struct({
 export type TaskDetailReviewOutput = typeof TaskDetailReviewOutput.Type;
 
 export type TaskDetailStepStatus = "pending" | "running" | "done" | "failed" | "blocked";
-export type TaskDetailStatus =
-  | "running"
-  | "awaiting-review"
-  | "pending-delivery"
-  | "done"
-  | "failed";
+export const TaskDetailStatus = Schema.Literals([
+  "running",
+  "paused",
+  "awaiting-review",
+  "pending-delivery",
+  "done",
+  "failed",
+]);
+export type TaskDetailStatus = typeof TaskDetailStatus.Type;
 export interface TaskDetailSnapshot {
   readonly taskId: string;
   readonly title: string;

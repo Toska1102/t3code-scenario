@@ -276,7 +276,11 @@ function TaskOutputs({
       ) : (
         <>
           <ResultPanel
-            input={{ ...resource.value, stepsCompleted: status === "pending-delivery" }}
+            input={{
+              ...resource.value,
+              taskStatus: status === "paused" ? "paused" : resource.value.taskStatus,
+              stepsCompleted: status === "pending-delivery",
+            }}
             onRetryRead={retry}
             onRetrySave={(id) => void retrySave(id)}
             retryingSave={retryingSave}
