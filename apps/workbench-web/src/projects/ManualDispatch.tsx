@@ -107,6 +107,7 @@ export function ManualDispatch({
           form={resource.value}
           navigate={navigate}
           onClose={onClose}
+          mayLeave={() => !sending.current && canLeave(storageKey)}
           beginSubmit={() => {
             if (sending.current) return false;
             sending.current = true;
@@ -130,6 +131,7 @@ function DispatchForm({
   navigate,
   onClose,
   storageKey,
+  mayLeave,
   beginSubmit,
   endSubmit,
 }: {
@@ -139,6 +141,7 @@ function DispatchForm({
   navigate: ProductMountContext["navigate"];
   onClose: () => void;
   storageKey: string;
+  mayLeave: () => boolean;
   beginSubmit: () => boolean;
   endSubmit: () => void;
 }) {
@@ -330,7 +333,7 @@ function DispatchForm({
                       <a
                         href={routeHref({ page: "task", projectId, taskId: task.id })}
                         onClick={(event) => {
-                          if (sending.current || !canLeave(storageKey)) event.preventDefault();
+                          if (!mayLeave()) event.preventDefault();
                         }}
                       >
                         #{task.id}
@@ -361,7 +364,7 @@ function DispatchForm({
             提交后打开新任务的根节点会话。
             <a
               onClick={(event) => {
-                if (sending.current || !canLeave(storageKey)) event.preventDefault();
+                if (!mayLeave()) event.preventDefault();
               }}
               href={routeHref({
                 page: "workflow",
@@ -379,7 +382,7 @@ function DispatchForm({
               className="product-button"
               disabled={busy}
               onClick={() => {
-                if (canLeave(storageKey)) onClose();
+                if (mayLeave()) onClose();
               }}
             >
               取消

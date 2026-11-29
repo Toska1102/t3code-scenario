@@ -1,5 +1,4 @@
 import { act } from "react";
-import { getByRole } from "@testing-library/dom";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { renderDom } from "../../test/renderDom";

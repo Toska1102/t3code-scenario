@@ -1,3 +1,4 @@
+import { keepFocusInDialog } from "../../src/product-shell/ProductModal";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { ProductModal } from "../../src/product-shell/ProductModal";
 import type { ConfigurationImpact } from "@t3tools/contracts/workbenchOrganization";
@@ -160,24 +161,7 @@ export function AgentConnectionsDialog({
         aria-modal="true"
         aria-label="Agent 连接"
         aria-busy={working}
-        onKeyDown={(event) => {
-          if (event.key !== "Tab") return;
-          const controls = Array.from(
-            event.currentTarget.querySelectorAll<HTMLElement>(
-              "button, input, select, textarea, a[href], [tabindex]",
-            ),
-          ).filter(
-            (control) =>
-              control.tabIndex >= 0 &&
-              !control.matches(":disabled") &&
-              control.getClientRects().length > 0,
-          );
-          const boundary = event.shiftKey ? controls[0] : controls.at(-1);
-          if (boundary && document.activeElement === boundary) {
-            event.preventDefault();
-            (event.shiftKey ? controls.at(-1) : controls[0])?.focus();
-          }
-        }}
+        onKeyDown={keepFocusInDialog}
         onCancel={(event) => {
           event.preventDefault();
           if (!pending.current) close(vm, onClose);

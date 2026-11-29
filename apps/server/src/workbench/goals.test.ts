@@ -429,6 +429,25 @@ const signIn = async (handler: (request: Request) => Promise<Response>, token = 
   expect(response.status).toBe(200);
   return response.headers.getSetCookie()[0]!.split(";", 1)[0]!;
 };
+async function advanceLeafAttempt(
+  store: ReturnType<typeof GoalStore.openGoalStore>,
+  taskId: string,
+) {
+  await expect
+    .poll(() => {
+      try {
+        store.mutate(taskId, (goal) => {
+          goal.steps[0]!.attempt = 2;
+        });
+        return true;
+      } catch (error) {
+        if (error instanceof Error && error.message === "database is locked") return false;
+        throw error;
+      }
+    })
+    .toBe(true);
+}
+
 const path = "/api/workbench/projects/project-1/goals";
 
 it.effect("reads a persisted goal's leaf history through authenticated project scope", () =>
@@ -488,9 +507,7 @@ it.effect(
         )
         .toBe("completed");
       const store = persisted();
-      store.mutate(taskId, (goal) => {
-        goal.steps[0]!.attempt = 2;
-      });
+      await advanceLeafAttempt(store, taskId);
       store.saveActivity(taskId, "leaf/leaf/2/saved", {
         attempt: 1,
         turn: { threadId: "current-leaf", turnId: "current-turn" },
@@ -636,19 +653,7 @@ it.effect("pages pinned history and rejects cursors after rebinding a leaf attem
       query.set("stepIndex", "1");
       expect((await send(handler, "GET", `${historyPath}?${query}`, admin)).status).toBe(404);
       query.set("stepIndex", "0");
-      await expect
-        .poll(() => {
-          try {
-            persisted().mutate(taskId, (goal) => {
-              goal.steps[0]!.attempt = 2;
-            });
-            return true;
-          } catch (error) {
-            if (error instanceof Error && error.message === "database is locked") return false;
-            throw error;
-          }
-        })
-        .toBe(true);
+      await advanceLeafAttempt(persisted(), taskId);
       persisted().saveActivity(taskId, "leaf/leaf/2/new", {
         attempt: 1,
         turn: { threadId: "replacement-leaf", turnId: "new-turn" },

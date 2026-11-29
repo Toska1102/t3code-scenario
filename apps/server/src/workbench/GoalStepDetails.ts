@@ -70,7 +70,7 @@ const make = Effect.gen(function* () {
         message: "步骤尝试已变化，请刷新任务后重新查看。",
       });
     const saved = yield* Effect.try({
-      try: () => store.leafActivity(taskId, stepId, step.attempt),
+      try: () => store.leafActivity(taskId, stepId, step.attempt, step.clarifications?.length ?? 0),
       catch: unavailable,
     });
     return { goal, step, saved };

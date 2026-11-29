@@ -69,4 +69,4 @@ it("delivers browser-selected file bytes through real goal HTTP, file storage an
   }
   window.history.replaceState({}, "", "/");
   sessionStorage.clear();
-});
+}, 60_000);

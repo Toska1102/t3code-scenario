@@ -343,15 +343,27 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
         .get(taskId, key) as { snapshot: string } | undefined;
       return row ? (JSON.parse(row.snapshot) as GoalActivity) : { attempt: 1 };
     },
-    leafActivity(taskId: string, stepId: string, attempt: number) {
+    leafActivity(taskId: string, stepId: string, attempt: number, clarificationRound: number) {
       const prefix = `leaf/${stepId}/${attempt}/`;
+      const roundPrefix = `${prefix}${clarificationRound}/`;
       const row = database
         .prepare(
-          "SELECT activity_key, snapshot FROM workbench_goal_activities WHERE task_id = ? AND activity_key >= ? AND activity_key < ? AND instr(substr(activity_key, length(?) + 1), '/') = 0 ORDER BY rowid DESC LIMIT 1",
+          `SELECT activity_key, snapshot FROM workbench_goal_activities
+           WHERE task_id = ? AND activity_key >= ? AND activity_key < ?
+             AND (instr(substr(activity_key, length(?) + 1), '/') = 0
+               OR (substr(activity_key, 1, length(?)) = ?
+                 AND instr(substr(activity_key, length(?) + 1), '/') = 0))
+           ORDER BY rowid DESC LIMIT 1`,
         )
-        .get(taskId, prefix, `${prefix.slice(0, -1)}0`, prefix) as
-        | { activity_key: string; snapshot: string }
-        | undefined;
+        .get(
+          taskId,
+          prefix,
+          `${prefix.slice(0, -1)}0`,
+          prefix,
+          roundPrefix,
+          roundPrefix,
+          roundPrefix,
+        ) as { activity_key: string; snapshot: string } | undefined;
       return row
         ? { key: row.activity_key, activity: JSON.parse(row.snapshot) as GoalActivity }
         : undefined;
