@@ -40,6 +40,8 @@ const make = Effect.gen(function* () {
           idempotencyKey: intent.payload.key, version: intent.version,
         });
         yield* execution.attachRun(taskId, intent.payload.key, runId);
+        const current = (yield* workflows.get(runId)).run;
+        if (current.retired) return yield* execution.fail(taskId, "The exact pinned executor is no longer registered. Restore that version before resuming.");
         const settled = yield* workflows.waitFor(runId, (run) => run.status === "waiting" || run.status === "paused" || run.endedAt !== null);
         if (settled.retired) return yield* execution.fail(taskId, "The exact pinned executor is no longer registered. Restore that version before resuming.");
         if (settled.status === "paused") {
@@ -51,7 +53,7 @@ const make = Effect.gen(function* () {
             const changed = yield* execution.changed(taskId, question.request.data.reviewVersion);
             if (changed) {
               yield* workflows.answer(runId, question.name, { choice: "continue" }, { label: state.actor });
-              yield* workflows.waitFor(runId, (run) => run.status === "waiting" || run.status === "paused" || run.endedAt !== null);
+              yield* workflows.waitFor(runId, (run) => (run.status === "waiting" && run.detail !== question.name) || run.status === "paused" || run.endedAt !== null);
             }
           }
         }

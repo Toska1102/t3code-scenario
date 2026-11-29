@@ -791,7 +791,7 @@ it.effect(
       const task = await snapshot.json();
       if (typeof task !== "object" || !task) throw new Error("Expected a goal snapshot");
       expect(Object.keys(task).sort()).toEqual(
-        ["taskId", "goal", "status", "message", "result", "steps", "conversation"].sort(),
+        ["taskId", "execution", "goal", "status", "message", "result", "steps", "conversation"].sort(),
       );
       expect(task).toMatchObject({ status: "completed", result: { text: "Formal team report" } });
       expect(

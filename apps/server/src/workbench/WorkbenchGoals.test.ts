@@ -1261,7 +1261,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
   "recovers an interrupted durable leaf turn after closing and reopening the real database",
   () =>
     Effect.scoped(
