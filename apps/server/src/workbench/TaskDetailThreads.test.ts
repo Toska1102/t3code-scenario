@@ -28,6 +28,7 @@ const threadId = ThreadId.make("thread-draft");
 const projectId = ProjectId.make("project-a");
 const at = DateTime.makeUnsafe("2026-11-29T00:00:00Z");
 const target = { projectId, threadId, environmentId: null };
+const decodeTurnItem = Schema.decodeEffect(OrchestrationV2TurnItem);
 const decodeRun = Schema.decodeEffect(OrchestrationV2Run);
 const decodeProviderTurn = Schema.decodeEffect(OrchestrationV2ProviderTurn);
 const decodeProviderThread = Schema.decodeEffect(OrchestrationV2ProviderThread);
@@ -100,7 +101,7 @@ it.effect(
         startedAt: at,
         completedAt: at,
       });
-      const item = yield* Schema.decodeEffect(OrchestrationV2TurnItem)({
+      const item = yield* decodeTurnItem({
         id: "provider-item/private-call-id",
         threadId,
         runId: run.id,

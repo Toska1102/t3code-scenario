@@ -38,10 +38,11 @@ export const checkPiAgentTrail = Effect.fn("PiProviderStatus.checkPiAgentTrail")
           : Effect.succeed(Option.none<Uint8Array>()),
       ),
       Effect.scoped,
-      Effect.map((bytes) =>
-        Option.isSome(bytes) &&
-        bytes.value.length <= 16_384 &&
-        isOfficialPiAgentTrailExtension(bytes.value),
+      Effect.map(
+        (bytes) =>
+          Option.isSome(bytes) &&
+          bytes.value.length <= 16_384 &&
+          isOfficialPiAgentTrailExtension(bytes.value),
       ),
       Effect.orElseSucceed(() => false),
     );

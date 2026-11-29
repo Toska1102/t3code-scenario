@@ -46,10 +46,13 @@ export class TaskDetailThreads extends Context.Service<
       { readonly messages: ReadonlyArray<TaskDetailMessage>; readonly nextPosition: number | null },
       TaskDetailThreadError
     >;
-    readonly activity?: (target: TaskActivityTarget) => Effect.Effect<{
-      readonly native: TaskDetailSnapshot["activities"];
-      readonly external: AgentTrailRead;
-    }, TaskDetailThreadError>;
+    readonly activity?: (target: TaskActivityTarget) => Effect.Effect<
+      {
+        readonly native: TaskDetailSnapshot["activities"];
+        readonly external: AgentTrailRead;
+      },
+      TaskDetailThreadError
+    >;
     readonly changes: Stream.Stream<string, TaskDetailThreadError>;
   }
 >()("t3/workbench/TaskDetailThreads") {}
@@ -117,7 +120,10 @@ const make = Effect.gen(function* () {
       for (const turn of providerTurns) {
         if (turn.runAttemptId === null) continue;
         const attempt = attemptsById.get(turn.runAttemptId);
-        if (attempt?.rootNodeId === turn.nodeId && attempt.providerThreadId === turn.providerThreadId) {
+        if (
+          attempt?.rootNodeId === turn.nodeId &&
+          attempt.providerThreadId === turn.providerThreadId
+        ) {
           rootTurnsByAttempt.set(attempt.id, (rootTurnsByAttempt.get(attempt.id) ?? 0) + 1);
         }
       }
@@ -152,7 +158,8 @@ const make = Effect.gen(function* () {
           (nativeThread.driver === provider.driver &&
             nativeThread.strength === "strong" &&
             nativeThread.nativeId !== null &&
-            (attempt.nativeThreadId === undefined || nativeThread.nativeId === attempt.nativeThreadId));
+            (attempt.nativeThreadId === undefined ||
+              nativeThread.nativeId === attempt.nativeThreadId));
         if (
           uniqueBindings &&
           pinnedTurn &&
@@ -163,23 +170,25 @@ const make = Effect.gen(function* () {
           provider.ownerNodeId === null &&
           run.providerInstanceId === attempt.providerInstanceId
         ) {
-          const session: AgentTrailSession | undefined = provider.driver === "pi"
-            ? turn.piSessionMatchKey && nativeThread?.nativeId === pinnedSession
-              ? {
-                  actor: "pi",
-                  matchKey: turn.piSessionMatchKey,
-                  threadId: target.threadId,
-                  resumePath: pinnedSession,
-                }
-              : undefined
-            : { actor: provider.driver === "codex" ? "codex" : "claude", id: pinnedSession };
+          const session: AgentTrailSession | undefined =
+            provider.driver === "pi"
+              ? turn.piSessionMatchKey && nativeThread?.nativeId === pinnedSession
+                ? {
+                    actor: "pi",
+                    matchKey: turn.piSessionMatchKey,
+                    threadId: target.threadId,
+                    resumePath: pinnedSession,
+                  }
+                : undefined
+              : { actor: provider.driver === "codex" ? "codex" : "claude", id: pinnedSession };
           if (session) {
             externalTurns.set(turn.id, {
               session,
               driver: provider.driver,
               providerThreadId: provider.id,
               startedAt: DateTime.toEpochMillis(turn.startedAt),
-              completedAt: turn.completedAt === null ? null : DateTime.toEpochMillis(turn.completedAt),
+              completedAt:
+                turn.completedAt === null ? null : DateTime.toEpochMillis(turn.completedAt),
             });
           }
         }
@@ -207,7 +216,13 @@ const make = Effect.gen(function* () {
       const items = yield* threads
         .getProjectThreadRecords(address, ["turnItems"], {
           turnItemRunId: run.id,
-          turnItemTypes: ["command_execution", "file_change", "file_search", "web_search", "dynamic_tool"],
+          turnItemTypes: [
+            "command_execution",
+            "file_change",
+            "file_search",
+            "web_search",
+            "dynamic_tool",
+          ],
         })
         .pipe(Effect.orElseSucceed(() => undefined));
       const calls: AgentTrailCall[] = [];
@@ -224,7 +239,8 @@ const make = Effect.gen(function* () {
           item.nativeItemRef.strength !== "strong" ||
           !item.nativeItemRef.nativeId ||
           !item.startedAt
-        ) continue;
+        )
+          continue;
         calls.push({
           session: binding.session,
           callId: item.nativeItemRef.nativeId,

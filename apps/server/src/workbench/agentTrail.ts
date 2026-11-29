@@ -1,14 +1,14 @@
 // @effect-diagnostics nodeBuiltinImport:off - AgentTrail keys its state with SHA-1; guarded opens need a file descriptor.
 import * as DateTime from "effect/DateTime";
-import { createHash, createHmac, randomBytes } from "node:crypto";
-import { constants } from "node:fs";
-import { lstat, open, realpath, stat } from "node:fs/promises";
-import * as path from "node:path";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
 import type { TaskDetailSnapshot } from "@t3tools/contracts";
 
 const MAX_STATE_BYTES = 8n * 1024n * 1024n;
 const HOOK_LAG_MS = 2_000;
-const activityKey = randomBytes(32);
+const activityKey = NodeCrypto.randomBytes(32);
 const actors = { pi: "Pi", codex: "Codex", claude: "Claude Code" } as const;
 
 export type AgentTrailSession =
@@ -43,10 +43,10 @@ function record(value: unknown): Record<string, unknown> | undefined {
 }
 
 async function canonicalDirectory(directory: string) {
-  if (!path.isAbsolute(directory)) return undefined;
+  if (!NodePath.isAbsolute(directory)) return undefined;
   try {
-    const canonical = await realpath(directory);
-    return (await stat(canonical)).isDirectory() ? canonical : undefined;
+    const canonical = await NodeFSP.realpath(directory);
+    return (await NodeFSP.stat(canonical)).isDirectory() ? canonical : undefined;
   } catch {
     return undefined;
   }
@@ -54,11 +54,14 @@ async function canonicalDirectory(directory: string) {
 
 async function readBoard(file: string) {
   try {
-    const before = await lstat(file, { bigint: true });
-    if (!before.isFile() || before.nlink !== 1n || (await realpath(file)) !== file) return undefined;
-    const handle = await open(
+    const before = await NodeFSP.lstat(file, { bigint: true });
+    if (!before.isFile() || before.nlink !== 1n || (await NodeFSP.realpath(file)) !== file)
+      return undefined;
+    const handle = await NodeFSP.open(
       file,
-      constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+      NodeFS.constants.O_RDONLY |
+        (NodeFS.constants.O_NOFOLLOW ?? 0) |
+        (NodeFS.constants.O_NONBLOCK ?? 0),
     );
     try {
       const info = await handle.stat({ bigint: true });
@@ -71,21 +74,23 @@ async function readBoard(file: string) {
         info.size > MAX_STATE_BYTES ||
         (process.getuid !== undefined &&
           (info.uid !== BigInt(process.getuid()) || (info.mode & 0o077n) !== 0n))
-      ) return undefined;
+      )
+        return undefined;
       const bytes = Buffer.alloc(Number(info.size));
       const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
       const after = await handle.stat({ bigint: true });
-      const current = await lstat(file, { bigint: true });
+      const current = await NodeFSP.lstat(file, { bigint: true });
       if (
         !current.isFile() ||
         current.dev !== info.dev ||
         current.ino !== info.ino ||
-        (await realpath(file)) !== file ||
+        (await NodeFSP.realpath(file)) !== file ||
         bytesRead !== bytes.length ||
         info.mtimeNs !== after.mtimeNs ||
         info.ctimeNs !== after.ctimeNs ||
         info.size !== after.size
-      ) return undefined;
+      )
+        return undefined;
       const value: unknown = JSON.parse(bytes.toString("utf8"));
       const board = record(value);
       const repoPath = board?.repoPath;
@@ -129,9 +134,12 @@ function safeTitle(name: unknown, state: "started" | "finished" | "failed") {
 
 function expectedSource(actor: AgentTrailSession["actor"], source: unknown) {
   switch (actor) {
-    case "pi": return source === "hook";
-    case "codex": return source === "codex-log";
-    case "claude": return source === "hook" || source === "claude-log" || source === "hook+claude-log";
+    case "pi":
+      return source === "hook";
+    case "codex":
+      return source === "codex-log";
+    case "claude":
+      return source === "hook" || source === "claude-log" || source === "hook+claude-log";
   }
 }
 
@@ -149,17 +157,24 @@ export async function readAgentTrail(input: {
   ]);
   if (!root || !cwd || input.calls.length === 0) return unlinked;
   if (!home) return disconnected;
-  const dir = path.join(home, ".agenttrail");
+  const dir = NodePath.join(home, ".agenttrail");
   if ((await canonicalDirectory(dir)) !== dir) return disconnected;
 
   // Map hashes its launch root, before realpath, and persists runs by native session ID.
-  const boardRoots = new Set([root, cwd, path.resolve(input.projectRoot), path.resolve(input.workspace)]);
+  const boardRoots = new Set([
+    root,
+    cwd,
+    NodePath.resolve(input.projectRoot),
+    NodePath.resolve(input.workspace),
+  ]);
   const boards = (
-    await Promise.all([...boardRoots].map(async (boardRoot) => {
-      const key = createHash("sha1").update(boardRoot).digest("hex").slice(0, 12);
-      const board = await readBoard(path.join(dir, `${key}.json`));
-      return board?.repoPath === boardRoot ? board : undefined;
-    }))
+    await Promise.all(
+      [...boardRoots].map(async (boardRoot) => {
+        const key = NodeCrypto.createHash("sha1").update(boardRoot).digest("hex").slice(0, 12);
+        const board = await readBoard(NodePath.join(dir, `${key}.json`));
+        return board?.repoPath === boardRoot ? board : undefined;
+      }),
+    )
   ).filter((board) => board !== undefined);
   if (boards.length === 0) return disconnected;
 
@@ -190,7 +205,7 @@ export async function readAgentTrail(input: {
           session.actor === "pi"
             ? Object.keys(board.runs).filter(
                 (id) =>
-                  createHash("sha256")
+                  NodeCrypto.createHash("sha256")
                     .update(JSON.stringify([session.threadId, session.resumePath, id]))
                     .digest("hex") === session.matchKey,
               )
@@ -234,8 +249,9 @@ export async function readAgentTrail(input: {
       at < call.startedAt - HOOK_LAG_MS ||
       at > Math.min(call.completedAt ?? now, now) + HOOK_LAG_MS ||
       (call.completedAt !== null && call.completedAt < call.startedAt)
-    ) continue;
-    const id = createHmac("sha256", activityKey)
+    )
+      continue;
+    const id = NodeCrypto.createHmac("sha256", activityKey)
       .update(JSON.stringify([root, cwd, input.stepId, call.itemId]))
       .digest("hex");
     const state = finished.length === 0 ? "started" : tool.error === true ? "failed" : "finished";

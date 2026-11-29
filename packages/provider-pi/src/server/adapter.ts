@@ -3565,14 +3565,17 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               nodeId: turnInput.rootNodeId,
               runAttemptId: turnInput.attemptId,
               nativeTurnRef: providerRef(syntheticNativeTurnId, "weak"),
-              ...(state.nativeSessionId === undefined || !state.providerThread.nativeThreadRef?.nativeId
+              ...(state.nativeSessionId === undefined ||
+              !state.providerThread.nativeThreadRef?.nativeId
                 ? {}
                 : {
-                    piSessionMatchKey: hashTelemetryId(encodeSessionMatch([
-                      turnInput.threadId,
-                      state.providerThread.nativeThreadRef.nativeId,
-                      state.nativeSessionId,
-                    ])),
+                    piSessionMatchKey: hashTelemetryId(
+                      encodeSessionMatch([
+                        turnInput.threadId,
+                        state.providerThread.nativeThreadRef.nativeId,
+                        state.nativeSessionId,
+                      ]),
+                    ),
                   }),
               ...(state.providerThread.nativeThreadRef === null
                 ? {}
@@ -4289,7 +4292,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                           "Pi rollback ownership changed during its fork",
                         );
                       lastNativeThreadId = forkSessionFile;
-                      state.nativeSessionId = recordString(forkState, "sessionId")?.trim() || undefined;
+                      state.nativeSessionId =
+                        recordString(forkState, "sessionId")?.trim() || undefined;
                       appliedModel = null;
                       appliedThinking = null;
                       appliedSessionName = null;

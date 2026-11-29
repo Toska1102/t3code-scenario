@@ -110,11 +110,14 @@ const make = Effect.gen(function* () {
         return {
           stepId,
           attempt: step.attempt,
-          agentTrail: activity?.external.status === "linked"
-            ? { available: true }
-            : agentTrailAvailability(
-                turn?.environment !== undefined ? "remote" : (activity?.external.status ?? "unlinked"),
-              ),
+          agentTrail:
+            activity?.external.status === "linked"
+              ? { available: true }
+              : agentTrailAvailability(
+                  turn?.environment !== undefined
+                    ? "remote"
+                    : (activity?.external.status ?? "unlinked"),
+                ),
           activities: [
             ...(saved && turn?.threadId
               ? [

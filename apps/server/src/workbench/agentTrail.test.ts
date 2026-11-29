@@ -1,11 +1,11 @@
 import { it } from "@effect/vitest";
 // @effect-diagnostics nodeBuiltinImport:off - Exercise native filesystem metadata and the upstream board digest.
 import * as DateTime from "effect/DateTime";
-import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import * as NodeAssert from "node:assert/strict";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import { readAgentTrail, type AgentTrailCall } from "./agentTrail.ts";
 
 const at = Date.parse("2025-02-01T00:00:00.000Z");
@@ -19,7 +19,7 @@ const piCall: AgentTrailCall = {
     actor: "pi",
     threadId,
     resumePath,
-    matchKey: createHash("sha256")
+    matchKey: NodeCrypto.createHash("sha256")
       .update(JSON.stringify([threadId, resumePath, sessionId]))
       .digest("hex"),
   },
@@ -30,21 +30,30 @@ const piCall: AgentTrailCall = {
 };
 
 async function withFixture(run: (input: Awaited<ReturnType<typeof fixture>>) => Promise<void>) {
-  const home = await realpath(await mkdtemp(join(tmpdir(), "t3-agenttrail-fixture-")));
+  const home = await NodeFSP.realpath(
+    await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-agenttrail-fixture-")),
+  );
   try {
     await run(await fixture(home));
   } finally {
-    await rm(home, { recursive: true, force: true });
+    await NodeFSP.rm(home, { recursive: true, force: true });
   }
 }
 
 async function fixture(home: string) {
-  const projectRoot = join(home, "project");
-  const workspace = join(home, "worktree");
-  const storage = join(home, ".agenttrail");
-  await Promise.all([mkdir(projectRoot), mkdir(workspace), mkdir(storage, { mode: 0o700 })]);
+  const projectRoot = NodePath.join(home, "project");
+  const workspace = NodePath.join(home, "worktree");
+  const storage = NodePath.join(home, ".agenttrail");
+  await Promise.all([
+    NodeFSP.mkdir(projectRoot),
+    NodeFSP.mkdir(workspace),
+    NodeFSP.mkdir(storage, { mode: 0o700 }),
+  ]);
   const boardFile = (root: string) =>
-    join(storage, `${createHash("sha1").update(root).digest("hex").slice(0, 12)}.json`);
+    NodePath.join(
+      storage,
+      `${NodeCrypto.createHash("sha1").update(root).digest("hex").slice(0, 12)}.json`,
+    );
   const session = {
     id: sessionId,
     agent: "pi",
@@ -63,7 +72,7 @@ async function fixture(home: string) {
     ended: true,
   };
   const save = (root: string, value: unknown = session, repoPath = root) =>
-    writeFile(
+    NodeFSP.writeFile(
       boardFile(root),
       JSON.stringify({ repoPath, port: 5330, runs: { [sessionId]: value } }),
       { mode: 0o600 },
@@ -83,54 +92,59 @@ it("links official hook, Claude log and Codex log records by owned session, call
   await withFixture(async ({ projectRoot, session, save, read }) => {
     await save(projectRoot);
     const reply = await read();
-    assert.equal(reply.status, "linked");
-    assert.deepEqual(
+    NodeAssert.equal(reply.status, "linked");
+    NodeAssert.deepEqual(
       reply.activities.map(({ id, ...event }) => {
-        assert.match(id, /^agenttrail\/[a-f0-9]{64}$/u);
+        NodeAssert.match(id, /^agenttrail\/[a-f0-9]{64}$/u);
         return event;
       }),
-      [{
-        kind: "agenttrail",
-        title: "AgentTrail · Command failed",
-        time: DateTime.formatIso(DateTime.makeUnsafe(at + 500)),
-        actor: "Pi",
-        stepId: "draft",
-      }],
+      [
+        {
+          kind: "agenttrail",
+          title: "AgentTrail · Command failed",
+          time: DateTime.formatIso(DateTime.makeUnsafe(at + 500)),
+          actor: "Pi",
+          stepId: "draft",
+        },
+      ],
     );
-    assert.doesNotMatch(JSON.stringify(reply), /fixture-native|synthetic-private|pi-session/u);
+    NodeAssert.doesNotMatch(JSON.stringify(reply), /fixture-native|synthetic-private|pi-session/u);
     for (const [actor, source] of [
       ["codex", "codex-log"],
       ["claude", "hook+claude-log"],
     ] as const) {
       await save(projectRoot, { ...session, agent: actor, provider: actor, source });
-      assert.equal((await read([{ ...piCall, session: { actor, id: sessionId } }])).status, "linked");
+      NodeAssert.equal(
+        (await read([{ ...piCall, session: { actor, id: sessionId } }])).status,
+        "linked",
+      );
     }
   });
 });
 
 it("fails closed for missing boards, wrong scope, conflicting evidence, and stale tool events", async () => {
   await withFixture(async ({ projectRoot, workspace, boardFile, session, save, read }) => {
-    assert.equal((await read()).status, "not_connected");
+    NodeAssert.equal((await read()).status, "not_connected");
     await save(projectRoot, session, workspace);
-    assert.equal((await read()).status, "not_connected");
-    await rm(boardFile(projectRoot));
+    NodeAssert.equal((await read()).status, "not_connected");
+    await NodeFSP.rm(boardFile(projectRoot));
     await save(workspace);
-    await symlink(boardFile(workspace), boardFile(projectRoot));
-    assert.equal((await read()).status, "linked");
-    await rm(boardFile(workspace));
-    assert.equal((await read()).status, "not_connected");
-    await rm(boardFile(projectRoot));
+    await NodeFSP.symlink(boardFile(workspace), boardFile(projectRoot));
+    NodeAssert.equal((await read()).status, "linked");
+    await NodeFSP.rm(boardFile(workspace));
+    NodeAssert.equal((await read()).status, "not_connected");
+    await NodeFSP.rm(boardFile(projectRoot));
     await save(projectRoot, { ...session, cwd: projectRoot });
-    assert.equal((await read()).status, "unlinked");
+    NodeAssert.equal((await read()).status, "unlinked");
     await save(projectRoot, { ...session, place: projectRoot });
-    assert.equal((await read()).status, "unlinked");
+    NodeAssert.equal((await read()).status, "unlinked");
     await save(projectRoot);
-    assert.equal(
+    NodeAssert.equal(
       (await read([{ ...piCall, startedAt: at + 10_000, completedAt: at + 11_000 }])).status,
       "unlinked",
     );
-    assert.equal((await read([piCall, piCall])).status, "unlinked");
+    NodeAssert.equal((await read([piCall, piCall])).status, "unlinked");
     await save(workspace);
-    assert.equal((await read()).status, "unlinked");
+    NodeAssert.equal((await read()).status, "unlinked");
   });
 });

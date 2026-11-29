@@ -37,7 +37,12 @@ export interface ConnectionCheckResult {
   modelsDiscovered?: string[];
 }
 
-export type PiAgentTrailStatus = "verified" | "not_verified" | "extensions_disabled" | "reported" | "not_reported";
+export type PiAgentTrailStatus =
+  | "verified"
+  | "not_verified"
+  | "extensions_disabled"
+  | "reported"
+  | "not_reported";
 
 export interface AgentInstance {
   instanceId: string;

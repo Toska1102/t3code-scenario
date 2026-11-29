@@ -281,7 +281,13 @@ export const ServerProvider = Schema.Struct({
   // A successful native inventory read, including an empty inventory.
   modelDiscoveryCompleted: Schema.optionalKey(Schema.Boolean),
   piAgentTrail: Schema.optionalKey(
-    Schema.Literals(["verified", "not_verified", "extensions_disabled", "reported", "not_reported"]),
+    Schema.Literals([
+      "verified",
+      "not_verified",
+      "extensions_disabled",
+      "reported",
+      "not_reported",
+    ]),
   ),
   // Pickers group `models` under these, in order, by `subProvider`.
   subProviders: Schema.optional(Schema.Array(ServerProviderSubProvider)),

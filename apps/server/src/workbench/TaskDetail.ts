@@ -277,7 +277,9 @@ const make = Effect.gen(function* () {
           )
         : [];
     const externalLinked = activityGroups.some((group) => group?.external.status === "linked");
-    const externalDisconnected = activityGroups.some((group) => group?.external.status === "not_connected");
+    const externalDisconnected = activityGroups.some(
+      (group) => group?.external.status === "not_connected",
+    );
     const activities: TaskDetailSnapshot["activities"][number][] = attempts.map(
       ({ step, stepId }) => ({
         id: `${record.runId}/${step.name}/${step.attempts}/${step.status}`,
