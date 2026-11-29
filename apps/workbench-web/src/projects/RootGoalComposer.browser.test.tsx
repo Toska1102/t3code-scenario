@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, it } from "vite-plus/test";
+import { afterAll, beforeAll, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
@@ -17,6 +17,23 @@ afterAll(async () => {
   await fixture?.[Symbol.asyncDispose]();
 });
 
+async function downloadAttachments(container: HTMLElement) {
+  const downloads: Promise<string>[] = [];
+  using click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    downloads.push(fetch(this.href).then((response) => response.text()));
+  });
+  const buttons = container.querySelectorAll<HTMLButtonElement>(
+    'ul[aria-label="已提交附件"] button',
+  );
+  for (const [index, button] of [...buttons].entries()) {
+    button.click();
+    await expect.poll(() => click.mock.calls.length).toBe(index + 1);
+  }
+  return Promise.all(downloads);
+}
+
 it("delivers browser-selected file bytes through real goal HTTP, file storage and agent threads", async () => {
   sessionStorage.clear();
   const originalBytes = "预算：100000\n原始证据，不能只传文件名。\n";
@@ -25,6 +42,7 @@ it("delivers browser-selected file bytes through real goal HTTP, file storage an
   {
     await using screen = await render(<RootGoalComposer project={fixture.project} />);
     await userEvent.fill(screen.getByRole("textbox", { name: "目标", exact: true }), "核实预算");
+    await userEvent.click(screen.getByText("补充材料（可选）"));
     await userEvent.upload(
       screen.getByLabelText("目标附件"),
       new File([originalBytes], "预算.txt", { type: "text/plain" }),
@@ -49,10 +67,7 @@ it("delivers browser-selected file bytes through real goal HTTP, file storage an
   {
     await using screen = await render(<RootGoalTask project={fixture.project} taskId={taskId} />);
     await expect.element(screen.getByRole("textbox", { name: "发给根节点" })).toBeVisible();
-    const originalLinks = screen.container.querySelectorAll<HTMLAnchorElement>("a[download]");
-    expect(originalLinks).toHaveLength(1);
-    expect(originalLinks[0]!.pathname).toContain(`/tasks/${taskId}/materials/`);
-    expect(await (await fetch(originalLinks[0]!.href)).text()).toBe(originalBytes);
+    expect(await downloadAttachments(screen.container)).toEqual([originalBytes]);
     await userEvent.fill(screen.getByRole("textbox", { name: "发给根节点" }), "补充预算说明");
     await userEvent.upload(
       screen.getByLabelText("目标附件"),
@@ -71,10 +86,10 @@ it("delivers browser-selected file bytes through real goal HTTP, file storage an
   {
     await using screen = await render(<RootGoalTask project={fixture.project} taskId={taskId} />);
     await expect.element(screen.getByRole("textbox", { name: "发给根节点" })).toBeVisible();
-    const links = [...screen.container.querySelectorAll<HTMLAnchorElement>("a[download]")];
-    expect(links).toHaveLength(2);
-    const downloads = await Promise.all(links.map(async (link) => (await fetch(link.href)).text()));
-    expect(downloads).toEqual([originalBytes, clarificationBytes]);
+    expect(await downloadAttachments(screen.container)).toEqual([
+      originalBytes,
+      clarificationBytes,
+    ]);
   }
   window.history.replaceState({}, "", "/");
   sessionStorage.clear();

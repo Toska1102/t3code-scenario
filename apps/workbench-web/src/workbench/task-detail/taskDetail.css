@@ -99,6 +99,9 @@
   .task-progress-panel {
     flex-direction: column;
   }
+  .task-step-canvas {
+    flex: none;
+  }
   .task-progress-panel > aside {
     width: 100%;
     border-left: 0;

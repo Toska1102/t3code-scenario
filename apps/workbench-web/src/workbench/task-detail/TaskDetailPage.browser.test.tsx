@@ -1,6 +1,7 @@
+import "../../workbench.css";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page as browserPage, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../test-support/render";
 import { buildDemoProject } from "./fixtures";
@@ -20,6 +21,7 @@ function TaskSelectionHarness(
 }
 
 async function setup(portsOverride?: (ports: DemoTestPorts) => void, harness: boolean = false) {
+  await browserPage.viewport(1440, 900);
   const demo = buildDemoProject();
   const ports = createDemoPorts(demo);
   portsOverride?.(ports);

@@ -336,7 +336,6 @@ function ScopedRootComposer({
           <summary>补充材料（可选）</summary>
           {materialControls}
           <label className="product-composer-label">
-            <span className="product-sr-only">补充材料（可选）</span>
             <textarea
               aria-label="补充材料（可选）"
               value={draft.materials}

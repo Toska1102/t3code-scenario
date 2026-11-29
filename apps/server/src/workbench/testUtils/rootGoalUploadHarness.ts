@@ -213,6 +213,7 @@ export async function createRootGoalUploadHarness() {
           getThreadShell: () =>
             Effect.succeed({
               projectId: ProjectId.make("native-upload-project"),
+              modelSelection: { instanceId: "instance-1", model: "model-1" },
               deletedAt: null,
             } as never),
           sendToThread: (input) =>
