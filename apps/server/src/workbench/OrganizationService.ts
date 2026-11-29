@@ -96,6 +96,11 @@ const make = Effect.gen(function* () {
   );
   const service = (actor: string) =>
     createOrganizationService({ repository: openOrganizationRepository(db, actor) });
+  const busyRetry = {
+    while: (error: OrganizationRequestError) => isSqliteBusy(error.cause),
+    schedule: Schedule.spaced("25 millis"),
+    times: 200,
+  };
   const load = Effect.fn("OrganizationService.load")((teamId: string, actor: string) =>
     Effect.tryPromise({
       try: async () => {
@@ -104,7 +109,7 @@ const make = Effect.gen(function* () {
         return stored;
       },
       catch: failure,
-    }),
+    }).pipe(Effect.retry(busyRetry)),
   );
   const save = Effect.fn("OrganizationService.save")(
     (command: SaveOrganizationCommand, actor: string) =>
@@ -115,16 +120,12 @@ const make = Effect.gen(function* () {
           return organization.saveOrganization(command);
         },
         catch: failure,
-      }).pipe(
-        Effect.retry({
-          while: (error) => isSqliteBusy(error.cause),
-          schedule: Schedule.spaced("25 millis"),
-          times: 200,
-        }),
-      ),
+      }).pipe(Effect.retry(busyRetry)),
   );
   const impact = Effect.fn("OrganizationService.impact")((target: ConfigurationImpactTarget) =>
-    Effect.try({ try: () => readConfigurationImpact(db, target), catch: failure }),
+    Effect.try({ try: () => readConfigurationImpact(db, target), catch: failure }).pipe(
+      Effect.retry(busyRetry),
+    ),
   );
   return OrganizationService.of({ load, save, impact });
 });

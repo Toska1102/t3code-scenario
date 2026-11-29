@@ -92,7 +92,13 @@ try {
     NodeAssert.equal((await api.patch(url, { data: { enabled: true } })).status(), 200);
   }
   const orgUrl = `${base}/teams/${team.id}/organization`;
-  const stored = await (await api.get(orgUrl)).json();
+  const organizationReply = await api.get(orgUrl);
+  NodeAssert.equal(
+    organizationReply.status(),
+    200,
+    "Load the authenticated team's current organization before editing it",
+  );
+  const stored = await organizationReply.json();
   const attachmentCode =
     process.env.WORKBENCH_TEST_IMAGE === "1"
       ? String(NodeCrypto.randomInt(10_000_000, 100_000_000))
@@ -182,7 +188,13 @@ try {
       organization: { rootNodeId: "root", nodes },
     },
   });
-  NodeAssert.equal(saved.status(), 200);
+  if (!saved.ok()) {
+    const failure = await saved.json();
+    const issues = failure.error?.issues?.map((issue) => issue.code) ?? [];
+    throw new Error(
+      `Organization save returned ${saved.status()} (${[failure.error?.code, ...issues].filter(Boolean).join(", ")})`,
+    );
+  }
   if (process.env.WORKBENCH_TEST_MANUAL_WORKSPACE) {
     const { verifyManualDispatch } = await import("./manual-dispatch-browser.mjs");
     await verifyManualDispatch({

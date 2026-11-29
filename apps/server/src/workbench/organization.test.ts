@@ -137,6 +137,38 @@ async function signIn(handler: (request: Request) => Promise<Response>, token = 
   return response.headers.getSetCookie()[0]!.split(";", 1)[0]!;
 }
 
+async function withContendedWrite(
+  databasePath: string,
+  sqlPrefix: string,
+  operation: () => Promise<Response>,
+) {
+  const writer = new NodeSqlite.DatabaseSync(databasePath);
+  const execute = NodeSqlite.DatabaseSync.prototype.exec;
+  let contended = false;
+  try {
+    using transaction = vi
+      .spyOn(NodeSqlite.DatabaseSync.prototype, "exec")
+      .mockImplementation(function (this: NodeSqlite.DatabaseSync, sql: string) {
+        if (!sql.startsWith(sqlPrefix) || contended) return execute.call(this, sql);
+        execute.call(writer, "BEGIN IMMEDIATE");
+        try {
+          return execute.call(this, sql);
+        } catch (cause) {
+          contended = true;
+          throw cause;
+        } finally {
+          execute.call(writer, "ROLLBACK");
+        }
+      });
+    const result = await operation();
+    expect(transaction).toHaveBeenCalled();
+    expect(contended).toBe(true);
+    return result;
+  } finally {
+    writer.close();
+  }
+}
+
 it.effect("requires real T3 authentication and the settings scope on the mounted route", () =>
   withServer(async (handler) => {
     expect((await send(handler, "GET", path)).status).toBe(401);
@@ -352,7 +384,13 @@ it.effect(
 it.effect("publishes immutable revisions and team edits atomically, taking the actor from T3", () =>
   withServer(async (handler, databasePath) => {
     const admin = await signIn(handler);
-    const initial = (await (await send(handler, "GET", path, admin)).json()) as {
+    const firstRead = await withContendedWrite(
+      databasePath(),
+      "CREATE TABLE IF NOT EXISTS workbench_organization_revisions",
+      () => send(handler, "GET", path, admin),
+    );
+    expect(firstRead.status).toBe(200);
+    const initial = (await firstRead.json()) as {
       organization: unknown;
     };
     const first = {
@@ -361,30 +399,10 @@ it.effect("publishes immutable revisions and team edits atomically, taking the a
       organization: initial.organization,
       actor: "forged-admin",
     };
-    const writer = new NodeSqlite.DatabaseSync(databasePath());
-    let contended = false;
-    const execute = NodeSqlite.DatabaseSync.prototype.exec;
-    try {
-      using transaction = vi
-        .spyOn(NodeSqlite.DatabaseSync.prototype, "exec")
-        .mockImplementation(function (this: NodeSqlite.DatabaseSync, sql: string) {
-          if (sql !== "BEGIN IMMEDIATE" || contended) return execute.call(this, sql);
-          execute.call(writer, sql);
-          try {
-            return execute.call(this, sql);
-          } catch (cause) {
-            contended = true;
-            throw cause;
-          } finally {
-            execute.call(writer, "ROLLBACK");
-          }
-        });
-      expect((await send(handler, "PUT", path, admin, first)).status).toBe(200);
-      expect(transaction).toHaveBeenCalled();
-      expect(contended).toBe(true);
-    } finally {
-      writer.close();
-    }
+    const created = await withContendedWrite(databasePath(), "BEGIN IMMEDIATE", () =>
+      send(handler, "PUT", path, admin, first),
+    );
+    expect(created.status).toBe(200);
     const second = {
       ...first,
       expectedRevision: 1,
