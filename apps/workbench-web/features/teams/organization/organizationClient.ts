@@ -1,0 +1,82 @@
+import {
+  OrganizationFailure,
+  SavedOrganization,
+  SaveOrganizationRequest,
+  StoredOrganization,
+  organizationPath,
+} from "@t3tools/contracts/workbenchOrganization";
+import * as Schema from "effect/Schema";
+
+export class OrganizationHttpError extends Schema.TaggedError<OrganizationHttpError>()(
+  "OrganizationHttpError",
+  { status: Schema.Number, ...OrganizationFailure.fields.error.fields },
+) {}
+
+const isOrganizationFailure = Schema.is(OrganizationFailure);
+const isOrganizationHttpError = Schema.is(OrganizationHttpError);
+const encodeSaveOrganization = Schema.encodeSync(SaveOrganizationRequest);
+const decodeStoredOrganization = Schema.decodeUnknownSync(StoredOrganization);
+const decodeSavedOrganization = Schema.decodeUnknownSync(SavedOrganization);
+
+async function readResponse<Value>(response: Response, decode: (input: unknown) => Value) {
+  if (!response.ok) {
+    const body: unknown = await response.json().catch(() => null);
+    const error = isOrganizationFailure(body)
+      ? body.error
+      : { code: "http_error", message: `Organization request failed (${response.status}).` };
+    throw new OrganizationHttpError({ status: response.status, ...error });
+  }
+  return decode(await response.json());
+}
+
+export function createOrganizationClient(fetcher: typeof fetch = fetch) {
+  return {
+    async get(teamId: string): Promise<StoredOrganization> {
+      return readResponse(
+        await fetcher(organizationPath(teamId), {
+          credentials: "include",
+          cache: "no-store",
+        }),
+        decodeStoredOrganization,
+      );
+    },
+    async save(teamId: string, input: SaveOrganizationRequest) {
+      return readResponse(
+        await fetcher(organizationPath(teamId), {
+          method: "PUT",
+          credentials: "include",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(encodeSaveOrganization(input)),
+        }),
+        decodeSavedOrganization,
+      );
+    },
+  };
+}
+
+export async function loadOrganizationEditor(teamId: string, client = createOrganizationClient()) {
+  const stored = await client.get(teamId);
+  return {
+    team: { id: teamId, ...stored.team },
+    revision: stored.revision,
+    organization: stored.organization,
+    async onSave(input: SaveOrganizationRequest) {
+      try {
+        const result = await client.save(teamId, input);
+        return { ok: true as const, revision: result.revision };
+      } catch (error) {
+        if (isOrganizationHttpError(error)) {
+          return {
+            ok: false as const,
+            message: error.message,
+            ...(error.issues ? { issues: [...error.issues] } : {}),
+          };
+        }
+        return {
+          ok: false as const,
+          message: error instanceof Error ? error.message : "The organization could not be saved.",
+        };
+      }
+    },
+  };
+}

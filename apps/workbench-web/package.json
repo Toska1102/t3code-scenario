@@ -11,9 +11,10 @@
     "test": "vp test run"
   },
   "dependencies": {
+    "@t3tools/contracts": "workspace:*",
+    "@t3tools/shared": "workspace:*",
     "react": "catalog:",
-    "react-dom": "catalog:",
-    "@t3tools/shared": "workspace:*"
+    "react-dom": "catalog:"
   },
   "devDependencies": {
     "@tailwindcss/vite": "catalog:",

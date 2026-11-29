@@ -62,6 +62,21 @@ try {
   NodeAssert.equal((await refreshed.json()).authenticated, true);
   NodeAssert.equal(await page.getByRole("heading", { name: "连接工作台" }).count(), 0);
   await page.getByRole("heading", { name: "团队总览" }).waitFor();
+  await page.getByRole("button", { name: "组织架构" }).click();
+  await page.getByLabel("团队描述", { exact: true }).fill("通过工作台更新的团队描述");
+  await page.getByRole("button", { name: "保存团队" }).click();
+  const organizationUrl = `${origin}/api/workbench/teams/${team.id}/organization`;
+  await page.waitForFunction(
+    async (url) => (await (await fetch(url)).json()).revision === 1,
+    organizationUrl,
+  );
+  const stored = await (await page.request.get(organizationUrl)).json();
+  NodeAssert.equal(stored.team.description, "通过工作台更新的团队描述");
+  const stale = await page.request.put(organizationUrl, {
+    data: { expectedRevision: 0, team: stored.team, organization: stored.organization },
+  });
+  NodeAssert.equal(stale.status(), 409);
+  await page.reload();
   await page.getByRole("link", { name: "查看项目 →" }).click();
   await page.getByRole("heading", { name: "验收团队的项目" }).waitFor();
   await page.getByRole("link", { name: "新建项目" }).click();

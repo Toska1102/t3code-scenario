@@ -1,0 +1,61 @@
+import { WorkbenchActor } from "@t3tools/workbench-adapters";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+
+import {
+  ORGANIZATION_ROUTE,
+  SaveOrganizationRequest,
+} from "@t3tools/contracts/workbenchOrganization";
+import { layerAuthenticatedAdmin } from "./auth.ts";
+import * as ServerHttp from "../http.ts";
+import * as OrganizationService from "./OrganizationService.ts";
+
+const json = (body: unknown, status = 200) =>
+  HttpServerResponse.jsonUnsafe(body, {
+    status,
+    headers: { "cache-control": "no-store" },
+  });
+
+const respond = (error: OrganizationService.OrganizationRequestError) =>
+  (error.status === 500
+    ? Effect.logError("Organization storage failed", error.cause)
+    : Effect.void
+  ).pipe(Effect.as(json({ error: error.error }, error.status)));
+
+const get = Effect.gen(function* () {
+  const { subject } = yield* WorkbenchActor.WorkbenchActor;
+  const { teamId } = yield* HttpRouter.params;
+  const service = yield* OrganizationService.OrganizationService;
+  return json(yield* service.load(teamId!, subject));
+}).pipe(Effect.catchTags({ OrganizationRequestError: respond }));
+
+const put = Effect.gen(function* () {
+  const { subject } = yield* WorkbenchActor.WorkbenchActor;
+  const { teamId } = yield* HttpRouter.params;
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  const input = yield* request.json.pipe(
+    Effect.flatMap(Schema.decodeUnknownEffect(SaveOrganizationRequest)),
+    Effect.mapError(
+      () =>
+        new OrganizationService.OrganizationRequestError({
+          status: 400,
+          error: { code: "invalid_request", message: "The organization request body is invalid." },
+        }),
+    ),
+  );
+  const service = yield* OrganizationService.OrganizationService;
+  return json(yield* service.save({ ...input, teamId: teamId! }, subject));
+}).pipe(Effect.catchTags({ OrganizationRequestError: respond }));
+
+export const layer = HttpRouter.addAll([
+  HttpRouter.route("GET", ORGANIZATION_ROUTE, get),
+  HttpRouter.route("PUT", ORGANIZATION_ROUTE, put),
+]).pipe(
+  Layer.provide(layerAuthenticatedAdmin),
+  HttpRouter.provideRequest(OrganizationService.layer),
+  Layer.provide(ServerHttp.layerApiBodyLimit),
+);

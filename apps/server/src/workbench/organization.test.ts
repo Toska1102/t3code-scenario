@@ -1,0 +1,358 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeSqlite from "node:sqlite";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { EnvironmentHttpApi } from "@t3tools/contracts";
+import { expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
+import * as Etag from "effect/http/Etag";
+import * as HttpPlatform from "effect/http/HttpPlatform";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpApi from "effect/http-api/HttpApi";
+import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import {
+  createOrganizationClient,
+  loadOrganizationEditor,
+} from "../../../workbench-web/features/teams/organization/organizationClient.ts";
+
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as AuthHttp from "../auth/http.ts";
+import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as Organization from "./organization.ts";
+
+const credential = "organization-integration-test-credential";
+class AuthTestApi extends HttpApi.make("environment").add(EnvironmentHttpApi.groups.auth) {}
+
+const config = Layer.effect(
+  ServerConfig.ServerConfig,
+  Effect.gen(function* () {
+    const current = yield* ServerConfig.ServerConfig;
+    return {
+      ...current,
+      mode: "web",
+      devUrl: new URL("http://127.0.0.1:5173"),
+      devAuthToken: Redacted.make(credential),
+    } satisfies ServerConfig.ServerConfig["Service"];
+  }),
+).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-organization-" })));
+
+const teamFixture = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE workbench_teams (
+    id TEXT PRIMARY KEY, request_id TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+    description TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    created_by TEXT NOT NULL, updated_by TEXT NOT NULL
+  ) WITHOUT ROWID`;
+    yield* sql`INSERT INTO workbench_teams VALUES
+    ('team-A', 'request-A', 'HR', NULL, '2026-11-27', '2026-11-27', 'creator', 'creator')`;
+    yield* sql`CREATE TABLE workbench_projects (
+    id TEXT PRIMARY KEY, request_id TEXT NOT NULL UNIQUE,
+    team_id TEXT REFERENCES workbench_teams(id), name TEXT NOT NULL, work_directory TEXT,
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    created_by TEXT NOT NULL, updated_by TEXT NOT NULL
+  ) WITHOUT ROWID`;
+    yield* sql`INSERT INTO workbench_projects VALUES
+    ('project-A', 'request-project-A', 'team-A', 'Recruiting project', NULL,
+    '2026-11-27', '2026-11-27', 'creator', 'creator')`;
+  }),
+);
+
+const auth = EnvironmentAuth.layer.pipe(
+  Layer.provide(ManagedPolicy.layerTest()),
+  Layer.provide(ServerSecretStore.layer),
+  Layer.provide(ServerEnvironment.layerIdentity),
+);
+
+const routes = Layer.mergeAll(
+  Organization.layer,
+  HttpApiBuilder.layer(AuthTestApi).pipe(
+    Layer.provide(AuthHttp.layer),
+    Layer.provide(AuthHttp.layerAuthenticatedAuth),
+  ),
+).pipe(
+  Layer.provideMerge(auth),
+  Layer.provideMerge(ServerSecretStore.layer),
+  Layer.provide(teamFixture),
+  Layer.provideMerge(SqlitePersistence.layerConfig),
+  Layer.provide(config),
+  Layer.provide(HttpPlatform.layer.pipe(Layer.provideMerge(Etag.layerWeak))),
+  HttpRouter.provideRequest(NodeCrypto.layer),
+  Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+);
+
+const withServer = <Value>(
+  test: (
+    handler: (request: Request) => Promise<Response>,
+    databasePath: () => string,
+  ) => Promise<Value>,
+) => {
+  let dbPath = "";
+  const capturePath = Layer.effectDiscard(
+    Effect.gen(function* () {
+      dbPath = (yield* ServerConfig.ServerConfig).dbPath;
+    }),
+  ).pipe(Layer.provide(config), Layer.provide(NodeServices.layer));
+  return Effect.acquireUseRelease(
+    Effect.sync(() =>
+      HttpRouter.toWebHandler(Layer.merge(routes, capturePath), { disableLogger: true }),
+    ),
+    ({ handler }) => Effect.promise(() => test(handler, () => dbPath)),
+    ({ dispose }) => Effect.promise(dispose),
+  );
+};
+
+const path = "/api/workbench/teams/team-A/organization";
+const send = (
+  handler: (request: Request) => Promise<Response>,
+  method: string,
+  url: string,
+  cookie = "",
+  body?: unknown,
+) =>
+  handler(
+    new Request(`http://127.0.0.1${url}`, {
+      method,
+      headers: { cookie, "content-type": "application/json" },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    }),
+  );
+
+async function signIn(handler: (request: Request) => Promise<Response>, token = credential) {
+  const response = await send(handler, "POST", "/api/auth/browser-session", "", {
+    credential: token,
+  });
+  expect(response.status).toBe(200);
+  return response.headers.getSetCookie()[0]!.split(";", 1)[0]!;
+}
+
+it.effect("requires real T3 authentication and the settings scope on the mounted route", () =>
+  withServer(async (handler) => {
+    expect((await send(handler, "GET", path)).status).toBe(401);
+    expect((await send(handler, "PUT", path, "", {})).status).toBe(401);
+    const admin = await signIn(handler);
+    const pairing = await send(handler, "POST", "/api/auth/pairing-token", admin, {
+      scopes: ["orchestration:read"],
+    });
+    expect(pairing.status).toBe(200);
+    const reader = await signIn(
+      handler,
+      ((await pairing.json()) as { credential: string }).credential,
+    );
+    expect((await send(handler, "GET", path, reader)).status).toBe(403);
+    expect((await send(handler, "PUT", path, reader, {})).status).toBe(403);
+    const loaded = await send(handler, "GET", path, admin);
+    const body = await loaded.text();
+    expect({ status: loaded.status, body }).toMatchObject({ status: 200 });
+    expect(JSON.parse(body)).toMatchObject({ revision: 0, team: { name: "HR", description: "" } });
+  }),
+);
+
+it.effect("publishes immutable revisions and team edits atomically, taking the actor from T3", () =>
+  withServer(async (handler, databasePath) => {
+    const admin = await signIn(handler);
+    const initial = (await (await send(handler, "GET", path, admin)).json()) as {
+      organization: unknown;
+    };
+    const first = {
+      expectedRevision: 0,
+      team: { name: "  Recruiting  ", description: "Talent" },
+      organization: initial.organization,
+      actor: "forged-admin",
+    };
+    expect((await send(handler, "PUT", path, admin, first)).status).toBe(200);
+    const second = {
+      ...first,
+      expectedRevision: 1,
+      team: { name: "Development", description: "People" },
+    };
+    expect(await (await send(handler, "PUT", path, admin, second)).json()).toEqual({ revision: 2 });
+    expect(await (await send(handler, "GET", path, admin)).json()).toEqual({
+      revision: 2,
+      team: second.team,
+      organization: initial.organization,
+    });
+    const stale = await send(handler, "PUT", path, admin, first);
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({
+      error: { code: "revision_conflict", expectedRevision: 0, currentRevision: 2 },
+    });
+    const db = new NodeSqlite.DatabaseSync(databasePath(), { readOnly: true });
+    try {
+      const rows = db
+        .prepare(
+          "SELECT revision, snapshot, saved_by FROM workbench_organization_revisions ORDER BY revision",
+        )
+        .all() as { revision: number; snapshot: string; saved_by: string }[];
+      expect(rows).toHaveLength(2);
+      expect(JSON.parse(rows[0]!.snapshot)).toEqual({
+        team: { name: "Recruiting", description: "Talent" },
+        organization: initial.organization,
+      });
+      const session = db
+        .prepare("SELECT subject FROM auth_sessions WHERE subject != 'forged-admin' LIMIT 1")
+        .get() as { subject: string };
+      expect(rows.map((row) => row.saved_by)).toEqual([session.subject, session.subject]);
+      expect(
+        db
+          .prepare("SELECT name, description, updated_by FROM workbench_teams WHERE id = 'team-A'")
+          .get(),
+      ).toEqual({ ...second.team, updated_by: session.subject });
+      expect(
+        db
+          .prepare(
+            "SELECT team_id, name, work_directory FROM workbench_projects WHERE id = 'project-A'",
+          )
+          .get(),
+      ).toEqual({ team_id: "team-A", name: "Recruiting project", work_directory: null });
+    } finally {
+      db.close();
+    }
+  }),
+);
+
+it.effect("rejects malformed and invalid drafts without publishing a revision", () =>
+  withServer(async (handler) => {
+    const admin = await signIn(handler);
+    const initial = (await (await send(handler, "GET", path, admin)).json()) as {
+      organization: { rootNodeId: string; nodes: unknown[] };
+    };
+    const valid = {
+      expectedRevision: 0,
+      team: { name: "HR", description: "" },
+      organization: initial.organization,
+    };
+    for (const body of [
+      null,
+      [],
+      {},
+      { ...valid, expectedRevision: -1 },
+      { ...valid, expectedRevision: 0.5 },
+      { ...valid, expectedRevision: Number.MAX_SAFE_INTEGER + 1 },
+      { ...valid, organization: { rootNodeId: "root", nodes: [null] } },
+      { ...valid, team: { name: 1, description: "" } },
+    ]) {
+      const response = await send(handler, "PUT", path, admin, body);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({ error: { code: "invalid_request" } });
+    }
+    expect(
+      (
+        await handler(
+          new Request(`http://127.0.0.1${path}`, {
+            method: "PUT",
+            headers: { cookie: admin, "content-type": "application/json" },
+            body: "{",
+          }),
+        )
+      ).status,
+    ).toBe(400);
+    const invalid = await send(handler, "PUT", path, admin, {
+      ...valid,
+      organization: { ...initial.organization, rootNodeId: "missing" },
+    });
+    expect(invalid.status).toBe(400);
+    expect(await invalid.json()).toMatchObject({
+      error: {
+        code: "validation_failed",
+        issues: expect.arrayContaining([expect.objectContaining({ code: "root_required" })]),
+      },
+    });
+    expect(
+      (await send(handler, "PUT", path, admin, { ...valid, team: { name: "  ", description: "" } }))
+        .status,
+    ).toBe(400);
+    expect(await (await send(handler, "GET", path, admin)).json()).toMatchObject({
+      revision: 0,
+      team: { name: "HR" },
+    });
+    expect((await send(handler, "GET", path.replace("team-A", "unknown"), admin)).status).toBe(404);
+    expect(
+      (await send(handler, "PUT", path.replace("team-A", "unknown"), admin, valid)).status,
+    ).toBe(404);
+  }),
+);
+
+it.effect("rolls back a failed team update and lets only one concurrent revision win", () =>
+  withServer(async (handler, databasePath) => {
+    const admin = await signIn(handler);
+    const initial = (await (await send(handler, "GET", path, admin)).json()) as {
+      organization: unknown;
+    };
+    const input = {
+      expectedRevision: 0,
+      team: { name: "Recruiting", description: "Talent" },
+      organization: initial.organization,
+    };
+    const db = new NodeSqlite.DatabaseSync(databasePath());
+    try {
+      db.exec(
+        "CREATE TRIGGER reject_team_edit BEFORE UPDATE ON workbench_teams BEGIN SELECT RAISE(ABORT, 'test team failure'); END",
+      );
+      const failed = await send(handler, "PUT", path, admin, input);
+      expect(failed.status).toBe(500);
+      expect(await failed.json()).toEqual({
+        error: { code: "internal_error", message: "The organization could not be read or saved." },
+      });
+      expect(await (await send(handler, "GET", path, admin)).json()).toMatchObject({
+        revision: 0,
+        team: { name: "HR" },
+      });
+      expect(
+        db.prepare("SELECT COUNT(*) AS count FROM workbench_organization_revisions").get(),
+      ).toEqual({ count: 0 });
+      db.exec("DROP TRIGGER reject_team_edit");
+      const responses = await Promise.all([
+        send(handler, "PUT", path, admin, input),
+        send(handler, "PUT", path, admin, {
+          ...input,
+          team: { ...input.team, name: "Development" },
+        }),
+      ]);
+      expect(responses.map((response) => response.status).sort()).toEqual([200, 409]);
+      expect(await (await send(handler, "GET", path, admin)).json()).toMatchObject({ revision: 1 });
+      expect(
+        db.prepare("SELECT COUNT(*) AS count FROM workbench_organization_revisions").get(),
+      ).toEqual({ count: 1 });
+    } finally {
+      db.close();
+    }
+  }),
+);
+
+it.effect("loads and saves the browser dialog through the authenticated mounted API", () =>
+  withServer(async (handler) => {
+    const cookie = await signIn(handler);
+    const fetcher: typeof fetch = (input, init) => {
+      const request =
+        input instanceof Request
+          ? new Request(input, init)
+          : new Request(new URL(String(input), "http://127.0.0.1"), init);
+      request.headers.set("cookie", cookie);
+      return handler(request);
+    };
+    const client = createOrganizationClient(fetcher);
+    const editor = await loadOrganizationEditor("team-A", client);
+    expect(editor.team).toEqual({ id: "team-A", name: "HR", description: "" });
+    const input = {
+      expectedRevision: editor.revision,
+      team: { name: "  Recruiting  ", description: "Talent" },
+      organization: editor.organization,
+    };
+    expect(await editor.onSave(input)).toEqual({ ok: true, revision: 1 });
+    expect(await client.get("team-A")).toMatchObject({
+      revision: 1,
+      team: { name: "Recruiting", description: "Talent" },
+    });
+    expect(await editor.onSave(input)).toMatchObject({ ok: false });
+    expect(input.team.name).toBe("  Recruiting  ");
+    expect(await client.get("team-A")).toMatchObject({ revision: 1 });
+  }),
+);

@@ -11,6 +11,10 @@
       "types": "./src/index.ts",
       "import": "./src/index.ts"
     },
+    "./workbenchOrganization": {
+      "types": "./src/workbenchOrganization.ts",
+      "import": "./src/workbenchOrganization.ts"
+    },
     "./settings": {
       "types": "./src/settings.ts",
       "import": "./src/settings.ts"
