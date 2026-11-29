@@ -12,11 +12,10 @@ import * as Path from "effect/Path";
 import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { WorkbenchGoals, layer } from "./WorkbenchGoals.ts";
-import { ProjectId, ProviderInstanceId } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as T3AgentDeltaFile from "./t3AgentDeltaFile.ts";
-import { createT3AgentInstanceStore } from "./t3AgentInstanceStore.ts";
 import { GoalProject } from "./goalProjectLocation.ts";
 import { GoalDatabase } from "./WorkbenchGoalStore.ts";
 import * as Files from "./files/WorkbenchFiles.ts";
@@ -59,22 +58,20 @@ const database = (filename = ":memory:") => {
   return db;
 };
 
-const providerSnapshots = [
-  {
-    instanceId: "provider-1",
-    driver: "codex",
-    enabled: true,
-    installed: true,
-    auth: { status: "authenticated" },
-    status: "ready",
-    availability: "available",
-    models: [
-      { slug: "model-1", name: "Model 1", isDefault: true, isCustom: false, capabilities: null },
-    ],
-  } as never,
-];
 const providers = Layer.mock(ProviderRegistry)({
-  getProviders: Effect.succeed(providerSnapshots),
+  getProviders: Effect.succeed([
+    {
+      instanceId: "provider-1",
+      enabled: true,
+      installed: true,
+      auth: { status: "authenticated" },
+      status: "ready",
+      availability: "available",
+      models: [
+        { slug: "model-1", name: "Model 1", isDefault: true, isCustom: false, capabilities: null },
+      ],
+    } as never,
+  ]),
 });
 const agentPreferences = Layer.mergeAll(
   ServerSettings.layerTest(),
@@ -787,9 +784,9 @@ it.effect(
     }),
 );
 
-it.effect(
-  "does not execute downstream or synthesize until human reviews approve the current attempt",
-  () =>
+it.effect.each([false, true])(
+  "does not execute downstream or synthesize until human reviews approve the current attempt (retry failed rework=%s)",
+  (failRework) =>
     Effect.gen(function* () {
       const db = database();
       const reviewer = {
@@ -821,9 +818,12 @@ it.effect(
           },
         }),
       );
+      let researchAttempts = 0;
       const agents = scriptedAgents((input) =>
-        Effect.succeed(
-          input.origin.step === "plan"
+        Effect.sync(() => {
+          if (input.origin.step === "research" && ++researchAttempts === 2 && failRework)
+            return null;
+          return input.origin.step === "plan"
             ? {
                 message: "Research then draft",
                 needsInput: false,
@@ -834,8 +834,8 @@ it.effect(
                   plannedStep("unblocked", ["independent"]),
                 ],
               }
-            : `${input.origin.step} reviewed output`,
-        ),
+            : `${input.origin.step} reviewed output`;
+        }),
       );
       yield* withGoals(
         db,
@@ -873,20 +873,30 @@ it.effect(
           );
           yield* goals.wakePending;
           yield* goals.awaitIdle(taskId);
+          if (failRework) {
+            expect(yield* goals.get("project-1", taskId)).toMatchObject({ status: "failed" });
+            yield* goals.message("project-1", taskId, "admin", {
+              text: "Retry the correction",
+              requestId: "retry-rework",
+            });
+            yield* goals.awaitIdle(taskId);
+          }
           expect(yield* goals.get("project-1", taskId)).toMatchObject({
             status: "waiting_review",
             steps: [
-              { id: "research", attempt: 2 },
+              { id: "research", attempt: failRework ? 3 : 2 },
               { id: "draft" },
               { id: "independent" },
               { id: "unblocked", attempt: 1, status: "succeeded" },
             ],
           });
           const rework = agents.calls.filter((item) => item.origin.step === "research");
-          expect(rework).toHaveLength(2);
-          expect(rework[1]?.prompt).toContain("replace the outdated figures");
-          expect(rework[1]?.prompt).toContain("research reviewed output");
-          expect(rework[1]?.thread).toBeUndefined();
+          expect(rework).toHaveLength(failRework ? 3 : 2);
+          for (const replacement of rework.slice(1)) {
+            expect(replacement.prompt).toContain("replace the outdated figures");
+            expect(replacement.prompt).toContain("research reviewed output");
+            expect(replacement.thread).toBeUndefined();
+          }
           expect(agents.calls.filter((item) => item.origin.step === "independent")).toHaveLength(1);
           const next = reviews.listOpenReviews()[0]!;
           reviews.decideReview(

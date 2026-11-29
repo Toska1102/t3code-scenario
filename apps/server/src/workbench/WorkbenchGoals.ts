@@ -528,7 +528,10 @@ const make = Effect.gen(function* () {
             const attempt = reviewed.stepRuns[item.id]!.attempt;
             if (item.status === "succeeded" && item.attempt === attempt) return;
             const returned = reviewed.reviews.findLast(
-              (record) => record.status === "returned" && record.returnToStepId === item.id,
+              (record) =>
+                record.status === "returned" &&
+                record.returnToStepId === item.id &&
+                reviewed.stepRuns[record.stepId]?.attempt === record.attempt + 1,
             );
             const rework =
               current.rework?.[item.id] ??

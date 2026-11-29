@@ -6,6 +6,7 @@ import { EnvironmentHttpApi, ProjectId } from "@t3tools/contracts";
 import { vi } from "vite-plus/test";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Deferred from "effect/Deferred";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Etag from "effect/http/Etag";
@@ -34,6 +35,8 @@ import * as GoalRoutes from "./goals.ts";
 import * as ReviewRoutes from "./reviewRoutes.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as T3AgentDeltaFile from "./t3AgentDeltaFile.ts";
+import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import { layerWorkbenchAgentConnections } from "./workbenchAgentConnections.ts";
 
 const decodeGoal = Schema.decodeUnknownSync(WorkbenchGoalSnapshot);
 const credential = "goal-integration-test-credential";
@@ -103,9 +106,14 @@ const withServer = <Value>(
   test: (
     handler: (request: Request) => Promise<Response>,
     calls: string[],
-    awaitIdle: (taskId: string) => Promise<void>,
-  ) => Promise<Value>,
-  options: { question?: boolean; failFollowup?: boolean; review?: boolean } = {},
+    awaitIdle: (taskId: string) => Effect.Effect<void>,
+  ) => Promise<Value> | Effect.Effect<Value>,
+  options: {
+    question?: boolean;
+    failFollowup?: boolean;
+    review?: boolean;
+    resolve?: GoalProject["Service"]["resolve"];
+  } = {},
 ) => {
   const calls: string[] = [];
   let goals: Goals.WorkbenchGoals["Service"];
@@ -167,12 +175,13 @@ const withServer = <Value>(
     getProviders: Effect.succeed([
       {
         instanceId: "instance-1",
+        driver: "codex",
         enabled: true,
         installed: true,
         auth: { status: "authenticated" },
         status: "ready",
         availability: "available",
-        models: [{ slug: "model-1", isDefault: true }],
+        models: [{ slug: "model-1", name: "Model 1", isDefault: true }],
       } as never,
     ]),
   });
@@ -180,13 +189,12 @@ const withServer = <Value>(
     Layer.provide(WorkbenchFiles.layerService),
     Layer.provide(
       Layer.succeed(GoalProject, {
-        resolve: () => Effect.succeed(ProjectId.make("native-project")),
+        resolve: options.resolve ?? (() => Effect.succeed(ProjectId.make("native-project"))),
       }),
     ),
     Layer.provide(GoalStore.layerDatabase),
     Layer.provide(agents),
     Layer.provide(providers),
-    Layer.provide(ServerSettings.layerTest()),
     Layer.provide(
       Layer.unwrap(
         Effect.map(ServerConfig.ServerConfig, (config) => T3AgentDeltaFile.layer(config.stateDir)),
@@ -211,11 +219,22 @@ const withServer = <Value>(
       ),
       ReviewRoutes.layer,
     ).pipe(Layer.provide(goalLayer)),
+    layerWorkbenchAgentConnections.pipe(
+      Layer.provide(providers),
+      Layer.provide(
+        Layer.succeed(SecretResolver.SecretResolver, {
+          read: () => Effect.succeed([]),
+          invalidate: () => Effect.void,
+          label: () => Effect.succeed("Test"),
+        }),
+      ),
+    ),
     HttpApiBuilder.layer(AuthTestApi).pipe(
       Layer.provide(AuthHttp.layer),
       Layer.provide(AuthHttp.layerAuthenticatedAuth),
     ),
   ).pipe(
+    Layer.provide(ServerSettings.layerTest()),
     Layer.provideMerge(auth),
     Layer.provideMerge(ServerSecretStore.layer),
     Layer.provide(fixtures(options.review ?? false).pipe(Layer.provide(layerSchema))),
@@ -228,9 +247,10 @@ const withServer = <Value>(
   return Effect.acquireUseRelease(
     Effect.sync(() => HttpRouter.toWebHandler(routes, { disableLogger: true })),
     ({ handler }) =>
-      Effect.promise(() =>
-        test(handler, calls, (taskId) => Effect.runPromise(goals.awaitIdle(taskId))),
-      ),
+      Effect.suspend(() => {
+        const result = test(handler, calls, (taskId) => goals.awaitIdle(taskId));
+        return Effect.isEffect(result) ? result : Effect.promise(() => result);
+      }),
     ({ dispose }) => Effect.promise(dispose),
   );
 };
@@ -258,51 +278,146 @@ const signIn = async (handler: (request: Request) => Promise<Response>, token = 
 const path = "/api/workbench/projects/project-1/goals";
 
 it.effect("requires execution scope for goal mutations without restricting goal reads", () =>
-  withServer(async (handler, calls, awaitIdle) => {
-    const admin = await signIn(handler);
-    const pairing = await send(handler, "POST", "/api/auth/pairing-token", admin, {
-      scopes: ["settings:write"],
-    });
-    const settingsOnly = await signIn(
-      handler,
-      ((await pairing.json()) as { credential: string }).credential,
-    );
-    const denied = await send(handler, "POST", path, settingsOnly, {
-      goal: "Unauthorized report",
-      requestId: "scoped-goal",
-    });
-    expect(denied.status).toBe(403);
-    expect(calls).toEqual([]);
-    const accepted = await send(handler, "POST", path, admin, {
-      goal: "Authorized report",
-      requestId: "scoped-goal",
-    });
-    expect(accepted.status).toBe(200);
-    const { taskId } = (await accepted.json()) as { taskId: string };
-    await awaitIdle(taskId);
-    const before = await send(handler, "GET", `${path}/${taskId}`, settingsOnly);
-    expect(before.status).toBe(200);
-    const snapshot = await before.json();
-    const starts = [...calls];
-    const continuation = await send(handler, "POST", `${path}/${taskId}/messages`, settingsOnly, {
-      text: "Unauthorized follow-up",
-      requestId: "scoped-message",
-    });
-    expect(continuation.status).toBe(403);
-    await awaitIdle(taskId);
-    expect(calls).toEqual(starts);
-    expect(await (await send(handler, "GET", `${path}/${taskId}`, admin)).json()).toEqual(snapshot);
-    expect(
-      (
-        await send(handler, "POST", `${path}/${taskId}/messages`, admin, {
-          text: "Authorized follow-up",
-          requestId: "scoped-message",
-        })
-      ).status,
-    ).toBe(200);
-    await awaitIdle(taskId);
-    expect(calls).toHaveLength(starts.length + 1);
-  }),
+  withServer((handler, calls, awaitIdle) =>
+    Effect.gen(function* () {
+      const { admin, settingsOnly, taskId } = yield* Effect.promise(async () => {
+        const admin = await signIn(handler);
+        const pairing = await send(handler, "POST", "/api/auth/pairing-token", admin, {
+          scopes: ["settings:write"],
+        });
+        const settingsOnly = await signIn(
+          handler,
+          ((await pairing.json()) as { credential: string }).credential,
+        );
+        const denied = await send(handler, "POST", path, settingsOnly, {
+          goal: "Unauthorized report",
+          requestId: "scoped-goal",
+        });
+        expect(denied.status).toBe(403);
+        expect(calls).toEqual([]);
+        const accepted = await send(handler, "POST", path, admin, {
+          goal: "Authorized report",
+          requestId: "scoped-goal",
+        });
+        expect(accepted.status).toBe(200);
+        const { taskId } = (await accepted.json()) as { taskId: string };
+        return { admin, settingsOnly, taskId };
+      });
+      yield* awaitIdle(taskId);
+      const { snapshot, starts } = yield* Effect.promise(async () => {
+        const before = await send(handler, "GET", `${path}/${taskId}`, settingsOnly);
+        expect(before.status).toBe(200);
+        const snapshot = await before.json();
+        const starts = [...calls];
+        const continuation = await send(
+          handler,
+          "POST",
+          `${path}/${taskId}/messages`,
+          settingsOnly,
+          {
+            text: "Unauthorized follow-up",
+            requestId: "scoped-message",
+          },
+        );
+        expect(continuation.status).toBe(403);
+        return { snapshot, starts };
+      });
+      yield* awaitIdle(taskId);
+      expect(calls).toEqual(starts);
+      yield* Effect.promise(async () => {
+        expect(await (await send(handler, "GET", `${path}/${taskId}`, admin)).json()).toEqual(
+          snapshot,
+        );
+        expect(
+          (
+            await send(handler, "POST", `${path}/${taskId}/messages`, admin, {
+              text: "Authorized follow-up",
+              requestId: "scoped-message",
+            })
+          ).status,
+        ).toBe(200);
+      });
+      yield* awaitIdle(taskId);
+      expect(calls).toHaveLength(starts.length + 1);
+    }),
+  ),
+);
+
+it.effect.each([
+  { preference: "model", queued: false },
+  { preference: "agent", queued: false },
+  { preference: "model", queued: true },
+  { preference: "agent", queued: true },
+] as const)(
+  "honors persisted $preference disablement with queued=$queued",
+  ({ preference, queued }) =>
+    Effect.gen(function* () {
+      const workspaceQueued = yield* Deferred.make<void>();
+      const continueWorkspace = yield* Deferred.make<void>();
+      let workspaces = 0;
+      yield* withServer(
+        (handler, calls, awaitIdle) =>
+          Effect.gen(function* () {
+            const admin = yield* Effect.promise(() => signIn(handler));
+            const disable = Effect.promise(async () => {
+              const response = await send(
+                handler,
+                preference === "model" ? "PATCH" : "POST",
+                preference === "model"
+                  ? "/api/workbench/agents/instance-1/models/model-1"
+                  : "/api/workbench/agents/instance-1/enabled",
+                admin,
+                { enabled: false },
+              );
+              expect(response.status).toBe(200);
+              const persisted = await send(handler, "GET", "/api/workbench/agents", admin);
+              expect(persisted.status).toBe(200);
+              expect(await persisted.json()).toMatchObject({
+                instances: [
+                  preference === "model"
+                    ? { models: [{ id: "model-1", enabled: false }] }
+                    : { enabled: false },
+                ],
+              });
+            });
+            if (!queued) yield* disable;
+            const { taskId } = yield* Effect.promise(async () => {
+              const response = await send(handler, "POST", path, admin, {
+                goal: "Report",
+                requestId: "disabled-preference",
+              });
+              expect(response.status).toBe(200);
+              return (await response.json()) as { taskId: string };
+            });
+            if (queued) {
+              yield* Deferred.await(workspaceQueued);
+              yield* disable;
+            }
+            yield* Deferred.succeed(continueWorkspace, undefined);
+            yield* awaitIdle(taskId);
+            yield* Effect.promise(async () => {
+              const response = await send(handler, "GET", `${path}/${taskId}`, admin);
+              expect(response.status).toBe(200);
+              expect(await response.json()).toMatchObject({
+                status: "failed",
+                message: expect.stringContaining("unavailable"),
+                result: null,
+              });
+            });
+            expect(calls).toEqual(queued ? ["plan"] : []);
+          }),
+        {
+          resolve: () =>
+            Effect.gen(function* () {
+              if (queued && ++workspaces === 2) {
+                yield* Deferred.succeed(workspaceQueued, undefined);
+                yield* Deferred.await(continueWorkspace);
+              }
+              return ProjectId.make("native-project");
+            }),
+        },
+      );
+    }),
 );
 
 it.effect("mounts the goal API behind real T3 browser authentication and admin scope", () =>
