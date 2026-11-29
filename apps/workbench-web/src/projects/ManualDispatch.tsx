@@ -921,35 +921,37 @@ function DispatchForm({
             {activity.resource.status !== "ready" ? (
               <ResourceMessage resource={activity.resource} retry={activity.retry} />
             ) : sameVersion.length ? (
-              <table>
-                <thead>
-                  <tr>
-                    <th scope="col">{t("任务", "Task")}</th>
-                    <th scope="col">{t("岗位", "Role")}</th>
-                    <th scope="col">{t("状态", "Status")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {sameVersion.map((task) => (
-                    <tr key={task.id}>
-                      <td>
-                        <a
-                          href={routeHref({ page: "task", projectId, taskId: task.id })}
-                          onClick={(event) => {
-                            if (!mayLeave()) event.preventDefault();
-                          }}
-                        >
-                          #{task.id}
-                        </a>
-                      </td>
-                      <td>{task.title}</td>
-                      <td>
-                        <ProjectTaskStatus task={task} />
-                      </td>
+              <div className="product-dispatch-task-list">
+                <table>
+                  <thead>
+                    <tr>
+                      <th scope="col">{t("任务", "Task")}</th>
+                      <th scope="col">{t("岗位", "Role")}</th>
+                      <th scope="col">{t("状态", "Status")}</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {sameVersion.map((task) => (
+                      <tr key={task.id}>
+                        <td>
+                          <a
+                            href={routeHref({ page: "task", projectId, taskId: task.id })}
+                            onClick={(event) => {
+                              if (!mayLeave()) event.preventDefault();
+                            }}
+                          >
+                            #{task.id}
+                          </a>
+                        </td>
+                        <td>{task.title}</td>
+                        <td>
+                          <ProjectTaskStatus task={task} />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             ) : (
               <p className="product-muted">
                 {t("此版本尚无任务。", "No tasks for this version yet.")}

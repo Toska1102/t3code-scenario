@@ -550,6 +550,10 @@ body {
   line-height: 25px;
   margin: 0 0 10px;
 }
+.product-dispatch-task-list {
+  max-height: 208px;
+  overflow-y: auto;
+}
 .product-dispatch-tasks table {
   border-collapse: separate;
   border-spacing: 0;
@@ -850,6 +854,8 @@ body {
   justify-content: flex-start;
 }
 .product-workflow-tasks {
+  max-height: 94px;
+  overflow-y: auto;
   display: grid;
   gap: 7.5px;
   margin-top: 20px;
