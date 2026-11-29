@@ -52,6 +52,12 @@ export class WorkbenchFileTasks extends Context.Service<
       },
       WorkbenchFilesError
     >;
+    readonly recover: (
+      taskId: string,
+    ) => Effect.Effect<
+      Omit<SaveFormalResultInput, "actor" | "commit"> | undefined,
+      WorkbenchFilesError
+    >;
     readonly complete: (receipt: WorkbenchSavedReceipt) => Effect.Effect<void, WorkbenchFilesError>;
   }
 >()("t3/workbench/files/WorkbenchFiles/WorkbenchFileTasks") {}
@@ -345,11 +351,30 @@ export const layerAt = (config: {
           const receipt = yield* attempt(() =>
             delivery.getReceipt(input.taskId, input.actor, input.projectId, task),
           );
-          if (!receipt)
-            return yield* new WorkbenchFilesError({
-              code: "not_found",
-              message: "没有可重试的交付。",
-            });
+          if (!receipt) {
+            const recovered =
+              task?.status === "launched" ? yield* tasks.recover(input.taskId) : undefined;
+            if (
+              !recovered ||
+              recovered.projectId !== input.projectId ||
+              recovered.taskId !== input.taskId ||
+              recovered.attemptId !== task?.attemptId
+            )
+              return yield* new WorkbenchFilesError({
+                code: "not_found",
+                message: "没有可重试的交付。",
+              });
+            return yield* finalize(
+              {
+                ...recovered,
+                actor:
+                  task.ownerId === undefined
+                    ? input.actor
+                    : { kind: "workbench-admin", userId: task.ownerId },
+              },
+              true,
+            );
+          }
           if (task?.status === "completed" && receipt.state === "saved")
             return { receipt, committed: true };
           return yield* finalize(

@@ -234,7 +234,7 @@ function TaskOutputs({
     const timer = window.setTimeout(retry, 1_000);
     return () => window.clearTimeout(timer);
   }, [waitingForReceipt, retry]);
-  async function retrySave(deliveryId: string) {
+  async function retrySave(deliveryId?: string) {
     if (saving.current) return;
     saving.current = true;
     setRetryingSave(true);
@@ -245,7 +245,7 @@ function TaskOutputs({
         result.receipt &&
         (result.receipt.projectId !== projectId ||
           result.receipt.taskId !== taskId ||
-          result.receipt.deliveryId !== deliveryId)
+          (deliveryId !== undefined && result.receipt.deliveryId !== deliveryId))
       )
         throw new Error("结果不属于当前项目任务。");
       retry();

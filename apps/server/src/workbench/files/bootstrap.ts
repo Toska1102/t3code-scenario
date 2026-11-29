@@ -2,10 +2,12 @@ import { SqliteWorkbenchStore } from "@t3tools/workbench-adapters";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 import * as DispatchStore from "../WorkbenchDispatchStore.ts";
 import { ExecutorOutcome } from "../WorkbenchSchema.ts";
 import { layerKeyValues } from "../../workflows/stepServices.ts";
+import * as WorkflowStore from "../../workflows/WorkflowStore.ts";
 import * as Files from "./WorkbenchFiles.ts";
 import * as Http from "./http.ts";
 import * as GoalStore from "../WorkbenchGoalStore.ts";
@@ -14,6 +16,7 @@ export const layerTasks = Layer.effect(
   Files.WorkbenchFileTasks,
   Effect.gen(function* () {
     const store = yield* DispatchStore.WorkbenchDispatchStore;
+    const runs = yield* WorkflowStore.WorkflowStore;
     const database = yield* Effect.serviceOption(GoalStore.GoalDatabase);
     const goals = Option.isSome(database)
       ? yield* Effect.sync(() => GoalStore.openGoalStore(database.value.database))
@@ -57,6 +60,34 @@ export const layerTasks = Layer.effect(
           status: task.status,
         };
       }),
+      recover: Effect.fn("WorkbenchFileTasks.recover")(function* (taskId) {
+        const task = yield* store.get(taskId).pipe(Effect.mapError(failed));
+        if (task.status !== "launched" || task.runId === undefined) return undefined;
+        const run = yield* runs.run(task.runId);
+        if (
+          run?.status !== "completed" ||
+          run.idempotency_key !== task.dispatchKey ||
+          run.workflow !== task.executorName ||
+          Number(run.version) !== task.executorVersion
+        )
+          return undefined;
+        const outcome = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(ExecutorOutcome))(
+          run.result_json,
+        ).pipe(
+          Effect.mapError(
+            () =>
+              new Files.WorkbenchFilesError({ code: "conflict", message: "执行结果无法恢复。" }),
+          ),
+        );
+        return {
+          projectId: task.projectId,
+          taskId,
+          attemptId: task.runId,
+          summary: outcome.summary,
+          text: outcome.text,
+          files: outcome.files ?? [],
+        };
+      }),
       complete: Effect.fn("WorkbenchFileTasks.complete")(function* (receipt) {
         const task = yield* store.get(receipt.taskId).pipe(Effect.mapError(failed));
         if (
@@ -79,6 +110,7 @@ export const layerTasks = Layer.effect(
 
 export const layerService = Files.layer.pipe(
   Layer.provide(layerTasks),
+  Layer.provide(WorkflowStore.layer),
   Layer.provide(GoalStore.layerDatabase),
   Layer.provide(DispatchStore.layer),
   Layer.provide(layerKeyValues),

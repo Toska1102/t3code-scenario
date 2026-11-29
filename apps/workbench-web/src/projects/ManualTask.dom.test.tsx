@@ -493,94 +493,106 @@ it("keeps an uncertain review decision retryable while refreshing the mounted ma
   expect(transport.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(2);
 });
 
-it("retries durable delivery and opens the saved file read-only through scoped transport", async () => {
-  window.history.replaceState({}, "", "/#/projects/project-a/tasks/manual-2");
-  let saved = false;
-  Object.defineProperties(HTMLDialogElement.prototype, {
-    showModal: { configurable: true, value() {} },
-    close: { configurable: true, value() {} },
-  });
-  using _dialogMethods = {
-    [Symbol.dispose]() {
-      Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
-      Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
-    },
-  };
-  using transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-    const path = String(input);
-    if (path.endsWith("/projects/project-a"))
-      return Response.json({ id: "project-a", name: "招聘", teamId: null, workDirectory: null });
-    if (path.endsWith("/tasks/manual-2"))
-      return Response.json({
-        ...task,
-        status: saved ? "done" : "pending-delivery",
-        input: { title: "原始申请", resume: "resume-1" },
-        materialIds: ["resume-1"],
-      });
-    if (path.endsWith("/activity")) return Response.json({ tasks: [], workflows: [] });
-    if (path.endsWith("/workflow-version"))
-      return Response.json({ workflowVersionId: "hiring/v2", projectId: "project-a", steps: [] });
-    if (path.endsWith("/execution/result")) return Response.json(null);
-    if (path.endsWith("/result/retry")) {
-      saved = true;
-      return Response.json({ committed: true });
-    }
-    if (path.endsWith("/result"))
-      return Response.json({
-        taskStatus: saved ? "completed" : "launched",
-        materials: [{ materialId: "resume-1", name: "原始简历.txt" }],
-        receipt: {
-          projectId: "project-a",
-          taskId: "manual-2",
-          deliveryId: "delivery-1",
-          state: saved ? "saved" : "pending-delivery",
-          summary: "正式初审报告",
-          failureReason: "暂时无法保存",
-          files: [
-            { materialId: "report-1", name: "初审.txt", mimeType: "text/plain", sizeBytes: 16 },
-          ],
-        },
-      });
-    if (path.endsWith("/materials/report-1"))
-      return new Response("已保存的正式报告", { headers: { "content-type": "text/plain" } });
-    if (path.includes("/messages?")) return Response.json({ messages: [], nextCursor: null });
-    if (path.endsWith("/events")) return new Response(new ReadableStream());
-    if (path.endsWith("/review"))
-      return Response.json({ error: { code: "unknown_task" } }, { status: 404 });
-    throw new Error(`Unexpected request ${path}`);
-  });
-  await using screen = await renderDom(<ProductApp />);
-  const button = (label: string) =>
-    [...screen.container.querySelectorAll<HTMLButtonElement>("button")].find(
-      (entry) => entry.textContent?.trim() === label,
+it.each(["pending", "missing"])(
+  "retries a %s receipt and opens the saved file read-only through scoped transport",
+  async (receiptState) => {
+    window.history.replaceState({}, "", "/#/projects/project-a/tasks/manual-2");
+    let saved = false;
+    Object.defineProperties(HTMLDialogElement.prototype, {
+      showModal: { configurable: true, value() {} },
+      close: { configurable: true, value() {} },
+    });
+    using _dialogMethods = {
+      [Symbol.dispose]() {
+        Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
+        Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
+      },
+    };
+    using transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const path = String(input);
+      if (path.endsWith("/projects/project-a"))
+        return Response.json({ id: "project-a", name: "招聘", teamId: null, workDirectory: null });
+      if (path.endsWith("/tasks/manual-2"))
+        return Response.json({
+          ...task,
+          status: saved ? "done" : "pending-delivery",
+          input: { title: "原始申请", resume: "resume-1" },
+          materialIds: ["resume-1"],
+        });
+      if (path.endsWith("/activity")) return Response.json({ tasks: [], workflows: [] });
+      if (path.endsWith("/workflow-version"))
+        return Response.json({ workflowVersionId: "hiring/v2", projectId: "project-a", steps: [] });
+      if (path.endsWith("/execution/result")) return Response.json(null);
+      if (path.endsWith("/result/retry")) {
+        saved = true;
+        return Response.json({ committed: true });
+      }
+      if (path.endsWith("/result"))
+        return Response.json({
+          taskStatus: saved ? "completed" : "launched",
+          materials: [{ materialId: "resume-1", name: "原始简历.txt" }],
+          ...(receiptState === "missing" && !saved
+            ? {}
+            : {
+                receipt: {
+                  projectId: "project-a",
+                  taskId: "manual-2",
+                  deliveryId: "delivery-1",
+                  state: saved ? "saved" : "pending-delivery",
+                  summary: "正式初审报告",
+                  failureReason: "暂时无法保存",
+                  files: [
+                    {
+                      materialId: "report-1",
+                      name: "初审.txt",
+                      mimeType: "text/plain",
+                      sizeBytes: 16,
+                    },
+                  ],
+                },
+              }),
+        });
+      if (path.endsWith("/materials/report-1"))
+        return new Response("已保存的正式报告", { headers: { "content-type": "text/plain" } });
+      if (path.includes("/messages?")) return Response.json({ messages: [], nextCursor: null });
+      if (path.endsWith("/events")) return new Response(new ReadableStream());
+      if (path.endsWith("/review"))
+        return Response.json({ error: { code: "unknown_task" } }, { status: 404 });
+      throw new Error(`Unexpected request ${path}`);
+    });
+    await using screen = await renderDom(<ProductApp />);
+    const button = (label: string) =>
+      [...screen.container.querySelectorAll<HTMLButtonElement>("button")].find(
+        (entry) => entry.textContent?.trim() === label,
+      );
+    await vi.waitFor(() =>
+      expect(button("重试保存结果"), screen.container.textContent ?? "").toBeDefined(),
     );
-  await vi.waitFor(() =>
-    expect(button("重试保存结果"), screen.container.textContent ?? "").toBeDefined(),
-  );
-  const original = [...screen.container.querySelectorAll("details")].find(
-    (entry) => entry.querySelector("summary")?.textContent === "本次派发材料",
-  )!;
-  expect(original.textContent).toContain("原始申请");
-  expect(original.textContent).toContain("原始简历.txt");
-  await act(() => button("重试保存结果")!.click());
-  await vi.waitFor(() => expect(screen.container.textContent).toContain("正式初审报告"));
-  await act(() =>
-    screen.container.querySelector<HTMLButtonElement>('[aria-label="结果"] li button')!.click(),
-  );
-  await vi.waitFor(() =>
-    expect(screen.container.querySelector('dialog[aria-label="初审.txt"]')?.textContent).toContain(
-      "已保存的正式报告",
-    ),
-  );
-  expect(
-    transport.mock.calls.some(
-      ([path, init]) =>
-        String(path).endsWith("/tasks/manual-2/result/retry") && init?.method === "POST",
-    ),
-  ).toBe(true);
-  expect(
-    transport.mock.calls.some(([path]) =>
-      String(path).endsWith("/tasks/manual-2/materials/report-1"),
-    ),
-  ).toBe(true);
-});
+    const original = [...screen.container.querySelectorAll("details")].find(
+      (entry) => entry.querySelector("summary")?.textContent === "本次派发材料",
+    )!;
+    expect(original.textContent).toContain("原始申请");
+    expect(original.textContent).toContain("原始简历.txt");
+    await act(() => button("重试保存结果")!.click());
+    await vi.waitFor(() => expect(screen.container.textContent).toContain("正式初审报告"));
+    await act(() =>
+      screen.container.querySelector<HTMLButtonElement>('[aria-label="结果"] li button')!.click(),
+    );
+    await vi.waitFor(() =>
+      expect(
+        screen.container.querySelector('dialog[aria-label="初审.txt"]')?.textContent,
+      ).toContain("已保存的正式报告"),
+    );
+    expect(
+      transport.mock.calls.some(
+        ([path, init]) =>
+          String(path).endsWith("/tasks/manual-2/result/retry") && init?.method === "POST",
+      ),
+    ).toBe(true);
+    expect(
+      transport.mock.calls.some(([path]) =>
+        String(path).endsWith("/tasks/manual-2/materials/report-1"),
+      ),
+    ).toBe(true);
+  },
+);

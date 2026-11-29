@@ -81,6 +81,7 @@ it.effect(
                 ownerId: "owner",
                 status: "launched" as const,
               }),
+            recover: () => Effect.succeed(undefined),
             complete: () => Effect.void,
           }),
         ),

@@ -1,5 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { AuthSessionId, AuthStandardClientScopes } from "@t3tools/contracts";
@@ -18,7 +20,11 @@ import type { WorkbenchMaterialActor } from "./workbenchMaterials.ts";
 const owner = { kind: "workbench-admin", userId: "submitter" } as const;
 const reviewer = { kind: "workbench-admin", userId: "reviewer" } as const;
 
-const setup = (sink?: WorkbenchDeliverySink) =>
+const setup = (
+  sink?: WorkbenchDeliverySink,
+  recover: WorkbenchFiles.WorkbenchFileTasks["Service"]["recover"] = () =>
+    Effect.succeed(undefined),
+) =>
   Effect.gen(function* () {
     const filesystem = yield* FileSystem.FileSystem;
     const root = yield* filesystem.makeTempDirectoryScoped({ prefix: "workbench-file-access-" });
@@ -42,6 +48,7 @@ const setup = (sink?: WorkbenchDeliverySink) =>
                       message: "Unknown task",
                     }),
                   ),
+            recover,
             complete: (receipt) =>
               Effect.sync(() => {
                 completed.add(receipt.taskId);
@@ -284,4 +291,81 @@ it.effect("lets other admins retry and read formal results without taking owners
     expect(delivery.getReceipt("task", owner, "project")?.state).toBe("saved");
     expect(delivery.getReceipt("task", reviewer, "project")).toBeUndefined();
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "the task retry endpoint recovers after the first receipt insert fails, preserving output and ownership",
+  () =>
+    Effect.gen(function* () {
+      let materialId = "";
+      const { files, request, stage, root } = yield* setup(undefined, (taskId) =>
+        Effect.succeed(
+          taskId === "task"
+            ? {
+                projectId: "project",
+                taskId,
+                attemptId: "attempt",
+                summary: "Reviewed output",
+                text: "Original generated output",
+                files: [{ materialId }],
+              }
+            : undefined,
+        ),
+      );
+      const output = yield* stage("result.txt");
+      materialId = output.materialId;
+      yield* files.capture({
+        projectId: "project",
+        taskId: "task",
+        actor: owner,
+        materialIds: [materialId],
+      });
+      const database = yield* Effect.acquireRelease(
+        Effect.sync(() => new NodeSqlite.DatabaseSync(NodePath.join(root, "files.sqlite"))),
+        (connection) => Effect.sync(() => connection.close()),
+      );
+      database.exec(
+        "CREATE TRIGGER fail_receipt BEFORE INSERT ON deliveries BEGIN SELECT RAISE(FAIL, 'receipt storage unavailable'); END",
+      );
+      const input = {
+        projectId: "project",
+        taskId: "task",
+        attemptId: "attempt",
+        actor: owner,
+        summary: "Reviewed output",
+        text: "Original generated output",
+        files: [{ materialId }],
+      };
+      const failed = yield* files.finalize(input).pipe(Effect.result);
+      expect(failed).toMatchObject({ _tag: "Failure", failure: { code: "unavailable" } });
+      expect((yield* files.result(input)).receipt).toBeUndefined();
+      expect((yield* request("project/tasks/task/result/retry", reviewer.userId, {})).status).toBe(
+        503,
+      );
+      database.exec("DROP TRIGGER fail_receipt");
+      expect((yield* request("project/tasks/task/result/retry", undefined, {})).status).toBe(401);
+      expect(
+        (yield* request("other-project/tasks/task/result/retry", reviewer.userId, {})).status,
+      ).toBe(404);
+      expect(
+        (yield* request("project/tasks/other-task/result/retry", reviewer.userId, {})).status,
+      ).toBe(404);
+      const retried = yield* request("project/tasks/task/result/retry", reviewer.userId, {});
+      expect(retried.status).toBe(200);
+      expect(yield* Effect.promise(() => retried.json())).toMatchObject({
+        committed: true,
+        receipt: {
+          attemptId: "attempt",
+          state: "saved",
+          summary: input.summary,
+          text: input.text,
+          files: [expect.objectContaining({ materialId })],
+        },
+      });
+      expect((yield* request("project/tasks/task/result/retry", "deputy", {})).status).toBe(200);
+      expect(database.prepare("SELECT owner_id FROM deliveries").all()).toEqual([
+        { owner_id: owner.userId },
+      ]);
+      expect((yield* files.result(input)).taskStatus).toBe("completed");
+    }).pipe(Effect.provide(NodeServices.layer)),
 );

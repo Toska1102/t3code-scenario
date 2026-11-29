@@ -25,6 +25,7 @@ import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import { layerKeyValues } from "../workflows/stepServices.ts";
 import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
 import * as WorkflowEngine from "../workflows/WorkflowEngine.ts";
+import * as WorkflowStore from "../workflows/WorkflowStore.ts";
 import { unavailable, WorkflowForge } from "../workflows/WorkflowForge.ts";
 import * as Workflows from "../workflows/Workflows.ts";
 import { WorkflowAgentError } from "../workflows/WorkflowAgents.ts";
@@ -166,6 +167,8 @@ const harness = Effect.fnUntraced(function* (
   );
   const files = WorkbenchFiles.layerAt({ storageRoot: path.join(directory, "files") }).pipe(
     Layer.provide(layerTasks),
+    Layer.provide(WorkflowStore.layer),
+    Layer.provide(database),
     Layer.provide(Layer.succeed(WorkbenchDispatchStore, store)),
     Layer.provide(
       Layer.mock(ProjectRepository.ProjectRepository)({
@@ -207,11 +210,74 @@ const harness = Effect.fnUntraced(function* (
       Effect.scoped(Effect.provide(use, all)),
       Effect.forever(TestClock.adjust("1 second")),
     );
-  return { agents, boot, store, files, directory };
+  return { agents, boot, store, files, directory, database };
 });
 
 const ended = (run: { readonly status: string }) =>
   run.status !== "running" && run.status !== "waiting";
+
+it.effect(
+  "task-page delivery retry recovers the pinned output after settlement retries exhaust without a receipt",
+  () =>
+    Effect.gen(function* () {
+      let attempts = 0;
+      const { boot, store, agents } = yield* harness(everyCapabilityHolds, true, () => {
+        attempts++;
+        return Effect.fail(
+          new WorkbenchFiles.WorkbenchFilesError({
+            code: "unavailable",
+            message: "Receipt storage is busy",
+            retryable: true,
+          }),
+        );
+      });
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          const dispatch = yield* WorkbenchDispatch;
+          const files = yield* WorkbenchFiles.WorkbenchFiles;
+          const registered = yield* store.register({
+            dispatchKey: "receipt-less-delivery",
+            workflowVersionId: "resume-review@1",
+            input,
+            snapshot: snapshot(),
+            submittedBy: "owner",
+          });
+          const started = yield* workflows.start(
+            registered.task.executorName,
+            new ExecutorPayload({ snapshot: registered.task.snapshot, input }),
+            {
+              idempotencyKey: registered.task.dispatchKey,
+              version: registered.task.executorVersion,
+            },
+          );
+          yield* store.markLaunched(registered.task.dispatchKey, started.runId);
+          const run = yield* workflows.waitFor(
+            started.runId,
+            (current) => current.status === "completed",
+          );
+          assert.deepEqual(yield* dispatch.recover(), { launched: 0, settled: 0 });
+          assert.equal(attempts, 5);
+          const scope = {
+            projectId: registered.task.projectId,
+            taskId: registered.task.taskId,
+            actor: { kind: "workbench-admin" as const, userId: "reviewer" },
+          };
+          assert.isUndefined((yield* files.result(scope)).receipt);
+          assert.equal((yield* store.get(scope.taskId)).status, "launched");
+          const executed = agents.prompts.size;
+          const recovered = yield* files.retry(scope);
+          assert.isTrue(recovered.committed);
+          assert.equal(recovered.receipt.attemptId, started.runId);
+          assert.equal(recovered.receipt.state, "saved");
+          assert.containSubset(recovered.receipt, run.result);
+          assert.deepEqual(yield* files.retry(scope), recovered);
+          assert.equal(agents.prompts.size, executed);
+          assert.equal((yield* store.get(scope.taskId)).status, "completed");
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
 
 it.effect("a broken formal delivery does not block recovery of unrelated completed tasks", () =>
   Effect.gen(function* () {
@@ -271,7 +337,7 @@ it.effect(
   "the dispatch watcher retries a busy result save and a busy task commit on the same run",
   () =>
     Effect.gen(function* () {
-      const { store, directory } = yield* harness();
+      const { store, directory, database } = yield* harness();
       const path = yield* Path.Path;
       const ended = yield* Deferred.make<WorkflowRun>();
       const saveBlocked = yield* Deferred.make<void>();
@@ -296,6 +362,8 @@ it.effect(
             }),
         })),
         Layer.provide(layerTasks),
+        Layer.provide(WorkflowStore.layer),
+        Layer.provide(database),
         Layer.provide(storeLayer),
         Layer.provide(
           Layer.mock(ProjectRepository.ProjectRepository)({

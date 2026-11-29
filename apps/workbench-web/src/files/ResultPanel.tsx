@@ -11,7 +11,7 @@ export function ResultPanel(props: {
   readonly input: ResultPanelInput;
   readonly onOpenFile?: (materialId: string) => void;
   readonly onDownloadFile?: (materialId: string) => void;
-  readonly onRetrySave?: (deliveryId: string, summary: string) => void;
+  readonly onRetrySave?: (deliveryId?: string, summary?: string) => void;
   readonly retryingSave?: boolean;
   readonly onRetryRead?: () => void;
 }) {
@@ -39,10 +39,20 @@ export function ResultPanel(props: {
 
   if (state.kind === "saving-result") {
     return (
-      <section aria-label={t("结果", "Results")}>
+      <section aria-label={t("结果", "Results")} className="flex flex-col gap-2">
         <p role="status" aria-live="polite" className="text-muted-foreground text-xs">
           {t("正在保存结果…", "Saving results…")}
         </p>
+        <button
+          type="button"
+          disabled={props.retryingSave || !props.onRetrySave}
+          className="text-foreground/75 text-xs hover:text-foreground"
+          onClick={() => props.onRetrySave?.()}
+        >
+          {props.retryingSave
+            ? t("正在保存结果…", "Saving results…")
+            : t("重试保存结果", "Retry saving results")}
+        </button>
       </section>
     );
   }
