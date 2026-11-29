@@ -340,6 +340,7 @@ it.effect(
             steps: [
               { id: "draft", status: "running" },
               { id: "publish", status: "running" },
+              { id: "approval", status: "pending" },
             ],
           },
         });

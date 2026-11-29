@@ -9,6 +9,8 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
+import { createWorkbenchReviewMemoryStore } from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore.ts";
+import { createWorkbenchReviewService } from "../../../../packages/workbench-core/src/tasks/workbenchReviewService.ts";
 import Migration from "../persistence/Migrations/110_Workflows.ts";
 import SkippedMigration from "../persistence/Migrations/113_WorkflowSkippedRuns.ts";
 import TagsMigration from "../persistence/Migrations/115_WorkflowRunTags.ts";
@@ -22,6 +24,7 @@ import * as TaskDetail from "./TaskDetail.ts";
 import * as TaskDetailThreads from "./TaskDetailThreads.ts";
 import * as DispatchStore from "./WorkbenchDispatchStore.ts";
 import { ExecutorOutcome } from "./WorkbenchSchema.ts";
+import * as WorkbenchRuntimeReviews from "./WorkbenchRuntimeReviews.ts";
 
 const testLayer = Layer.mergeAll(
   NodeSqliteClient.layer({ filename: ":memory:" }),
@@ -90,9 +93,14 @@ const setup = (snapshot: Partial<WorkbenchTask["snapshot"]> = {}, launched = tru
     const dispatch = yield* DispatchStore.WorkbenchDispatchStore.pipe(
       Effect.provide(DispatchStore.layer.pipe(Layer.provide(layerKeyValues))),
     );
+    const reviews = createWorkbenchReviewService({ store: createWorkbenchReviewMemoryStore() });
     const detail = yield* TaskDetail.TaskDetail.pipe(
       Effect.provide(TaskDetail.layer),
       Effect.provideService(DispatchStore.WorkbenchDispatchStore, dispatch),
+      Effect.provideService(
+        WorkbenchRuntimeReviews.WorkbenchRuntimeReviews,
+        WorkbenchRuntimeReviews.make(reviews, dispatch.unsettled),
+      ),
       Effect.provide(engine),
       Effect.provideService(
         TaskDetailThreads.TaskDetailThreads,
@@ -116,8 +124,172 @@ const setup = (snapshot: Partial<WorkbenchTask["snapshot"]> = {}, launched = tru
         }),
       ),
     );
-    return { detail, store, dispatch };
+    return { detail, store, dispatch, reviews };
   });
+
+it.effect("projects pending rework attempts before their replacement journal entries exist", () =>
+  Effect.gen(function* () {
+    const { detail, store, reviews } = yield* setup({
+      review: undefined,
+      steps: [
+        { id: "draft", name: "Draft", agentInstanceId: "pi", model: "test", brief: "Write" },
+        {
+          id: "publish",
+          name: "Publish",
+          agentInstanceId: "pi",
+          model: "test",
+          brief: "Publish",
+          dependsOn: ["draft"],
+        },
+        {
+          id: "independent",
+          name: "Independent",
+          agentInstanceId: "pi",
+          model: "test",
+          brief: "Other",
+        },
+      ],
+      reviews: [new SnapshotReview({ id: "approval", stepId: "publish", title: "Approval" })],
+    });
+    reviews.createTask({
+      taskId: "task",
+      steps: [
+        { stepId: "draft", dependsOn: [], executor: "Draft" },
+        { stepId: "publish", dependsOn: ["draft"], executor: "Publish" },
+        { stepId: "independent", dependsOn: [], executor: "Independent" },
+        {
+          stepId: "approval",
+          dependsOn: ["publish"],
+          executor: "Approval",
+          reviewerId: "private-reviewer",
+        },
+      ],
+    });
+    for (const stepId of ["draft", "publish", "independent"]) {
+      yield* store.stepStarted("run-task", `step/${stepId}`, "agent");
+      yield* store.stepEnded("run-task", `step/${stepId}`, "completed", "Original output");
+      reviews.completeStep({ taskId: "task", stepId });
+    }
+    yield* store.stepStarted("run-task", "review/approval", "ask");
+    reviews.decideReview(
+      {
+        taskId: "task",
+        stepId: "approval",
+        attempt: 1,
+        decision: "return",
+        returnToStepId: "draft",
+        reason: "Revise",
+      },
+      { actorId: "private-deputy" },
+    );
+    yield* store.stepEnded("run-task", "review/approval", "completed", "Returned for revision");
+    const pending = yield* detail.snapshot("project", "task");
+    expect(pending.graph.steps).toMatchObject([
+      { id: "draft", status: "pending" },
+      { id: "publish", status: "pending" },
+      { id: "independent", status: "done" },
+      { id: "approval", status: "pending" },
+    ]);
+    expect(pending.completedSteps).toBe(1);
+    yield* store.stepStarted("run-task", "step/draft/attempt/2", "agent");
+    const running = yield* detail.snapshot("project", "task");
+    expect(running.graph.steps).toMatchObject([
+      { id: "draft", status: "running" },
+      { id: "publish", status: "pending" },
+      { id: "independent", status: "done" },
+      { id: "approval", status: "pending" },
+    ]);
+    expect(running.completedSteps).toBe(1);
+    expect(running.activities).toHaveLength(5);
+    expect(running.activities).toContainEqual(
+      expect.objectContaining({ title: "Returned for revision", stepId: "approval" }),
+    );
+    yield* store.stepEnded("run-task", "step/draft/attempt/2", "failed", null);
+    expect((yield* detail.snapshot("project", "task")).graph.steps).toContainEqual(
+      expect.objectContaining({ id: "publish", status: "blocked" }),
+    );
+    yield* store.stepStarted("run-task", "step/draft/attempt/2", "agent");
+    for (const stepId of ["draft", "publish"]) {
+      if (stepId === "publish")
+        yield* store.stepStarted("run-task", `step/${stepId}/attempt/2`, "agent");
+      yield* store.stepEnded("run-task", `step/${stepId}/attempt/2`, "completed", "Revised output");
+      reviews.completeStep({ taskId: "task", stepId, attempt: 2 });
+    }
+    yield* store.stepStarted("run-task", "review/approval/attempt/2", "ask");
+    const awaiting = yield* detail.snapshot("project", "task");
+    expect(awaiting.completedSteps).toBe(3);
+    expect(awaiting.status).toBe("awaiting-review");
+    reviews.decideReview(
+      { taskId: "task", stepId: "approval", attempt: 2, decision: "approve" },
+      { actorId: "private-deputy" },
+    );
+    yield* store.stepEnded("run-task", "review/approval/attempt/2", "completed", "Approved");
+    const approved = yield* detail.snapshot("project", "task");
+    expect(approved.completedSteps).toBe(4);
+    expect(approved.totalSteps).toBe(4);
+    expect(approved.status).toBe("running");
+    expect(approved.activities).toContainEqual(
+      expect.objectContaining({ title: "Returned for revision", stepId: "approval" }),
+    );
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("includes a distinct review gate and its dependencies in the selectable graph", () =>
+  Effect.gen(function* () {
+    const { detail, store } = yield* setup({
+      review: undefined,
+      steps: [
+        { id: "draft", name: "Draft", agentInstanceId: "pi", model: "test", brief: "Write" },
+        {
+          id: "publish",
+          name: "Publish",
+          agentInstanceId: "pi",
+          model: "test",
+          brief: "Publish",
+          dependsOn: ["editorial"],
+        },
+      ],
+      reviews: [
+        new SnapshotReview({
+          id: "editorial",
+          title: "Editorial review",
+          stepId: "draft",
+          dependsOn: ["draft"],
+          reviewerId: "private-reviewer",
+          ownerNodeId: "private-person-node",
+        }),
+      ],
+    });
+    const pending = yield* detail.snapshot("project", "task");
+    expect(pending.graph.steps).toContainEqual(
+      expect.objectContaining({ id: "editorial", title: "Editorial review", status: "pending" }),
+    );
+    expect(pending.graph.edges).toEqual([
+      { from: "editorial", to: "publish" },
+      { from: "draft", to: "editorial" },
+    ]);
+    yield* store.stepStarted("run-task", "step/draft", "agent");
+    yield* store.stepEnded("run-task", "step/draft", "completed", "Draft output");
+    yield* store.stepStarted("run-task", "review/editorial", "ask");
+    const waiting = yield* detail.snapshot("project", "task");
+    expect(waiting.graph.steps).toContainEqual(
+      expect.objectContaining({ id: "editorial", status: "running" }),
+    );
+    expect(waiting.status).toBe("awaiting-review");
+    expect(waiting.totalSteps).toBe(3);
+    expect(waiting.completedSteps).toBe(1);
+    expect(waiting.activities).toContainEqual(
+      expect.objectContaining({ kind: "review", stepId: "editorial" }),
+    );
+    expect(JSON.stringify(waiting)).not.toContain("private-");
+    yield* store.stepEnded("run-task", "review/editorial", "completed", "Approved");
+    const approved = yield* detail.snapshot("project", "task");
+    expect(approved.graph.steps).toContainEqual(
+      expect.objectContaining({ id: "editorial", status: "done" }),
+    );
+    expect(approved.completedSteps).toBe(2);
+  }).pipe(Effect.provide(testLayer)),
+);
 
 it.effect("observes a task's launch binding and final result on an already-open stream", () =>
   Effect.gen(function* () {
@@ -133,7 +305,13 @@ it.effect("observes a task's launch binding and final result on an already-open 
     yield* store.stepStarted("run-task", "step/draft", "agent");
     expect(yield* Queue.take(updates)).toBe("resync");
     expect(yield* detail.snapshot("project", "task")).toMatchObject({
-      graph: { steps: [expect.objectContaining({ status: "running" }), expect.anything()] },
+      graph: {
+        steps: [
+          expect.objectContaining({ status: "running" }),
+          expect.anything(),
+          expect.objectContaining({ id: "review/draft", status: "pending" }),
+        ],
+      },
     });
     yield* store.runEnded("run-task", "completed", null, null);
     expect(yield* Queue.take(updates)).toBe("resync");
@@ -160,6 +338,7 @@ it.effect("projects the latest step attempt without replacing untouched steps", 
     expect(snapshot.graph.steps).toMatchObject([
       { id: "draft", status: "running" },
       { id: "publish", status: "done" },
+      { id: "review/draft", status: "pending" },
     ]);
     expect(snapshot.completedSteps).toBe(1);
   }).pipe(Effect.provide(testLayer)),
@@ -183,9 +362,9 @@ it.effect("projects the current review and retains every valid step and review a
     expect(snapshot.status).toBe("awaiting-review");
     expect(snapshot.activities).toMatchObject([
       { kind: "step", stepId: "draft", title: "Original draft" },
-      { kind: "review", stepId: "draft", title: "Returned for revision" },
+      { kind: "review", stepId: "review/draft", title: "Returned for revision" },
       { kind: "step", stepId: "draft", title: "Revised draft" },
-      { kind: "review", stepId: "draft", title: "review/draft/attempt/2 · running" },
+      { kind: "review", stepId: "review/draft", title: "review/draft/attempt/2 · running" },
       { kind: "review", stepId: null, title: "未关联的 T3 运行记录" },
       { kind: "step", stepId: null, title: "未关联的 T3 运行记录" },
       { kind: "step", stepId: null, title: "未关联的 T3 运行记录" },
@@ -236,13 +415,15 @@ it.effect("projects DAG review-node attempts without inferring execution-step id
       { kind: "review", stepId: "approval", title: "review/approval · running" },
       { kind: "review", stepId: "approval", title: "Approved" },
       { kind: "review", stepId: null },
-      { kind: "review", stepId: null },
+      { kind: "review", stepId: "review/publish" },
       { kind: "step", stepId: null },
     ]);
     yield* store.stepEnded("run-task", "review/editorial/attempt/2", "completed", "Accepted");
     const accepted = yield* detail.snapshot("project", "task");
-    expect(accepted.status).toBe("running");
+    expect(accepted.status).toBe("awaiting-review");
     expect(accepted.activities).toHaveLength(7);
+    yield* store.stepEnded("run-task", "review/publish", "completed", "Accepted");
+    expect((yield* detail.snapshot("project", "task")).status).toBe("running");
   }).pipe(Effect.provide(testLayer)),
 );
 
@@ -325,6 +506,7 @@ it.effect("orders valid attempts numerically and blocks only on current upstream
     expect(failed.graph.steps).toMatchObject([
       { id: "draft", status: "failed" },
       { id: "publish", status: "blocked" },
+      { id: "review/draft", status: "blocked" },
     ]);
     expect(failed.activities.filter((activity) => activity.stepId !== null)).toHaveLength(3);
     expect(failed.activities).toContainEqual(expect.objectContaining({ stepId: null }));
@@ -335,6 +517,7 @@ it.effect("orders valid attempts numerically and blocks only on current upstream
     expect(recovered.graph.steps).toMatchObject([
       { id: "draft", status: "done" },
       { id: "publish", status: "pending" },
+      { id: "review/draft", status: "pending" },
     ]);
     expect(recovered.completedSteps).toBe(1);
     expect(recovered.activities.filter((activity) => activity.stepId !== null)).toHaveLength(4);

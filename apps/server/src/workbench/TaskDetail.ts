@@ -22,6 +22,8 @@ import { agentTrailAvailability } from "./agentTrailAvailability.ts";
 
 import { ManualRootConversation } from "./ManualRootConversation.ts";
 import { WorkbenchDispatchStore } from "./WorkbenchDispatchStore.ts";
+import { WorkbenchRuntimeReviews } from "./WorkbenchRuntimeReviews.ts";
+import { sqliteEffect } from "./workbenchSqlite.ts";
 
 export class TaskDetailError extends Schema.TaggedError<TaskDetailError>()("TaskDetailError", {
   status: Schema.Number,
@@ -124,6 +126,7 @@ const make = Effect.gen(function* () {
   const store = yield* WorkflowStore.WorkflowStore;
   const threads = yield* TaskDetailThreads.TaskDetailThreads;
   const dispatch = yield* WorkbenchDispatchStore;
+  const runtimeReviews = yield* Effect.serviceOption(WorkbenchRuntimeReviews);
   const root = yield* Effect.serviceOption(ManualRootConversation);
   const rootChanges: Stream.Stream<string> = root.pipe(
     Option.match({ onNone: () => Stream.empty, onSome: (value) => value.changes }),
@@ -180,21 +183,46 @@ const make = Effect.gen(function* () {
   ): Effect.fn.Return<TaskDetailSnapshot, TaskDetailError> {
     const record = yield* task(projectId, taskId);
     const detail = yield* runtime(record);
-    const currentSteps = new Map(
-      record.snapshot.steps.map((step) => [
-        step.id,
-        latestAttempt(detail?.steps, `step/${step.id}`, "agent"),
-      ]),
-    );
-    const steps = record.snapshot.steps.map((step) => {
-      const actual = currentSteps.get(step.id);
-      const failedUpstream = (step.dependsOn ?? []).some(
-        (id) => currentSteps.get(id)?.status === "failed",
-      );
-      return {
+    const reviews =
+      record.snapshot.reviews ?? (record.snapshot.review ? [record.snapshot.review] : []);
+    const nodes = [
+      ...record.snapshot.steps.map((step) => ({
         id: step.id,
         title: step.name,
         agentName: step.agentInstanceId,
+        dependsOn: step.dependsOn ?? [],
+        kind: "agent" as const,
+        name: `step/${step.id}`,
+      })),
+      ...reviews.map((review) => ({
+        id: review.id ?? `review/${review.stepId}`,
+        title: review.title,
+        agentName: review.title,
+        dependsOn: review.dependsOn ?? [review.stepId],
+        kind: "ask" as const,
+        name: `review/${review.id ?? review.stepId}`,
+      })),
+    ];
+    const reviewState = Option.isSome(runtimeReviews)
+      ? yield* sqliteEffect(() => runtimeReviews.value.service.getTask(taskId))
+      : undefined;
+    const currentSteps = new Map(
+      nodes.map((node) => {
+        const actual = latestAttempt(detail?.steps, node.name, node.kind);
+        const attempt = reviewState?.stepRuns[node.id]?.attempt ?? 1;
+        return [
+          node.id,
+          actual && (attemptNumber(actual.name, node.name) ?? 0) >= attempt ? actual : undefined,
+        ];
+      }),
+    );
+    const steps = nodes.map((node) => {
+      const actual = currentSteps.get(node.id);
+      const failedUpstream = node.dependsOn.some((id) => currentSteps.get(id)?.status === "failed");
+      return {
+        id: node.id,
+        title: node.title,
+        agentName: node.agentName,
         status:
           actual?.status === "completed"
             ? ("done" as const)
@@ -211,14 +239,8 @@ const make = Effect.gen(function* () {
       record.status === "completed" &&
       detail?.run.status === "completed" &&
       (yield* stored(`workbench/result/${taskId}`)) !== undefined;
-    const reviewIds = [
-      ...(record.snapshot.review ? [record.snapshot.review.stepId] : []),
-      ...(record.snapshot.reviews ?? []).flatMap((review) =>
-        review.id === undefined ? [] : [review.id],
-      ),
-    ];
-    const review = reviewIds.some(
-      (id) => latestAttempt(detail?.steps, `review/${id}`, "ask")?.status === "running",
+    const review = nodes.some(
+      (node) => node.kind === "ask" && currentSteps.get(node.id)?.status === "running",
     );
     const failed =
       record.status === "failed" ||
@@ -247,12 +269,9 @@ const make = Effect.gen(function* () {
     }
     const attempts = (detail?.steps ?? []).flatMap((step) => {
       if (step.kind !== "agent" && step.kind !== "ask") return [];
-      const stepId =
-        step.kind === "ask"
-          ? reviewIds.find((id) => attemptNumber(step.name, `review/${id}`) !== undefined)
-          : record.snapshot.steps.find(
-              (candidate) => attemptNumber(step.name, `step/${candidate.id}`) !== undefined,
-            )?.id;
+      const stepId = nodes.find(
+        (node) => node.kind === step.kind && attemptNumber(step.name, node.name) !== undefined,
+      )?.id;
       return [{ step, stepId: stepId ?? null }];
     });
     const linked = attempts.flatMap(({ step, stepId }) =>
@@ -325,9 +344,7 @@ const make = Effect.gen(function* () {
       totalSteps: steps.length,
       graph: {
         steps,
-        edges: record.snapshot.steps.flatMap((step) =>
-          (step.dependsOn ?? []).map((from) => ({ from, to: step.id })),
-        ),
+        edges: nodes.flatMap((node) => node.dependsOn.map((from) => ({ from, to: node.id }))),
       },
       agentTrail: externalLinked
         ? { available: true }
