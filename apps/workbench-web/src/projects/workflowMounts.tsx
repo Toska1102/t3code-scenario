@@ -180,11 +180,12 @@ function WorkflowEditorSession({
             }
             const saved = editor?.controller.getState().draft ?? current;
             const recoveringFirstDispatch =
-              workflow.version === "draft" && hasPendingFirstDispatch(identity, projectId, current.id);
+              workflow.version === "draft" &&
+              hasPendingFirstDispatch(identity, projectId, current.id);
             const targetVersion = recoveringFirstDispatch
               ? null
-              : version?.versionNumber ??
-                (saved.status === "confirmed" ? saved.lastConfirmedVersionNumber : null);
+              : (version?.versionNumber ??
+                (saved.status === "confirmed" ? saved.lastConfirmedVersionNumber : null));
             if (active)
               window.location.hash = routeHref({
                 page: "dispatch",

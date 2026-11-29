@@ -796,98 +796,120 @@ it("recovers the same uncertain dispatch after leaving and reopening the pinned 
   await vi.waitFor(() => expect(window.location.hash).toBe("#/projects/project-a/tasks/recovered"));
 });
 
-it.each([false, true])("resolves first-dispatch recovery after session rotation (refused: %s)", async (refused) => {
-  using _dialog = installDialogMethods();
-  const native = await createNativeFixtures();
-  const base = "#/projects/first-replay/workflows/resume/versions/draft";
-  window.history.replaceState({}, "", `/${base}/dispatch`);
-  let sessionId = "session-original";
-  let requestReplayScope = "scope-original";
-  const submissions: unknown[] = [];
-  using _transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-    const path = String(input);
-    if (path === "/api/auth/session")
-      return Response.json({ authenticated: true, sessionId, requestReplayScope });
-    if (path.endsWith("/projects/first-replay"))
-      return Response.json({ id: "first-replay", name: "Project", teamId: null, workDirectory: null });
-    if (path.endsWith("/agents")) return Response.json(await native.agents.getSnapshot());
-    if (path.endsWith("/workflows/resume"))
-      return Response.json({
-        project: { id: "first-replay", name: "Project" },
-        draft: { ...native.draft, status: "confirmed", lastConfirmedVersionNumber: 1 },
-        teamGraph: native.graph,
-        versions: [native.version],
-      });
-    if (path.endsWith("/versions/1")) return Response.json(native.version);
-    if (path.endsWith("/first-dispatch")) {
-      if (init?.method === "POST") {
-        expect(new Headers(init.headers).get("x-t3-request-replay-scope")).toBe("scope-original");
-        submissions.push(JSON.parse(String(init.body)));
-        if (submissions.length === 1) throw new TypeError("Lost dispatch response");
-        if (refused)
-          return Response.json(
-            { error: { code: "dispatch.draft.changed", message: "Draft already confirmed" } },
-            { status: 409 },
-          );
-        return Response.json({ taskId: "recovered-first", runId: "original-run" });
+it.each([false, true])(
+  "resolves first-dispatch recovery after session rotation (refused: %s)",
+  async (refused) => {
+    using _dialog = installDialogMethods();
+    const native = await createNativeFixtures();
+    const base = "#/projects/first-replay/workflows/resume/versions/draft";
+    window.history.replaceState({}, "", `/${base}/dispatch`);
+    let sessionId = "session-original";
+    let requestReplayScope = "scope-original";
+    const submissions: unknown[] = [];
+    using _transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const path = String(input);
+      if (path === "/api/auth/session")
+        return Response.json({ authenticated: true, sessionId, requestReplayScope });
+      if (path.endsWith("/projects/first-replay"))
+        return Response.json({
+          id: "first-replay",
+          name: "Project",
+          teamId: null,
+          workDirectory: null,
+        });
+      if (path.endsWith("/agents")) return Response.json(await native.agents.getSnapshot());
+      if (path.endsWith("/workflows/resume"))
+        return Response.json({
+          project: { id: "first-replay", name: "Project" },
+          draft: { ...native.draft, status: "confirmed", lastConfirmedVersionNumber: 1 },
+          teamGraph: native.graph,
+          versions: [native.version],
+        });
+      if (path.endsWith("/versions/1")) return Response.json(native.version);
+      if (path.endsWith("/first-dispatch")) {
+        if (init?.method === "POST") {
+          expect(new Headers(init.headers).get("x-t3-request-replay-scope")).toBe("scope-original");
+          submissions.push(JSON.parse(String(init.body)));
+          if (submissions.length === 1) throw new TypeError("Lost dispatch response");
+          if (refused)
+            return Response.json(
+              { error: { code: "dispatch.draft.changed", message: "Draft already confirmed" } },
+              { status: 409 },
+            );
+          return Response.json({ taskId: "recovered-first", runId: "original-run" });
+        }
+        return Response.json({
+          draftRevision: submissions.length ? 8 : 7,
+          versionNumber: 1,
+          confirmed: submissions.length > 0,
+          structureProblems: [],
+          deliverable: "Result",
+          steps: [],
+          materials: [],
+          form: {
+            title: "Work",
+            fields: [{ id: "role", label: "Role", kind: "shortText", required: true }],
+          },
+        });
       }
-      return Response.json({
-        draftRevision: submissions.length ? 8 : 7,
-        versionNumber: 1,
-        confirmed: submissions.length > 0,
-        structureProblems: [],
-        deliverable: "Result",
-        steps: [],
-        materials: [],
-        form: { title: "Work", fields: [{ id: "role", label: "Role", kind: "shortText", required: true }] },
-      });
+      return new Promise<Response>(() => {});
+    });
+    async function open() {
+      const initial = await getInitialSession();
+      return renderDom(
+        <WorkbenchSession initial={initial}>
+          <ProductApp />
+        </WorkbenchSession>,
+      );
     }
-    return new Promise<Response>(() => {});
-  });
-  async function open() {
-    const initial = await getInitialSession();
-    return renderDom(<WorkbenchSession initial={initial}><ProductApp /></WorkbenchSession>);
-  }
-  {
+    {
+      await using screen = await open();
+      const field = () => screen.container.querySelector<HTMLInputElement>('input[name="role"]')!;
+      await vi.waitFor(() => expect(field()).toBeTruthy());
+      await fillInput(field(), "Original role");
+      await act(() => screen.container.querySelector("form")!.requestSubmit());
+      await vi.waitFor(() =>
+        expect(screen.container.textContent).toContain("Lost dispatch response"),
+      );
+    }
+    sessionId = "session-foreign";
+    requestReplayScope = "scope-foreign";
+    {
+      await using screen = await open();
+      await vi.waitFor(() => expect(screen.container.textContent).toContain("草稿已确认"));
+      expect(screen.container.querySelector('input[name="role"]')).toBeNull();
+      expect(submissions).toHaveLength(1);
+    }
+    sessionId = "session-rotated";
+    requestReplayScope = "scope-original";
+    window.history.replaceState({}, "", `/${base}`);
     await using screen = await open();
-    const field = () => screen.container.querySelector<HTMLInputElement>('input[name="role"]')!;
-    await vi.waitFor(() => expect(field()).toBeTruthy());
-    await fillInput(field(), "Original role");
-    await act(() => screen.container.querySelector("form")!.requestSubmit());
-    await vi.waitFor(() => expect(screen.container.textContent).toContain("Lost dispatch response"));
-  }
-  sessionId = "session-foreign";
-  requestReplayScope = "scope-foreign";
-  {
-    await using screen = await open();
-    await vi.waitFor(() => expect(screen.container.textContent).toContain("草稿已确认"));
-    expect(screen.container.querySelector('input[name="role"]')).toBeNull();
-    expect(submissions).toHaveLength(1);
-  }
-  sessionId = "session-rotated";
-  requestReplayScope = "scope-original";
-  window.history.replaceState({}, "", `/${base}`);
-  await using screen = await open();
-  const dispatch = () => [...screen.container.querySelectorAll<HTMLButtonElement>(".wb-workflow-editor button")].find(
-    (button) => button.textContent === "用此流程派发",
-  );
-  await vi.waitFor(() => expect(dispatch()).toBeDefined());
-  await act(() => dispatch()!.click());
-  await vi.waitFor(() => expect(screen.container.textContent).toContain("重试本次派发"));
-  const field = screen.container.querySelector<HTMLInputElement>('input[name="role"]')!;
-  expect(field.value).toBe("Original role");
-  expect(field.matches(":disabled")).toBe(true);
-  await act(() => screen.container.querySelector(".product-dispatch-modal form")!.requestSubmit());
-  if (refused) {
-    const dialog = screen.container.querySelector(".product-dispatch-modal")!;
-    await vi.waitFor(() => expect(dialog.textContent).toContain("Draft already confirmed"));
-    expect(dialog.querySelector("form")).toBeNull();
-  } else {
-    await vi.waitFor(() =>
-      expect(window.location.hash).toBe("#/projects/first-replay/tasks/recovered-first"),
+    const dispatch = () =>
+      [...screen.container.querySelectorAll<HTMLButtonElement>(".wb-workflow-editor button")].find(
+        (button) => button.textContent === "用此流程派发",
+      );
+    await vi.waitFor(() => expect(dispatch()).toBeDefined());
+    await act(() => dispatch()!.click());
+    await vi.waitFor(() => expect(screen.container.textContent).toContain("重试本次派发"));
+    const field = screen.container.querySelector<HTMLInputElement>('input[name="role"]')!;
+    expect(field.value).toBe("Original role");
+    expect(field.matches(":disabled")).toBe(true);
+    await act(() =>
+      screen.container
+        .querySelector<HTMLFormElement>(".product-dispatch-modal form")!
+        .requestSubmit(),
     );
-  }
-  expect(submissions[1]).toEqual(submissions[0]);
-  expect(submissions[0]).toMatchObject({ draftRevision: 7, input: { role: "Original role" } });
-  expect(Object.keys(sessionStorage).some((key) => key.includes('"first-replay"'))).toBe(false);
-});
+    if (refused) {
+      const dialog = screen.container.querySelector(".product-dispatch-modal")!;
+      await vi.waitFor(() => expect(dialog.textContent).toContain("Draft already confirmed"));
+      expect(dialog.querySelector("form")).toBeNull();
+    } else {
+      await vi.waitFor(() =>
+        expect(window.location.hash).toBe("#/projects/first-replay/tasks/recovered-first"),
+      );
+    }
+    expect(submissions[1]).toEqual(submissions[0]);
+    expect(submissions[0]).toMatchObject({ draftRevision: 7, input: { role: "Original role" } });
+    expect(Object.keys(sessionStorage).some((key) => key.includes('"first-replay"'))).toBe(false);
+  },
+);

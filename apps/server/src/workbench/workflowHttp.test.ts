@@ -251,7 +251,7 @@ it.live(
           for (const principal of [otherPrincipal, pairingA, pairingB]) {
             const response = await request(base, "POST", creation, principal.token);
             expect(response.status).toBe(200);
-            const body = await response.json();
+            const body = (await response.json()) as { value: { id: string } };
             expect(isolatedIds.has(body.value.id)).toBe(false);
             isolatedIds.add(body.value.id);
             const repeat = await request(base, "POST", creation, principal.token);

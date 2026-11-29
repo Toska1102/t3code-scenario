@@ -29,9 +29,13 @@ export async function renderDom(element: ReactNode) {
   };
 }
 
-export async function fillInput(input: HTMLInputElement, value: string) {
+export async function fillInput(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
   await act(() => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+    const prototype =
+      input instanceof HTMLTextAreaElement
+        ? HTMLTextAreaElement.prototype
+        : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(prototype, "value")!.set!.call(input, value);
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }

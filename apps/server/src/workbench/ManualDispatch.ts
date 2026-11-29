@@ -108,8 +108,9 @@ const fingerprint = (command: Submission) =>
       },
     }),
   });
+const encodeKeyParts = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 const submissionKey = (command: Submission, actor: string) =>
-  `${"version" in command ? "manual" : "manual-first"}/${JSON.stringify([actor, command.projectId, command.workflowId, command.requestId])}`;
+  `${"version" in command ? "manual" : "manual-first"}/${encodeKeyParts([actor, command.projectId, command.workflowId, command.requestId])}`;
 const isWorkflowScopeError = Schema.is(WorkflowScopeError);
 const isWorkflowDispatchUnsupported = Schema.is(WorkflowDispatchUnsupported);
 const isManualDispatchRequest = Schema.is(ManualDispatchRequest);
@@ -276,7 +277,7 @@ const make = Effect.gen(function* () {
           message: "Invalid manual dispatch request.",
         });
       const dispatchKey = replaySessionId
-        ? `manual-first-session/${JSON.stringify([replaySessionId, command.projectId, command.workflowId, command.requestId])}`
+        ? `manual-first-session/${encodeKeyParts([replaySessionId, command.projectId, command.workflowId, command.requestId])}`
         : submissionKey(command, actor);
       const submission = fingerprint(command);
       const workflowStore = yield* io(() => openSqliteWorkflowStore(db, command.projectId));
@@ -287,8 +288,9 @@ const make = Effect.gen(function* () {
           if (legacy) {
             const versionMatch = /\/v([1-9]\d*)$/.exec(legacy.workflowVersionId);
             const version = versionMatch
-              ? yield* io(() =>
-                  workflowStore.getVersion(command.workflowId, Number(versionMatch[1])),
+              ? yield* loadVersion(
+                  { workflowId: command.workflowId, version: Number(versionMatch[1]) },
+                  workflowStore,
                 )
               : undefined;
             if (version?.confirmedBy === confirmedBy) known = legacy;

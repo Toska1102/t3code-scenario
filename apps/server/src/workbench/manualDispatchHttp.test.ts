@@ -1856,43 +1856,51 @@ it.live("commits just one first dispatch when distinct requests validate the sam
   ),
 );
 
-it.live("keeps first-dispatch receipts separate for sessions with a shared credential subject", () =>
-  live(
-    Effect.gen(function* () {
-      const auth = yield* EnvironmentAuth.EnvironmentAuth;
-      const grant = {
-        subject: "one-time-token",
-        scopes: [AuthSettingsWriteScope, AuthOrchestrationOperateScope, AuthOrchestrationReadScope],
-      };
-      const origin = yield* auth.issueSession(grant);
-      const unrelated = yield* auth.issueSession(grant);
-      const fixture = yield* harness({ firstDispatch: true });
-      const endpoint = fixture.base.replace("/versions/1/dispatch", "/first-dispatch");
-      const saved = yield* Effect.promise(() =>
-        fixture.author.saveDraft({
-          ...fixture.confirmedDraft,
-          inputFields: fixture.confirmedDraft.inputFields.filter((field) => field.kind !== "file"),
-        }),
-      );
-      if (!saved.ok) throw new Error("Could not save the test draft");
-      const command = { requestId: "first", draftRevision: saved.value.revision, input };
-      const accepted = yield* Effect.scoped(
-        Effect.gen(function* () {
-          const server = yield* fixture.boot({ blocked: true });
-          const response = yield* server.request(command, origin.token, endpoint);
-          expect(response.status).toBe(200);
-          return receipt(yield* Effect.promise(() => response.json()));
-        }),
-      );
-      const server = yield* fixture.boot({ blocked: true });
-      const foreign = yield* server.request(command, unrelated.token, endpoint);
-      expect(foreign.status).toBe(409);
-      expect(yield* Effect.promise(() => foreign.json())).not.toHaveProperty("taskId");
-      const retry = yield* server.request(command, origin.token, endpoint);
-      expect(yield* Effect.promise(() => retry.json())).toEqual(accepted);
-      expect(yield* server.workflows.list()).toHaveLength(1);
-    }),
-  ),
+it.live(
+  "keeps first-dispatch receipts separate for sessions with a shared credential subject",
+  () =>
+    live(
+      Effect.gen(function* () {
+        const auth = yield* EnvironmentAuth.EnvironmentAuth;
+        const grant = {
+          subject: "one-time-token",
+          scopes: [
+            AuthSettingsWriteScope,
+            AuthOrchestrationOperateScope,
+            AuthOrchestrationReadScope,
+          ],
+        };
+        const origin = yield* auth.issueSession(grant);
+        const unrelated = yield* auth.issueSession(grant);
+        const fixture = yield* harness({ firstDispatch: true });
+        const endpoint = fixture.base.replace("/versions/1/dispatch", "/first-dispatch");
+        const saved = yield* Effect.promise(() =>
+          fixture.author.saveDraft({
+            ...fixture.confirmedDraft,
+            inputFields: fixture.confirmedDraft.inputFields.filter(
+              (field) => field.kind !== "file",
+            ),
+          }),
+        );
+        if (!saved.ok) throw new Error("Could not save the test draft");
+        const command = { requestId: "first", draftRevision: saved.value.revision, input };
+        const accepted = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const server = yield* fixture.boot({ blocked: true });
+            const response = yield* server.request(command, origin.token, endpoint);
+            expect(response.status).toBe(200);
+            return receipt(yield* Effect.promise(() => response.json()));
+          }),
+        );
+        const server = yield* fixture.boot({ blocked: true });
+        const foreign = yield* server.request(command, unrelated.token, endpoint);
+        expect(foreign.status).toBe(409);
+        expect(yield* Effect.promise(() => foreign.json())).not.toHaveProperty("taskId");
+        const retry = yield* server.request(command, origin.token, endpoint);
+        expect(yield* Effect.promise(() => retry.json())).toEqual(accepted);
+        expect(yield* server.workflows.list()).toHaveLength(1);
+      }),
+    ),
 );
 
 it.live("validates stored form inputs without burning the retry key", () =>

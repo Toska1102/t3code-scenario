@@ -189,7 +189,8 @@ export function ManualDispatch({
   const canRecover =
     confirmedPreview &&
     Boolean(
-      pendingDispatches.read(storageKey, durable) ?? (legacyKey && pendingDispatches.read(legacyKey)),
+      pendingDispatches.read(storageKey, durable) ??
+      (legacyKey && pendingDispatches.read(legacyKey)),
     );
   return (
     <ProductModal
@@ -332,9 +333,10 @@ function DispatchForm({
 }) {
   const t = useCopy();
   const files = useMemo(() => createWorkbenchFilesClient(projectId), [projectId]);
-  const [restored] = useState(() =>
-    pendingDispatches.read(storageKey, durable) ??
-    (legacyKey ? pendingDispatches.read(legacyKey) : undefined),
+  const [restored] = useState(
+    () =>
+      pendingDispatches.read(storageKey, durable) ??
+      (legacyKey ? pendingDispatches.read(legacyKey) : undefined),
   );
   const replayed = restored?.submission;
   const [draft] = useState<DispatchDraft>(() => {
@@ -474,12 +476,15 @@ function DispatchForm({
     updateReusedIds(checked ? [...reusedIds, id] : reusedIds.filter((value) => value !== id));
   }
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<{
-    message: string;
-    revisionRequired?: boolean;
-    stepId?: string;
-    repair?: string;
-  }>(() => (recoveryRejection ? { message: recoveryRejection } : undefined));
+  const [error, setError] = useState<
+    | {
+        message: string;
+        revisionRequired?: boolean;
+        stepId?: string;
+        repair?: string;
+      }
+    | undefined
+  >(() => (recoveryRejection ? { message: recoveryRejection } : undefined));
   const submission = useRef<DispatchSubmission>(replayed);
   const uncertain = useRef(Boolean(replayed));
   const request = useRef<AbortController>(undefined);
@@ -530,7 +535,8 @@ function DispatchForm({
       for (const key of new Set([storageKey, legacyKey])) {
         if (
           key &&
-          pendingDispatches.read(key, durable)?.submission.requestId === submission.current?.requestId
+          pendingDispatches.read(key, durable)?.submission.requestId ===
+            submission.current?.requestId
         ) {
           pendingDispatches.write(key, undefined, durable);
         }
@@ -638,7 +644,9 @@ function DispatchForm({
       const status =
         cause && typeof cause === "object" && "status" in cause ? cause.status : undefined;
       const message =
-        cause instanceof Error ? cause.message : t("派发失败，请重试。", "Dispatch failed. Try again.");
+        cause instanceof Error
+          ? cause.message
+          : t("派发失败，请重试。", "Dispatch failed. Try again.");
       if (
         submission.current &&
         (([400, 403, 404, 422].includes(Number(status)) &&

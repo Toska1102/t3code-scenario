@@ -136,7 +136,9 @@ export interface AuthenticatedSession {
   readonly expiresAt?: DateTime.DateTime;
 }
 
-export const requestReplayIdentity = (session: Pick<AuthenticatedSession, "subject" | "sessionId">) =>
+export const requestReplayIdentity = (
+  session: Pick<AuthenticatedSession, "subject" | "sessionId">,
+) =>
   !session.subject.trim() ||
   sharedCredentialSubjects.has(session.subject) ||
   session.subject.startsWith(MCP_APPROVAL_SUBJECT_PREFIX)

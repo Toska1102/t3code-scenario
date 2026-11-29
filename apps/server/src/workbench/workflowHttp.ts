@@ -25,6 +25,7 @@ const json = (body: unknown, status = 200) =>
   HttpServerResponse.jsonUnsafe(body, { status, headers: { "cache-control": "no-store" } });
 const invalid = () =>
   json({ error: { code: "invalid_request", message: "工作流请求格式无效。" } }, 400);
+const encodeReplayIdentity = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 const decodeManualDispatchRequest = Schema.decodeUnknownResult(ManualDispatchRequest, {
   onExcessProperty: "error",
 });
@@ -255,7 +256,7 @@ const handle = Effect.fn("workbench.workflows.http")(function* () {
     } else return json({ error: { code: "not_found" } }, 404);
   }
   const service = yield* WorkbenchWorkflows.WorkbenchWorkflows;
-  const replayIdentity = JSON.stringify(EnvironmentAuth.requestReplayIdentity(session));
+  const replayIdentity = encodeReplayIdentity(EnvironmentAuth.requestReplayIdentity(session));
   const operation = service.execute(
     command,
     `${session.subject}:${session.sessionId}`,

@@ -92,20 +92,32 @@ it("restores an uncertain draft creation after reload and clears a definitive re
     if (path === "/api/auth/session")
       return Response.json({ authenticated: true, sessionId, requestReplayScope });
     if (path.endsWith("/projects/reload-draft"))
-      return Response.json({ id: "reload-draft", name: "Project", teamId: null, workDirectory: null });
+      return Response.json({
+        id: "reload-draft",
+        name: "Project",
+        teamId: null,
+        workDirectory: null,
+      });
     if (path.endsWith("/workflows") && init?.method === "POST") {
       attempts.push(JSON.parse(String(init.body)));
       expect(new Headers(init.headers).get("x-t3-request-replay-scope")).toBe("scope-a");
       if (attempts.length === 1) throw new TypeError("Lost draft response");
       if (attempts.length === 2)
-        return Response.json({ error: { code: "invalid_request", message: "Draft refused" } }, { status: 400 });
+        return Response.json(
+          { error: { code: "invalid_request", message: "Draft refused" } },
+          { status: 400 },
+        );
       return Response.json({ ok: true, value: { id: "created-after-repair", revision: 1 } });
     }
     return new Promise<Response>(() => {});
   });
   async function open() {
     const initial = await getInitialSession();
-    return renderDom(<WorkbenchSession initial={initial}><ProductApp /></WorkbenchSession>);
+    return renderDom(
+      <WorkbenchSession initial={initial}>
+        <ProductApp />
+      </WorkbenchSession>,
+    );
   }
   {
     await using screen = await open();
@@ -135,7 +147,9 @@ it("restores an uncertain draft creation after reload and clears a definitive re
   expect(Object.keys(sessionStorage).some((key) => key.includes('"reload-draft"'))).toBe(false);
   await fillInput(prompt(), "Repaired draft");
   await act(() => screen.container.querySelector("form")!.requestSubmit());
-  await vi.waitFor(() => expect(window.location.hash).toContain("/workflows/created-after-repair/"));
+  await vi.waitFor(() =>
+    expect(window.location.hash).toContain("/workflows/created-after-repair/"),
+  );
   expect(attempts[2]?.description).toBe("Repaired draft");
   expect(attempts[2]?.submissionKey).not.toBe(attempts[0]?.submissionKey);
 });
