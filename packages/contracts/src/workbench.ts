@@ -44,9 +44,15 @@ export const DispatchInput = Schema.Record(Schema.String, Schema.String);
 export type DispatchInput = typeof DispatchInput.Type;
 
 export const ManualDispatchRequest = Schema.Struct({
-  requestId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200), Schema.isPattern(/\S/)),
+  requestId: Schema.String.check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(200),
+    Schema.isPattern(/\S/),
+  ),
   input: DispatchInput,
-  materialIds: Schema.optional(Schema.Array(Schema.String.check(Schema.isMinLength(1))).check(Schema.isMaxLength(20))),
+  materialIds: Schema.optional(
+    Schema.Array(Schema.String.check(Schema.isMinLength(1))).check(Schema.isMaxLength(20)),
+  ),
 });
 
 /** A hard limit the workflow asks the executor to guarantee, and the executor reports on. */
@@ -88,7 +94,9 @@ export class ExecutionSnapshot extends Schema.Class<ExecutionSnapshot>("Executio
   workflowVersionId: Schema.String,
   teamId: Schema.String,
   projectId: Schema.String,
-  organizationRevision: Schema.optional(Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))),
+  organizationRevision: Schema.optional(
+    Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0)),
+  ),
   runtimeProjectId: Schema.optional(Schema.String),
   steps: Schema.Array(SnapshotStep),
   review: Schema.optional(SnapshotReview),
@@ -143,9 +151,15 @@ export class LaunchIntent extends Schema.Class<LaunchIntent>("LaunchIntent")({
 }) {}
 
 /** How a finished run settles its task, as the executor's own outcome states it. */
+export const ExecutorFileReference = Schema.Struct({
+  materialId: Schema.String.check(Schema.isPattern(/^wbmat-[0-9a-f-]{36}$/)),
+  name: Schema.optional(Schema.String),
+});
+
 export class ExecutorOutcome extends Schema.Class<ExecutorOutcome>("ExecutorOutcome")({
   summary: Schema.String,
   text: Schema.String,
+  files: Schema.optional(Schema.Array(ExecutorFileReference).check(Schema.isMaxLength(20))),
 }) {}
 
 /** Why a dispatch was refused: "team", "input", "limit", or "structure". */

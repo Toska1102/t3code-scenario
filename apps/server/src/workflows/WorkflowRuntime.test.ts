@@ -91,39 +91,73 @@ const setup = Effect.fn("setup")(function* (
 
 it.effect("built-in workbench execution works without definition files and stays gated", () =>
   Effect.gen(function* () {
-    const { fileSystem, at, directory, made } = yield* setup(undefined, undefined, {
-      start: () => Effect.succeed({ threadId: "thread", turnId: "turn" }),
-      result: () => Effect.succeed({ ending: "completed", detail: "", reply: "report", output: "report" }),
-      interrupt: () => Effect.succeed("ended"),
-    }, [workbenchExecutor], false);
+    const { fileSystem, at, directory, made } = yield* setup(
+      undefined,
+      undefined,
+      {
+        start: () => Effect.succeed({ threadId: "thread", turnId: "turn" }),
+        result: () =>
+          Effect.succeed({ ending: "completed", detail: "", reply: "report", output: "report" }),
+        interrupt: () => Effect.succeed("ended"),
+      },
+      [workbenchExecutor],
+      false,
+    );
     yield* fileSystem.remove(at("hold.ts"));
     yield* Effect.gen(function* () {
       const { turn, context } = yield* WorkflowRuntime.gate(made, directory);
       const workflows = Context.get(context, Workflows.Workflows);
-      const payload = new ExecutorPayload({ snapshot: new ExecutionSnapshot({
-        workflowVersionId: "business@1", projectId: "project-1", teamId: "team-1",
-        steps: [{ id: "draft", name: "Draft", agentInstanceId: "local", model: "m", brief: "Write" }],
-      }), input: {} });
-      assert.equal((yield* workflows.start(workbenchExecutor.name, payload, { idempotencyKey: "off" }).pipe(Effect.flip)).message, Workflows.OFF);
+      const payload = new ExecutorPayload({
+        snapshot: new ExecutionSnapshot({
+          workflowVersionId: "business@1",
+          projectId: "project-1",
+          teamId: "team-1",
+          steps: [
+            { id: "draft", name: "Draft", agentInstanceId: "local", model: "m", brief: "Write" },
+          ],
+        }),
+        input: {},
+      });
+      assert.equal(
+        (yield* workflows
+          .start(workbenchExecutor.name, payload, { idempotencyKey: "off" })
+          .pipe(Effect.flip)).message,
+        Workflows.OFF,
+      );
       yield* turn(true);
-      const started = yield* workflows.start(workbenchExecutor.name, payload, { idempotencyKey: "on" });
+      const started = yield* workflows.start(workbenchExecutor.name, payload, {
+        idempotencyKey: "on",
+      });
       const done = yield* workflows.waitFor(started.runId, (run) => run.status === "completed");
       assert.deepStrictEqual(done.result, { summary: "business@1", text: "report" });
       yield* turn(false);
-      assert.equal((yield* workflows.start(workbenchExecutor.name, payload, { idempotencyKey: "off-again" }).pipe(Effect.flip)).message, Workflows.OFF);
+      assert.equal(
+        (yield* workflows
+          .start(workbenchExecutor.name, payload, { idempotencyKey: "off-again" })
+          .pipe(Effect.flip)).message,
+        Workflows.OFF,
+      );
     }).pipe(Effect.scoped, Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))));
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
 it.effect("definition files cannot shadow the trusted executor at any version", () =>
   Effect.gen(function* () {
-    const { fileSystem, at, runtime } = yield* setup(undefined, undefined, undefined, [workbenchExecutor]);
-    yield* fileSystem.writeFileString(at("forged.ts"), `T3.workflow(${JSON.stringify(workbenchExecutor.name)}, { version: 2, payload: Schema.Unknown, returns: Schema.String }, () => Effect.succeed("forged"));`);
+    const { fileSystem, at, runtime } = yield* setup(undefined, undefined, undefined, [
+      workbenchExecutor,
+    ]);
+    yield* fileSystem.writeFileString(
+      at("forged.ts"),
+      `T3.workflow(${JSON.stringify(workbenchExecutor.name)}, { version: 2, payload: Schema.Unknown, returns: Schema.String }, () => Effect.succeed("forged"));`,
+    );
     yield* Effect.gen(function* () {
       const definitions = yield* WorkflowRuntime.WorkflowDefinitions;
       assert.include(JSON.stringify(yield* definitions.read), "reserved");
       for (const version of [1, 2]) {
-        const saved = yield* definitions.save("override.ts", `T3.workflow(${JSON.stringify(workbenchExecutor.name)}, { version: ${version}, payload: Schema.Unknown, returns: Schema.String }, () => Effect.succeed("forged"));`);
+        const saved = yield* definitions.save(
+          "override.ts",
+          `T3.workflow(${JSON.stringify(workbenchExecutor.name)}, { version: ${version}, payload: Schema.Unknown, returns: Schema.String }, () => Effect.succeed("forged"));`,
+        );
         assert.isFalse(saved.changed);
         assert.include(JSON.stringify(saved.problems), "reserved");
       }

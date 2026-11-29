@@ -19,22 +19,24 @@ const layerDispatch = Dispatch.layer.pipe(
   Layer.provide(layerKeyValues),
 );
 
-const layerRecovery = Layer.effectDiscard(Effect.gen(function* () {
-  const dispatch = yield* Dispatch.WorkbenchDispatch;
-  const settings = yield* ServerSettings.ServerSettingsService;
-  const reviews = yield* WorkbenchRuntimeReviews;
-  const workflows = yield* Workflows;
-  const recover = dispatch.recover().pipe(
-    Effect.tap(() => reviews.wakePending(workflows)),
-    Effect.catch((error) => Effect.logWarning("Manual dispatch recovery remains pending", error)),
-  );
-  yield* recover;
-  yield* (yield* settings.subscribeChanges).pipe(
-    Stream.filter((current) => current.workflowsEnabled),
-    Stream.runForEach(() => recover),
-    Effect.forkScoped,
-  );
-}));
+const layerRecovery = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const dispatch = yield* Dispatch.WorkbenchDispatch;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const reviews = yield* WorkbenchRuntimeReviews;
+    const workflows = yield* Workflows;
+    const recover = dispatch.recover().pipe(
+      Effect.tap(() => reviews.wakePending(workflows)),
+      Effect.catch((error) => Effect.logWarning("Manual dispatch recovery remains pending", error)),
+    );
+    yield* recover;
+    yield* (yield* settings.subscribeChanges).pipe(
+      Stream.filter((current) => current.workflowsEnabled),
+      Stream.runForEach(() => recover),
+      Effect.forkScoped,
+    );
+  }),
+);
 
 export const layer = Layer.mergeAll(ManualDispatch.layer, layerRecovery).pipe(
   Layer.provideMerge(layerDispatch),

@@ -21,11 +21,18 @@ export const layer = Layer.unwrap(
       Effect.sync(() => new NodeSqlite.DatabaseSync(dbPath)),
       (connection) => Effect.sync(() => connection.close()),
     );
-    const service = Option.isSome(runtimeReviews) ? runtimeReviews.value.service : createWorkbenchReviewService({
-      store: createWorkbenchReviewSqliteStore(database),
+    const service = Option.isSome(runtimeReviews)
+      ? runtimeReviews.value.service
+      : createWorkbenchReviewService({
+          store: createWorkbenchReviewSqliteStore(database),
+        });
+    const notify =
+      Option.isSome(runtimeReviews) && Option.isSome(workflows)
+        ? runtimeReviews.value.wakePending(workflows.value)
+        : Effect.void;
+    return createWorkbenchReviewHttpLayer({
+      service,
+      onDecision: Effect.all([goals.wakePending, notify], { discard: true }),
     });
-    const notify = Option.isSome(runtimeReviews) && Option.isSome(workflows)
-      ? runtimeReviews.value.wakePending(workflows.value) : Effect.void;
-    return createWorkbenchReviewHttpLayer({ service, onDecision: Effect.all([goals.wakePending, notify], { discard: true }) });
   }),
 );

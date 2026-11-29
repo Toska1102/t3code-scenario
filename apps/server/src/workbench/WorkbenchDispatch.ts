@@ -300,7 +300,7 @@ export const layer = Layer.effect(
             actor: { kind: "workbench-admin", userId: task.submittedBy },
             summary: settlement.result.summary,
             text: settlement.result.text,
-            files: [],
+            files: settlement.result.files ?? [],
           })
           .pipe(Effect.mapError((error) => new WorkbenchDispatchError({ problem: error.message })));
         return;

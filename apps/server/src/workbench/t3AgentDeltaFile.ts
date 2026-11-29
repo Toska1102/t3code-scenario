@@ -105,4 +105,6 @@ const make = Effect.fn("T3AgentDeltaFile.make")(function* (stateDir: string) {
 
 export const layer = (stateDir: string) => Layer.effect(T3AgentDeltaFile, make(stateDir));
 
-export const layerConfig = Layer.unwrap(Effect.map(ServerConfig.ServerConfig, (config) => layer(config.stateDir)));
+export const layerConfig = Layer.unwrap(
+  Effect.map(ServerConfig.ServerConfig, (config) => layer(config.stateDir)),
+);

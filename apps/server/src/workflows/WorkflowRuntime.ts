@@ -38,10 +38,20 @@ import * as WorkflowAgentThreads from "./WorkflowAgentThreads.ts";
 import * as WorkflowForge from "./WorkflowForge.ts";
 import * as Workflows from "./Workflows.ts";
 import { WorkflowAgents } from "./WorkflowAgents.ts";
-import { WorkbenchDispatchStore, layer as dispatchStoreLayer } from "../workbench/WorkbenchDispatchStore.ts";
+import {
+  WorkbenchDispatchStore,
+  layer as dispatchStoreLayer,
+} from "../workbench/WorkbenchDispatchStore.ts";
 import * as WorkbenchAvailability from "../workbench/workbenchProviderAvailability.ts";
+import { WorkbenchRuntimeReviews } from "../workbench/WorkbenchRuntimeReviews.ts";
+import { WorkbenchFiles } from "../workbench/files/WorkbenchFiles.ts";
 import { layerKeyValues } from "./stepServices.ts";
-import { authorizeWorkbenchStart, guardWorkbenchStarts, guardWorkbenchAgents, makeWorkbenchExecutor } from "./workbenchExecutor.ts";
+import {
+  authorizeWorkbenchStart,
+  guardWorkbenchStarts,
+  guardWorkbenchAgents,
+  makeWorkbenchExecutor,
+} from "./workbenchExecutor.ts";
 
 /** A folder of definition files, or one file, in place of the folder in the T3 home. */
 const definitionsOverride = Config.String("T3CODE_WORKFLOWS").pipe(Config.option);
@@ -425,10 +435,18 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       Effect.provideContext(services),
       Effect.result,
     );
-    if (definitions._tag === "Success" && definitions.success.some((definition) =>
-      builtins.some((builtin) => builtin.name === definition.name),
-    )) {
-      return { problem: { file: name, message: "This workflow name is reserved for a trusted built-in executor." } } as const;
+    if (
+      definitions._tag === "Success" &&
+      definitions.success.some((definition) =>
+        builtins.some((builtin) => builtin.name === definition.name),
+      )
+    ) {
+      return {
+        problem: {
+          file: name,
+          message: "This workflow name is reserved for a trusted built-in executor.",
+        },
+      } as const;
     }
     return definitions._tag === "Failure"
       ? ({ problem: loadProblem(definitions.failure, from, name) } as const)
@@ -968,22 +986,47 @@ export const layer = Layer.effectContext(
     const where = Option.getOrElse(override, () => config.workflowsDir);
     const authorize = authorizeWorkbenchStart(yield* WorkbenchDispatchStore);
     const availability = yield* WorkbenchAvailability.make;
-    const agents = Layer.effect(WorkflowAgents, Effect.map(WorkflowAgents, (service) => guardWorkbenchAgents(service, availability.checkStep))).pipe(Layer.provide(WorkflowAgentThreads.layer));
+    const reviews = yield* WorkbenchRuntimeReviews;
+    const files = yield* Effect.serviceOption(WorkbenchFiles);
+    const agents = Layer.effect(
+      WorkflowAgents,
+      Effect.map(WorkflowAgents, (service) =>
+        guardWorkbenchAgents(service, availability.checkStep),
+      ),
+    ).pipe(Layer.provide(WorkflowAgentThreads.layer));
     const changes = yield* settings.subscribeChanges;
     const gated = yield* gate(
       make(
         Effect.map(
           Effect.promise((): Promise<typeof WorkflowEngine> => import("./WorkflowEngine.ts")),
-          (engine) => (definitions) => Layer.effect(Workflows.Workflows,
-            Effect.map(Workflows.Workflows, (service) => guardWorkbenchStarts(service, authorize)),
-          ).pipe(Layer.provide(engine.layer(definitions).pipe(Layer.provide(agents), Layer.provide(forge)))),
+          (engine) => (definitions) =>
+            Layer.effect(
+              Workflows.Workflows,
+              Effect.map(Workflows.Workflows, (service) =>
+                guardWorkbenchStarts(service, authorize),
+              ),
+            ).pipe(
+              Layer.provide(
+                engine
+                  .layer(definitions)
+                  .pipe(
+                    Layer.provide(agents),
+                    Layer.provide(forge),
+                    Layer.provide(
+                      Option.isSome(files)
+                        ? Layer.succeed(WorkbenchFiles, files.value)
+                        : Layer.empty,
+                    ),
+                  ),
+              ),
+            ),
         ),
         where,
         sql`SELECT 1 FROM workflow_runs LIMIT 1`.pipe(
           Effect.map((rows) => rows.length > 0),
           Effect.orElseSucceed(() => true),
         ),
-        [makeWorkbenchExecutor(authorize)],
+        [makeWorkbenchExecutor(authorize, reviews)],
       ),
       where,
     );
