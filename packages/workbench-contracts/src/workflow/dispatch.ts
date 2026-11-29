@@ -1,3 +1,14 @@
+export interface FirstDispatchPreview {
+  draftRevision: number;
+  versionNumber: number;
+  confirmed: boolean;
+  structureProblems: import("./types.ts").WorkflowProblem[];
+  form: WorkflowDispatchDefinition["form"];
+  deliverable: string;
+  steps: Array<{ id: string; title: string; owner: string; mode: "execution" | "humanReview" }>;
+  materials: Array<{ materialId: string; name: string }>;
+}
+
 export interface WorkflowDispatchDefinition {
   form: {
     title: string;

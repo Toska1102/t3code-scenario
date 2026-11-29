@@ -90,7 +90,7 @@ function stepLimits(step: WorkflowStep, before: TeamGraphNode, current: TeamGrap
 }
 
 export function workflowDispatchForm(
-  version: WorkflowVersionRecord,
+  version: Pick<WorkflowVersionRecord, "name" | "description" | "inputFields">,
 ): WorkflowDispatchDefinition["form"] {
   if (
     version.inputFields.some(
@@ -113,6 +113,22 @@ export function workflowDispatchForm(
       help: field.description,
     })),
   };
+}
+
+export function workflowDispatchStepIds(version: Pick<WorkflowVersionRecord, "steps" | "inputFields">) {
+  const used = new Set(version.inputFields.map((field) => field.key));
+  const ordered = [
+    ...version.steps.filter((step) => step.mode === "execution"),
+    ...version.steps.filter((step) => step.mode === "humanReview"),
+  ];
+  return new Map(
+    ordered.map((step, index) => {
+      let id = /^[A-Za-z][A-Za-z0-9_]*$/.test(step.id) ? step.id : `step_${index + 1}`;
+      while (used.has(id)) id += "_";
+      used.add(id);
+      return [step.id, id] as const;
+    }),
+  );
 }
 
 export function workflowDispatchDefinition(
@@ -226,14 +242,7 @@ export function workflowDispatchDefinition(
         reviewed[0]!.id,
       );
   }
-  const usedIds = new Set(version.inputFields.map((field) => field.key));
-  const wireIds = new Map<string, string>();
-  for (const [index, step] of [...execution, ...reviews].entries()) {
-    let id = /^[A-Za-z][A-Za-z0-9_]*$/.test(step.id) ? step.id : `step_${index + 1}`;
-    while (usedIds.has(id)) id += "_";
-    usedIds.add(id);
-    wireIds.set(step.id, id);
-  }
+  const wireIds = workflowDispatchStepIds(version);
   const snapshot: WorkflowDispatchDefinition["snapshot"] = {
     workflowVersionId: version.versionId,
     projectId: version.projectId,

@@ -1,5 +1,7 @@
 import type * as NodeSqlite from "node:sqlite";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import type * as SqlClient from "effect/sql/SqlClient";
 import type {
   TeamGraphSnapshot,
   WorkflowDraft,
@@ -24,6 +26,24 @@ export class WorkflowHistoryTooLarge extends Schema.TaggedError<WorkflowHistoryT
   "WorkflowHistoryTooLarge",
   { message: Schema.String },
 ) {}
+
+const encodeSnapshot = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+// The dispatch transaction's Effect SQL connection must write the version and task together.
+export const writeDispatchConfirmation = Effect.fn("WorkflowStore.writeDispatchConfirmation")(
+  function* (
+    sql: SqlClient.SqlClient,
+    projectId: string,
+    draft: WorkflowDraft,
+    version: WorkflowVersionRecord,
+  ) {
+    const next = confirmedDraft(draft, version);
+    const updated = yield* sql`UPDATE workbench_workflow_drafts SET revision = ${next.revision}, snapshot = ${yield* encodeSnapshot(next)} WHERE id = ${draft.id} AND project_id = ${projectId} AND revision = ${draft.revision} RETURNING id`;
+    if (!updated.length) return false;
+    yield* sql`INSERT INTO workbench_workflow_versions VALUES(${draft.id}, ${version.versionNumber}, ${draft.revision}, ${version.versionId!}, ${yield* encodeSnapshot(version)})`;
+    return true;
+  },
+);
 
 export function openSqliteWorkflowStore(db: NodeSqlite.DatabaseSync, projectId: string) {
   db.exec(`CREATE TABLE IF NOT EXISTS workbench_workflow_drafts (
@@ -171,6 +191,14 @@ export function openSqliteWorkflowStore(db: NodeSqlite.DatabaseSync, projectId: 
       JSON.stringify(record),
     );
   };
+  const nextVersionNumber = (workflowId: string) => {
+    const latest = db
+      .prepare(
+        "SELECT MAX(version_number) AS versionNumber FROM workbench_workflow_versions WHERE workflow_id=?",
+      )
+      .get(workflowId) as { versionNumber: number | null };
+    return (latest.versionNumber ?? 0) + 1;
+  };
   const readVersions = (workflowId?: string, beforeVersion = Number.MAX_SAFE_INTEGER) => {
     if (workflowId !== undefined) {
       const sizes = db
@@ -218,6 +246,7 @@ export function openSqliteWorkflowStore(db: NodeSqlite.DatabaseSync, projectId: 
   };
   return {
     context,
+    nextVersionNumber,
     createDraft: async (draft, key) =>
       transaction(() => {
         const previous = key
@@ -259,12 +288,7 @@ export function openSqliteWorkflowStore(db: NodeSqlite.DatabaseSync, projectId: 
               },
             ],
           };
-        const latest = db
-          .prepare(
-            "SELECT MAX(version_number) AS versionNumber FROM workbench_workflow_versions WHERE workflow_id=?",
-          )
-          .get(workflowId) as { versionNumber: number | null };
-        const versionNumber = (latest.versionNumber ?? 0) + 1;
+        const versionNumber = nextVersionNumber(workflowId);
         const version = {
           ...record,
           projectId,
@@ -293,5 +317,5 @@ export function openSqliteWorkflowStore(db: NodeSqlite.DatabaseSync, projectId: 
     getVersionByDraftRevision: async (id, revision) => getVersionByDraftRevision(id, revision),
     listVersions: async (id, before) => readVersions(id, before),
     allVersions: async () => readVersions(),
-  } satisfies WorkflowStore & { context: typeof context };
+  } satisfies WorkflowStore & { context: typeof context; nextVersionNumber: typeof nextVersionNumber };
 }

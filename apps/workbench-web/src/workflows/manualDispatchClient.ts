@@ -1,8 +1,24 @@
-import type { ManualDispatchRequest, ManualDispatchSourceMaterials } from "@t3tools/contracts";
+import type { FirstDispatchRequest, ManualDispatchRequest, ManualDispatchSourceMaterials } from "@t3tools/contracts";
+import { workflowApiPath } from "../../../../packages/workbench-contracts/src/workflow/api";
+import type { FirstDispatchPreview } from "../../../../packages/workbench-contracts/src/workflow/dispatch";
 import { workbenchFetch } from "../http";
 import { readResponse } from "../projects/productClient";
 
 export type ManualDispatchInput = typeof ManualDispatchRequest.Type;
+export type FirstDispatchInput = typeof FirstDispatchRequest.Type;
+
+const firstDispatchPath = (projectId: string, workflowId: string) =>
+  `${workflowApiPath(projectId, workflowId)}/first-dispatch`;
+
+export async function loadFirstDispatch(projectId: string, workflowId: string, signal: AbortSignal) {
+  return readResponse<FirstDispatchPreview>(
+    await workbenchFetch(firstDispatchPath(projectId, workflowId), { signal, cache: "no-store" }),
+  );
+}
+
+export function dispatchDraft(projectId: string, workflowId: string, input: FirstDispatchInput, signal: AbortSignal) {
+  return submit(firstDispatchPath(projectId, workflowId), input, signal);
+}
 
 function dispatchPath(projectId: string, workflowId: string, version: string) {
   return `/api/workbench/projects/${encodeURIComponent(projectId)}/workflows/${encodeURIComponent(workflowId)}/versions/${encodeURIComponent(version)}/dispatch`;
@@ -35,8 +51,12 @@ export async function dispatchWorkflow(
 ) {
   if (!/^[1-9]\d*$/.test(version) || !Number.isSafeInteger(Number(version)))
     throw new Error("请先确认工作流，再派发此版本。");
+  return submit(dispatchPath(projectId, workflowId, version), input, signal);
+}
+
+async function submit(path: string, input: FirstDispatchInput | ManualDispatchInput, signal?: AbortSignal) {
   const receipt = await readResponse<{ taskId: string; runId: string }>(
-    await workbenchFetch(dispatchPath(projectId, workflowId, version), {
+    await workbenchFetch(path, {
       method: "POST",
       credentials: "same-origin",
       cache: "no-store",

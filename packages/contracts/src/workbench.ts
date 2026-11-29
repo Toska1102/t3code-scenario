@@ -37,7 +37,7 @@ const ManualDispatchMaterialIds = Schema.Array(Schema.String.check(Schema.isMinL
   Schema.isMaxLength(20),
 );
 
-export const ManualDispatchRequest = Schema.Struct({
+const dispatchSubmissionFields = {
   requestId: Schema.String.check(
     Schema.isMinLength(1),
     Schema.isMaxLength(200),
@@ -51,7 +51,17 @@ export const ManualDispatchRequest = Schema.Struct({
       materialIds: ManualDispatchMaterialIds.check(Schema.isMinLength(1)),
     }),
   ),
+};
+
+export const FirstDispatchRequest = Schema.Struct({
+  ...dispatchSubmissionFields,
+  draftRevision: Schema.Int.check(
+    Schema.isGreaterThanOrEqualTo(1),
+    Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER),
+  ),
 });
+
+export const ManualDispatchRequest = Schema.Struct(dispatchSubmissionFields);
 
 export interface ManualDispatchSourceMaterials {
   readonly fields: Readonly<Record<string, string>>;

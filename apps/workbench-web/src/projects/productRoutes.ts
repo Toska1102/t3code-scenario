@@ -11,6 +11,7 @@ export type ProductRoute =
       workflowId: string;
       version: string;
       dispatchOrigin?: DispatchOrigin;
+      stepId?: string;
     }
   | { page: "task"; projectId: string; taskId: string }
   | { page: "goal-task"; projectId: string; taskId: string }
@@ -44,9 +45,11 @@ export function routeHref(route: ProductRoute): string {
     case "workflow":
     case "dispatch": {
       const origin = route.dispatchOrigin;
-      const query = origin
-        ? `?${new URLSearchParams({ fromVersion: origin.version, ...(origin.taskId ? { fromTask: origin.taskId } : {}) })}`
-        : "";
+      const params = new URLSearchParams({
+        ...(origin ? { fromVersion: origin.version, ...(origin.taskId ? { fromTask: origin.taskId } : {}) } : {}),
+        ...(route.page === "workflow" && route.stepId ? { step: route.stepId } : {}),
+      });
+      const query = params.size ? `?${params}` : "";
       return `#/projects/${encode(route.projectId)}/workflows/${encode(route.workflowId)}/versions/${encode(route.version)}${route.page === "dispatch" ? "/dispatch" : ""}${query}`;
     }
     case "task":
@@ -102,6 +105,7 @@ export function parseProductRoute(hash: string): ProductRoute {
           fromVersion && /^[1-9]\d*$/.test(fromVersion)
             ? { dispatchOrigin: { version: fromVersion, ...(taskId ? { taskId } : {}) } }
             : {};
+        const stepId = params.get("step");
         if (segments.length === 6)
           return {
             page: "workflow",
@@ -109,6 +113,7 @@ export function parseProductRoute(hash: string): ProductRoute {
             workflowId: segments[3],
             version: segments[5],
             ...dispatchOrigin,
+            ...(stepId ? { stepId } : {}),
           };
         if (segments.length === 7 && segments[6] === "dispatch")
           return {

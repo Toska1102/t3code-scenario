@@ -121,6 +121,7 @@ const harness = Effect.fnUntraced(function* (
     noTools?: boolean;
     reviewed?: boolean;
     policy?: { tools: string[] | null; tokenLimit: number | null };
+    firstDispatch?: boolean;
   } = {},
 ) {
   const filesystem = yield* FileSystem.FileSystem;
@@ -265,13 +266,26 @@ const harness = Effect.fnUntraced(function* (
       },
     ];
   }
-  const confirmed = yield* Effect.promise(() =>
-    author.confirmDraft(draft.id, draft.revision, confirmedDraft),
-  );
-  expect(confirmed, JSON.stringify(confirmed)).toMatchObject({
-    ok: true,
-    value: { versionNumber: 1 },
-  });
+  if (options.firstDispatch) {
+    confirmedDraft.inputFields.push({
+      key: "resume",
+      label: "Resume",
+      kind: "file",
+      required: true,
+      description: "Candidate evidence",
+    });
+    const saved = yield* Effect.promise(() => author.saveDraft(confirmedDraft));
+    if (!saved.ok) throw new Error(JSON.stringify(saved.problems));
+    Object.assign(confirmedDraft, saved.value);
+  } else {
+    const confirmed = yield* Effect.promise(() =>
+      author.confirmDraft(draft.id, draft.revision, confirmedDraft),
+    );
+    expect(confirmed, JSON.stringify(confirmed)).toMatchObject({
+      ok: true,
+      value: { versionNumber: 1 },
+    });
+  }
   const sqlLayer = NodeSqliteClient.layer({ filename });
   const keyValuesLayer = layerKeyValues.pipe(Layer.provideMerge(sqlLayer));
   yield* Effect.provide(
@@ -446,6 +460,15 @@ const harness = Effect.fnUntraced(function* (
           Context.make(EnvironmentAuth.EnvironmentAuth, auth),
         ),
       );
+    const readWorkflow = (suffix: string, token = session.token) =>
+      Effect.promise(() =>
+        handler(
+          new Request(`http://localhost${base.split("/versions/")[0]}${suffix}`, {
+            headers: { authorization: `Bearer ${token}` },
+          }),
+          Context.make(EnvironmentAuth.EnvironmentAuth, auth),
+        ),
+      );
     const source = (taskId: string, token = session.token, endpoint = base) =>
       Effect.promise(() =>
         handler(
@@ -467,6 +490,7 @@ const harness = Effect.fnUntraced(function* (
     });
     return {
       request,
+      readWorkflow,
       source,
       submit,
       store,
@@ -1539,6 +1563,79 @@ it.live("accepts a ready legacy provider snapshot with no optional availability 
       });
       const result = yield* server.submit("legacy-availability");
       expect((yield* server.store.get(result.taskId)).runId).toBe(result.runId);
+    }),
+  ),
+);
+
+it.live("previews a draft without confirming, then commits confirmation and dispatch together", () =>
+  live(
+    Effect.gen(function* () {
+      const fixture = yield* harness({ firstDispatch: true });
+      const server = yield* fixture.boot({ blocked: true });
+      const attachment = yield* server.files.stage({
+        scope: { kind: "project", projectId: "project" },
+        actor: { kind: "workbench-admin", userId: "actual-admin" },
+        file: {
+          name: "resume.txt",
+          mimeType: "text/plain",
+          bytes: new TextEncoder().encode("candidate evidence"),
+        },
+      });
+      const saved = yield* Effect.promise(() =>
+        fixture.author.saveDraft({
+          ...fixture.confirmedDraft,
+          materials: [{ id: attachment.materialId, fileName: "resume.txt" }],
+        }),
+      );
+      if (!saved.ok) throw new Error(JSON.stringify(saved.problems));
+      const preview = yield* server.readWorkflow("/first-dispatch");
+      expect(preview.status).toBe(200);
+      expect(yield* Effect.promise(() => preview.json())).toMatchObject({
+        draftRevision: saved.value.revision,
+        versionNumber: 1,
+        deliverable: "Candidate report",
+        materials: [{ materialId: attachment.materialId, name: "resume.txt" }],
+        form: { fields: expect.arrayContaining([{ id: "resume", label: "Resume", kind: "file", required: true, help: "Candidate evidence" }]) },
+      });
+      const endpoint = fixture.base.replace("/versions/1/dispatch", "/first-dispatch");
+      const command = { requestId: "first", draftRevision: saved.value.revision, input };
+      expect((yield* server.request(command, fixture.settingsOnly.token, endpoint)).status).toBe(403);
+      expect((yield* server.request(command, fixture.session.token, endpoint)).status).toBe(422);
+      expect((yield* server.request({ ...command, input: { ...input, resume: "missing" }, materialIds: ["missing"] }, fixture.session.token, endpoint)).status).toBe(422);
+      expect((yield* server.readWorkflow("/versions/1")).status).toBe(404);
+      expect(yield* server.store.intents).toEqual([]);
+      expect(yield* server.workflows.list()).toEqual([]);
+
+      fixture.reviseOrganization(8);
+      const accepted = {
+        ...command,
+        input: { ...input, resume: attachment.materialId },
+        materialIds: [attachment.materialId],
+      };
+      const [response, repeated] = yield* Effect.all([
+        server.request(accepted, fixture.session.token, endpoint),
+        server.request(accepted, fixture.anotherSession.token, endpoint),
+      ], { concurrency: 2 });
+      expect(response.status).toBe(200);
+      const result = receipt(yield* Effect.promise(() => response.json()));
+      expect(yield* server.store.get(result.taskId)).toMatchObject({
+        workflowVersionId: "workflow/v1",
+        input: accepted.input,
+        materialIds: accepted.materialIds,
+        snapshot: { organizationRevision: 8 },
+      });
+      const confirmed = yield* server.readWorkflow("/versions/1");
+      expect(yield* Effect.promise(() => confirmed.json())).toMatchObject({
+        deliverable: "Candidate report",
+        confirmedBy: expect.stringMatching(/^actual-admin:/),
+        teamGraph: { revision: 8 },
+      });
+      expect(repeated.status).toBe(200);
+      expect(yield* Effect.promise(() => repeated.json())).toEqual(result);
+      const retry = yield* server.request(accepted, fixture.anotherSession.token, endpoint);
+      expect(yield* Effect.promise(() => retry.json())).toEqual(result);
+      expect((yield* server.request({ ...accepted, requestId: "other" }, fixture.session.token, endpoint)).status).toBe(409);
+      expect(yield* server.workflows.list()).toHaveLength(1);
     }),
   ),
 );

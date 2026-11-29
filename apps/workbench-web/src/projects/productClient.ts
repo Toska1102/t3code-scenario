@@ -36,7 +36,13 @@ export async function readResponse<Body>(response: Response): Promise<Body> {
             : response.status === 404
               ? "此资源不存在，或服务尚未接入。"
               : `请求失败（HTTP ${response.status}），请重试。`;
-    throw Object.assign(new Error(message), { status: response.status, code });
+    const details = error && typeof error === "object" ? error : {};
+    throw Object.assign(new Error(message), {
+      status: response.status,
+      code,
+      ...("stepId" in details && typeof details.stepId === "string" ? { stepId: details.stepId } : {}),
+      ...("repair" in details && typeof details.repair === "string" ? { repair: details.repair } : {}),
+    });
   }
   if (body === null) throw new Error("服务返回了无法读取的数据，请重试。");
   return body as Body;

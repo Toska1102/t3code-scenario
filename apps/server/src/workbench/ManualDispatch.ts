@@ -1,5 +1,10 @@
-import { ManualDispatchRequest, type ManualDispatchSourceMaterials } from "@t3tools/contracts";
+import {
+  FirstDispatchRequest,
+  ManualDispatchRequest,
+  type ManualDispatchSourceMaterials,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -9,11 +14,17 @@ import * as SqlClient from "effect/sql/SqlClient";
 import {
   openSqliteWorkflowStore,
   WorkflowScopeError,
+  writeDispatchConfirmation,
 } from "../../../../packages/workbench-adapters/src/sqlite/workflowStore.ts";
 import {
   workflowDispatchDefinition,
+  workflowDispatchForm,
+  workflowDispatchStepIds,
   WorkflowDispatchUnsupported,
 } from "../../../../packages/workbench-core/src/workflow/dispatch.ts";
+import type { FirstDispatchPreview } from "../../../../packages/workbench-contracts/src/workflow/dispatch.ts";
+import { workflowVersionContent } from "../../../../packages/workbench-core/src/workflow/service.ts";
+import { confirmProblems } from "../../../../packages/workbench-core/src/workflow/validation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { KeyValues } from "../workflows/stepServices.ts";
 import * as WorkbenchDispatch from "./WorkbenchDispatch.ts";
@@ -32,15 +43,15 @@ export class ManualDispatchError extends Schema.TaggedError<ManualDispatchError>
     message: Schema.String,
     taskId: Schema.optional(Schema.String),
     stepId: Schema.optional(Schema.String),
+    repair: Schema.optional(Schema.Literals(["workflow", "agents", "project", "organization", "inputs"])),
     cause: Schema.optional(Schema.Unknown),
   },
 ) {}
 
-type Submission = typeof ManualDispatchRequest.Type & {
-  readonly projectId: string;
-  readonly workflowId: string;
-  readonly version: number;
-};
+type WorkflowScope = { readonly projectId: string; readonly workflowId: string };
+type ConfirmedSubmission = WorkflowScope & typeof ManualDispatchRequest.Type & { readonly version: number };
+type FirstSubmission = WorkflowScope & typeof FirstDispatchRequest.Type;
+type Submission = ConfirmedSubmission | FirstSubmission;
 
 export class ManualDispatch extends Context.Service<
   ManualDispatch,
@@ -49,24 +60,39 @@ export class ManualDispatch extends Context.Service<
       scope: { projectId: string; workflowId: string; version: number; taskId: string },
       actor: string,
     ) => Effect.Effect<ManualDispatchSourceMaterials, ManualDispatchError>;
-    readonly submit: (
-      command: Submission,
+    readonly previewFirst: (
+      scope: WorkflowScope,
       actor: string,
+    ) => Effect.Effect<FirstDispatchPreview, ManualDispatchError>;
+    readonly submit: (
+      command: ConfirmedSubmission,
+      actor: string,
+    ) => Effect.Effect<{ taskId: string; runId: string }, ManualDispatchError>;
+    readonly submitFirst: (
+      command: FirstSubmission,
+      actor: string,
+      confirmedBy: string,
     ) => Effect.Effect<{ taskId: string; runId: string }, ManualDispatchError>;
   }
 >()("t3/workbench/ManualDispatch") {}
 
-const invalid = (message: string, stepId?: string, cause?: unknown) =>
+const invalid = (
+  message: string,
+  stepId?: string,
+  cause?: unknown,
+  repair?: ManualDispatchError["repair"],
+) =>
   new ManualDispatchError({
     status: 422,
     code: "dispatch.refused",
     message,
     ...(stepId === undefined ? {} : { stepId }),
+    ...(repair === undefined ? {} : { repair }),
     ...(cause === undefined ? {} : { cause }),
   });
 const fingerprint = (command: Submission) =>
   JSON.stringify({
-    version: command.version,
+    ...("version" in command ? { version: command.version } : { draftRevision: command.draftRevision }),
     input: Object.entries(command.input).sort(([left], [right]) => left.localeCompare(right)),
     materialIds: [...new Set(command.materialIds ?? [])].sort(),
     ...(command.reuse && {
@@ -77,10 +103,18 @@ const fingerprint = (command: Submission) =>
     }),
   });
 const submissionKey = (command: Submission, actor: string) =>
-  `manual/${JSON.stringify([actor, command.projectId, command.workflowId, command.requestId])}`;
+  `${"version" in command ? "manual" : "manual-first"}/${JSON.stringify([actor, command.projectId, command.workflowId, command.requestId])}`;
 const isWorkflowScopeError = Schema.is(WorkflowScopeError);
 const isWorkflowDispatchUnsupported = Schema.is(WorkflowDispatchUnsupported);
 const isManualDispatchRequest = Schema.is(ManualDispatchRequest);
+const isFirstDispatchRequest = Schema.is(FirstDispatchRequest);
+const staleDraft = () =>
+  new ManualDispatchError({
+    status: 409,
+    code: "dispatch.draft.changed",
+    message: "The draft changed or was confirmed. Reopen the draft to review the latest version.",
+    repair: "workflow",
+  });
 
 const make = Effect.gen(function* () {
   const { db } = yield* WorkflowDatabase;
@@ -187,40 +221,43 @@ const make = Effect.gen(function* () {
       status: 422,
       code: "dispatch.material.unavailable",
       message: "A selected material is unavailable or belongs to another project or administrator.",
+      repair: "inputs",
       cause,
     });
-  return ManualDispatch.of({
-    sourceMaterials: Effect.fn("ManualDispatch.sourceMaterials")(function* (scope, actor) {
-      const task = yield* sourceTask(scope);
-      if (!task.materialIds?.length || Option.isNone(files)) return { fields: {}, materials: [] };
-      const workflowStore = yield* io(() => openSqliteWorkflowStore(db, scope.projectId));
-      const version = yield* loadVersion(scope, workflowStore);
-      const fileFields = new Set(
-        version.inputFields.filter((field) => field.kind === "file").map((field) => field.key),
-      );
-      const available = yield* files.value
-        .list({ projectId: scope.projectId, actor: { kind: "workbench-admin", userId: actor } })
-        .pipe(Effect.mapError(materialUnavailable));
-      const attached = new Set(task.materialIds);
-      const materials = available
-        .filter((material) => attached.has(material.materialId))
-        .map(({ materialId, name }) => ({ materialId, name }));
-      const ids = new Set(materials.map((material) => material.materialId));
-      return {
-        fields: Object.fromEntries(
-          Object.entries(task.input).filter(
-            ([field, value]) => fileFields.has(field) && ids.has(value),
-          ),
-        ),
-        materials,
-      };
-    }),
-    submit: Effect.fn("ManualDispatch.submit")(function* (command, actor) {
+  const loadDraft = Effect.fn("ManualDispatch.loadDraft")(function* (
+    scope: WorkflowScope,
+    workflowStore: ReturnType<typeof openSqliteWorkflowStore>,
+  ) {
+    const draft = yield* Effect.tryPromise({
+      try: () => workflowStore.getDraft(scope.workflowId),
+      catch: (cause) => new ManualDispatchError({
+        status: 500,
+        code: "dispatch.storage.failed",
+        message: "Cannot read the workflow draft.",
+        cause,
+      }),
+    });
+    if (!draft) return yield* new ManualDispatchError({
+      status: 404,
+      code: "workflow.notFound",
+      message: "This workflow draft does not exist in this project.",
+    });
+    return draft;
+  });
+  const methods = {
+    submit: Effect.fn("ManualDispatch.submit")(function* (
+      command: Submission,
+      actor: string,
+      confirmedBy = actor,
+    ) {
+      const draftRevision = "draftRevision" in command ? command.draftRevision : undefined;
+      const first = !("version" in command);
+      const reuse = command.reuse;
       if (
         !actor.trim() ||
-        !Number.isSafeInteger(command.version) ||
-        command.version < 1 ||
-        !isManualDispatchRequest(command)
+        ("version" in command
+          ? !Number.isSafeInteger(command.version) || command.version < 1 || !isManualDispatchRequest(command)
+          : !isFirstDispatchRequest(command))
       )
         return yield* new ManualDispatchError({
           status: 400,
@@ -232,9 +269,9 @@ const make = Effect.gen(function* () {
       const submission = fingerprint(command);
       const workflowStore = yield* io(() => openSqliteWorkflowStore(db, command.projectId));
       const existing = Effect.gen(function* () {
-        const receipt = yield* keys.get(receiptKey);
         const known = yield* store.byKey(dispatchKey);
         if (known) {
+          const receipt = yield* keys.get(receiptKey);
           if (receipt !== submission)
             return yield* new ManualDispatchError({
               status: 409,
@@ -252,24 +289,62 @@ const make = Effect.gen(function* () {
         : yield* Effect.gen(function* () {
             yield* enabled;
             const context = yield* io(() => workflowStore.context());
-            const version = yield* loadVersion(command, workflowStore);
-            const reusedIds = new Set(command.reuse?.materialIds);
+            const draft = first ? yield* loadDraft(command, workflowStore) : undefined;
+            if (draft && (draft.status !== "draft" || draft.revision !== draftRevision)) {
+              const duplicate = yield* existing;
+              if (duplicate) return { task: duplicate, form: [] };
+              return yield* staleDraft();
+            }
+            const version = "version" in command
+              ? yield* loadVersion(command, workflowStore)
+              : yield* Effect.gen(function* () {
+                  const current = draft!;
+                  const problem = confirmProblems(current, context.teamGraph)[0];
+                  if (problem) {
+                    const repair = !context.project.teamId
+                      ? "project"
+                      : problem.code === "organization.required" || problem.code === "step.owner.unbound"
+                        ? "organization"
+                        : "workflow";
+                    return yield* invalid(
+                      problem.message,
+                      problem.target.kind === "step" ? problem.target.id : undefined,
+                      undefined,
+                      repair,
+                    );
+                  }
+                  const versionNumber = yield* io(() =>
+                    workflowStore.nextVersionNumber(command.workflowId),
+                  );
+                  const confirmedAt = DateTime.formatIso(yield* DateTime.now);
+                  return {
+                    ...workflowVersionContent(current, context.teamGraph, confirmedAt, confirmedBy),
+                    projectId: command.projectId,
+                    versionNumber,
+                    versionId: `${command.workflowId}/v${versionNumber}`,
+                  };
+                });
+            const reusedIds = new Set(reuse?.materialIds);
             const newIds = new Set(command.materialIds);
             const materialIds = [...new Set([...newIds, ...reusedIds])];
             if (materialIds.length > 20 || [...reusedIds].some((id) => newIds.has(id)))
               return yield* invalid("Invalid material selection.");
-            if (command.reuse) {
+            if (reuse) {
               const source = yield* sourceTask({
                 projectId: command.projectId,
                 workflowId: command.workflowId,
-                taskId: command.reuse.taskId,
+                taskId: reuse.taskId,
               });
               if ([...reusedIds].some((id) => !source.materialIds?.includes(id)))
                 return yield* materialUnavailable();
             }
             const definition = yield* io(() =>
               workflowDispatchDefinition(version, context.teamGraph),
-            );
+            ).pipe(Effect.mapError((error) =>
+              first && error.code === "dispatch.revision.required"
+                ? new ManualDispatchError({ ...error, repair: "workflow" })
+                : error,
+            ));
             const snapshot = new ExecutionSnapshot(definition.snapshot);
             const allowedFields = new Set(definition.form.fields.map((field) => field.id));
             if (Object.keys(command.input).some((key) => !allowedFields.has(key)))
@@ -284,10 +359,24 @@ const make = Effect.gen(function* () {
                   `Field "${field.label}" must reference a selected uploaded material.`,
                 );
             }
+            const stepIds = first
+              ? new Map([...workflowDispatchStepIds(version)].map(([id, runtimeId]) => [runtimeId, id] as const))
+              : undefined;
+            const editorStepId = (id: string | undefined) =>
+              id === undefined ? undefined : (stepIds?.get(id) ?? id);
+            if (first) {
+              const missing = definition.form.fields.find(
+                (field) => field.required && !command.input[field.id]?.trim(),
+              );
+              if (missing)
+                return yield* invalid(`"${missing.label}" is required.`, undefined, undefined, "inputs");
+            }
             for (const step of snapshot.steps) {
-              yield* providers
-                .checkStep(step)
-                .pipe(Effect.mapError((error) => invalid(error.message, step.id, error)));
+              yield* providers.checkStep(step).pipe(
+                Effect.mapError((error) =>
+                  invalid(error.message, editorStepId(step.id), error, first ? "agents" : undefined),
+                ),
+              );
             }
             const refused = WorkbenchDispatch.checkDispatch({
               form: definition.form.fields,
@@ -298,7 +387,9 @@ const make = Effect.gen(function* () {
             if (refused)
               return yield* invalid(
                 refused.message,
-                "stepId" in refused ? refused.stepId : undefined,
+                editorStepId("stepId" in refused ? refused.stepId : undefined),
+                undefined,
+                first ? "workflow" : undefined,
               );
             if (
               context.project.workDirectory !== null &&
@@ -309,6 +400,9 @@ const make = Effect.gen(function* () {
             )
               return yield* invalid(
                 "The project needs an existing work directory before dispatching.",
+                undefined,
+                undefined,
+                first ? "project" : undefined,
               );
             if (materialIds.length > 0 && Option.isNone(files))
               return yield* invalid("Material storage is unavailable.");
@@ -343,6 +437,10 @@ const make = Effect.gen(function* () {
                       message:
                         "The organization or project changed during validation. Retry the same request.",
                     });
+                  if (
+                    draft &&
+                    !(yield* writeDispatchConfirmation(sql, command.projectId, draft, version))
+                  ) return yield* staleDraft();
                   const created = yield* store.register({
                     dispatchKey,
                     workflowVersionId: snapshot.workflowVersionId,
@@ -410,7 +508,68 @@ const make = Effect.gen(function* () {
         });
       return { taskId: registered.task.taskId, runId: launched.runId };
     }),
-  });
+    sourceMaterials: Effect.fn("ManualDispatch.sourceMaterials")(function* (
+      scope: WorkflowScope & { version: number; taskId: string },
+      actor: string,
+    ) {
+      const task = yield* sourceTask(scope);
+      if (!task.materialIds?.length || Option.isNone(files)) return { fields: {}, materials: [] };
+      const workflowStore = yield* io(() => openSqliteWorkflowStore(db, scope.projectId));
+      const version = yield* loadVersion(scope, workflowStore);
+      const fileFields = new Set(
+        version.inputFields.filter((field) => field.kind === "file").map((field) => field.key),
+      );
+      const available = yield* files.value
+        .list({ projectId: scope.projectId, actor: { kind: "workbench-admin", userId: actor } })
+        .pipe(Effect.mapError(materialUnavailable));
+      const attached = new Set(task.materialIds);
+      const materials = available
+        .filter((material) => attached.has(material.materialId))
+        .map(({ materialId, name }) => ({ materialId, name }));
+      const ids = new Set(materials.map((material) => material.materialId));
+      return {
+        fields: Object.fromEntries(
+          Object.entries(task.input).filter(
+            ([field, value]) => fileFields.has(field) && ids.has(value),
+          ),
+        ),
+        materials,
+      };
+    }),
+    previewFirst: Effect.fn("ManualDispatch.previewFirst")(function* (scope: WorkflowScope, actor: string) {
+      const workflowStore = yield* io(() => openSqliteWorkflowStore(db, scope.projectId));
+      const draft = yield* loadDraft(scope, workflowStore);
+      const { teamGraph } = yield* io(() => workflowStore.context());
+      const versionNumber =
+        (draft.status === "confirmed" ? draft.lastConfirmedVersionNumber : null) ??
+        (yield* io(() => workflowStore.nextVersionNumber(scope.workflowId)));
+      const ids = new Set(draft.materials?.map((material) => material.id));
+      const available =
+        ids.size && Option.isSome(files)
+          ? yield* files.value
+              .list({ projectId: scope.projectId, actor: { kind: "workbench-admin", userId: actor } })
+              .pipe(Effect.mapError(materialUnavailable))
+          : [];
+      return {
+        draftRevision: draft.revision,
+        versionNumber,
+        confirmed: draft.status === "confirmed",
+        structureProblems: confirmProblems(draft, teamGraph),
+        form: yield* io(() => workflowDispatchForm(draft)),
+        deliverable: draft.deliverable,
+        steps: draft.steps.map(({ id, title, ownerId, mode }) => ({
+          id,
+          title,
+          mode,
+          owner: teamGraph.nodes.find((node) => node.id === ownerId)?.name ?? ownerId,
+        })),
+        materials: available
+          .filter((entry) => ids.has(entry.materialId))
+          .map(({ materialId, name }) => ({ materialId, name })),
+      };
+    }),
+  };
+  return ManualDispatch.of({ ...methods, submitFirst: methods.submit });
 });
 
 export const layer = Layer.effect(ManualDispatch, make);

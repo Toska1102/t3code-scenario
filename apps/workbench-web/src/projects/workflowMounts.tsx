@@ -29,6 +29,7 @@ function WorkflowEditor(props: {
   workflow: WorkflowLink;
   dispatchOrigin?: DispatchOrigin;
   openAgents: () => void;
+  stepId?: string;
 }) {
   const [attempt, setAttempt] = useState(0);
   return (
@@ -45,12 +46,14 @@ function WorkflowEditorSession({
   workflow,
   dispatchOrigin,
   openAgents,
+  stepId,
   onRetry,
 }: {
   projectId: string;
   workflow: WorkflowLink;
   dispatchOrigin?: DispatchOrigin;
   openAgents: () => void;
+  stepId?: string;
   onRetry: () => void;
 }) {
   const container = useRef<HTMLDivElement>(null);
@@ -168,27 +171,25 @@ function WorkflowEditorSession({
           dispatching = true;
           if (container.current) container.current.inert = true;
           async function continueDispatch() {
-            const confirmed =
-              version ??
-              (await editor!.controller.confirmOnly().then((result) => {
-                if (!result.ok)
-                  throw new Error(result.problems.map((problem) => problem.message).join("\n"));
-                return result.value;
-              }));
-            if (!confirmed) throw new Error("尚未生成已确认版本，请重新读取工作流。");
+            if (!version && editor?.controller.getState().dirty) {
+              if (!(await editor.controller.saveDraft())) return;
+            }
+            const saved = editor?.controller.getState().draft ?? current;
+            const targetVersion = version?.versionNumber ??
+              (saved.status === "confirmed" ? saved.lastConfirmedVersionNumber : null);
             if (active)
               window.location.hash = routeHref({
                 page: "dispatch",
                 projectId,
                 workflowId: current.id,
-                version: String(confirmed.versionNumber),
+                version: targetVersion === null ? "draft" : String(targetVersion),
                 ...origin,
               });
           }
           void continueDispatch()
             .catch((cause: unknown) => {
               if (active)
-                setError(cause instanceof Error ? cause.message : "无法确认工作流，请重试。");
+                setError(cause instanceof Error ? cause.message : translateRef.current("无法打开派发表单，请重试。", "Could not open the dispatch form. Try again."));
             })
             .finally(() => {
               dispatching = false;
@@ -196,6 +197,7 @@ function WorkflowEditorSession({
             });
         },
       });
+      if (stepId && draft.steps.some((step) => step.id === stepId)) editor.controller.selectStep(stepId);
       editorRef.current = editor;
     }
     void open().catch((cause) => {
@@ -207,7 +209,7 @@ function WorkflowEditorSession({
       editor?.destroy();
       editorRef.current = undefined;
     };
-  }, [projectId, workflow.id, workflow.version, originVersion, originTaskId, openAgents]);
+  }, [projectId, workflow.id, workflow.version, originVersion, originTaskId, openAgents, stepId]);
   return (
     <>
       <div ref={container} />
@@ -220,7 +222,7 @@ function WorkflowEditorSession({
   );
 }
 
-export function workflowMounts(openAgents: () => void): ProductMounts {
+export function workflowMounts(openAgents: () => void, openOrganization?: (teamId: string) => void): ProductMounts {
   return {
     createWorkflow,
     reviseWorkflow: async (projectId, workflow, t) => {
@@ -231,7 +233,13 @@ export function workflowMounts(openAgents: () => void): ProductMounts {
         t,
       );
     },
-    renderDispatch: (context) => <ManualDispatch {...context} />,
+    renderDispatch: (context) => (
+      <ManualDispatch
+        {...context}
+        openAgents={openAgents}
+        {...(openOrganization ? { openOrganization } : {})}
+      />
+    ),
     renderNewWorkflow: ({ project, identity }) => (
       <WorkflowComposer
         key={JSON.stringify([identity.sessionId, project.id])}
@@ -241,11 +249,12 @@ export function workflowMounts(openAgents: () => void): ProductMounts {
         mounts={{ createWorkflow }}
       />
     ),
-    renderWorkflow: ({ project, workflow, dispatchOrigin }) => (
+    renderWorkflow: ({ project, workflow, dispatchOrigin, stepId }) => (
       <WorkflowEditor
         projectId={project.id}
         workflow={workflow}
         openAgents={openAgents}
+        {...(stepId ? { stepId } : {})}
         {...(dispatchOrigin ? { dispatchOrigin } : {})}
       />
     ),

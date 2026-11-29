@@ -143,6 +143,7 @@ function MountedCapability({
       return mounts.renderWorkflow!({
         ...context,
         workflow: { id: route.workflowId, version: route.version },
+        ...(route.stepId ? { stepId: route.stepId } : {}),
         ...(route.dispatchOrigin ? { dispatchOrigin: route.dispatchOrigin } : {}),
       });
   }

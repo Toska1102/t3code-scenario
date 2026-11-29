@@ -205,6 +205,29 @@ describe("workflow editor controller", () => {
     expect(controller.getState().draft.memberIds).toEqual(["recruit"]);
   });
 
+  it("does not request a hard token cap for new steps when the organization is uncapped", () => {
+    const controller = new WorkflowEditorController(
+      operations(),
+      { confirm: () => true },
+      newDraft(),
+      {
+        ...graph,
+        nodes: graph.nodes.map((node) => ({
+          ...node,
+          tools: "",
+          allowedTools: null,
+          tokens: Number.MAX_SAFE_INTEGER,
+          tokenLimit: null,
+        })),
+      },
+    );
+    controller.addStep();
+    expect(controller.getState().draft.steps[0]?.config).toMatchObject({
+      tools: "",
+      tokens: Number.MAX_SAFE_INTEGER,
+    });
+  });
+
   it("adds unique steps after reopen, rejects cycles and previews dependency deletion", async () => {
     const initial = makeController();
     initial.addStep();

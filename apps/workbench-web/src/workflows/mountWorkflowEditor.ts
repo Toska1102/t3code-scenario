@@ -961,10 +961,16 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
     const tokens = el("input");
     tokens.type = "number";
     tokens.min = "1";
-    tokens.value = String(step.config.tokens);
+    const uncapped = ownerNode?.tokenLimit === null;
+    if (uncapped) tokens.placeholder = t("无 Token 硬上限（留空）", "No hard token limit (leave blank)");
+    tokens.value =
+      uncapped && step.config.tokens === Number.MAX_SAFE_INTEGER ? "" : String(step.config.tokens);
     tokens.addEventListener("change", () =>
       controller.updateStepConfig(step.id, {
-        tokens: Math.max(1, Math.floor(Number(tokens.value) || 1)),
+        tokens:
+          tokens.value === "" && !tokens.validity.badInput && uncapped
+            ? Number.MAX_SAFE_INTEGER
+            : Math.max(1, Math.floor(Number(tokens.value) || 1)),
       }),
     );
     runParams.append(labeled("Token", tokens));

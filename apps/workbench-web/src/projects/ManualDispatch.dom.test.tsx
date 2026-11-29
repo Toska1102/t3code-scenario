@@ -101,6 +101,76 @@ it("opens confirmed-version dispatch from the production editor and blocks closi
   expect(document.activeElement).toBe(trigger);
 });
 
+it("previews and cancels an unconfirmed draft, retains inputs after refusal, and submits through first dispatch", async () => {
+  using _dialog = installDialogMethods();
+  const native = await createNativeFixtures();
+  const draft: WorkflowDraft = {
+    ...native.draft,
+    status: "draft",
+    lastConfirmedVersionNumber: null,
+    lastConfirmedRevision: null,
+  };
+  const editorHash = "#/projects/recruiting/workflows/resume/versions/draft";
+  window.history.replaceState({}, "", `/${editorHash}`);
+  const commands: unknown[] = [];
+  const expectedInput = { input: { position: "Product Manager", resume: "configured-resume" }, draftRevision: draft.revision, materialIds: ["configured-resume"] };
+  using _transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (path.endsWith("/projects/recruiting")) return Response.json({ id: "recruiting", name: "招聘运营", teamId: "team", workDirectory: null });
+    if (path.endsWith("/agents")) return Response.json(await native.agents.getSnapshot());
+    if (path.endsWith("/workflows/resume")) return Response.json({ project: { id: "recruiting", name: "招聘运营" }, draft, teamGraph: native.graph, versions: [] });
+    if (path.endsWith("/first-dispatch")) {
+      if (init?.method === "POST") {
+        commands.push(JSON.parse(String(init.body)));
+        return commands.length === 1
+          ? Response.json({ error: { message: "当前 Agent 不可用", repair: "agents", stepId: draft.steps[0]?.id } }, { status: 422 })
+          : Response.json({ taskId: "first-task", runId: "first-run" });
+      }
+      return Response.json({
+        draftRevision: draft.revision, versionNumber: 1, confirmed: false, structureProblems: [], deliverable: draft.deliverable,
+        steps: [{ id: "review", title: "审核简历", owner: "招聘岗", mode: "execution" }],
+        materials: [{ materialId: "configured-resume", name: "resume.txt" }],
+        form: { title: "简历审核", description: "审核候选人", fields: [
+          { id: "position", label: "岗位", kind: "shortText", required: true, help: "" },
+          { id: "resume", label: "简历", kind: "file", required: true, help: "" },
+        ] },
+      });
+    }
+    if (path.includes("/tasks/first-task")) return Response.json({ error: { message: "fixture only" } }, { status: 404 });
+    throw new Error(`Unexpected request ${path}`);
+  });
+  await using screen = await renderDom(<ProductApp />);
+  await vi.waitFor(() => expect(screen.container.querySelector(".wb-workflow-editor")).not.toBeNull());
+  const trigger = [...screen.container.querySelectorAll<HTMLButtonElement>(".wb-workflow-editor button")].find((button) => button.textContent === "继续首次派发")!;
+  const open = async () => {
+    await act(() => trigger.click());
+    await vi.waitFor(() => expect(screen.container.querySelector(".product-dispatch-modal form")).not.toBeNull());
+    return screen.container.querySelector<HTMLDialogElement>(".product-dispatch-modal")!;
+  };
+  let dialog = await open();
+  expect(window.location.hash).toBe(`${editorHash}/dispatch`);
+  expect(dialog.textContent).toContain("确认版本预览 · v1");
+  expect(dialog.textContent).toContain(draft.deliverable);
+  expect(dialog.textContent).toContain("resume.txt");
+  expect(dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(true);
+  expect(commands).toEqual([]);
+  using _leave = vi.spyOn(window, "confirm").mockReturnValue(true);
+  await act(() => dialog.querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!.click());
+  await vi.waitFor(() => expect(window.location.hash).toBe(editorHash));
+  expect(commands).toEqual([]);
+  dialog = await open();
+  await fillInput(dialog.querySelector<HTMLInputElement>('input[name="position"]')!, "Product Manager");
+  await act(() => dialog.querySelector("form")!.requestSubmit());
+  await vi.waitFor(() => expect(dialog.textContent).toContain("当前 Agent 不可用"));
+  expect(dialog.textContent).toContain("返回编辑此步骤");
+  expect(dialog.querySelector<HTMLInputElement>('input[name="position"]')?.value).toBe("Product Manager");
+  expect(dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(true);
+  expect(commands).toEqual([expect.objectContaining(expectedInput)]);
+  await act(() => dialog.querySelector("form")!.requestSubmit());
+  await vi.waitFor(() => expect(window.location.hash).toBe("#/projects/recruiting/tasks/first-task"));
+  expect(commands[1]).toEqual(commands[0]);
+});
+
 it("keeps the invoking workflow mounted and restores its input and focus when dispatch closes", async () => {
   using _dialog = installDialogMethods();
   window.history.replaceState({}, "", "/#/projects/project-a/workflows/hiring/versions/4");

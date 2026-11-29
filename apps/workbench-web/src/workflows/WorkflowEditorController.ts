@@ -311,7 +311,8 @@ export class WorkflowEditorController {
       outputKey: "",
       outputLabel: "",
       tools: node?.allowedTools !== undefined ? node.tools : "读取文件",
-      tokens: Math.min(6000, node?.tokens ?? 6000),
+      tokens:
+        node?.tokenLimit === null ? Number.MAX_SAFE_INTEGER : Math.min(6000, node?.tokens ?? 6000),
       model: node?.model ?? "",
     };
   }

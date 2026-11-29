@@ -15,7 +15,7 @@ export async function verifyManualDispatch({
   const request = page.request;
   const historical = process.env.WORKBENCH_TEST_VERSION_REUSE === "1";
   const expectedBytes = "Historical input evidence.\n原始凭据\n";
-  const createConfirmed = async (policy = {}, attach = false) => {
+  const createWorkflow = async (policy = {}, attach = false, first = false) => {
     const created = await request.post(workflows, {
       data: {
         submissionKey: NodeCrypto.randomUUID(),
@@ -25,7 +25,8 @@ export async function verifyManualDispatch({
     });
     NodeAssert.ok(created.ok(), `Create draft returned ${created.status()}`);
     const { value: draft } = await created.json();
-    const version = await request.post(`${workflows}/${draft.id}/confirm`, {
+    const save = first ? request.put.bind(request) : request.post.bind(request);
+    const version = await save(`${workflows}/${draft.id}${first ? "" : "/confirm"}`, {
       data: {
         draft: {
           ...draft,
@@ -97,19 +98,21 @@ export async function verifyManualDispatch({
         },
       },
     });
-    const confirmed = await version.json();
+    const saved = await version.json();
     NodeAssert.ok(
-      confirmed.ok,
-      `Confirmation failed: ${confirmed.problems?.map((issue) => issue.code).join(",")}`,
+      saved.ok,
+      `Workflow setup failed: ${saved.problems?.map((issue) => issue.code).join(",")}`,
     );
     return {
       workflowId: draft.id,
+      editor: `${origin}/#/projects/${projectId}/workflows/${draft.id}/versions/draft`,
+      firstDispatch: `${workflows}/${draft.id}/first-dispatch`,
       dispatch: `${workflows}/${draft.id}/versions/1/dispatch`,
       route: `${origin}/#/projects/${projectId}/workflows/${draft.id}/versions/1/dispatch`,
       detail: `${workflows}/${draft.id}/versions/1`,
     };
   };
-  const { dispatch, route, workflowId } = await createConfirmed({}, historical);
+  const { dispatch, editor, firstDispatch, route, workflowId, detail } = await createWorkflow({}, historical, true);
   let sourceMaterial;
   const taskIds = new Set();
   const runIds = new Set();
@@ -133,7 +136,19 @@ export async function verifyManualDispatch({
   }
   for (let index = 0; index < 2; index++) {
     const marker = NodeCrypto.randomUUID();
-    await page.goto(route);
+    if (index === 0) {
+      await page.goto(editor);
+      const continueFirst = page.getByRole("button", { name: "继续首次派发", exact: true });
+      await continueFirst.click();
+      await page.getByRole("heading", { name: "确认版本预览 · v1", exact: true }).waitFor();
+      NodeAssert.equal((await request.get(detail)).status(), 404);
+      await page.getByRole("dialog").getByRole("button", { name: "取消", exact: true }).click();
+      await page.waitForURL((url) => url.hash.endsWith("/versions/draft"));
+      NodeAssert.equal((await request.get(detail)).status(), 404);
+      await continueFirst.click();
+    } else {
+      await page.goto(route);
+    }
     await page.getByRole("textbox", { name: /回执编号/ }).fill(marker);
     if (historical && index === 0) {
       await page
@@ -147,9 +162,9 @@ export async function verifyManualDispatch({
         });
     }
     const accepted = page.waitForResponse(
-      (response) => response.url() === dispatch && response.request().method() === "POST",
+      (response) => response.url() === (index === 0 ? firstDispatch : dispatch) && response.request().method() === "POST",
     );
-    await page.getByRole("button", { name: "派发并运行" }).click();
+    await page.getByRole("button", { name: index === 0 ? "确认并派发" : "派发并运行", exact: true }).click();
     const response = await accepted;
     const receipt = await response.json();
     NodeAssert.ok(
@@ -248,7 +263,7 @@ export async function verifyManualDispatch({
           node.id === "root" ? { ...node, ...constraint } : node,
         ),
       });
-      pinned = await createConfirmed(policy);
+      pinned = await createWorkflow(policy);
     } finally {
       await saveOrganization(defaults.organization);
     }

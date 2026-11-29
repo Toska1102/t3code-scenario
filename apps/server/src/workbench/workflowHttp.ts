@@ -2,6 +2,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthSettingsWriteScope,
+  FirstDispatchRequest,
   ManualDispatchRequest,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -26,6 +27,26 @@ const invalid = () =>
 const decodeManualDispatchRequest = Schema.decodeUnknownResult(ManualDispatchRequest, {
   onExcessProperty: "error",
 });
+
+const decodeFirstDispatchRequest = Schema.decodeUnknownResult(FirstDispatchRequest, {
+  onExcessProperty: "error",
+});
+const dispatchUnavailable = () =>
+  json({ error: { code: "dispatch.unavailable", message: "Manual dispatch is unavailable." } }, 503);
+const dispatchResponse = <A>(operation: Effect.Effect<A, ManualDispatch.ManualDispatchError>) =>
+  operation.pipe(
+    Effect.map((result) => json(result)),
+    Effect.catch(({ code, message, taskId, stepId, repair, status }) =>
+      Effect.succeed(json({ error: { code, message, taskId, stepId, repair } }, status)),
+    ),
+  );
+const operateScopeRequired = () => json({
+  error: {
+    code: "scope_required",
+    requiredScope: AuthOrchestrationOperateScope,
+    message: "当前会话没有派发执行权限。",
+  },
+}, 403);
 
 const handle = Effect.fn("workbench.workflows.http")(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
@@ -67,6 +88,26 @@ const handle = Effect.fn("workbench.workflows.http")(function* () {
         path.indexOf("/workflows/") + "/workflows/".length + encodeURIComponent(workflowId).length,
       )
     : "";
+  if (workflowId && suffix === "/first-dispatch" && (request.method === "GET" || request.method === "POST")) {
+    if (!session.scopes.includes(AuthOrchestrationOperateScope)) return operateScopeRequired();
+    if (url.search) return invalid();
+    const dispatcher = yield* Effect.serviceOption(ManualDispatch.ManualDispatch);
+    if (Option.isNone(dispatcher)) return dispatchUnavailable();
+    const scope = { projectId, workflowId };
+    if (request.method === "GET")
+      return yield* dispatchResponse(dispatcher.value.previewFirst(scope, session.subject));
+    const parsed = yield* request.json.pipe(Effect.result);
+    if (parsed._tag === "Failure") return invalid();
+    const decoded = decodeFirstDispatchRequest(parsed.success);
+    if (decoded._tag === "Failure") return invalid();
+    if (decoded.success.reuse && !session.scopes.includes(AuthOrchestrationReadScope))
+      return json({ error: { code: "scope_required", requiredScope: AuthOrchestrationReadScope } }, 403);
+    return yield* dispatchResponse(dispatcher.value.submitFirst(
+      { ...scope, ...decoded.success },
+      session.subject,
+      `${session.subject}:${session.sessionId}`,
+    ));
+  }
   let command: WorkbenchWorkflows.WorkflowCommand;
   if (request.method === "GET") {
     const source = /^\/versions\/([1-9]\d*)\/dispatch\/source$/.exec(suffix);
@@ -120,17 +161,7 @@ const handle = Effect.fn("workbench.workflows.http")(function* () {
     const body = parsed.success;
     const dispatchVersion = /^\/versions\/([1-9]\d*)\/dispatch$/.exec(suffix);
     if (workflowId && request.method === "POST" && dispatchVersion) {
-      if (!session.scopes.includes(AuthOrchestrationOperateScope))
-        return json(
-          {
-            error: {
-              code: "scope_required",
-              requiredScope: AuthOrchestrationOperateScope,
-              message: "当前会话没有派发执行权限。",
-            },
-          },
-          403,
-        );
+      if (!session.scopes.includes(AuthOrchestrationOperateScope)) return operateScopeRequired();
       if (url.search || !isRevision(Number(dispatchVersion[1]))) return invalid();
       const decoded = decodeManualDispatchRequest(body);
       if (decoded._tag === "Failure") return invalid();
@@ -140,39 +171,11 @@ const handle = Effect.fn("workbench.workflows.http")(function* () {
           403,
         );
       const dispatcher = yield* Effect.serviceOption(ManualDispatch.ManualDispatch);
-      if (Option.isNone(dispatcher))
-        return json(
-          { error: { code: "dispatch.unavailable", message: "Manual dispatch is unavailable." } },
-          503,
-        );
-      return yield* dispatcher.value
-        .submit(
-          {
-            ...decoded.success,
-            projectId,
-            workflowId,
-            version: Number(dispatchVersion[1]),
-          },
-          session.subject,
-        )
-        .pipe(
-          Effect.map((result) => json(result)),
-          Effect.catch((error) =>
-            Effect.succeed(
-              json(
-                {
-                  error: {
-                    code: error.code,
-                    message: error.message,
-                    ...(error.taskId === undefined ? {} : { taskId: error.taskId }),
-                    ...(error.stepId === undefined ? {} : { stepId: error.stepId }),
-                  },
-                },
-                error.status,
-              ),
-            ),
-          ),
-        );
+      if (Option.isNone(dispatcher)) return dispatchUnavailable();
+      return yield* dispatchResponse(dispatcher.value.submit(
+        { ...decoded.success, projectId, workflowId, version: Number(dispatchVersion[1]) },
+        session.subject,
+      ));
     }
     if (!workflowId && request.method === "POST") {
       if (
