@@ -159,10 +159,10 @@ function launchToConfig(
   return next;
 }
 
-async function modelsForInstance(
+export function modelsForInstance(
   snapshot: ServerProvider,
   deltas: WorkbenchAgentDeltas,
-): Promise<AgentInstanceModel[]> {
+): AgentInstanceModel[] {
   const prefs = deltas.models[snapshot.instanceId] ?? {};
   const discovered = snapshot.models.map((model) => {
     const pref = prefs[model.slug];
@@ -234,7 +234,7 @@ export function createT3AgentInstanceStore(deps: T3AgentInstanceStoreDeps): Agen
             driver,
           launch: launchFromConfig(driver, config?.config),
           envVars,
-          models: await modelsForInstance(snapshot, deltas),
+          models: modelsForInstance(snapshot, deltas),
           ...(lastCheck ? { lastCheck } : {}),
         });
       }

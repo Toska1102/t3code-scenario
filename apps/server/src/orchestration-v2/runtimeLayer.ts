@@ -348,6 +348,7 @@ const layerWorkflowsProvided = WorkflowRuntime.layer.pipe(
 );
 const layerWorkbenchGoalsProvided = WorkbenchGoals.layer.pipe(
   Layer.provide(WorkbenchFiles.layerService),
+  Layer.provide(WorkbenchAgentDeltas.layerConfig),
   Layer.provide(GoalProject.layer.pipe(Layer.provide(layerProjectService))),
   Layer.provide(GoalStore.layerDatabase),
   Layer.provide(WorkflowAgentThreads.layer.pipe(Layer.provide(WorkbenchFiles.layerService))),

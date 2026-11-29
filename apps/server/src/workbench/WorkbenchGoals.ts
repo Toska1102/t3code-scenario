@@ -5,6 +5,8 @@ import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import { ProviderInstanceId } from "@t3tools/contracts";
+import { isModelDispatchable } from "../../../../packages/workbench-core/src/agents/domain/AgentAvailability.ts";
 import {
   WorkbenchGoalPlan,
   WorkbenchGoalSnapshot,
@@ -20,6 +22,9 @@ import { createWorkbenchReviewSqliteStore } from "../../../../packages/workbench
 import type { WorkbenchReviewStep } from "../../../../packages/workbench-core/src/tasks/workbenchReview.ts";
 import { createWorkbenchReviewService } from "../../../../packages/workbench-core/src/tasks/workbenchReviewService.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as T3AgentDeltaFile from "./t3AgentDeltaFile.ts";
+import { modelsForInstance } from "./t3AgentInstanceStore.ts";
 import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
 import * as WorkflowProviderChecks from "../workflows/WorkflowProviderChecks.ts";
 import { jsonSchemaOf } from "../workflows/workflow.ts";
@@ -84,6 +89,8 @@ const make = Effect.gen(function* () {
   const agents = yield* WorkflowAgents;
   const files = yield* WorkbenchFiles;
   const providers = yield* ProviderRegistry;
+  const settings = yield* ServerSettings.ServerSettingsService;
+  const agentDeltas = yield* T3AgentDeltaFile.T3AgentDeltaFile;
   const checks = yield* WorkflowProviderChecks.make;
   const scope = yield* Scope.Scope;
   const active = new Map<string, Deferred.Deferred<void>>();
@@ -150,15 +157,20 @@ const make = Effect.gen(function* () {
     const provider = (yield* providers.getProviders).find(
       (item) => item.instanceId === model.instanceId,
     );
+    const configured = (yield* settings.getSettings.pipe(Effect.mapError(storageFailure)))
+      .providerInstances[ProviderInstanceId.make(model.instanceId)];
+    const deltas = yield* agentDeltas.read.pipe(Effect.mapError(storageFailure));
     if (
       !provider ||
-      !provider.enabled ||
+      !(configured?.enabled ?? provider.enabled) ||
       !provider.installed ||
       provider.auth.status !== "authenticated" ||
       provider.status === "error" ||
       provider.status === "disabled" ||
       provider.availability === "unavailable" ||
-      !provider.models.some((item) => item.slug === model.model)
+      !modelsForInstance(provider, deltas).some(
+        (item) => item.id === model.model && isModelDispatchable(item),
+      )
     ) {
       return yield* invalid(
         `Role ${node.name} has an unavailable provider or model. Restore its connection and reply here to retry.`,
@@ -198,7 +210,6 @@ const make = Effect.gen(function* () {
         ),
       );
     }
-    const model = yield* binding(node);
     if (activity.failed) activity = { attempt: activity.attempt + 1 };
     let turn = activity.turn;
     if (!turn) {
@@ -223,6 +234,7 @@ const make = Effect.gen(function* () {
                 ),
               )
           : undefined;
+      const model = yield* binding(node);
       turn = yield* agents
         .start({
           key: `workbench-goal/${taskId}/${activityKey}/${activity.attempt}`,
@@ -515,7 +527,19 @@ const make = Effect.gen(function* () {
             const item = current.steps.find((candidate) => candidate.id === entry.id)!;
             const attempt = reviewed.stepRuns[item.id]!.attempt;
             if (item.status === "succeeded" && item.attempt === attempt) return;
+            const returned = reviewed.reviews.findLast(
+              (record) => record.status === "returned" && record.returnToStepId === item.id,
+            );
+            const rework =
+              current.rework?.[item.id] ??
+              (returned && item.attempt < attempt
+                ? {
+                    review: returned,
+                    ...(item.output === undefined ? {} : { output: item.output }),
+                  }
+                : undefined);
             yield* change(taskId, (state) => {
+              if (rework) (state.rework ??= {})[item.id] = rework;
               const target = state.steps.find((candidate) => candidate.id === item.id)!;
               target.status = "running";
               target.attempt = attempt;
@@ -534,7 +558,7 @@ const make = Effect.gen(function* () {
               `leaf/${item.id}/${attempt}`,
               item.id,
               role,
-              `Role: ${role.name}\nResponsibility: ${role.responsibility}\nInstructions: ${role.prompt}\nOriginal goal: ${current.goal}\nSubtask: ${item.id}\nAttempt: ${attempt}\nInput: ${item.input}\nUpstream outputs: ${jsonText(upstream)}\nExpected output: ${item.expectedOutput}`,
+              `Role: ${role.name}\nResponsibility: ${role.responsibility}\nInstructions: ${role.prompt}\nOriginal goal: ${current.goal}\nSubtask: ${item.id}\nAttempt: ${attempt}\nInput: ${item.input}\nUpstream outputs: ${jsonText(upstream)}\nExpected output: ${item.expectedOutput}${rework ? `\nReview return and rejected output to correct: ${jsonText(rework)}` : ""}`,
               readText,
               false,
             );
@@ -543,6 +567,7 @@ const make = Effect.gen(function* () {
               const target = state.steps.find((candidate) => candidate.id === item.id)!;
               target.output = output;
               target.status = "succeeded";
+              delete state.rework?.[item.id];
             });
           }).pipe(
             Effect.catch((error) =>

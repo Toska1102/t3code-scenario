@@ -18,7 +18,7 @@ import {
   SubmitWorkbenchGoal,
 } from "../../../../packages/contracts/src/workbenchGoals.ts";
 import * as ServerHttp from "../http.ts";
-import { layerAuthenticatedAdmin, WorkbenchAdminScopes } from "./auth.ts";
+import { layerAuthenticatedAdmin, layerAuthenticatedExecutionAdmin, WorkbenchAdminScopes } from "./auth.ts";
 import { failEnvironmentScopeRequired } from "../auth/http.ts";
 import { GoalError } from "./WorkbenchGoalStore.ts";
 import { WorkbenchGoals } from "./WorkbenchGoals.ts";
@@ -94,8 +94,12 @@ const message = Effect.gen(function* () {
   return json(yield* (yield* WorkbenchGoals).message(projectId!, taskId!, subject, input));
 }).pipe(Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }));
 
-export const layer = HttpRouter.addAll([
-  HttpRouter.route("POST", "/api/workbench/projects/:projectId/goals", submit),
-  HttpRouter.route("GET", "/api/workbench/projects/:projectId/goals/:taskId", get),
-  HttpRouter.route("POST", "/api/workbench/projects/:projectId/goals/:taskId/messages", message),
-]).pipe(Layer.provide(layerAuthenticatedAdmin));
+export const layer = Layer.mergeAll(
+  HttpRouter.addAll([
+    HttpRouter.route("POST", "/api/workbench/projects/:projectId/goals", submit),
+    HttpRouter.route("POST", "/api/workbench/projects/:projectId/goals/:taskId/messages", message),
+  ]).pipe(Layer.provide(layerAuthenticatedExecutionAdmin)),
+  HttpRouter.add("GET", "/api/workbench/projects/:projectId/goals/:taskId", get).pipe(
+    Layer.provide(layerAuthenticatedAdmin),
+  ),
+);

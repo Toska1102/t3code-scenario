@@ -12,7 +12,11 @@ import * as Path from "effect/Path";
 import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { WorkbenchGoals, layer } from "./WorkbenchGoals.ts";
-import { ProjectId } from "@t3tools/contracts";
+import { ProjectId, ProviderInstanceId } from "@t3tools/contracts";
+import * as ServerConfig from "../config.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as T3AgentDeltaFile from "./t3AgentDeltaFile.ts";
+import { createT3AgentInstanceStore } from "./t3AgentInstanceStore.ts";
 import { GoalProject } from "./goalProjectLocation.ts";
 import { GoalDatabase } from "./WorkbenchGoalStore.ts";
 import * as Files from "./files/WorkbenchFiles.ts";
@@ -55,19 +59,29 @@ const database = (filename = ":memory:") => {
   return db;
 };
 
+const providerSnapshots = [
+  {
+    instanceId: "provider-1",
+    driver: "codex",
+    enabled: true,
+    installed: true,
+    auth: { status: "authenticated" },
+    status: "ready",
+    availability: "available",
+    models: [
+      { slug: "model-1", name: "Model 1", isDefault: true, isCustom: false, capabilities: null },
+    ],
+  } as never,
+];
 const providers = Layer.mock(ProviderRegistry)({
-  getProviders: Effect.succeed([
-    {
-      instanceId: "provider-1",
-      enabled: true,
-      installed: true,
-      auth: { status: "authenticated" },
-      status: "ready",
-      availability: "available",
-      models: [{ slug: "model-1", name: "Model 1", isCustom: false, capabilities: null }],
-    } as never,
-  ]),
+  getProviders: Effect.succeed(providerSnapshots),
 });
+const agentPreferences = Layer.mergeAll(
+  ServerSettings.layerTest(),
+  Layer.unwrap(
+    Effect.map(ServerConfig.ServerConfig, (config) => T3AgentDeltaFile.layer(config.stateDir)),
+  ).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-goal-preferences-" }))),
+);
 
 const plannedStep = (id: string, dependsOn: string[] = []) => ({
   id,
@@ -107,13 +121,13 @@ const scriptedAgents = (
 const withGoals = <Value, Error>(
   db: NodeSqlite.DatabaseSync,
   agents: WorkflowAgents["Service"],
-  test: Effect.Effect<Value, Error, WorkbenchGoals | Files.WorkbenchFiles | Scope.Scope>,
-  storageRoot?: string,
+  test: Effect.Effect<Value, Error, WorkbenchGoals | Files.WorkbenchFiles | Scope.Scope | T3AgentDeltaFile.T3AgentDeltaFile | ServerSettings.ServerSettingsService>,
+  storageRoot?: string | GoalProject["Service"]["resolve"],
 ) =>
   Effect.scoped(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const root = storageRoot ?? (yield* fs.makeTempDirectoryScoped());
+      const root = typeof storageRoot === "string" ? storageRoot : yield* fs.makeTempDirectoryScoped();
       const fileLayer = Files.layerAt({ storageRoot: root }).pipe(
         Layer.provide(layerTasks),
         Layer.provide(Layer.succeed(GoalDatabase, { database: db })),
@@ -134,12 +148,13 @@ const withGoals = <Value, Error>(
             Layer.provideMerge(fileLayer),
             Layer.provide(
               Layer.succeed(GoalProject, {
-                resolve: () => Effect.succeed(ProjectId.make("t3-project-1")),
+                resolve: typeof storageRoot === "function" ? storageRoot : () => Effect.succeed(ProjectId.make("t3-project-1")),
               }),
             ),
             Layer.provide(Layer.succeed(GoalDatabase, { database: db })),
             Layer.provide(Layer.succeed(WorkflowAgents, agents)),
             Layer.provide(providers),
+            Layer.provideMerge(agentPreferences),
             Layer.provide(NodeServices.layer),
           ),
         ),
@@ -336,6 +351,94 @@ it.effect("rejects foreign, missing, and excessive file receipts before recordin
       }),
     ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
   }),
+);
+
+it.effect.each([
+  { preference: "model", queued: false },
+  { preference: "agent", queued: false },
+  { preference: "model", queued: true },
+  { preference: "agent", queued: true },
+] as const)(
+  "honors persisted $preference disablement with queued=$queued",
+  ({ preference, queued }) =>
+    Effect.gen(function* () {
+      const db = database();
+      const workspaceQueued = Deferred.makeUnsafe<void>();
+      const continueWorkspace = Deferred.makeUnsafe<void>();
+      let workspaces = 0;
+      const agents = scriptedAgents((input) =>
+        Effect.succeed(
+          input.origin.step === "plan"
+            ? { message: "Research", needsInput: false, steps: [plannedStep("research")] }
+            : `${input.origin.step} output`,
+        ),
+      );
+      yield* withGoals(
+        db,
+        agents.service,
+        Effect.gen(function* () {
+          const goals = yield* WorkbenchGoals;
+          const deltas = yield* T3AgentDeltaFile.T3AgentDeltaFile;
+          const settings = yield* ServerSettings.ServerSettingsService;
+          const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
+          const store = createT3AgentInstanceStore({
+            snapshots: async () => providerSnapshots,
+            settings: {
+              getProviderInstance: async (instanceId) =>
+                (await runPromise(settings.getSettings)).providerInstances[
+                  ProviderInstanceId.make(instanceId)
+                ],
+              updateProviderInstanceConfigs: async (edits) => {
+                for (const edit of edits)
+                  await runPromise(
+                    settings.updateProviderInstance({
+                      operation: "upsert",
+                      instanceId: ProviderInstanceId.make(edit.instanceId),
+                      instance: edit.config,
+                    }),
+                  );
+              },
+            },
+            secrets: { readStored: async () => undefined, resolveReference: async () => undefined },
+            deltas: {
+              read: () => runPromise(deltas.read),
+              write: (value) => runPromise(deltas.write(value)),
+            },
+          });
+          const disable = Effect.promise(async () => {
+            const instances = await store.load();
+            if (preference === "model") instances[0]!.models[0]!.enabled = false;
+            else instances[0]!.enabled = false;
+            await store.save(instances);
+          });
+          if (!queued) yield* disable;
+          const { taskId } = yield* goals.submit("project-1", "admin", {
+            goal: "Report",
+            requestId: "disabled-preference",
+          });
+          if (queued) {
+            yield* Deferred.await(workspaceQueued);
+            yield* disable;
+          }
+          yield* Deferred.succeed(continueWorkspace, undefined);
+          yield* goals.awaitIdle(taskId);
+          expect(yield* goals.get("project-1", taskId)).toMatchObject({
+            status: "failed",
+            message: expect.stringContaining("unavailable"),
+            result: null,
+          });
+          expect(agents.calls.map((input) => input.origin.step)).toEqual(queued ? ["plan"] : []);
+        }),
+        () =>
+          Effect.gen(function* () {
+            if (queued && ++workspaces === 2) {
+              yield* Deferred.succeed(workspaceQueued, undefined);
+              yield* Deferred.await(continueWorkspace);
+            }
+            return ProjectId.make("t3-project-1");
+          }),
+      ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+    }),
 );
 
 it.live(
@@ -625,6 +728,7 @@ it.effect(
                 ],
               },
               node("draft", ["root"]),
+              node("independent", ["root"]),
               reviewer,
             ],
           },
@@ -636,7 +740,11 @@ it.effect(
             ? {
                 message: "Research then draft",
                 needsInput: false,
-                steps: [plannedStep("research"), plannedStep("draft", ["research"])],
+                steps: [
+                  plannedStep("research"),
+                  plannedStep("draft", ["research"]),
+                  plannedStep("independent"),
+                ],
               }
             : `${input.origin.step} reviewed output`,
         ),
@@ -655,7 +763,11 @@ it.effect(
             status: "waiting_review",
             result: null,
           });
-          expect(agents.calls.map((item) => item.origin.step)).toEqual(["plan", "research"]);
+          expect(agents.calls.map((item) => item.origin.step)).toEqual([
+            "plan",
+            "research",
+            "independent",
+          ]);
           const reviews = createWorkbenchReviewService({
             store: createWorkbenchReviewSqliteStore(db),
           });
@@ -664,7 +776,7 @@ it.effect(
             {
               ...entry,
               decision: "return",
-              reason: "Check the sources",
+              reason: "replace the outdated figures",
               returnToStepId: "research",
               requestId: "return-1",
             },
@@ -674,8 +786,14 @@ it.effect(
           yield* goals.awaitIdle(taskId);
           expect(yield* goals.get("project-1", taskId)).toMatchObject({
             status: "waiting_review",
-            steps: [{ id: "research", attempt: 2 }, { id: "draft" }],
+            steps: [{ id: "research", attempt: 2 }, { id: "draft" }, { id: "independent" }],
           });
+          const rework = agents.calls.filter((item) => item.origin.step === "research");
+          expect(rework).toHaveLength(2);
+          expect(rework[1]?.prompt).toContain("replace the outdated figures");
+          expect(rework[1]?.prompt).toContain("research reviewed output");
+          expect(rework[1]?.thread).toBeUndefined();
+          expect(agents.calls.filter((item) => item.origin.step === "independent")).toHaveLength(1);
           const next = reviews.listOpenReviews()[0]!;
           reviews.decideReview(
             { ...next, decision: "approve", requestId: "approve-2" },
@@ -688,7 +806,7 @@ it.effect(
           expect(reviews.getReviewHistory({ taskId, stepId: next.stepId })).toMatchObject([
             {
               status: "returned",
-              reason: "Check the sources",
+              reason: "replace the outdated figures",
               decidedByActorId: "deputy",
               assignedReviewerId: "review-owner",
             },

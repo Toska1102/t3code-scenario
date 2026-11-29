@@ -14,6 +14,7 @@ import { OrganizationDraft } from "@t3tools/contracts/workbenchOrganization";
 import { layerSchema } from "../../../../packages/workbench-adapters/src/sqlite/schema.ts";
 import { ServerConfig } from "../config.ts";
 import type { AgentTurn } from "../workflows/WorkflowAgents.ts";
+import type { WorkbenchReviewRecord } from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore.ts";
 
 export class GoalError extends Schema.TaggedError<GoalError>()("GoalError", {
   status: Schema.Number,
@@ -56,6 +57,7 @@ export interface GoalState extends Omit<Mutable<WorkbenchGoalSnapshot>, "steps">
   revision: number;
   rootThread?: string;
   executionContext?: GoalContext;
+  rework?: Record<string, { review: WorkbenchReviewRecord; output?: string }>;
   planSaved: boolean;
   messages: Array<{
     requestId: string;
