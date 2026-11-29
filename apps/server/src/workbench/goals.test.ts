@@ -7,6 +7,7 @@ import {
   MessageId,
   OrchestrationV2ProjectedTurnItem,
   ProjectId,
+  ProviderDriverKind,
   ThreadId,
   WorkbenchGoalSnapshot,
   type TaskDetailHistoryPage,
@@ -385,7 +386,11 @@ const withServer = <Value>(
       Layer.provide(AuthHttp.layerAuthenticatedAuth),
     ),
   ).pipe(
-    Layer.provide(ServerSettings.layerTest()),
+    Layer.provide(
+      ServerSettings.layerTest({
+        providerInstances: { "instance-1": { driver: ProviderDriverKind.make("codex") } },
+      }),
+    ),
     Layer.provideMerge(auth),
     Layer.provideMerge(ServerSecretStore.layer),
     Layer.provide(fixtures(options.review ?? false).pipe(Layer.provide(layerSchema))),
