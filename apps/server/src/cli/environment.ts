@@ -60,7 +60,7 @@ const runWithPeerLinks = Effect.fn("environment.runWithPeerLinks")(function* <A,
         ),
         Layer.provide(ServerEnvironment.layer.pipe(Layer.provide(ServerSecretStore.layer))),
         Layer.provide(
-          ServerSettings.layer.pipe(
+          ServerSettings.layerCliReader.pipe(
             Layer.provide(
               Layer.mergeAll(
                 ServerSecretStore.layer,

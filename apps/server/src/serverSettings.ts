@@ -293,7 +293,7 @@ export class ServerSettingsService extends Context.Service<
       patch?: ServerSettingsPatch,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
-    /** Update the stored provider instances under the settings write lock. */
+    /** Update stored provider instances and optionally publish the encoded Workbench deltas with them. */
     readonly updateProviderInstances: <E>(
       update: (instances: ProviderInstanceConfigMap) => Effect.Effect<ProviderInstanceConfigMap, E>,
       workbenchDeltas?: string,
@@ -739,7 +739,7 @@ function foldLegacyProjectSettings(
   };
 }
 
-const make = Effect.gen(function* () {
+const make = Effect.fn("ServerSettings.make")(function* (ownsSettings: boolean) {
   const { settingsPath, stateDir, secretsDir } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const pathService = yield* Path.Path;
@@ -921,7 +921,9 @@ const make = Effect.gen(function* () {
     capacity: 1,
     timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
   });
-  const recoverOnFirstLoad = Cache.get(firstRecovery, cacheKey);
+  const recoverOnFirstLoad = ownsSettings
+    ? Effect.asVoid(Cache.get(firstRecovery, cacheKey))
+    : Effect.void;
   const loadSettingsFromDisk = Effect.gen(function* () {
     yield* recoverOnFirstLoad;
     let settings = managed.defaults;
@@ -952,6 +954,7 @@ const make = Effect.gen(function* () {
 
     // A file that failed to decode must stay on disk for the user to repair.
     const settingsFileTrusted = Option.isNone(parseFailure);
+    const canMigrate = ownsSettings && settingsFileTrusted;
     const providerHistory = yield* sql<{
       readonly providerName: string;
       readonly providerInstanceId: string | null;
@@ -1013,9 +1016,7 @@ const make = Effect.gen(function* () {
       : loaded;
     // Remove retired keys only after copying secrets and writing the new file; failures retry on next load.
     const legacySecretsCopied = yield* Effect.forEach(
-      settingsFileTrusted
-        ? migrateLegacySourceControlSettings(folded, legacySourceControl).secretMoves
-        : [],
+      canMigrate ? migrateLegacySourceControlSettings(folded, legacySourceControl).secretMoves : [],
       (move) =>
         secretStore.get(move.from).pipe(
           Effect.flatMap((secret) =>
@@ -1030,19 +1031,18 @@ const make = Effect.gen(function* () {
         ),
     ).pipe(Effect.map((copied) => copied.every(Boolean)));
     const hasLegacySourceControl =
-      settingsFileTrusted &&
+      canMigrate &&
       legacySecretsCopied &&
       (legacySourceControl.bitbucket !== undefined || legacySourceControl.github !== undefined);
     const sourceControlMigration = hasLegacySourceControl
       ? migrateLegacySourceControlSettings(folded, legacySourceControl)
       : { settings: folded, secretMoves: [] };
-    const migrated = settingsFileTrusted
+    const migrated = canMigrate
       ? yield* moveInlineSettingsSecrets(sourceControlMigration.settings)
       : folded;
     if (
-      migrated !== loaded ||
-      (settingsFileTrusted && legacyProviders !== undefined) ||
-      hasLegacySourceControl
+      canMigrate &&
+      (migrated !== loaded || legacyProviders !== undefined || hasLegacySourceControl)
     ) {
       yield* writeSettingsAtomically(yield* encodeSettingsForWrite(migrated));
       for (const move of sourceControlMigration.secretMoves) {
@@ -1282,6 +1282,8 @@ const make = Effect.gen(function* () {
     );
 
   let pendingSettingsWrite = false;
+  // Reads during a write use the previous settings and secret values together.
+  let lastCommittedSettings: ServerSettings | undefined;
   const settlePendingSettingsWrite = Effect.gen(function* () {
     if (!pendingSettingsWrite) return;
     const committed = yield* recoverSettingsWrite();
@@ -1301,6 +1303,7 @@ const make = Effect.gen(function* () {
   ): Effect.Effect<ServerSettings, E | ServerSettingsError> =>
     writeSemaphore.withPermits(1)(
       Effect.gen(function* () {
+        if (!ownsSettings) return yield* journalError();
         yield* recoverOnFirstLoad;
         yield* settlePendingSettingsWrite;
         const { settings: current, parseFailure } = yield* reloadSettings;
@@ -1362,8 +1365,10 @@ const make = Effect.gen(function* () {
                 ...(workbenchDeltas === undefined ? {} : { workbenchDeltas }),
               }
             : undefined;
+        const committed = pending === undefined ? undefined : yield* getMaterializedSettings;
         const contents = yield* encodeSettingsForWrite(next, pending?.id);
         return yield* Effect.gen(function* () {
+          lastCommittedSettings = committed;
           if (pending !== undefined) {
             pendingSettingsWrite = true;
             yield* journal.write(pending).pipe(Effect.mapError(journalError));
@@ -1399,7 +1404,14 @@ const make = Effect.gen(function* () {
           }
           yield* emitChange(next);
           return resolved;
-        }).pipe(Effect.uninterruptible);
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              lastCommittedSettings = undefined;
+            }),
+          ),
+          Effect.uninterruptible,
+        );
       }),
     );
 
@@ -1561,7 +1573,12 @@ const make = Effect.gen(function* () {
     managedPolicy,
     start,
     ready: Deferred.await(startedDeferred),
-    getSettings: getMaterializedSettings,
+    getSettings: Effect.suspend(() => {
+      if (lastCommittedSettings !== undefined) return Effect.succeed(lastCommittedSettings);
+      return pendingSettingsWrite
+        ? withSettingsSnapshot((settings) => Effect.succeed(settings))
+        : getMaterializedSettings;
+    }),
     updateSettings: (patch) =>
       updateAndPersistSettings(patch, (current) =>
         ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
@@ -1598,4 +1615,6 @@ const make = Effect.gen(function* () {
   } satisfies ServerSettingsService["Service"];
 });
 
-export const layer = Layer.effect(ServerSettingsService, make);
+export const layer = Layer.effect(ServerSettingsService, make(true));
+// Peer-link CLI commands can run beside the settings owner.
+export const layerCliReader = Layer.effect(ServerSettingsService, make(false));

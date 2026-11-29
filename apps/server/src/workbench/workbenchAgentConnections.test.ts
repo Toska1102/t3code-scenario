@@ -418,6 +418,20 @@ it.effect.each([
         Effect.provide(firstProcess),
       );
 
+      if (leaveJournal) {
+        yield* ServerSettings.ServerSettingsService.pipe(
+          Effect.flatMap((settings) => settings.getSettings),
+          Effect.provide(
+            ServerSettings.layerCliReader.pipe(
+              Layer.provide(ServerSecretStore.layer),
+              Layer.provide(SqlitePersistence.layerMemory),
+              Layer.provide(ManagedPolicy.layerTest()),
+            ),
+          ),
+        );
+        expect(yield* fs.exists(journalPath)).toBe(true);
+      }
+
       yield* Effect.gen(function* () {
         const settings = yield* ServerSettings.ServerSettingsService;
         const deltaFile = yield* T3AgentDeltaFile.T3AgentDeltaFile;
