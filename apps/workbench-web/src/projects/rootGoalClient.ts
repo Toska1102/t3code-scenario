@@ -40,12 +40,12 @@ async function post(path: string, body: object, signal: AbortSignal) {
 }
 
 export const rootGoalClient = {
-  stepHistory(projectId: string, taskId: string, stepId: string, signal: AbortSignal, onMessages: (messages: ChatMessage[]) => void) {
-    return readTaskHistory(`${taskPath(projectId, taskId)}/steps/${encodeURIComponent(stepId)}/messages`, workbenchFetch, signal, onMessages);
+  stepHistory(projectId: string, taskId: string, stepId: string, attempt: number, signal: AbortSignal, onMessages: (messages: ChatMessage[]) => void) {
+    return readTaskHistory(`${taskPath(projectId, taskId)}/steps/${encodeURIComponent(stepId)}/messages?expectedAttempt=${attempt}`, workbenchFetch, signal, onMessages);
   },
   async stepActivity(projectId: string, taskId: string, stepId: string, attempt: number, signal: AbortSignal) {
     const value = await readResponse<WorkbenchGoalStepActivity>(await workbenchFetch(
-      `${taskPath(projectId, taskId)}/steps/${encodeURIComponent(stepId)}/activity`,
+      `${taskPath(projectId, taskId)}/steps/${encodeURIComponent(stepId)}/activity?expectedAttempt=${attempt}`,
       { credentials: "same-origin", cache: "no-store", signal },
     ));
     if (value.stepId !== stepId || value.attempt !== attempt || !Array.isArray(value.activities) || typeof value.agentTrail?.available !== "boolean")

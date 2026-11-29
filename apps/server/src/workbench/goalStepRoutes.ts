@@ -22,21 +22,26 @@ const read = Effect.fn("GoalStepHttp.read")(function* (kind: "messages" | "activ
     return yield* failEnvironmentScopeRequired(AuthOrchestrationReadScope);
   const request = yield* HttpServerRequest.HttpServerRequest;
   const query = new URL(request.url, "http://localhost").searchParams;
-  if ((kind === "activity" && query.size !== 0) || [...query.keys()].some((key) =>
-    !["stepIndex", "afterPosition", "binding"].includes(key) || query.getAll(key).length !== 1,
+  const allowed = kind === "messages" ? ["stepIndex", "afterPosition", "binding", "expectedAttempt"] : ["expectedAttempt"];
+  if ([...query.keys()].some((key) =>
+    !allowed.includes(key) || query.getAll(key).length !== 1,
   )) return yield* invalid();
   const integer = (key: string) => /^-?\d+$/.test(query.get(key) ?? "")
     ? Number(query.get(key)) : Number.NaN;
-  const cursor = query.size === 0 ? undefined : yield* Schema.decodeUnknownEffect(TaskDetailHistoryCursor)({
+  const expectedAttempt = query.has("expectedAttempt") ? integer("expectedAttempt") : undefined;
+  if (expectedAttempt !== undefined && (!Number.isSafeInteger(expectedAttempt) || expectedAttempt < 1))
+    return yield* invalid();
+  const hasCursor = ["stepIndex", "afterPosition", "binding"].some((key) => query.has(key));
+  const cursor = !hasCursor ? undefined : yield* Schema.decodeUnknownEffect(TaskDetailHistoryCursor)({
     stepIndex: integer("stepIndex"),
     afterPosition: integer("afterPosition"),
     binding: query.get("binding"),
   }).pipe(Effect.mapError(invalid));
   const { projectId, taskId, stepId } = yield* HttpRouter.params;
   const service = yield* GoalStepDetails.GoalStepDetails;
-  const result = yield* kind === "messages"
-    ? service.history(projectId!, taskId!, stepId!, cursor)
-    : service.activity(projectId!, taskId!, stepId!);
+  const result = yield* (kind === "messages"
+    ? service.history(projectId!, taskId!, stepId!, cursor, expectedAttempt)
+    : service.activity(projectId!, taskId!, stepId!, expectedAttempt));
   return HttpServerResponse.jsonUnsafe(result, { headers: { "cache-control": "no-store" } });
 }, Effect.catchTags({
   GoalError: (error) => Effect.succeed(HttpServerResponse.jsonUnsafe(

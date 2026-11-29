@@ -9,7 +9,7 @@ export function ConversationMessages({ messages, onRetry }: {
     {messages.map((message) => <div key={message.id} data-message-id={message.id}
       className={cn("flex", message.role === "user" ? "justify-end" : "justify-start")}>
       <div className={cn(
-        "max-w-[85%] min-w-0 rounded-lg px-3 py-2 text-sm break-words",
+        "max-w-[70%] min-w-0 rounded-lg px-3 py-2 text-sm break-words",
         message.role === "user" ? "bg-[#14324A] text-[#F3F4F7]" : "border border-[#2A384B] bg-[#101A29] text-[#F3F4F7]",
         message.status === "failed" && "border-red-400/70",
       )}>

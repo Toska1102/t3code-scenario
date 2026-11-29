@@ -27,8 +27,10 @@ export function RootGoalStepDetails({ projectId, taskId, stepId, title, step, on
   useEffect(() => {
     const controller = new AbortController();
     setHistoryLoading(true);
-    void rootGoalClient.stepHistory(projectId, taskId, stepId, controller.signal, setHistory).then(
-      () => { if (!controller.signal.aborted) { setHistoryError(undefined); setHistoryLoading(false); } },
+    void rootGoalClient.stepHistory(projectId, taskId, stepId, attempt, controller.signal, (messages) => {
+      setHistory((previous) => [...new Map([...previous, ...messages].map((message) => [message.id, message])).values()]);
+    }).then(
+      (messages) => { if (!controller.signal.aborted) { setHistory(messages); setHistoryError(undefined); setHistoryLoading(false); } },
       (cause: unknown) => { if (!controller.signal.aborted) {
         setHistoryError(cause instanceof Error ? cause.message : "内部线程记录读取失败。");
         setHistoryLoading(false);
@@ -48,15 +50,15 @@ export function RootGoalStepDetails({ projectId, taskId, stepId, title, step, on
     );
     return () => controller.abort();
   }, [projectId, taskId, stepId, attempt, activityRevision]);
-  return <section className="root-goal-step-detail" aria-label={`${title} · 第 ${attempt} 次尝试`}>
-    <header className="product-title-row">
+  return <section className="border-t border-[var(--product-border)]" aria-label={`${title} · 第 ${attempt} 次尝试`}>
+    <header className="product-title-row px-6 py-5">
       <div><h3>{title} · 第 {attempt} 次尝试</h3>
         <p className="product-muted">{String(step.nodeId ?? step.executor ?? "团队岗位")} · {rootStatus(String(step.status ?? "pending"))}</p>
       </div>
       <button className="product-button" onClick={onClose}>返回任务总览</button>
     </header>
-    <div className="root-goal-step-grid">
-      <div className="root-goal-section root-goal-step-records">
+    <div className="flex flex-col items-stretch xl:flex-row">
+      <div className="root-goal-section flex-1 p-6">
         <section aria-label="步骤输入与产出" className="root-goal-section">
           <h3>输入与产出</h3>
           <RootGoalContent value={{ input: step.input, output: step.output ?? "尚无产出", message: step.message }} />

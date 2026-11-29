@@ -17,12 +17,14 @@ export class GoalStepDetails extends Context.Service<
       projectId: string,
       taskId: string,
       stepId: string,
+      expectedAttempt?: number,
     ) => Effect.Effect<WorkbenchGoalStepActivity, GoalError>;
     readonly history: (
       projectId: string,
       taskId: string,
       stepId: string,
       cursor?: TaskDetailHistoryCursor,
+      expectedAttempt?: number,
     ) => Effect.Effect<TaskDetailHistoryPage, GoalError>;
   }
 >()("t3/workbench/GoalStepDetails") {}
@@ -39,7 +41,7 @@ const make = Effect.gen(function* () {
   const projects = yield* GoalProject;
   const threads = yield* TaskDetailThreads.TaskDetailThreads;
   const store = yield* Effect.try({ try: () => openGoalStore(database), catch: unavailable });
-  const readStep = Effect.fn("GoalStepDetails.readStep")(function* (projectId: string, taskId: string, stepId: string) {
+  const readStep = Effect.fn("GoalStepDetails.readStep")(function* (projectId: string, taskId: string, stepId: string, expectedAttempt?: number) {
     const goal = yield* Effect.try({
       try: () => store.get(taskId),
       catch: (cause) => isGoalError(cause) ? cause : unavailable(cause),
@@ -47,6 +49,8 @@ const make = Effect.gen(function* () {
     if (goal.projectId !== projectId) return yield* missing();
     const step = goal.steps.find((entry) => entry.id === stepId);
     if (!step) return yield* missing();
+    if (expectedAttempt !== undefined && expectedAttempt !== step.attempt)
+      return yield* new GoalError({ status: 409, code: "step_changed", message: "步骤尝试已变化，请刷新任务后重新查看。" });
     const saved = yield* Effect.try({
       try: () => store.leafActivity(taskId, stepId, step.attempt),
       catch: unavailable,
@@ -54,8 +58,8 @@ const make = Effect.gen(function* () {
     return { goal, step, saved };
   });
   return GoalStepDetails.of({
-    activity: Effect.fn("GoalStepDetails.activity")(function* (projectId, taskId, stepId) {
-      const { step, saved } = yield* readStep(projectId, taskId, stepId);
+    activity: Effect.fn("GoalStepDetails.activity")(function* (projectId, taskId, stepId, expectedAttempt) {
+      const { step, saved } = yield* readStep(projectId, taskId, stepId, expectedAttempt);
       const startedAt = saved?.activity.turn?.startedAt;
       return {
         stepId,
@@ -74,8 +78,8 @@ const make = Effect.gen(function* () {
         }] : [],
       };
     }),
-    history: Effect.fn("GoalStepDetails.history")(function* (projectId, taskId, stepId, cursor) {
-      const { goal, step, saved } = yield* readStep(projectId, taskId, stepId);
+    history: Effect.fn("GoalStepDetails.history")(function* (projectId, taskId, stepId, cursor, expectedAttempt) {
+      const { goal, step, saved } = yield* readStep(projectId, taskId, stepId, expectedAttempt);
       if (!saved?.activity.turn?.threadId) {
         if (cursor) return yield* missing();
         return { messages: [], nextCursor: null };
