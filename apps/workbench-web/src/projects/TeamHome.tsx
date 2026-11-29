@@ -110,7 +110,7 @@ export function TeamHome({
               </p>
               <a
                 className="product-button product-primary"
-                href={routeHref({ page: "create", teamId: null })}
+                href={routeHref({ page: "create", teamId: null, fromHome: true })}
               >
                 {t("新建项目", "New project")}
               </a>

@@ -147,25 +147,27 @@ export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: Pro
   const back =
     route.page === "home" || route.page === "projects"
       ? undefined
-      : contentRoute.page === "workflow"
-        ? {
-            page: "project" as const,
-            projectId: contentRoute.projectId,
-            sourceScope,
-            workflowSelection: { id: contentRoute.workflowId, version: contentRoute.version },
-          }
-        : contentRoute.page === "task" || contentRoute.page === "goal-task"
+      : route.page === "create" && route.fromHome
+        ? { page: "home" as const }
+        : contentRoute.page === "workflow"
           ? {
               page: "project" as const,
               projectId: contentRoute.projectId,
               sourceScope,
-              section: "tasks" as const,
-              focusTaskId: contentRoute.taskId,
+              workflowSelection: { id: contentRoute.workflowId, version: contentRoute.version },
             }
-          : {
-              ...(route.page === "create" ? route : sourceScope),
-              page: "projects" as const,
-            };
+          : contentRoute.page === "task" || contentRoute.page === "goal-task"
+            ? {
+                page: "project" as const,
+                projectId: contentRoute.projectId,
+                sourceScope,
+                section: "tasks" as const,
+                focusTaskId: contentRoute.taskId,
+              }
+            : {
+                ...(route.page === "create" ? route : sourceScope),
+                page: "projects" as const,
+              };
   return (
     <ProductShell
       onAgents={openAgents}
@@ -193,7 +195,7 @@ export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: Pro
         ) : contentRoute.page === "projects" ? (
           <ProjectList scope={contentRoute} onOrganization={organization} refresh={revision} />
         ) : contentRoute.page === "create" ? (
-          <ProjectEditor scope={contentRoute} />
+          <ProjectEditor scope={contentRoute} cancelHref={back && routeHref(back)} />
         ) : contentRoute.page === "settings" ? (
           <ProjectEditor projectId={contentRoute.projectId} scope={sourceScope} />
         ) : contentRoute.page === "project" ? (

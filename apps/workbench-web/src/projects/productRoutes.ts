@@ -7,7 +7,7 @@ export type TaskDestination =
 export type ProductRoute =
   | { page: "home" }
   | ({ page: "projects" } & ProjectScope)
-  | ({ page: "create" } & ProjectScope)
+  | ({ page: "create"; fromHome?: true } & ProjectScope)
   | {
       page: "project";
       projectId: string;
@@ -43,6 +43,7 @@ export function routeHref(route: ProductRoute): string {
     case "create": {
       const path =
         route.teamId === null ? "#/projects" : `#/teams/${encode(route.teamId)}/projects`;
+      if (route.page === "create" && route.fromHome) return "#/projects/new?from=home";
       return `${path}${route.page === "create" ? "/new" : ""}${route.unassigned ? "?unassigned=true" : ""}`;
     }
     case "project": {
@@ -96,6 +97,8 @@ export function parseProductRoute(hash: string): ProductRoute {
     const params = new URLSearchParams(query);
     const unassigned = params.get("unassigned") === "true" ? { unassigned: true as const } : {};
     if (path === "/projects") return { page: "projects", teamId: null, ...unassigned };
+    if (path === "/projects/new" && params.get("from") === "home")
+      return { page: "create", teamId: null, fromHome: true };
     if (path === "/projects/new") return { page: "create", teamId: null, ...unassigned };
     const segments = path.split("/").slice(1).map(decodeURIComponent);
     if (segments[0] === "teams" && segments[1] && segments[2] === "projects") {

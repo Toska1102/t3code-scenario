@@ -47,3 +47,8 @@ it("distinguishes the unassigned scope from all projects and preserves its creat
   expect(parseProductRoute(routeHref(project))).toEqual(project);
   expect(parseProductRoute("#/projects")).toEqual({ page: "projects", teamId: null });
 });
+
+it("preserves the home origin on the empty-state creation link", () => {
+  const route = { page: "create", teamId: null, fromHome: true } as const;
+  expect(parseProductRoute(routeHref(route))).toEqual(route);
+});
