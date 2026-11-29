@@ -1,4 +1,8 @@
-import { AuthSettingsWriteScope, type EnvironmentInternalError } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
+  type EnvironmentInternalError,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as HttpRouter from "effect/http/HttpRouter";
@@ -32,6 +36,8 @@ const authenticateAdmin = Effect.gen(function* () {
   );
   if (!session.scopes.includes(AuthSettingsWriteScope))
     return yield* failEnvironmentScopeRequired(AuthSettingsWriteScope);
+  if (request.method === "POST" && !session.scopes.includes(AuthOrchestrationOperateScope))
+    return yield* failEnvironmentScopeRequired(AuthOrchestrationOperateScope);
   return session.subject;
 });
 

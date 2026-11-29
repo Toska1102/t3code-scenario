@@ -129,7 +129,7 @@ it.effect("built-in workbench execution works without definition files and stays
         idempotencyKey: "on",
       });
       const done = yield* workflows.waitFor(started.runId, (run) => run.status === "completed");
-      assert.deepStrictEqual(done.result, { summary: "business@1", text: "report" });
+      assert.deepStrictEqual(done.result, { summary: "report", text: "report" });
       yield* turn(false);
       assert.equal(
         (yield* workflows

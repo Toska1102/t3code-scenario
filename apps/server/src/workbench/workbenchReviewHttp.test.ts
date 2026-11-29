@@ -114,6 +114,15 @@ it.effect(
         actorId: "forged-actor",
       };
       expect((yield* send("/api/workbench/reviews/decide", readerCookie, input)).status).toBe(403);
+      const settingsPairing = yield* send("/api/auth/pairing-token", cookie, {
+        scopes: ["settings:write"],
+      });
+      const settingsLogin = yield* send("/api/auth/browser-session", undefined,
+        yield* Effect.promise(() => settingsPairing.json()),
+      );
+      const settingsCookie = settingsLogin.headers.getSetCookie()[0]!.split(";", 1)[0]!;
+      expect((yield* send("/api/workbench/reviews/decide", settingsCookie, input)).status).toBe(403);
+      expect(service.listOpenReviews()).toHaveLength(1);
       const queue = yield* send("/api/workbench/reviews?reviewerId=reviewer", cookie);
       expect(queue.headers.get("cache-control")).toBe("no-store");
       expect((yield* send("/api/workbench/reviews/decide", cookie, [])).status).toBe(400);

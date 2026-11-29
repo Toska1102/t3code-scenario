@@ -132,14 +132,16 @@ export function createWorkbenchReviewService(options: CreateWorkbenchReviewServi
       for (const step of input.steps) {
         stepRuns[step.stepId] = { stepId: step.stepId, attempt: 1, status: "pending" };
       }
-      const created = store.createTask({
+      const events: WorkbenchReviewEvent[] = [];
+      const created = store.createTask(settleReadySteps({
         task: buildReviewTask(input),
         stepRuns,
         reviews: [],
         version: 0,
-      });
+      }, (event) => events.push(structuredClone(event))));
       if (!created)
         throw new WorkbenchReviewError("unknown_task", `Task already exists: ${input.taskId}`);
+      for (const event of events) options.onEvent?.(event);
     },
 
     /** Execution engine reports a step output; opens the review once the join is satisfied. */

@@ -24,6 +24,14 @@ export interface WorkflowDispatchDefinition {
       dependsOn: string[];
     }>;
     review?: { title: string; stepId: string; reviewerId?: string; ownerNodeId?: string };
+    reviews?: Array<{
+      id: string;
+      title: string;
+      stepId: string;
+      dependsOn: string[];
+      reviewerId: string;
+      ownerNodeId: string;
+    }>;
     hardLimits: Array<{ kind: string; value: string; stepId: string }>;
   };
 }

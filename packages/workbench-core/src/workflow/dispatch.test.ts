@@ -114,6 +114,258 @@ function reviewedVersion(): WorkflowVersionRecord {
 }
 
 describe("confirmed workflow dispatch handoff", () => {
+  it("represents an execution to review to execution chain without bypassing the review", () => {
+    const confirmed = reviewedVersion();
+    const [first, second, , review] = confirmed.steps;
+    review!.dependsOn = ["first"];
+    review!.config.inputRefs = [{ kind: "step", stepId: "first" }];
+    second!.dependsOn = ["review"];
+    second!.config.inputRefs = [{ kind: "step", stepId: "review" }];
+    confirmed.steps = [first!, review!, second!];
+    const snapshot = workflowDispatchDefinition(confirmed).snapshot;
+    expect(snapshot).toMatchObject({
+      steps: [
+        { id: "first", dependsOn: [] },
+        { id: "second", dependsOn: ["review"], brief: "Review\n{review}" },
+      ],
+      reviews: [
+        {
+          id: "review",
+          title: "Final review",
+          stepId: "first",
+          dependsOn: ["first"],
+          reviewerId: "person",
+          ownerNodeId: "reviewer",
+        },
+      ],
+      hardLimits: [
+        { kind: "token", value: "4000", stepId: "first" },
+        { kind: "tool", value: "read", stepId: "first" },
+        { kind: "token", value: "4000", stepId: "second" },
+        { kind: "tool", value: "read", stepId: "second" },
+      ],
+    });
+    expect(snapshot).not.toHaveProperty("review");
+  });
+
+  it("preserves every direct execution dependency when a review joins parallel branches", () => {
+    const confirmed = reviewedVersion();
+    const [first, second, , review] = confirmed.steps;
+    second!.dependsOn = [];
+    review!.dependsOn = ["first", "second"];
+    review!.config.inputRefs = [
+      { kind: "step", stepId: "first" },
+      { kind: "step", stepId: "second" },
+    ];
+    confirmed.steps = [first!, second!, review!];
+    expect(workflowDispatchDefinition(confirmed).snapshot).toMatchObject({
+      reviews: [
+        {
+          id: "review",
+          title: "Final review",
+          stepId: "first",
+          dependsOn: ["first", "second"],
+          reviewerId: "person",
+          ownerNodeId: "reviewer",
+        },
+      ],
+    });
+  });
+
+  it("keeps independent review nodes and their designated reviewers distinct", () => {
+    const confirmed = reviewedVersion();
+    const [first, second, , review] = confirmed.steps;
+    second!.dependsOn = [];
+    review!.dependsOn = ["first"];
+    review!.config.inputRefs = [{ kind: "step", stepId: "first" }];
+    const otherReview = structuredClone(review!);
+    Object.assign(otherReview, {
+      id: "other_review",
+      ownerId: "other_reviewer",
+      title: "Other review",
+      dependsOn: ["second"],
+    });
+    otherReview.config.inputRefs = [{ kind: "step", stepId: "second" }];
+    confirmed.teamGraph!.nodes.push({
+      ...structuredClone(confirmed.teamGraph!.nodes[1]!),
+      id: "other_reviewer",
+      binding: { kind: "human", personId: "other_person", personName: "Other reviewer" },
+    });
+    confirmed.memberIds!.push("other_reviewer");
+    confirmed.steps = [first!, second!, review!, otherReview];
+    expect(workflowDispatchDefinition(confirmed).snapshot).toMatchObject({
+      reviews: [
+        {
+          id: "review",
+          title: "Final review",
+          stepId: "first",
+          dependsOn: ["first"],
+          reviewerId: "person",
+          ownerNodeId: "reviewer",
+        },
+        {
+          id: "other_review",
+          title: "Other review",
+          stepId: "second",
+          dependsOn: ["second"],
+          reviewerId: "other_person",
+          ownerNodeId: "other_reviewer",
+        },
+      ],
+    });
+  });
+
+  it("supports review to review dependencies and retains the executable output being reviewed", () => {
+    const confirmed = reviewedVersion();
+    const [first, , , review] = confirmed.steps;
+    review!.dependsOn = ["first"];
+    review!.config.inputRefs = [{ kind: "step", stepId: "first" }];
+    const followup = structuredClone(review!);
+    Object.assign(followup, { id: "followup", title: "Follow-up review", dependsOn: ["review"] });
+    followup.config.inputRefs = [{ kind: "step", stepId: "review" }];
+    confirmed.steps = [first!, review!, followup];
+    expect(workflowDispatchDefinition(confirmed).snapshot).toMatchObject({
+      reviews: [
+        {
+          id: "review",
+          title: "Final review",
+          stepId: "first",
+          dependsOn: ["first"],
+          reviewerId: "person",
+          ownerNodeId: "reviewer",
+        },
+        {
+          id: "followup",
+          title: "Follow-up review",
+          stepId: "first",
+          dependsOn: ["review"],
+          reviewerId: "person",
+          ownerNodeId: "reviewer",
+        },
+      ],
+    });
+  });
+
+  it("uses the review's own ID when it has no executable upstream", () => {
+    const confirmed = reviewedVersion();
+    const [first, , , review] = confirmed.steps;
+    review!.dependsOn = [];
+    review!.config.inputRefs = [{ kind: "dispatch", fieldKey: "position" }];
+    first!.dependsOn = ["review"];
+    first!.config.inputRefs = [{ kind: "step", stepId: "review" }];
+    confirmed.steps = [review!, first!];
+    expect(workflowDispatchDefinition(confirmed).snapshot).toMatchObject({
+      steps: [{ id: "first", dependsOn: ["review"] }],
+      reviews: [{ id: "review", stepId: "review", dependsOn: [] }],
+    });
+  });
+
+  it("represents a nonempty review-only DAG with self fallback targets", () => {
+    const confirmed = reviewedVersion();
+    const review = confirmed.steps[3]!;
+    review.dependsOn = [];
+    review.config.inputRefs = [{ kind: "dispatch", fieldKey: "position" }];
+    const followup = structuredClone(review);
+    followup.id = "followup";
+    followup.dependsOn = ["review"];
+    followup.config.inputRefs = [{ kind: "step", stepId: "review" }];
+    confirmed.steps = [review, followup];
+    expect(workflowDispatchDefinition(confirmed).snapshot).toMatchObject({
+      steps: [],
+      hardLimits: [],
+      reviews: [
+        { id: "review", stepId: "review", dependsOn: [] },
+        { id: "followup", stepId: "followup", dependsOn: ["review"] },
+      ],
+    });
+  });
+
+  it("wires generated review IDs and input references without colliding with form fields", () => {
+    const confirmed = reviewedVersion();
+    const [first, second, , review] = confirmed.steps;
+    confirmed.inputFields[0]!.key = "review";
+    first!.config.inputRefs = [{ kind: "dispatch", fieldKey: "review" }];
+    review!.id = "generated-review";
+    review!.dependsOn = ["first"];
+    review!.config.inputRefs = [{ kind: "step", stepId: "first" }];
+    second!.dependsOn = ["generated-review"];
+    second!.config.inputRefs = [
+      { kind: "step", stepId: "generated-review" },
+      { kind: "step", stepId: "first" },
+    ];
+    const final = structuredClone(review!);
+    final.id = "review";
+    final.dependsOn = ["second"];
+    final.config.inputRefs = [{ kind: "step", stepId: "second" }];
+    confirmed.steps = [first!, review!, second!, final];
+    const original = structuredClone(confirmed);
+    expect(workflowDispatchDefinition(confirmed).snapshot).toMatchObject({
+      steps: [
+        { id: "first", brief: "Review\n{review}" },
+        { id: "second", dependsOn: ["step_3", "first"], brief: "Review\n{step_3}\n{first}" },
+      ],
+      reviews: [
+        { id: "step_3", stepId: "first", dependsOn: ["first"] },
+        { id: "review_", stepId: "second", dependsOn: ["second"] },
+      ],
+    });
+    expect(confirmed).toEqual(original);
+  });
+
+  it("keeps current mandatory-review coverage checks across intermediate and final reviews", () => {
+    const confirmed = reviewedVersion();
+    const intermediate = structuredClone(confirmed.steps[3]!);
+    intermediate.id = "intermediate";
+    intermediate.dependsOn = ["first"];
+    intermediate.config.inputRefs = [{ kind: "step", stepId: "first" }];
+    confirmed.steps[1]!.dependsOn = ["intermediate"];
+    confirmed.steps.splice(1, 0, intermediate);
+    const current = structuredClone(confirmed.teamGraph!);
+    current.revision = 2;
+    current.nodes[0]!.reviewRules = [{ reviewerNodeId: "reviewer", taskTypeKeywords: ["Review"] }];
+    expect(workflowDispatchDefinition(confirmed, current).snapshot).toMatchObject({
+      organizationRevision: 2,
+      reviews: [
+        { id: "intermediate", stepId: "first", dependsOn: ["first"] },
+        { id: "review", stepId: "third", dependsOn: ["third"] },
+      ],
+    });
+    confirmed.steps[4]!.dependsOn = ["first"];
+    confirmed.steps[4]!.config.inputRefs = [{ kind: "step", stepId: "first" }];
+    expect(() => workflowDispatchDefinition(confirmed, current)).toThrow(
+      expect.objectContaining({ _tag: "WorkflowDispatchUnsupported", stepId: "first" }),
+    );
+  });
+
+  it("requires a pinned person ID for every general review, not only the first", () => {
+    const confirmed = reviewedVersion();
+    const followup = structuredClone(confirmed.steps[3]!);
+    followup.id = "followup";
+    followup.ownerId = "other_reviewer";
+    followup.dependsOn = ["review"];
+    followup.config.inputRefs = [{ kind: "step", stepId: "review" }];
+    confirmed.steps.push(followup);
+    confirmed.teamGraph!.nodes.push({
+      ...structuredClone(confirmed.teamGraph!.nodes[1]!),
+      id: "other_reviewer",
+      binding: { kind: "human", personName: "Unpinned" },
+    });
+    confirmed.memberIds!.push("other_reviewer");
+    expect(() => workflowDispatchDefinition(confirmed)).toThrow(
+      expect.objectContaining({ _tag: "WorkflowDispatchUnsupported", stepId: "followup" }),
+    );
+  });
+
+  it("rejects a cycle through review nodes instead of emitting an unrunnable DAG", () => {
+    const confirmed = reviewedVersion();
+    const followup = structuredClone(confirmed.steps[3]!);
+    followup.id = "followup";
+    followup.dependsOn = ["review"];
+    confirmed.steps[3]!.dependsOn = ["followup"];
+    confirmed.steps.push(followup);
+    expect(() => workflowDispatchDefinition(confirmed)).toThrow(WorkflowDispatchUnsupported);
+  });
+
   it("pins the current reviewer's stable identity and owner node for the review panel", () => {
     const confirmed = reviewedVersion();
     const current = structuredClone(confirmed.teamGraph!);
@@ -129,6 +381,7 @@ describe("confirmed workflow dispatch handoff", () => {
       reviewerId: "person",
       ownerNodeId: "reviewer",
     });
+    expect(workflowDispatchDefinition(confirmed, current).snapshot).not.toHaveProperty("reviews");
   });
 
   it.each([undefined, "", "   "])(
@@ -517,7 +770,7 @@ describe("confirmed workflow dispatch handoff", () => {
     expect(() => workflowDispatchDefinition(confirmed)).toThrow(WorkflowDispatchUnsupported);
   });
 
-  it("does not allow execution steps to consume an unrepresentable human-review output", () => {
+  it("rejects execution inputs that reference a downstream human review", () => {
     const confirmed = reviewedVersion();
     confirmed.steps[1]!.config.inputRefs = [{ kind: "step", stepId: "review" }];
     expect(() => workflowDispatchDefinition(confirmed)).toThrow(WorkflowDispatchUnsupported);
@@ -570,7 +823,7 @@ describe("confirmed workflow dispatch handoff", () => {
     expect(() => workflowDispatchDefinition(confirmed)).toThrow(WorkflowDispatchUnsupported);
   });
 
-  it("rejects a workflow with no executable steps", () => {
+  it("rejects an empty workflow", () => {
     const confirmed = version();
     confirmed.steps = [];
     expect(() => workflowDispatchDefinition(confirmed)).toThrow(WorkflowDispatchUnsupported);
@@ -606,13 +859,13 @@ describe("confirmed workflow dispatch handoff", () => {
     expect(definition.snapshot.steps[0]?.brief).toContain("{field-1}");
   });
 
-  it("refuses forms and review graphs the production executor cannot represent", () => {
+  it("refuses unrepresentable forms and incorrectly bound review owners", () => {
     const confirmed = version();
     confirmed.inputFields[0]!.key = "not a field id";
     expect(() => workflowDispatchDefinition(confirmed)).toThrow();
     const unsupported = version();
     unsupported.steps[1]!.mode = "humanReview";
-    expect(() => workflowDispatchDefinition(unsupported)).toThrow("末尾人工评审");
+    expect(() => workflowDispatchDefinition(unsupported)).toThrow(WorkflowDispatchUnsupported);
     expect(workflowDispatchForm(unsupported).fields).toEqual([
       { id: "position", label: "Position", kind: "shortText", required: true, help: "Role" },
     ]);

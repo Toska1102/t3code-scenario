@@ -45,7 +45,7 @@ import * as WorkflowAgents from "../workflows/WorkflowAgents.ts";
 import * as WorkflowEngine from "../workflows/WorkflowEngine.ts";
 import { unavailable, WorkflowForge } from "../workflows/WorkflowForge.ts";
 import * as Workflows from "../workflows/Workflows.ts";
-import { workbenchExecutor } from "../workflows/workbenchExecutor.ts";
+import { authorizeWorkbenchStart, makeWorkbenchExecutor } from "../workflows/workbenchExecutor.ts";
 import * as ManualDispatch from "./ManualDispatch.ts";
 import { GoalProject } from "./goalProjectLocation.ts";
 import * as T3AgentDeltaFile from "./t3AgentDeltaFile.ts";
@@ -98,7 +98,7 @@ const organization = (name = "Reviewer", instanceId = "fixture-agent") => ({
         name,
         responsibility: "Review candidate evidence",
         prompt: "Use the submitted position",
-        parentIds: [],
+        parentIds: [] as string[],
         assignee: { kind: "agent", instanceId } as NodeAssignee,
         tools: [] as string[],
         tokenLimit: null as number | null,
@@ -201,10 +201,54 @@ const harness = Effect.fnUntraced(function* (
     const template = confirmedDraft.steps[0]!;
     confirmedDraft.memberIds.push("human-reviewer");
     confirmedDraft.steps = [
-      { ...structuredClone(template), id: "draft", title: "Draft evidence", config: { ...structuredClone(template.config), prompt: "Draft evidence", outputKey: "draft" } },
-      { ...structuredClone(template), id: "independent", title: "Independent evidence", config: { ...structuredClone(template.config), prompt: "Independent evidence", outputKey: "independent" } },
-      { ...structuredClone(template), id: "final", title: "Final report", dependsOn: ["draft", "independent"], config: { ...structuredClone(template.config), prompt: "Finalize evidence", inputRefs: [{ kind: "step", stepId: "draft" }, { kind: "step", stepId: "independent" }], outputKey: "final" } },
-      { ...structuredClone(template), id: "human_review", title: "Approve final report", ownerId: "human-reviewer", mode: "humanReview", dependsOn: ["final"], config: { ...structuredClone(template.config), inputRefs: [{ kind: "step", stepId: "final" }], outputKey: "approved" } },
+      {
+        ...structuredClone(template),
+        id: "draft",
+        title: "Draft evidence",
+        config: {
+          ...structuredClone(template.config),
+          prompt: "Draft evidence",
+          outputKey: "draft",
+        },
+      },
+      {
+        ...structuredClone(template),
+        id: "independent",
+        title: "Independent evidence",
+        config: {
+          ...structuredClone(template.config),
+          prompt: "Independent evidence",
+          outputKey: "independent",
+        },
+      },
+      {
+        ...structuredClone(template),
+        id: "final",
+        title: "Final report",
+        dependsOn: ["draft", "independent"],
+        config: {
+          ...structuredClone(template.config),
+          prompt: "Finalize evidence",
+          inputRefs: [
+            { kind: "step", stepId: "draft" },
+            { kind: "step", stepId: "independent" },
+          ],
+          outputKey: "final",
+        },
+      },
+      {
+        ...structuredClone(template),
+        id: "human_review",
+        title: "Approve final report",
+        ownerId: "human-reviewer",
+        mode: "humanReview",
+        dependsOn: ["final"],
+        config: {
+          ...structuredClone(template.config),
+          inputRefs: [{ kind: "step", stepId: "final" }],
+          outputKey: "approved",
+        },
+      },
     ];
   }
   const confirmed = yield* Effect.promise(() =>
@@ -252,6 +296,8 @@ const harness = Effect.fnUntraced(function* (
       providers?: readonly ServerProvider[];
       blocked?: boolean;
       modelEnabled?: boolean;
+      onResolve?: () => void;
+      output?: (key: string) => Schema.Json;
     } = {},
   ) {
     if (options.modelEnabled !== undefined) {
@@ -304,16 +350,18 @@ const harness = Effect.fnUntraced(function* (
               ending: "completed" as const,
               detail: "",
               reply: prompts.get(turn.turnId) ?? "Recovered candidate report",
-              output: "Candidate report",
+              output: options.output?.(turn.turnId) ?? "Candidate report",
             }),
       interrupt: () => Effect.succeed("ended" as const),
     });
-    const engine = WorkflowEngine.layer([workbenchExecutor]).pipe(
+    const engine = WorkflowEngine.layer([
+      makeWorkbenchExecutor(authorizeWorkbenchStart(store), bridge),
+    ]).pipe(
       Layer.provide(Layer.succeed(WorkflowAgents.WorkflowAgents, agents)),
       Layer.provide(Layer.succeed(WorkflowForge, unavailable)),
       Layer.provide(persistence),
+      Layer.provide(filesLayer),
       Layer.provide(NodeCrypto.layer),
-      Layer.provide(Layer.succeed(WorkbenchRuntimeReviews.WorkbenchRuntimeReviews, bridge)),
     );
     const dispatchLayer = WorkbenchDispatch.layer.pipe(
       Layer.provide(storeLayer),
@@ -338,6 +386,7 @@ const harness = Effect.fnUntraced(function* (
       Layer.succeed(GoalProject, {
         resolve: (projectId, directory, title) =>
           Effect.sync(() => {
+            options.onResolve?.();
             projectResolutions.push({ projectId, directory, title });
             return ProjectId.make("native-project");
           }),
@@ -354,10 +403,13 @@ const harness = Effect.fnUntraced(function* (
       ),
     );
     const { handler, dispose } = HttpRouter.toWebHandler(
-      Layer.mergeAll(WorkflowHttp.layer, createWorkbenchReviewHttpLayer({
-        service: bridge.service,
-        onDecision: bridge.wakePending(Context.get(context, Workflows.Workflows)),
-      })).pipe(
+      Layer.mergeAll(
+        WorkflowHttp.layer,
+        createWorkbenchReviewHttpLayer({
+          service: bridge.service,
+          onDecision: bridge.wakePending(Context.get(context, Workflows.Workflows)),
+        }),
+      ).pipe(
         Layer.provide(Layer.succeedContext(context)),
         Layer.provide(Layer.succeed(EnvironmentAuth.EnvironmentAuth, auth)),
         Layer.provide(NodeCrypto.layer),
@@ -376,7 +428,7 @@ const harness = Effect.fnUntraced(function* (
             },
             body: JSON.stringify(body),
           }),
-          Context.empty(),
+          Context.make(EnvironmentAuth.EnvironmentAuth, auth),
         ),
       );
     const submit = Effect.fnUntraced(function* (
@@ -416,6 +468,15 @@ const harness = Effect.fnUntraced(function* (
     otherActor,
     settingsOnly,
     reviseOrganization,
+    switchProjectTeam: () => {
+      db.exec(
+        "INSERT INTO workbench_teams VALUES('replacement-team','replacement-team-request','Hiring','','now','now','admin','admin')",
+      );
+      db.prepare(
+        "INSERT INTO workbench_organization_revisions VALUES('replacement-team',7,?,'admin')",
+      ).run(JSON.stringify(organization()));
+      db.exec("UPDATE workbench_projects SET team_id='replacement-team' WHERE id='project'");
+    },
     workDirectory: folder,
     setWorkDirectory: (directory: string | null) =>
       db
@@ -783,100 +844,506 @@ it.live.each(["/missing/manual-dispatch-http-work-directory"])(
 );
 
 it.live("provisions a native workspace when the business project has no configured directory", () =>
-  live(Effect.gen(function* () {
-    const fixture = yield* harness();
-    fixture.setWorkDirectory(null);
-    const server = yield* fixture.boot();
-    const result = yield* server.submit("provision-directory");
-    expect(server.projectResolutions).toEqual([{ projectId: "project", directory: null, title: "Hiring" }]);
-    expect((yield* server.store.get(result.taskId)).snapshot.runtimeProjectId).toBe("native-project");
-    yield* Deferred.await(server.started);
-    expect([...server.runtimeProjects.values()]).toEqual(["native-project"]);
-  })),
+  live(
+    Effect.gen(function* () {
+      const fixture = yield* harness();
+      fixture.setWorkDirectory(null);
+      const server = yield* fixture.boot();
+      const result = yield* server.submit("provision-directory");
+      expect(server.projectResolutions).toEqual([
+        { projectId: "project", directory: null, title: "Hiring" },
+      ]);
+      expect((yield* server.store.get(result.taskId)).snapshot.runtimeProjectId).toBe(
+        "native-project",
+      );
+      yield* Deferred.await(server.started);
+      expect([...server.runtimeProjects.values()]).toEqual(["native-project"]);
+    }),
+  ),
 );
 
-it.live("routes deputy review returns through durable attempts and saves only the approved reworked report", () =>
-  live(Effect.gen(function* () {
-    const fixture = yield* harness({ reviewed: true });
-    const server = yield* fixture.boot();
-    const result = yield* server.submit("review-rework");
-    const firstWait = "review/final";
-    const secondWait = "review/final/attempt/2";
-    const first = yield* server.workflows.waitFor(result.runId, (run) => run.detail === firstWait || (run.status !== "running" && run.status !== "waiting"));
-    expect(first.status).toBe("waiting");
-    expect((yield* server.store.get(result.taskId)).snapshot.review).toMatchObject({ reviewerId: "actual-admin", ownerNodeId: "human-reviewer", stepId: "final" });
-    expect(fixture.readReview(result.taskId)).toMatchObject({
-      stepRuns: { draft: { attempt: 1, status: "succeeded" }, independent: { attempt: 1, status: "succeeded" }, final: { attempt: 1, status: "succeeded" } },
-      reviews: [{ stepId: "review/final", attempt: 1, status: "open", assignedReviewerId: "actual-admin" }],
-    });
-    expect(yield* server.store.result(result.taskId)).toBeUndefined();
-    const decision = {
-      taskId: result.taskId, stepId: "review/final", attempt: 1, decision: "return",
-      returnToStepId: "draft", reason: "Correct the source evidence", requestId: "deputy-return",
-      actorId: "forged-review-owner",
-    };
-    const denied = yield* server.request(decision, fixture.reader.token, "/api/workbench/reviews/decide");
-    expect(denied.status).toBe(403);
-    expect(fixture.readReview(result.taskId)?.reviews[0]?.status).toBe("open");
-    const returned = yield* server.request(decision, fixture.otherActor.token, "/api/workbench/reviews/decide");
-    expect(returned.status).toBe(200);
-    const returnedBody: unknown = yield* Effect.promise(() => returned.json());
-    expect(returnedBody).toMatchObject({ review: { status: "returned", attempt: 1, assignedReviewerId: "actual-admin", decidedByActorId: "other-admin", returnToStepId: "draft", reason: decision.reason, requestId: decision.requestId } });
-    const second = yield* server.workflows.waitFor(result.runId, (run) => run.detail === secondWait || (run.status !== "running" && run.status !== "waiting"));
-    expect(second.status).toBe("waiting");
-    const reworked = fixture.readReview(result.taskId);
-    expect(reworked).toMatchObject({ stepRuns: { draft: { attempt: 2, status: "succeeded" }, final: { attempt: 2, status: "succeeded" }, independent: { attempt: 1, status: "succeeded" }, "review/final": { attempt: 2, status: "waitingReview" } } });
-    expect(reworked?.reviews).toEqual([
-      expect.objectContaining({ attempt: 1, status: "returned", decidedByActorId: "other-admin" }),
-      expect.objectContaining({ attempt: 2, status: "open", assignedReviewerId: "actual-admin" }),
-    ]);
-    expect(server.starts.map((start) => start.key.replace(`${result.runId}/`, "")).sort()).toEqual([
-      "step/draft", "step/draft/attempt/2", "step/final", "step/final/attempt/2", "step/independent",
-    ].sort());
-    expect(server.starts.filter((start) => start.prompt.includes('"review":')).map((start) => start.prompt)).toEqual([
-      expect.stringContaining(decision.reason), expect.stringContaining(decision.reason),
-    ]);
-    yield* server.dispatch.recover();
-    expect(yield* server.store.result(result.taskId)).toBeUndefined();
-    const stale = yield* server.request({ taskId: result.taskId, stepId: "review/final", attempt: 1, decision: "approve", requestId: "stale-approval" }, fixture.session.token, "/api/workbench/reviews/decide");
-    expect(stale.status).toBe(409);
-    const approval = { taskId: result.taskId, stepId: "review/final", attempt: 2, decision: "approve", requestId: "approve-reworked" };
-    const approved = yield* server.request(approval, fixture.session.token, "/api/workbench/reviews/decide");
-    expect(approved.status).toBe(200);
-    expect(yield* Effect.promise(() => approved.json())).toMatchObject({ review: { attempt: 2, status: "approved", assignedReviewerId: "actual-admin", decidedByActorId: "actual-admin" } });
-    const completed = yield* server.workflows.waitFor(result.runId, (run) => run.status !== "running" && run.status !== "waiting");
-    expect(completed.status).toBe("completed");
-    yield* server.dispatch.recover();
-    expect((yield* server.store.get(result.taskId)).status).toBe("completed");
-    const formal = yield* server.store.result(result.taskId);
-    expect(formal).toMatchObject({ taskId: result.taskId, summary: "workflow/v1", text: server.starts.find((start) => start.key.endsWith("/step/final/attempt/2"))?.prompt });
-    expect(formal?.resultId).toBeTruthy();
-    const retried = yield* server.request(approval, fixture.anotherSession.token, "/api/workbench/reviews/decide");
-    expect(retried.status).toBe(200);
-    yield* server.dispatch.recover();
-    expect(yield* server.store.result(result.taskId)).toEqual(formal);
-    expect(fixture.readReview(result.taskId)?.reviews).toHaveLength(2);
-    expect(server.starts).toHaveLength(5);
-  })),
+it.live(
+  "rejects an organization change during native workspace preflight without consuming the retry key",
+  () =>
+    live(
+      Effect.gen(function* () {
+        const fixture = yield* harness();
+        let changeOrganization = true;
+        const server = yield* fixture.boot({
+          onResolve: () => {
+            if (!changeOrganization) return;
+            changeOrganization = false;
+            fixture.reviseOrganization(8, organization("Renamed reviewer"));
+          },
+        });
+        const rejected = yield* server.request({ requestId: "preflight-revision", input });
+        expect(rejected.status).toBe(409);
+        expect(yield* Effect.promise(() => rejected.json())).toMatchObject({
+          error: { code: "dispatch.context.changed" },
+        });
+        expect(yield* server.store.intents).toEqual([]);
+        expect(yield* server.store.unsettled).toEqual([]);
+        expect(yield* server.workflows.list()).toEqual([]);
+        expect(server.starts).toEqual([]);
+        const accepted = yield* server.submit("preflight-revision");
+        expect((yield* server.store.get(accepted.taskId)).snapshot.organizationRevision).toBe(8);
+        expect(yield* server.workflows.list()).toHaveLength(1);
+        expect(server.projectResolutions).toHaveLength(2);
+      }),
+    ),
+);
+
+it.live(
+  "rejects a team switch during workspace preflight even when both teams have the same revision",
+  () =>
+    live(
+      Effect.gen(function* () {
+        const fixture = yield* harness();
+        let changeTeam = true;
+        const server = yield* fixture.boot({
+          onResolve: () => {
+            if (!changeTeam) return;
+            changeTeam = false;
+            fixture.switchProjectTeam();
+          },
+        });
+        const rejected = yield* server.request({ requestId: "preflight-team", input });
+        expect(rejected.status).toBe(409);
+        expect(yield* Effect.promise(() => rejected.json())).toMatchObject({
+          error: { code: "dispatch.context.changed" },
+        });
+        expect(yield* server.store.intents).toEqual([]);
+        expect(yield* server.store.unsettled).toEqual([]);
+        expect(yield* server.workflows.list()).toEqual([]);
+        expect(server.starts).toEqual([]);
+        const accepted = yield* server.submit("preflight-team");
+        expect((yield* server.store.get(accepted.taskId)).snapshot).toMatchObject({
+          teamId: "replacement-team",
+          organizationRevision: 7,
+        });
+        expect(yield* server.workflows.list()).toHaveLength(1);
+        expect(server.projectResolutions).toHaveLength(2);
+      }),
+    ),
+);
+
+it.live.each(["captured", "foreign-project", "foreign-owner", "missing"])(
+  "validates structured agent file output against real task materials (%s)",
+  (kind) =>
+    live(
+      Effect.gen(function* () {
+        const fixture = yield* harness();
+        let materialId = "missing-material";
+        const server = yield* fixture.boot({
+          output: () => ({
+            text: "Saved candidate report",
+            files: [{ materialId, name: "report.txt" }],
+          }),
+        });
+        const stage = (projectId: string, userId: string) =>
+          server.files.stage({
+            scope: { kind: "project", projectId },
+            actor: { kind: "workbench-admin", userId },
+            file: {
+              name: "source.txt",
+              mimeType: "text/plain",
+              bytes: new TextEncoder().encode("candidate evidence"),
+            },
+          });
+        const own = yield* stage("project", "actual-admin");
+        if (kind === "captured") materialId = own.materialId;
+        if (kind === "foreign-project")
+          materialId = (yield* stage("other", "actual-admin")).materialId;
+        if (kind === "foreign-owner")
+          materialId = (yield* stage("project", "other-admin")).materialId;
+        const submitted = yield* server.request({
+          requestId: "structured-output",
+          input,
+          materialIds: [own.materialId],
+        });
+        expect(submitted.status).toBe(200);
+        const result = receipt(yield* Effect.promise(() => submitted.json()));
+        const ended = yield* server.workflows.waitFor(
+          result.runId,
+          (run) => run.status !== "running" && run.status !== "waiting",
+        );
+        yield* server.dispatch.recover();
+        const saved = yield* server.files.result({
+          projectId: "project",
+          taskId: result.taskId,
+          actor: { kind: "workbench-admin", userId: "actual-admin" },
+        });
+        if (kind === "captured") {
+          expect(ended.status).toBe("completed");
+          expect(saved).toMatchObject({
+            taskStatus: "completed",
+            receipt: {
+              state: "saved",
+              taskId: result.taskId,
+              attemptId: result.runId,
+              text: "Saved candidate report",
+              files: [
+                {
+                  materialId: own.materialId,
+                  name: own.name,
+                  projectId: "project",
+                  taskId: result.taskId,
+                  digest: own.digest,
+                  sizeBytes: own.sizeBytes,
+                },
+              ],
+            },
+          });
+          expect(saved.receipt?.files).toHaveLength(1);
+          expect(yield* server.store.result(result.taskId)).toMatchObject({
+            taskId: result.taskId,
+            text: "Saved candidate report",
+          });
+        } else {
+          expect(ended.status).not.toBe("completed");
+          expect(saved.receipt).toBeUndefined();
+          expect(saved.taskStatus).not.toBe("completed");
+          expect(yield* server.store.result(result.taskId)).toBeUndefined();
+        }
+      }),
+    ),
+);
+
+it.live(
+  "routes deputy review returns through durable attempts and saves only the approved reworked report",
+  () =>
+    live(
+      Effect.gen(function* () {
+        const fixture = yield* harness({ reviewed: true });
+        const server = yield* fixture.boot({ output: (key) => key });
+        const result = yield* server.submit("review-rework");
+        const firstWait = "review/final";
+        const secondWait = "review/final/attempt/2";
+        const first = yield* server.workflows.waitFor(
+          result.runId,
+          (run) =>
+            run.detail === firstWait || (run.status !== "running" && run.status !== "waiting"),
+        );
+        expect(first.status).toBe("waiting");
+        expect((yield* server.store.get(result.taskId)).snapshot.review).toMatchObject({
+          reviewerId: "actual-admin",
+          ownerNodeId: "human-reviewer",
+          stepId: "final",
+        });
+        expect(fixture.readReview(result.taskId)).toMatchObject({
+          stepRuns: {
+            draft: { attempt: 1, status: "succeeded" },
+            independent: { attempt: 1, status: "succeeded" },
+            final: { attempt: 1, status: "succeeded" },
+          },
+          reviews: [
+            {
+              stepId: "review/final",
+              attempt: 1,
+              status: "open",
+              assignedReviewerId: "actual-admin",
+            },
+          ],
+        });
+        expect(yield* server.store.result(result.taskId)).toBeUndefined();
+        const decision = {
+          taskId: result.taskId,
+          stepId: "review/final",
+          attempt: 1,
+          decision: "return",
+          returnToStepId: "draft",
+          reason: "Correct the source evidence",
+          requestId: "deputy-return",
+          actorId: "forged-review-owner",
+        };
+        const denied = yield* server.request(
+          decision,
+          fixture.reader.token,
+          "/api/workbench/reviews/decide",
+        );
+        expect(denied.status, yield* Effect.promise(() => denied.text())).toBe(403);
+        expect(fixture.readReview(result.taskId)?.reviews[0]?.status).toBe("open");
+        const returned = yield* server.request(
+          decision,
+          fixture.otherActor.token,
+          "/api/workbench/reviews/decide",
+        );
+        expect(returned.status).toBe(200);
+        const returnedBody: unknown = yield* Effect.promise(() => returned.json());
+        expect(returnedBody).toMatchObject({
+          review: {
+            status: "returned",
+            attempt: 1,
+            assignedReviewerId: "actual-admin",
+            decidedByActorId: "other-admin",
+            returnToStepId: "draft",
+            reason: decision.reason,
+            requestId: decision.requestId,
+          },
+        });
+        const second = yield* server.workflows.waitFor(
+          result.runId,
+          (run) =>
+            run.detail === secondWait || (run.status !== "running" && run.status !== "waiting"),
+        );
+        expect(second.status).toBe("waiting");
+        const reworked = fixture.readReview(result.taskId);
+        expect(reworked).toMatchObject({
+          stepRuns: {
+            draft: { attempt: 2, status: "succeeded" },
+            final: { attempt: 2, status: "succeeded" },
+            independent: { attempt: 1, status: "succeeded" },
+            "review/final": { attempt: 2, status: "waitingReview" },
+          },
+        });
+        expect(reworked?.reviews).toEqual([
+          expect.objectContaining({
+            attempt: 1,
+            status: "returned",
+            decidedByActorId: "other-admin",
+          }),
+          expect.objectContaining({
+            attempt: 2,
+            status: "open",
+            assignedReviewerId: "actual-admin",
+          }),
+        ]);
+        expect(
+          server.starts.map((start) => start.key.replace(`${result.runId}/`, "")).sort(),
+        ).toEqual(
+          [
+            "step/draft/0",
+            "step/draft/attempt/2/0",
+            "step/final/0",
+            "step/final/attempt/2/0",
+            "step/independent/0",
+          ].sort(),
+        );
+        expect(
+          server.starts
+            .filter((start) => start.prompt.includes('"review":'))
+            .map((start) => start.prompt),
+        ).toEqual([
+          expect.stringContaining(decision.reason),
+          expect.stringContaining(decision.reason),
+        ]);
+        yield* server.dispatch.recover();
+        expect(yield* server.store.result(result.taskId)).toBeUndefined();
+        const stale = yield* server.request(
+          {
+            taskId: result.taskId,
+            stepId: "review/final",
+            attempt: 1,
+            decision: "approve",
+            requestId: "stale-approval",
+          },
+          fixture.session.token,
+          "/api/workbench/reviews/decide",
+        );
+        expect(stale.status).toBe(409);
+        const approval = {
+          taskId: result.taskId,
+          stepId: "review/final",
+          attempt: 2,
+          decision: "approve",
+          requestId: "approve-reworked",
+        };
+        const approved = yield* server.request(
+          approval,
+          fixture.session.token,
+          "/api/workbench/reviews/decide",
+        );
+        expect(approved.status).toBe(200);
+        expect(yield* Effect.promise(() => approved.json())).toMatchObject({
+          review: {
+            attempt: 2,
+            status: "approved",
+            assignedReviewerId: "actual-admin",
+            decidedByActorId: "actual-admin",
+          },
+        });
+        const completed = yield* server.workflows.waitFor(
+          result.runId,
+          (run) => run.status !== "running" && run.status !== "waiting",
+        );
+        expect(completed.status).toBe("completed");
+        yield* server.dispatch.recover();
+        expect((yield* server.store.get(result.taskId)).status).toBe("completed");
+        const formal = yield* server.store.result(result.taskId);
+        expect(formal).toMatchObject({
+          taskId: result.taskId,
+          summary: `${result.runId}/step/final/attempt/2/0`,
+          text: `${result.runId}/step/final/attempt/2/0`,
+        });
+        expect(formal?.resultId).toBeTruthy();
+        expect(
+          yield* server.files.result({
+            projectId: "project",
+            taskId: result.taskId,
+            actor: { kind: "workbench-admin", userId: "actual-admin" },
+          }),
+        ).toMatchObject({
+          taskStatus: "completed",
+          receipt: {
+            state: "saved",
+            taskId: result.taskId,
+            attemptId: result.runId,
+            text: `${result.runId}/step/final/attempt/2/0`,
+            files: [],
+          },
+        });
+        const retried = yield* server.request(
+          approval,
+          fixture.anotherSession.token,
+          "/api/workbench/reviews/decide",
+        );
+        expect(retried.status).toBe(200);
+        yield* server.dispatch.recover();
+        expect(yield* server.store.result(result.taskId)).toEqual(formal);
+        expect(fixture.readReview(result.taskId)?.reviews).toHaveLength(2);
+        expect(server.starts).toHaveLength(5);
+      }),
+    ),
+);
+
+it.live("recovers the second durable review attempt after rebuilding the SQLite runtime", () =>
+  live(
+    Effect.gen(function* () {
+      const fixture = yield* harness({ reviewed: true });
+      const launched = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const server = yield* fixture.boot({ output: (key) => key });
+          const result = yield* server.submit("review-restart");
+          const first = yield* server.workflows.waitFor(
+            result.runId,
+            (run) =>
+              run.detail === "review/final" ||
+              (run.status !== "running" && run.status !== "waiting"),
+          );
+          expect(first.status).toBe("waiting");
+          const returned = yield* server.request(
+            {
+              taskId: result.taskId,
+              stepId: "review/final",
+              attempt: 1,
+              decision: "return",
+              returnToStepId: "draft",
+              reason: "Recheck the evidence",
+              requestId: "return-before-restart",
+            },
+            fixture.otherActor.token,
+            "/api/workbench/reviews/decide",
+          );
+          expect(returned.status).toBe(200);
+          const second = yield* server.workflows.waitFor(
+            result.runId,
+            (run) =>
+              run.detail === "review/final/attempt/2" ||
+              (run.status !== "running" && run.status !== "waiting"),
+          );
+          expect(second.status).toBe("waiting");
+          expect(server.starts).toHaveLength(5);
+          expect(yield* server.store.result(result.taskId)).toBeUndefined();
+          return result;
+        }),
+      );
+      fixture.reopen();
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const server = yield* fixture.boot({ output: (key) => key });
+          expect(
+            yield* server.submit("review-restart", input, fixture.anotherSession.token),
+          ).toEqual(launched);
+          const pending = yield* server.workflows.waitFor(
+            launched.runId,
+            (run) =>
+              run.detail === "review/final/attempt/2" ||
+              (run.status !== "running" && run.status !== "waiting"),
+          );
+          expect(pending.status).toBe("waiting");
+          expect(fixture.readReview(launched.taskId)).toMatchObject({
+            stepRuns: {
+              draft: { attempt: 2, status: "succeeded" },
+              final: { attempt: 2, status: "succeeded" },
+              independent: { attempt: 1, status: "succeeded" },
+            },
+          });
+          const approved = yield* server.request(
+            {
+              taskId: launched.taskId,
+              stepId: "review/final",
+              attempt: 2,
+              decision: "approve",
+              requestId: "approve-after-restart",
+            },
+            fixture.anotherSession.token,
+            "/api/workbench/reviews/decide",
+          );
+          expect(approved.status).toBe(200);
+          const completed = yield* server.workflows.waitFor(
+            launched.runId,
+            (run) => run.status !== "running" && run.status !== "waiting",
+          );
+          expect(completed.status).toBe("completed");
+          yield* server.dispatch.recover();
+          expect(yield* server.store.result(launched.taskId)).toMatchObject({
+            taskId: launched.taskId,
+            text: `${launched.runId}/step/final/attempt/2/0`,
+          });
+          expect(fixture.readReview(launched.taskId)?.reviews).toEqual([
+            expect.objectContaining({
+              attempt: 1,
+              status: "returned",
+              decidedByActorId: "other-admin",
+            }),
+            expect.objectContaining({
+              attempt: 2,
+              status: "approved",
+              decidedByActorId: "actual-admin",
+            }),
+          ]);
+          expect(server.starts).toEqual([]);
+          expect(server.projectResolutions).toEqual([]);
+          expect(yield* server.workflows.list()).toHaveLength(1);
+        }),
+      );
+    }),
+  ),
 );
 
 it.live("does not let a raw runtime approval replace an open durable business review", () =>
-  live(Effect.gen(function* () {
-    const fixture = yield* harness({ reviewed: true });
-    const server = yield* fixture.boot();
-    const result = yield* server.submit("raw-approval");
-    const waiting = yield* server.workflows.waitFor(result.runId, (run) => run.detail === "review/final" || (run.status !== "running" && run.status !== "waiting"));
-    expect(waiting.status).toBe("waiting");
-    yield* server.workflows.answer(result.runId, "review/final", { choice: "approve" }, { label: "actual-admin" });
-    const ended = yield* server.workflows.waitFor(result.runId, (run) => run.status !== "running" && run.status !== "waiting");
-    expect(ended.status).not.toBe("completed");
-    yield* server.dispatch.recover();
-    expect((yield* server.store.get(result.taskId)).status).not.toBe("completed");
-    expect(yield* server.store.result(result.taskId)).toBeUndefined();
-    expect(fixture.readReview(result.taskId)?.reviews).toEqual([expect.objectContaining({ attempt: 1, status: "open", assignedReviewerId: "actual-admin" })]);
-    expect(fixture.readReview(result.taskId)?.reviews[0]?.decidedByActorId).toBeUndefined();
-    expect(server.starts).toHaveLength(3);
-  })),
+  live(
+    Effect.gen(function* () {
+      const fixture = yield* harness({ reviewed: true });
+      const server = yield* fixture.boot();
+      const result = yield* server.submit("raw-approval");
+      const waiting = yield* server.workflows.waitFor(
+        result.runId,
+        (run) =>
+          run.detail === "review/final" || (run.status !== "running" && run.status !== "waiting"),
+      );
+      expect(waiting.status).toBe("waiting");
+      yield* server.workflows.answer(
+        result.runId,
+        "review/final",
+        { choice: "approve" },
+        { label: "actual-admin" },
+      );
+      const ended = yield* server.workflows.waitFor(
+        result.runId,
+        (run) => run.status !== "running" && run.status !== "waiting",
+      );
+      expect(ended.status).not.toBe("completed");
+      yield* server.dispatch.recover();
+      expect((yield* server.store.get(result.taskId)).status).not.toBe("completed");
+      expect(yield* server.store.result(result.taskId)).toBeUndefined();
+      expect(fixture.readReview(result.taskId)?.reviews).toEqual([
+        expect.objectContaining({ attempt: 1, status: "open", assignedReviewerId: "actual-admin" }),
+      ]);
+      expect(fixture.readReview(result.taskId)?.reviews[0]?.decidedByActorId).toBeUndefined();
+      expect(server.starts).toHaveLength(3);
+    }),
+  ),
 );
 
 it.live("returns 503 when workflows are disabled and does not register a launch intent", () =>

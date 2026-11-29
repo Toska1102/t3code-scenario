@@ -105,8 +105,17 @@ export const checkDispatch = (options: {
       problem: "The snapshot has no steps to run.",
     });
   }
+  const reviews = options.snapshot.reviews ?? (options.snapshot.review ? [options.snapshot.review] : []);
+  const nodes = [
+    ...options.snapshot.steps,
+    ...reviews.map((review) => ({
+      id: review.id ?? `review/${review.stepId}`,
+      name: review.title,
+      dependsOn: review.dependsOn ?? [review.stepId],
+    })),
+  ];
   const stepIds = new Set<string>();
-  for (const step of options.snapshot.steps) {
+  for (const step of nodes) {
     if (stepIds.has(step.id)) {
       return new DispatchRefused({
         reason: "structure",
@@ -116,7 +125,7 @@ export const checkDispatch = (options: {
     }
     stepIds.add(step.id);
   }
-  for (const step of options.snapshot.steps) {
+  for (const step of nodes) {
     for (const up of step.dependsOn ?? []) {
       if (!stepIds.has(up)) {
         return new DispatchRefused({
@@ -127,21 +136,21 @@ export const checkDispatch = (options: {
       }
     }
   }
-  const ordering = layersOf(options.snapshot.steps);
+  const ordering = layersOf(nodes);
   if (typeof ordering === "string") {
     return new DispatchRefused({
       reason: "structure",
       problem: `The snapshot is not runnable: ${ordering}.`,
     });
   }
-  const review = options.snapshot.review;
-  if (review !== undefined && !stepIds.has(review.stepId)) {
-    return new DispatchRefused({
-      reason: "structure",
-      problem: `The review looks at step "${review.stepId}", which does not exist.`,
-      stepId: review.stepId,
-    });
-  }
+  for (const review of reviews)
+    if (!stepIds.has(review.stepId)) {
+      return new DispatchRefused({
+        reason: "structure",
+        problem: `The review looks at step "${review.stepId}", which does not exist.`,
+        stepId: review.stepId,
+      });
+    }
   // The briefs' placeholders must resolve from this dispatch's input or from an upstream step's
   // output, or a step would run with a template still in it.
   for (const step of options.snapshot.steps) {
@@ -295,7 +304,10 @@ export const layer = Layer.effect(
             actor: { kind: "workbench-admin", userId: task.submittedBy },
             summary: settlement.result.summary,
             text: settlement.result.text,
-            files: settlement.result.files ?? [],
+            files: (settlement.result.files ?? []).map(({ materialId, name }) => ({
+              materialId,
+              ...(name === undefined ? {} : { name }),
+            })),
           })
           .pipe(Effect.mapError((error) => new WorkbenchDispatchError({ problem: error.message })));
         return;

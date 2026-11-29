@@ -69,11 +69,13 @@ export class SnapshotStep extends Schema.Class<SnapshotStep>("SnapshotStep")({
 
 /** The human review gate one step's output passes before the task may complete. */
 export class SnapshotReview extends Schema.Class<SnapshotReview>("SnapshotReview")({
+  id: Schema.optional(Schema.String),
   title: Schema.String,
   /** The step whose output the review looks at. */
   stepId: Schema.String,
   reviewerId: Schema.optional(Schema.String),
   ownerNodeId: Schema.optional(Schema.String),
+  dependsOn: Schema.optional(Schema.Array(Schema.String)),
 }) {}
 
 /**
@@ -91,6 +93,7 @@ export class ExecutionSnapshot extends Schema.Class<ExecutionSnapshot>("Executio
   runtimeProjectId: Schema.optional(Schema.String),
   steps: Schema.Array(SnapshotStep),
   review: Schema.optional(SnapshotReview),
+  reviews: Schema.optional(Schema.Array(SnapshotReview)),
   hardLimits: Schema.optional(Schema.Array(HardLimit)),
 }) {}
 
@@ -141,12 +144,12 @@ export class LaunchIntent extends Schema.Class<LaunchIntent>("LaunchIntent")({
   submittedBy: Schema.optional(Schema.String),
 }) {}
 
-/** How a finished run settles its task, as the executor's own outcome states it. */
 export const ExecutorFileReference = Schema.Struct({
   materialId: Schema.String.check(Schema.isPattern(/^wbmat-[0-9a-f-]{36}$/)),
   name: Schema.optional(Schema.String),
 });
 
+/** How a finished run settles its task, as the executor's own outcome states it. */
 export class ExecutorOutcome extends Schema.Class<ExecutorOutcome>("ExecutorOutcome")({
   summary: Schema.String,
   text: Schema.String,

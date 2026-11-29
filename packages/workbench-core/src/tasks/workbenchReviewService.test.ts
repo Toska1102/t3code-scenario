@@ -47,6 +47,19 @@ function errorOf(action: () => unknown): WorkbenchReviewError {
 }
 
 describe("pending queue ownership", () => {
+  it("opens an entry review immediately and unlocks dependent reviews after approval", () => {
+    const store = createWorkbenchReviewMemoryStore();
+    const events: string[] = [];
+    const service = createWorkbenchReviewService({ store, onEvent: (event) => events.push(event.type) });
+    service.createTask({ taskId: "entry-review", steps: [
+      { stepId: "intake", dependsOn: [], executor: "Intake", reviewerId: "reviewer" },
+      { stepId: "approval", dependsOn: ["intake"], executor: "Approval", reviewerId: "reviewer" },
+    ] });
+    expect(service.listOpenReviews().map((review) => review.stepId)).toEqual(["intake"]);
+    expect(events).toEqual(["review.opened"]);
+    service.decideReview({ taskId: "entry-review", stepId: "intake", attempt: 1, decision: "approve" }, { actorId: "reviewer" });
+    expect(service.listOpenReviews().map((review) => review.stepId)).toEqual(["approval"]);
+  });
   let service: ReturnType<typeof createService>["service"];
   beforeEach(() => {
     ({ service } = createService());

@@ -127,23 +127,13 @@ export function workflowDispatchDefinition(
     refuse("当前组织与历史版本不属于同一团队，请重新确认。");
   const reviews = version.steps.filter((step) => step.mode === "humanReview");
   const execution = version.steps.filter((step) => step.mode === "execution");
-  if (!execution.length) refuse("工作流没有可执行步骤，请重新确认。");
+  if (!version.steps.length) refuse("工作流没有步骤，请重新确认。");
   const steps = new Map<string, WorkflowStep>();
   for (const step of version.steps) {
     if (typeof step.id !== "string" || !step.id.trim() || steps.has(step.id))
       refuse("工作流存在缺失或重复的步骤标识，请重新确认。");
     steps.set(step.id, step);
   }
-  if (
-    reviews.length > 1 ||
-    reviews.some((step) => step.dependsOn.length !== 1) ||
-    execution.some((step) =>
-      step.dependsOn.some((id) => reviews.some((review) => review.id === id)),
-    )
-  )
-    throw new WorkflowDispatchUnsupported({
-      message: "当前派发执行器仅支持一个末尾人工评审，请调整流程后重新确认。",
-    });
   for (const step of version.steps) {
     if (step.dependsOn.some((id) => !steps.has(id)))
       refuse(`「${step.title}」依赖的步骤不存在，请重新确认。`, step.id);
@@ -167,12 +157,8 @@ export function workflowDispatchDefinition(
   for (const step of version.steps) {
     const upstream = ancestors(step.id);
     for (const ref of step.config.inputRefs) {
-      if (
-        ref.kind === "dispatch"
-          ? !fields.has(ref.fieldKey)
-          : !upstream.has(ref.stepId) || steps.get(ref.stepId)?.mode !== "execution"
-      )
-        refuse(`「${step.title}」引用的输入不存在或不是上游执行产出，请重新确认。`, step.id);
+      if (ref.kind === "dispatch" ? !fields.has(ref.fieldKey) : !upstream.has(ref.stepId))
+        refuse(`「${step.title}」引用的输入不存在或不是上游产出，请重新确认。`, step.id);
     }
   }
   const previousNodes = indexNodes(version.teamGraph);
@@ -235,7 +221,7 @@ export function workflowDispatchDefinition(
   }
   const usedIds = new Set(version.inputFields.map((field) => field.key));
   const wireIds = new Map<string, string>();
-  for (const [index, step] of execution.entries()) {
+  for (const [index, step] of [...execution, ...reviews].entries()) {
     let id = /^[A-Za-z][A-Za-z0-9_]*$/.test(step.id) ? step.id : `step_${index + 1}`;
     while (usedIds.has(id)) id += "_";
     usedIds.add(id);
@@ -279,21 +265,36 @@ export function workflowDispatchDefinition(
       })),
     ),
   };
-  if (reviews[0]) {
-    const reviewStep = reviews[0];
+  const mappedReviews = reviews.map((reviewStep) => {
     const binding = nodes.get(reviewStep.ownerId)!.binding;
     if (binding?.kind !== "human" || !binding.personId?.trim())
       refuse(
         `「${reviewStep.title}」缺少可用于评审面板的人员标识，请重新绑定并确认。`,
         reviewStep.id,
       );
-    const review = {
+    const primary =
+      reviewStep.dependsOn.find((id) => steps.get(id)!.mode === "execution") ??
+      [...ancestors(reviewStep.id)].find((id) => steps.get(id)!.mode === "execution") ??
+      reviewStep.id;
+    return {
+      id: wireIds.get(reviewStep.id)!,
       title: reviewStep.title,
-      stepId: wireIds.get(reviewStep.dependsOn[0]!)!,
+      stepId: wireIds.get(primary)!,
+      dependsOn: reviewStep.dependsOn.map((id) => wireIds.get(id)!),
       reviewerId: binding.personId,
       ownerNodeId: reviewStep.ownerId,
     };
-    snapshot.review = review;
+  });
+  if (
+    reviews.length === 1 &&
+    reviews[0]!.dependsOn.length === 1 &&
+    steps.get(reviews[0]!.dependsOn[0]!)!.mode === "execution" &&
+    !version.steps.some((step) => step.dependsOn.includes(reviews[0]!.id))
+  ) {
+    const { title, stepId, reviewerId, ownerNodeId } = mappedReviews[0]!;
+    snapshot.review = { title, stepId, reviewerId, ownerNodeId };
+  } else if (mappedReviews.length) {
+    snapshot.reviews = mappedReviews;
   }
   return { form, snapshot };
 }

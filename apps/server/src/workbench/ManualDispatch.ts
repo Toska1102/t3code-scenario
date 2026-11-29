@@ -207,7 +207,7 @@ const make = Effect.gen(function* () {
                 "stepId" in refused ? refused.stepId : undefined,
               );
             if (
-              !context.project.workDirectory ||
+              context.project.workDirectory !== null &&
               !(yield* fs.stat(context.project.workDirectory).pipe(
                 Effect.map((stat) => stat.type === "Directory"),
                 Effect.orElseSucceed(() => false),
@@ -257,6 +257,7 @@ const make = Effect.gen(function* () {
                   if (duplicate) return { task: duplicate, form: [] };
                   const current = yield* io(() => workflowStore.context());
                   if (
+                    current.project.teamId !== context.project.teamId ||
                     current.teamGraph.revision !== context.teamGraph.revision ||
                     current.project.workDirectory !== context.project.workDirectory
                   )

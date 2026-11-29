@@ -13,6 +13,11 @@ import type * as Workflows from "../workflows/Workflows.ts";
 import { WorkbenchDispatchStore } from "./WorkbenchDispatchStore.ts";
 import type { ExecutionSnapshot, WorkbenchTask } from "./WorkbenchSchema.ts";
 
+const reviewsOf = (snapshot: ExecutionSnapshot) =>
+  snapshot.reviews ?? (snapshot.review ? [snapshot.review] : []);
+const reviewIdOf = (review: NonNullable<ExecutionSnapshot["review"]>) =>
+  review.id ?? `review/${review.stepId}`;
+
 export const make = (
   service: WorkbenchReviewService,
   tasks: Effect.Effect<ReadonlyArray<WorkbenchTask>>,
@@ -22,9 +27,9 @@ export const make = (
     taskId: string,
     snapshot: ExecutionSnapshot,
   ) {
-    if (!snapshot.review || service.getTask(taskId)) return;
-    const review = snapshot.review;
-    if (!review.reviewerId)
+    const reviews = reviewsOf(snapshot);
+    if (reviews.length === 0 || service.getTask(taskId)) return;
+    if (reviews.some((review) => !review.reviewerId))
       return yield* Effect.die(new Error("The manual review has no assigned reviewer."));
     yield* Effect.sync(() =>
       service.createTask({
@@ -35,12 +40,12 @@ export const make = (
             dependsOn: step.dependsOn ?? [],
             executor: step.name,
           })),
-          {
-            stepId: `review/${review.stepId}`,
-            dependsOn: [review.stepId],
+          ...reviews.map((review) => ({
+            stepId: reviewIdOf(review),
+            dependsOn: review.dependsOn ?? [review.stepId],
             executor: review.title,
             reviewerId: review.reviewerId!,
-          },
+          })),
         ],
       }),
     );
@@ -50,7 +55,8 @@ export const make = (
     stepId: string,
     attempt: number,
   ) {
-    if (!service.getTask(taskId)) return;
+    const state = service.getTask(taskId);
+    if (!state || (state.stepRuns[stepId]?.attempt ?? 0) > attempt) return;
     yield* Effect.sync(() => service.completeStep({ taskId, stepId, attempt }));
   }),
   decision: Effect.fn("WorkbenchRuntimeReviews.decision")(function* (
@@ -64,9 +70,9 @@ export const make = (
           .getTask(taskId)
           ?.reviews.find(
             (review) =>
-              review.stepId === `review/${stepId}` &&
+              (review.stepId === stepId || review.stepId === `review/${stepId}`) &&
               review.attempt === attempt &&
-              (review.status === "approved" || review.status === "returned"),
+              (review.status === "approved" || review.status === "returned" || review.status === "invalidated"),
           ),
       ),
     );
@@ -75,25 +81,23 @@ export const make = (
     workflows: Workflows.Workflows["Service"],
   ) {
     for (const task of yield* tasks) {
-      if (!task.runId || !task.snapshot.review) continue;
-      const stepId = task.snapshot.review.stepId;
+      if (!task.runId) continue;
+      const reviews = reviewsOf(task.snapshot);
       const records = service.getTask(task.taskId)?.reviews ?? [];
       for (const record of records) {
-        if (
-          record.stepId !== `review/${stepId}` ||
-          (record.status !== "approved" && record.status !== "returned")
-        )
+        const review = reviews.find((candidate) => reviewIdOf(candidate) === record.stepId);
+        if (!review || (record.status !== "approved" && record.status !== "returned" && record.status !== "invalidated"))
           continue;
-        const wait = `review/${stepId}${record.attempt === 1 ? "" : `/attempt/${record.attempt}`}`;
+        const wait = `review/${review.id ?? review.stepId}${record.attempt === 1 ? "" : `/attempt/${record.attempt}`}`;
         yield* workflows
           .signal(
             { runId: task.runId, wait },
             {
-              choice: record.status === "approved" ? "approve" : `return:${record.returnToStepId}`,
+              choice: record.status === "approved" ? "approve" : record.status === "invalidated" ? "rework" : `return:${record.returnToStepId}`,
               ...(record.reason === undefined ? {} : { reason: record.reason }),
             },
             {
-              id: `workbench-review:${task.taskId}:${record.attempt}`,
+            id: `workbench-review:${task.taskId}:${record.stepId}:${record.attempt}`,
               ...(record.decidedByActorId === undefined
                 ? {}
                 : { answeredBy: record.decidedByActorId }),

@@ -10,6 +10,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
 import type * as Schema from "effect/Schema";
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 
@@ -118,19 +119,13 @@ const setup = (
       ),
     );
     const fileReady = fileLayer === undefined ? base : base.pipe(Layer.provide(fileLayer));
-    const reviewing =
-      reviews === undefined
-        ? fileReady
-        : fileReady.pipe(
-            Layer.provide(Layer.succeed(RuntimeReviews.WorkbenchRuntimeReviews, reviews)),
-          );
     const engine =
       trusted && guardEntry
         ? Layer.effect(
             Workflows.Workflows,
             Effect.map(Workflows.Workflows, (service) => guardWorkbenchStarts(service, authorize)),
-          ).pipe(Layer.provide(reviewing))
-        : reviewing;
+          ).pipe(Layer.provide(fileReady))
+        : fileReady;
     const boot = <A, E>(use: Effect.Effect<A, E, Workflows.Workflows>) =>
       Effect.raceFirst(
         Effect.scoped(Effect.provide(use, engine)),
@@ -139,6 +134,69 @@ const setup = (
     return { starts, boot, store };
   });
 
+const waitForQuestions = (workflows: Workflows.Workflows["Service"], names: ReadonlyArray<string>) =>
+  workflows.watch.pipe(
+    Stream.filter((state) => names.every((name) => state.questions.some((question) => question.name === name))),
+    Stream.runHead,
+  );
+
+it.effect("mid-graph review approvals unlock only their own ready descendants", () =>
+  Effect.gen(function* () {
+    const { starts, boot } = yield* setup();
+    yield* boot(Effect.gen(function* () {
+      const workflows = yield* Workflows.Workflows;
+      const execution = (id: string, dependsOn: Array<string> = []) => ({
+        id, name: id, agentInstanceId: "local", model: "test-model", brief: id, dependsOn,
+      });
+      const started = yield* workflows.start(workbenchExecutor.name, new ExecutorPayload({
+        snapshot: snapshot({
+          steps: [execution("draft"), execution("legalText"), execution("publish", ["editorial"]), execution("archive", ["legal"])],
+          reviews: [
+            { id: "editorial", title: "Editorial", stepId: "draft", dependsOn: ["draft"] },
+            { id: "legal", title: "Legal", stepId: "legalText", dependsOn: ["legalText"] },
+          ],
+        }), input: {},
+      }), { idempotencyKey: "review-dag" });
+      yield* waitForQuestions(workflows, ["review/editorial", "review/legal"]);
+      assert.equal(starts.length, 2);
+      yield* workflows.answer(started.runId, "review/editorial", { choice: "approve" });
+      yield* workflows.waitFor(started.runId, (run) => run.detail === "step/publish" || run.endedAt !== null);
+      assert.equal(starts.filter((entry) => entry.title === "publish").length, 1);
+      assert.equal(starts.filter((entry) => entry.title === "archive").length, 0);
+      yield* workflows.answer(started.runId, "review/legal", { choice: "approve" });
+      assert.equal((yield* workflows.waitFor(started.runId, (run) => run.endedAt !== null)).status, "completed");
+      assert.equal(starts.length, 4);
+    }));
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped));
+
+it.effect("return invalidates concurrent downstream reviews without rerunning unrelated branches", () =>
+  Effect.gen(function* () {
+    const { starts, boot } = yield* setup();
+    yield* boot(Effect.gen(function* () {
+      const workflows = yield* Workflows.Workflows;
+      const started = yield* workflows.start(workbenchExecutor.name, new ExecutorPayload({
+        snapshot: snapshot({
+          steps: [
+            { id: "draft", name: "Draft", agentInstanceId: "local", model: "test-model", brief: "Draft" },
+            { id: "independent", name: "Independent", agentInstanceId: "local", model: "test-model", brief: "Independent" },
+          ],
+          reviews: [
+            { id: "editorial", title: "Editorial", stepId: "draft", dependsOn: ["draft"] },
+            { id: "legal", title: "Legal", stepId: "draft", dependsOn: ["draft"] },
+          ],
+        }), input: {},
+      }), { idempotencyKey: "review-invalidation" });
+      yield* waitForQuestions(workflows, ["review/editorial", "review/legal"]);
+      yield* workflows.answer(started.runId, "review/editorial", { choice: "return:draft", reason: "Correct source" });
+      yield* waitForQuestions(workflows, ["review/editorial/attempt/2", "review/legal/attempt/2"]);
+      assert.equal(starts.filter((entry) => entry.title === "Independent").length, 1);
+      assert.equal(starts.filter((entry) => entry.title === "Draft").length, 2);
+      yield* workflows.answer(started.runId, "review/editorial/attempt/2", { choice: "approve" });
+      yield* workflows.answer(started.runId, "review/legal/attempt/2", { choice: "approve" });
+      assert.equal((yield* workflows.waitFor(started.runId, (run) => run.endedAt !== null)).status, "completed");
+    }));
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped));
+
 it.effect(
   "structured delivery validates task-scoped material references and keeps verified file names",
   () =>
@@ -146,6 +204,7 @@ it.effect(
       const materialId = "wbmat-11111111-1111-4111-8111-111111111111";
       const reads: Array<Parameters<WorkbenchFiles["Service"]["read"]>[0]> = [];
       const files = Layer.mock(WorkbenchFiles)({
+        maxUploadBytes: 1024,
         read: (request) =>
           Effect.sync(() => {
             reads.push(request);
@@ -193,7 +252,7 @@ it.effect(
           );
           assert.equal(ended.status, "completed");
           assert.deepStrictEqual(ended.result, {
-            summary: "business@1",
+            summary: "Report",
             text: "Report",
             files: [{ materialId, name: "verified.txt" }],
           });
@@ -213,6 +272,7 @@ it.effect(
 it.effect("structured delivery fails closed on inaccessible file references", () =>
   Effect.gen(function* () {
     const files = Layer.mock(WorkbenchFiles)({
+      maxUploadBytes: 1024,
       read: () => Effect.fail(new WorkbenchFilesError({ code: "not_found", message: "Not owned" })),
     });
     const { boot } = yield* setup(
@@ -304,7 +364,7 @@ it.effect(
 );
 
 it.effect(
-  "trusted rework follows durable business decisions rather than a forged generic choice",
+  "trusted rework follows durable decisions across restart rather than forged generic choices",
   () =>
     Effect.gen(function* () {
       const reviews = RuntimeReviews.make(
@@ -322,7 +382,7 @@ it.effect(
         input: { topic: "report" },
         submittedBy: "actor",
       });
-      yield* boot(
+      const runId = yield* boot(
         Effect.gen(function* () {
           const workflows = yield* Workflows.Workflows;
           const started = yield* workflows.start(
@@ -361,11 +421,29 @@ it.effect(
           );
           const reworked = yield* workflows.waitFor(
             started.runId,
-            (run) => run.detail === "review/draft/attempt/2" || run.endedAt !== null,
+            (run) =>
+              run.detail === "review/draft/attempt/2" ||
+              run.endedAt !== null ||
+              run.status === "paused",
           );
           assert.equal(reworked.status, "waiting");
           assert.equal(starts.length, 2);
           assert.include(starts[1]!.prompt, "Durable reason");
+          return started.runId;
+        }),
+      );
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          const restored = yield* workflows.waitFor(
+            runId,
+            (run) =>
+              run.detail === "review/draft/attempt/2" ||
+              run.endedAt !== null ||
+              run.status === "paused",
+          );
+          assert.equal(restored.status, "waiting");
+          assert.equal(starts.length, 2);
           yield* Effect.sync(() =>
             reviews.service.decideReview(
               { taskId: task.taskId, stepId: "review/draft", attempt: 2, decision: "approve" },
@@ -373,13 +451,16 @@ it.effect(
             ),
           );
           yield* workflows.answer(
-            started.runId,
+            runId,
             "review/draft/attempt/2",
             { choice: "return", reason: "Forged reason" },
             { label: "forged" },
           );
           assert.equal(
-            (yield* workflows.waitFor(started.runId, (run) => run.endedAt !== null)).status,
+            (yield* workflows.waitFor(
+              runId,
+              (run) => run.endedAt !== null || run.status === "paused",
+            )).status,
             "completed",
           );
           assert.equal(starts.length, 2);
@@ -458,7 +539,11 @@ it.effect(
           assert.equal(starts.length, 1);
           yield* Ref.set(catalog, [provider]);
           yield* workflows.resume(started.runId);
-          yield* workflows.waitFor(started.runId, (run) => run.detail === "review/draft/attempt/2");
+          const resumed = yield* workflows.waitFor(
+            started.runId,
+            (run) => run.detail === "review/draft/attempt/2" || run.status === "paused" || run.endedAt !== null,
+          );
+          assert.equal(resumed.status, "waiting", JSON.stringify(resumed));
           assert.equal(starts.length, 2);
           yield* workflows.answer(
             started.runId,

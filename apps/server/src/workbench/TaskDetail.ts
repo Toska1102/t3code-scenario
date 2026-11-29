@@ -1,5 +1,6 @@
 import {
-  TaskDetailTaskRecord,
+  WorkbenchTask,
+  type TaskDetailTaskRecord,
   TaskDetailResult,
   type TaskDetailScope,
   type TaskDetailSnapshot,
@@ -60,10 +61,37 @@ const unavailable = (cause: unknown) =>
   new TaskDetailError({ status: 503, message: "Task detail is unavailable", cause });
 const missing = () =>
   new TaskDetailError({ status: 404, message: "Task or scope not found in this project" });
-const decodeTask = Schema.decodeUnknownEffect(TaskDetailTaskRecord);
+const decodeTask = Schema.decodeUnknownEffect(WorkbenchTask);
 const decodeResult = Schema.decodeUnknownEffect(TaskDetailResult);
 const binding = (target: TaskDetailThreads.TaskThreadTarget) =>
   JSON.stringify([target.environmentId, target.threadId]);
+
+const attemptNumber = (name: string, baseName: string) => {
+  if (name === baseName) return 1;
+  if (!name.startsWith(`${baseName}/attempt/`)) return undefined;
+  const suffix = name.slice(`${baseName}/attempt/`.length);
+  if (!/^[1-9]\d*$/.test(suffix)) return undefined;
+  const attempt = Number(suffix);
+  return Number.isSafeInteger(attempt) && attempt > 1 ? attempt : undefined;
+};
+
+const latestAttempt = (
+  steps: ReadonlyArray<WorkflowStore.WorkflowStep> | undefined,
+  baseName: string,
+  kind: "agent" | "ask",
+) => {
+  let latest: WorkflowStore.WorkflowStep | undefined;
+  let latestNumber = 0;
+  for (const step of steps ?? []) {
+    if (step.kind !== kind) continue;
+    const attempt = attemptNumber(step.name, baseName);
+    if (attempt !== undefined && attempt > latestNumber) {
+      latest = step;
+      latestNumber = attempt;
+    }
+  }
+  return latest;
+};
 
 const make = Effect.gen(function* () {
   const workflows = yield* Workflows.Workflows;
@@ -120,14 +148,16 @@ const make = Effect.gen(function* () {
   ): Effect.fn.Return<TaskDetailSnapshot, TaskDetailError> {
     const record = yield* task(projectId, taskId);
     const detail = yield* runtime(record);
+    const currentSteps = new Map(
+      record.snapshot.steps.map((step) => [
+        step.id,
+        latestAttempt(detail?.steps, `step/${step.id}`, "agent"),
+      ]),
+    );
     const steps = record.snapshot.steps.map((step) => {
-      const actual = detail?.steps.find(
-        (candidate) => candidate.name === `step/${step.id}` && candidate.kind === "agent",
-      );
-      const failedUpstream = (step.dependsOn ?? []).some((id) =>
-        detail?.steps.some(
-          (candidate) => candidate.name === `step/${id}` && candidate.status === "failed",
-        ),
+      const actual = currentSteps.get(step.id);
+      const failedUpstream = (step.dependsOn ?? []).some(
+        (id) => currentSteps.get(id)?.status === "failed",
       );
       return {
         id: step.id,
@@ -146,13 +176,11 @@ const make = Effect.gen(function* () {
       };
     });
     const saved = yield* result(projectId, taskId);
-    const review = detail?.steps.some(
-      (step) =>
-        step.kind === "ask" &&
-        step.status === "running" &&
-        step.name === `review/${record.snapshot.review?.stepId}` &&
-        record.snapshot.steps.some((candidate) => candidate.id === record.snapshot.review?.stepId),
-    );
+    const reviewStepId = record.snapshot.review?.stepId;
+    const review =
+      reviewStepId !== undefined &&
+      currentSteps.has(reviewStepId) &&
+      latestAttempt(detail?.steps, `review/${reviewStepId}`, "ask")?.status === "running";
     const failed =
       record.status === "failed" ||
       detail?.run.status === "paused" ||
@@ -164,14 +192,8 @@ const make = Effect.gen(function* () {
       { scope: { projectId, taskId, kind: "observer", stepId: null }, label: "只读观察" },
     ];
     for (const step of record.snapshot.steps) {
-      if (
-        detail?.steps.some(
-          (actual) =>
-            actual.name === `step/${step.id}` &&
-            actual.kind === "agent" &&
-            actual.threadId !== null,
-        )
-      )
+      const actual = currentSteps.get(step.id);
+      if (actual && actual.threadId !== null)
         conversations.push({
           scope: { projectId, taskId, kind: "step-thread", stepId: step.id },
           label: `${step.name} · 步骤线程`,
@@ -194,28 +216,28 @@ const make = Effect.gen(function* () {
         available: false,
         reason: "AgentTrail 未连接；任务、T3 运行记录和评审仍可使用。",
       },
-      activities: (detail?.steps ?? [])
-        .filter((step) =>
-          record.snapshot.steps.some(
-            (candidate) =>
-              (step.kind === "agent" && step.name === `step/${candidate.id}`) ||
-              (step.kind === "ask" &&
-                record.snapshot.review?.stepId === candidate.id &&
-                step.name === `review/${candidate.id}`),
-          ),
-        )
-        .map((step) => ({
-          id: `${record.runId}/${step.name}/${step.attempts}/${step.status}`,
-          kind: step.kind === "ask" ? ("review" as const) : ("step" as const),
-          title: step.detail ?? `${step.name} · ${step.status}`,
-          time: step.endedAt ?? step.startedAt,
-          actor: "T3",
-          stepId:
-            record.snapshot.steps.find(
-              (candidate) =>
-                step.name === `step/${candidate.id}` || step.name === `review/${candidate.id}`,
-            )?.id ?? null,
-        })),
+      activities: (detail?.steps ?? []).flatMap((step) => {
+        const stepId = record.snapshot.steps.find(
+          (candidate) =>
+            (step.kind === "agent" &&
+              attemptNumber(step.name, `step/${candidate.id}`) !== undefined) ||
+            (step.kind === "ask" &&
+              reviewStepId === candidate.id &&
+              attemptNumber(step.name, `review/${candidate.id}`) !== undefined),
+        )?.id;
+        return stepId === undefined
+          ? []
+          : [
+              {
+                id: `${record.runId}/${step.name}/${step.attempts}/${step.status}`,
+                kind: step.kind === "ask" ? ("review" as const) : ("step" as const),
+                title: step.detail ?? `${step.name} · ${step.status}`,
+                time: step.endedAt ?? step.startedAt,
+                actor: "T3",
+                stepId,
+              },
+            ];
+      }),
       conversations,
     };
   });
@@ -238,23 +260,18 @@ const make = Effect.gen(function* () {
     )
       return yield* missing();
     const detail = yield* runtime(record);
-    return (detail?.steps ?? [])
-      .filter(
-        (step) =>
-          step.kind === "agent" &&
-          step.threadId !== null &&
-          record.snapshot.steps.some(
-            (candidate) =>
-              step.name === `step/${candidate.id}` &&
-              (scope.kind === "observer" || candidate.id === scope.stepId),
-          ),
-      )
-      .toSorted(
-        (left, right) =>
-          record.snapshot.steps.findIndex((step) => left.name === `step/${step.id}`) -
-          record.snapshot.steps.findIndex((step) => right.name === `step/${step.id}`),
-      )
-      .map((step) => ({ projectId, threadId: step.threadId!, environmentId: step.environmentId }));
+    return record.snapshot.steps.flatMap((step) => {
+      if (scope.kind !== "observer" && step.id !== scope.stepId) return [];
+      const actual = latestAttempt(detail?.steps, `step/${step.id}`, "agent");
+      if (!actual || actual.threadId === null) return [];
+      return [
+        {
+          projectId: record.snapshot.runtimeProjectId ?? projectId,
+          threadId: actual.threadId,
+          environmentId: actual.environmentId,
+        },
+      ];
+    });
   });
   return TaskDetail.of({
     snapshot,
