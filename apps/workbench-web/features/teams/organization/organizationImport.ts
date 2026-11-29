@@ -1,9 +1,7 @@
-// 组织 YAML 导入桥：把服务端同构的 YAML 适配器接入弹窗草稿流。
-// 集成到 workbench-web 的包清单后，此文件改为从 @t3tools/workbench-adapters 导入。
 import {
   parseOrganizationYaml,
   serializeOrganizationYaml,
-} from "../../../../../packages/workbench-adapters/src/yaml/organizationYaml.ts";
+} from "@t3tools/workbench-adapters/organization-yaml";
 import type { OrganizationDraft } from "../../../../../packages/workbench-core/src/teams/organization/index.ts";
 
 export function parseImportedOrganization(

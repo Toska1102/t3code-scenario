@@ -229,7 +229,7 @@ export const fetchConnectedEnvironment = Effect.fn("environmentHttpAuth.fetchCon
       remoteAuthorization: yield* Effect.serviceOption(
         RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
       ),
-      fetch: globalThis.fetch,
+      fetch: (url, init) => globalThis.fetch(url, init),
     });
   },
 );

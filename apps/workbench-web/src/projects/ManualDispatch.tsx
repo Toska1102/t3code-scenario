@@ -4,7 +4,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import {
   confirmedWorkflowVersions,
   matchDispatchFields,
-} from "../../../../packages/workbench-core/src/redispatch/redispatch";
+} from "@t3tools/workbench-core/redispatch/redispatch";
 
 import { MaterialsPanel } from "../files/MaterialsPanel";
 import { useCopy } from "../i18n/LanguageProvider";
@@ -29,7 +29,7 @@ import { ProjectTaskStatus } from "./ProjectDetail";
 import type { ProductMountContext, WorkflowLink } from "./productMounts";
 import { routeHref, type DispatchOrigin } from "./productRoutes";
 import { useResource } from "./useResource";
-import type { WorkflowVersionRecord } from "../../../../packages/workbench-contracts/src/workflow/types";
+import type { WorkflowVersionRecord } from "@t3tools/workbench-contracts/workflow/types";
 import { startWorkflowRevision } from "./workflowRevision";
 import type { FirstDispatchPreview } from "../../../../packages/workbench-contracts/src/workflow/dispatch";
 import {

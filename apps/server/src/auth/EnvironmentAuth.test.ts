@@ -1,3 +1,4 @@
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -1191,21 +1192,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
               { proofKeyThumbprint: key.thumbprint },
             );
           const iat = Math.floor((yield* DateTime.now).epochMilliseconds / 1_000);
-          const request = {
-            method: "GET",
-            url: "/api/auth/session",
-            cookies: {},
-            headers: {
-              host: "192.168.1.50:3773",
-              authorization: `${scheme} ${token}`,
-              dpop: key.sign({
-                method: "GET",
-                url: "http://192.168.1.50:3773/api/auth/session",
-                token,
-                iat,
-              }),
-            },
-          } as never;
+          const url = "http://192.168.1.50:3773/api/workbench/teams";
+          const request = HttpServerRequest.fromWeb(
+            new Request(url, {
+              headers: {
+                host: "192.168.1.50:3773",
+                authorization: `${scheme} ${token}`,
+                dpop: key.sign({ method: "GET", url, token, iat }),
+              },
+            }),
+          ).modify({ url: "/teams" });
           expect((yield* serverAuth.authenticateHttpRequest(request)).sessionId).toBeTypeOf(
             "string",
           );

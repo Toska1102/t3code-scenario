@@ -62,7 +62,13 @@ export const checkRequestDpopProof = Effect.fn("dpop.checkRequestDpopProof")(fun
   readonly expectedAccessToken?: string;
 }) {
   const proof = input.proof ?? input.request.headers.dpop;
-  const url = requestUrl(input.request);
+  // Prefix-mounted routers shorten request.url; the client signs the original request target.
+  const { request } = input;
+  const url = requestUrl(
+    request.originalUrl && request.originalUrl !== request.url
+      ? request.modify({ url: request.originalUrl })
+      : request,
+  );
   if (Option.isNone(url)) {
     return yield* new ServerAuthInvalidCredentialError({
       diagnostic: "Invalid DPoP request URL.",
