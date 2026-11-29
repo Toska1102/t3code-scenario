@@ -66,6 +66,7 @@ const noPendingRuntimeRequests: ThreadManagementService.ThreadManagementServiceS
 
 const layerFailingDispatch = (captured: OrchestrationV2ServerCommand[]) =>
   Layer.mock(ThreadManagementService.ThreadManagementService)({
+    getThreadShell: () => Effect.succeed(null),
     dispatch: layerFailingDispatchHandler(captured),
     getThreadRecords: noPendingRuntimeRequests,
   });
@@ -458,6 +459,7 @@ it.effect("sends a guest message with the guest's files, never ones the client n
     const guestMessageId = GuestMessageId.make("guest-message:files");
     const captured: OrchestrationV2ServerCommand[] = [];
     const layerGuestShare = Layer.mock(ThreadManagementService.ThreadManagementService)({
+      getThreadShell: () => Effect.succeed(null),
       dispatch: layerFailingDispatchHandler(captured),
       // Only the share is read.
       getThreadSnapshotWindow: () =>
@@ -526,6 +528,7 @@ it.effect("refuses a queued edit that keeps a file another edit already deleted"
             dispatch: layerFailingDispatchHandler(captured),
             hasReceipt: (commandId) =>
               Effect.succeed(captured.some((command) => command.commandId === commandId)),
+            getThreadShell: () => Effect.succeed(null),
           }),
         ),
         Effect.result,
@@ -575,6 +578,7 @@ it.effect("a queued /logout edit without provider management must keep an attach
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             dispatch: layerFailingDispatchHandler(captured),
             hasReceipt: (commandId) => Effect.succeed(commandId === "edit-replayed-false"),
+            getThreadShell: () => Effect.succeed(null),
             getThreadRecords: () =>
               Effect.succeed({
                 runs: ["attached", "bare"].map((id) => ({

@@ -17,6 +17,7 @@ import * as AttachmentClaims from "./AttachmentClaims.ts";
 import { isProviderSignOutPrompt } from "./CommandPolicy.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
+import * as WorkbenchThreadInput from "./WorkbenchThreadInput.ts";
 
 // These failures precede commitCommand; generic dispatch errors can follow commits and remain ambiguous.
 function dispatchWasNotAccepted(
@@ -131,6 +132,11 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
   incoming: OrchestrationV2Command,
   sender: { readonly managesProviders: boolean },
 ) {
+  yield* WorkbenchThreadInput.assertCommandAllowed(incoming);
+  if (incoming.type === "prepared-run.retry") {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    return yield* launches.retryPreparation(incoming);
+  }
   const command =
     incoming.type === "message.dispatch"
       ? yield* withGuestAttachments(incoming)
@@ -282,6 +288,11 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
 export const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(function* (
   input: ThreadManagement.ThreadManagementSendInput,
 ) {
+  yield* WorkbenchThreadInput.assertThreadAllowed({
+    type: "message.dispatch",
+    commandId: input.commandId,
+    threadId: input.threadId,
+  });
   const threads = yield* ThreadManagement.ThreadManagementService;
   const claimed = yield* AttachmentClaims.claimPendingAttachments(input);
   return yield* threads.sendToThread({ ...input, attachments: claimed.attachments }).pipe(

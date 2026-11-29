@@ -18,6 +18,8 @@ import {
   AuthSessionId,
   AuthSourceControlWriteScope,
   AuthTerminalOperateScope,
+  CommandId,
+  ORCHESTRATION_V2_WS_METHODS,
   ORCHESTRATION_PROTOCOL_VERSION,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   EnvironmentId,
@@ -2997,6 +2999,110 @@ const layerWorkflowRpcTest = Layer.mergeAll(
   Layer.fresh(layerConfigSources),
   Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
   Layer.mock(ServerBrowser.ServerBrowser)({}),
+);
+
+it.effect.each(["t3-workbench/task-executor", "workbench-goal"])(
+  "authenticated native WebSocket commands cannot deliver to internal %s threads",
+  (workflow) =>
+    Effect.gen(function* () {
+      const calls: string[] = [];
+      const threadId = ThreadId.make("thread:guessed-internal-root");
+      const scopes = [
+        AuthOrchestrationReadScope,
+        AuthOrchestrationOperateScope,
+        AuthProvidersManageScope,
+      ];
+      const services = Layer.mergeAll(
+        layerUnusedConfigRpcServices,
+        Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+        Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+        Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+        Layer.mock(ScratchThreadPromotion.ScratchThreadPromotion)({}),
+        Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+        Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+        Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({
+          enqueueCommand: (effect) => effect,
+        }),
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          getThreadShell: () =>
+            Effect.succeed({
+              workflowRun: {
+                environmentId: EnvironmentId.make("local"),
+                runId: "goal",
+                workflow,
+                step: "root",
+              },
+            } as OrchestrationV2ThreadShell),
+          dispatch: (command) =>
+            Effect.sync(() => calls.push(command.type)).pipe(
+              Effect.andThen(Effect.die("Unexpected delivery")),
+            ),
+        }),
+        Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+          retryPreparation: () =>
+            Effect.sync(() => calls.push("prepared-run.retry")).pipe(
+              Effect.andThen(Effect.die("Unexpected retry")),
+            ),
+        }),
+      );
+      const rpcs = WsRpcGroup.omit(
+        ...[...WsRpcGroup.requests.keys()].filter(
+          (
+            tag,
+          ): tag is Exclude<
+            keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
+            typeof ORCHESTRATION_V2_WS_METHODS.dispatchCommand
+          > => tag !== ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+        ),
+      );
+      const client = yield* RpcTest.makeClient(rpcs).pipe(
+        Effect.provide(
+          layerWsRpc(
+            {
+              sessionId: AuthSessionId.make("native-workbench"),
+              subject: "external-user",
+              method: "browser-session-cookie",
+              scopes,
+            },
+            {},
+            yield* ServerBrowser.ServerBrowser,
+            () => Effect.void,
+            { secretReferences: true },
+          ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
+        ),
+      );
+      for (const type of ["queue.resume", "prepared-run.retry", "message.dispatch"] as const) {
+        const common = { commandId: CommandId.make(`external:${type}`), threadId };
+        const command =
+          type === "message.dispatch"
+            ? {
+                ...common,
+                type,
+                messageId: MessageId.make("external-message"),
+                text: "Native send",
+                attachments: [],
+                createdBy: "system" as const,
+                creationSource: "server" as const,
+                dispatchMode: {
+                  type: "restart_active" as const,
+                  targetRunId: RunId.make("internal-run"),
+                },
+              }
+            : type === "prepared-run.retry"
+              ? { ...common, type, runId: RunId.make("internal-run") }
+              : { ...common, type };
+        const result = yield* client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand](command).pipe(
+          Effect.flip,
+        );
+        assert.equal(result._tag, "OrchestrationV2DispatchCommandError");
+        if (result._tag === "OrchestrationV2DispatchCommandError")
+          assert.include(result.message, "Internal workbench threads");
+      }
+      assert.deepEqual(calls, []);
+    }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
 );
 
 /** A client for the ACP Registry RPCs; `calls` records what reached the agent or the catalog. */

@@ -26,6 +26,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   OrchestrationV2ThreadProjectionJson,
+  type OrchestrationV2Command,
   ScheduledTaskId,
   type ServerProvider,
   ThreadId,
@@ -546,6 +547,286 @@ it.effect("leaves delegated tasks and workflow agent steps out of the top-level 
     );
   }).pipe(Effect.provide(harness.layer));
 });
+
+it.effect.each([
+  { workflow: "t3-workbench/task-executor", step: "worker" },
+  { workflow: "t3-workbench/task-executor", step: "reviewer" },
+  { workflow: "workbench-goal", step: "root" },
+  { workflow: "workbench-goal", step: "worker" },
+])(
+  "rejects native messages to a guessed internal $workflow/$step thread without recording a command",
+  ({ workflow, step }) => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const launched = yield* launches.launch({
+        ...launchInput({ command: "command:workbench", thread: "thread:unpredictable" }),
+        createdBy: "system",
+        creationSource: "server",
+        workflowRun: {
+          environmentId: EnvironmentId.make("environment:local"),
+          runId: "run:workbench",
+          workflow,
+          step,
+        },
+      });
+      const before = yield* threads.getThreadSnapshot(launched.threadId);
+      const commandId = CommandId.make("command:public-workbench-send");
+      const result = yield* dispatchIntakeCommand({
+        type: "message.dispatch",
+        commandId,
+        threadId: launched.threadId,
+        messageId: MessageId.make("message:public-workbench-send"),
+        text: "Bypass the workflow",
+        attachments: [],
+        createdBy: "system",
+        creationSource: "server",
+        dispatchMode: { type: "start_immediately" },
+      }).pipe(Effect.result);
+      assert.isTrue(Result.isFailure(result));
+      if (Result.isFailure(result)) {
+        assert.equal(result.failure._tag, "OrchestratorCommandRejectedError");
+      }
+      assert.isFalse(yield* threads.hasReceipt(commandId));
+      assert.deepEqual(
+        (yield* threads.getThreadSnapshot(launched.threadId)).projection,
+        before.projection,
+      );
+    }).pipe(Effect.provide(harness.layer));
+  },
+);
+
+it.effect.each(["t3-workbench/task-executor", "workbench-goal"])(
+  "denies native continuations of internal %s threads without changing their state",
+  (workflow) => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const launched = yield* launches.launch({
+        ...launchInput({ command: "command:internal", thread: "thread:internal" }),
+        createdBy: "system",
+        creationSource: "server",
+        workflowRun: {
+          environmentId: EnvironmentId.make("environment:local"),
+          runId: "run:workbench",
+          workflow,
+          step: "root",
+        },
+      });
+      const threadId = launched.threadId;
+      const runId = RunId.make("run:internal");
+      const commands: OrchestrationV2Command[] = [
+        { type: "queue.resume", commandId: CommandId.make("command:resume"), threadId },
+        { type: "queued-run.start", commandId: CommandId.make("command:start"), threadId, runId },
+        {
+          type: "queued-run.edit",
+          commandId: CommandId.make("command:edit"),
+          threadId,
+          runId,
+          text: "Inject into the queue",
+        },
+        {
+          type: "queued-message.promote-to-steer",
+          commandId: CommandId.make("command:promote"),
+          threadId,
+          queuedRunId: runId,
+          targetRunId: runId,
+        },
+        { type: "prepared-run.retry", commandId: CommandId.make("command:retry"), threadId, runId },
+        ...(
+          ["steer_active", "restart_active", "queue_after_active", "start_immediately"] as const
+        ).map((type): OrchestrationV2Command => ({
+          type: "message.dispatch",
+          commandId: CommandId.make(`command:${type}`),
+          threadId,
+          messageId: MessageId.make(`message:${type}`),
+          text: "Resume the internal run",
+          attachments: [],
+          manualContinuationOfRunId: runId,
+          createdBy: "system",
+          creationSource: "server",
+          dispatchMode: { type, targetRunId: runId },
+        })),
+      ];
+      const before = (yield* threads.getThreadSnapshot(threadId)).projection;
+      for (const command of commands) {
+        const result = yield* dispatchIntakeCommand(command).pipe(Effect.result);
+        assert.isTrue(Result.isFailure(result), command.type);
+        if (Result.isFailure(result)) {
+          assert.equal(result.failure._tag, "OrchestratorCommandRejectedError");
+          if (result.failure._tag === "OrchestratorCommandRejectedError") {
+            assert.include(String(result.failure.cause), "Internal workbench threads");
+          }
+        }
+        assert.isFalse(yield* threads.hasReceipt(command.commandId));
+      }
+      assert.deepEqual((yield* threads.getThreadSnapshot(threadId)).projection, before);
+    }).pipe(Effect.provide(harness.layer));
+  },
+);
+
+it.effect.each(["t3-workbench/task-executor", "workbench-goal"])(
+  "keeps system workflow sends and internal continuations working for %s",
+  (workflow) => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const launched = yield* launches.launch({
+        ...launchInput({
+          command: "command:system",
+          thread: "thread:system",
+          message: "Initial goal",
+        }),
+        createdBy: "system",
+        creationSource: "server",
+        workflowRun: {
+          environmentId: EnvironmentId.make("environment:local"),
+          runId: "run:workbench",
+          workflow,
+          step: "root",
+        },
+      });
+      const sent = yield* threads.sendToThread({
+        projectId,
+        threadId: launched.threadId,
+        commandId: CommandId.make("command:system-continuation"),
+        messageId: MessageId.make("message:system-continuation"),
+        text: "Continue the workflow",
+        attachments: [],
+        mode: "queue",
+        createdBy: "system",
+        creationSource: "server",
+      });
+      assert.equal(sent.message.createdBy, "system");
+      assert.equal(sent.message.text, "Continue the workflow");
+      assert.equal(
+        (yield* threads.getThreadSnapshot(launched.threadId)).projection.messages.length,
+        2,
+      );
+      yield* threads.dispatch({
+        type: "queue.resume",
+        commandId: CommandId.make("command:system-resume"),
+        threadId: launched.threadId,
+      });
+      assert.isTrue(yield* threads.hasReceipt(CommandId.make("command:system-resume")));
+    }).pipe(Effect.provide(harness.layer));
+  },
+);
+
+it.effect.each([undefined, "review", "t3-workbench/other", "workbench-goal-other"])(
+  "allows native sends and queue resumes outside the workbench workflows (%s)",
+  (workflow) => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const launched = yield* launches.launch({
+        ...launchInput({ command: "command:ordinary", thread: "thread:workbench-goal" }),
+        createdBy: "system",
+        creationSource: "server",
+        ...(workflow === undefined
+          ? {}
+          : {
+              workflowRun: {
+                environmentId: EnvironmentId.make("environment:local"),
+                runId: "run:ordinary",
+                workflow,
+                step: "root",
+              },
+            }),
+      });
+      yield* dispatchIntakeCommand({
+        type: "message.dispatch",
+        commandId: CommandId.make("command:ordinary-send"),
+        threadId: launched.threadId,
+        messageId: MessageId.make("message:ordinary-send"),
+        text: "Native user message",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* dispatchIntakeCommand({
+        type: "queue.resume",
+        commandId: CommandId.make("command:ordinary-resume"),
+        threadId: launched.threadId,
+      });
+      const { projection } = yield* threads.getThreadSnapshot(launched.threadId);
+      assert.equal(projection.messages[0]?.text, "Native user message");
+      assert.isTrue(yield* threads.hasReceipt(CommandId.make("command:ordinary-resume")));
+    }).pipe(Effect.provide(harness.layer));
+  },
+);
+
+it.effect.each(["dispatch", "send"] as const)(
+  "refuses public workbench %s before claiming pending attachments",
+  (entry) => {
+    const harness = makeHarness();
+    const layerFiles = ServerConfig.layerTest(process.cwd(), { prefix: "workbench-intake-" }).pipe(
+      Layer.provideMerge(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
+    );
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const fs = yield* FileSystem.FileSystem;
+      const config = yield* ServerConfig.ServerConfig;
+      const launched = yield* launches.launch({
+        ...launchInput({ command: "command:attachment", thread: "thread:attachment" }),
+        workflowRun: {
+          environmentId: EnvironmentId.make("environment:local"),
+          runId: "run:goal",
+          workflow: "workbench-goal",
+          step: "root",
+        },
+        createdBy: "system",
+        creationSource: "server",
+      });
+      const attachment: ChatAttachment = {
+        type: "image",
+        id: ChatAttachmentId.make(createPendingAttachmentId()!),
+        name: "screen.png",
+        mimeType: "image/png",
+        sizeBytes: 3,
+      };
+      const path = resolveAttachmentPath({ attachmentsDir: config.attachmentsDir, attachment });
+      assert.isNotNull(path);
+      yield* fs.writeFile(path, new Uint8Array([1, 2, 3]));
+      const files = yield* fs.readDirectory(config.attachmentsDir);
+      const input = {
+        projectId,
+        threadId: launched.threadId,
+        commandId: CommandId.make("command:attachment-send"),
+        messageId: MessageId.make("message:attachment-send"),
+        text: "Native attachment",
+        attachments: [attachment],
+        createdBy: "system" as const,
+        creationSource: "server" as const,
+      };
+      const result = yield* (
+        entry === "dispatch"
+          ? dispatchIntakeCommand({
+              ...input,
+              type: "message.dispatch",
+              dispatchMode: { type: "start_immediately" },
+            })
+          : ThreadMessageIntake.sendToThread({ ...input, mode: "auto" })
+      ).pipe(Effect.result);
+      assert.isTrue(Result.isFailure(result));
+      if (Result.isFailure(result))
+        assert.equal(result.failure._tag, "OrchestratorCommandRejectedError");
+      assert.deepEqual(yield* fs.readDirectory(config.attachmentsDir), files);
+      assert.deepEqual(yield* fs.readFile(path), new Uint8Array([1, 2, 3]));
+      assert.isFalse(yield* threads.hasReceipt(input.commandId));
+      assert.deepEqual(
+        (yield* threads.getThreadSnapshot(launched.threadId)).projection.messages,
+        [],
+      );
+    }).pipe(Effect.provide(Layer.mergeAll(harness.layer, layerFiles)));
+  },
+);
 
 it.effect("runs a thread-bound automation on the provider the thread uses now", () => {
   const harness = makeHarness({ adapters: [adapter, claudeAdapter] });

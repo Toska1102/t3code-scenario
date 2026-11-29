@@ -5399,6 +5399,63 @@ describe("OrchestratorMcpService thread lookup", () => {
     }),
   );
 
+  it.effect.each(["t3-workbench/task-executor", "workbench-goal"])(
+    "refuses external HTTP and linked-peer sends to internal %s threads before delivery",
+    (workflow) =>
+      Effect.gen(function* () {
+        const target = {
+          ...launched,
+          workflowRun: {
+            environmentId: client.environmentId,
+            runId: "run:workbench",
+            workflow,
+            step: "root",
+          },
+        };
+        const sent = yield* Ref.make(0);
+        yield* Effect.gen(function* () {
+          const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+          for (const scope of [
+            client,
+            {
+              ...client,
+              client: {
+                ...client.client!,
+                linked: true,
+                senderThread: {
+                  environmentId: client.environmentId,
+                  threadId: target.id,
+                  title: "System root",
+                },
+              },
+            },
+          ]) {
+            for (const mode of ["auto", "queue", "steer", "restart"] as const) {
+              const error = yield* mcp
+                .sendToThread(scope, { threadId: target.id, message: "Bypass", mode })
+                .pipe(Effect.flip);
+              assert.equal(error.code, "thread_not_sendable");
+              assert.include(error.message, "Internal workbench threads");
+            }
+          }
+        }).pipe(
+          Effect.provide(
+            service([target], sent, {
+              getProjectThreadRecords: () => Effect.succeed(idleThreadProjection(target)),
+              sendToThread: () =>
+                Ref.update(sent, (count) => count + 1).pipe(
+                  Effect.as({
+                    run: { id: RunId.make("run:sent"), status: "running" },
+                    delivery: "started",
+                  } as never),
+                ),
+            }),
+          ),
+        );
+        assert.equal(yield* Ref.get(sent), 0);
+      }),
+  );
+
   it.effect("tells an agent steering a finished thread to start a new turn instead", () =>
     Effect.gen(function* () {
       const sent = yield* Ref.make(0);
