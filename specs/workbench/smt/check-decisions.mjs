@@ -26,6 +26,18 @@ const scenarios = [
     "Root delivery waits for every required current output.",
   ],
   [
+    "G04",
+    ["explicitNoToolsWithUnsupportedProvider", "turnStarted"],
+    (a, b) => a.implies(b.not()),
+    "An explicit empty allowlist requires provider enforcement before any turn starts.",
+  ],
+  [
+    "G05",
+    ["explicitProviderDefaultsWithoutTokenCap", "blockedByMissingToolPolicy"],
+    (a, b) => a.implies(b.not()),
+    "An administrator may select the provider defaults without requesting a tool allowlist.",
+  ],
+  [
     "P01",
     ["blankName", "validProject"],
     (a, b) => a.implies(b.not()),
