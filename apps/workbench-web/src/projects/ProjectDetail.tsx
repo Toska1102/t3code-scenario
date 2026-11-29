@@ -5,6 +5,7 @@ import { productClient } from "./productClient";
 import type { ProductMounts } from "./productMounts";
 import { routeHref } from "./productRoutes";
 import { useResource } from "./useResource";
+import { RootGoalComposer } from "./RootGoalComposer";
 
 export function ProjectDetail({
   projectId,
@@ -77,11 +78,7 @@ export function ProjectDetail({
             )}
           </div>
           <section className="product-detail-grid">
-            <WorkflowComposer
-              projectId={projectId}
-              projectName={resource.value.project.name}
-              mounts={mounts}
-            />
+            <RootGoalComposer project={resource.value.project} />
             <section className="product-card" aria-label="项目任务">
               <div className="product-title-row">
                 <h2>项目任务</h2>
@@ -134,6 +131,7 @@ export function ProjectDetail({
                 )}
             </section>
           </section>
+          <WorkflowComposer projectId={projectId} projectName={resource.value.project.name} mounts={mounts} />
           <section className="product-workflows" aria-label="任务工作流">
             <h2>任务工作流</h2>
             {activity.resource.status === "loading" && (

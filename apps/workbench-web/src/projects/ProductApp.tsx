@@ -10,6 +10,7 @@ import { ProjectList } from "./ProjectList";
 import type { ProductMounts } from "./productMounts";
 import { parseProductRoute, routeHref } from "./productRoutes";
 import { TeamHome } from "./TeamHome";
+import { rootGoalMounts } from "./rootGoalMounts";
 
 const defaultMounts: ProductMounts = {};
 
@@ -18,7 +19,8 @@ function subscribeRoute(changed: () => void) {
   return () => window.removeEventListener("hashchange", changed);
 }
 
-export function ProductApp({ mounts = defaultMounts }: { mounts?: ProductMounts }) {
+export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: ProductMounts }) {
+  const mounts = { ...rootGoalMounts, ...overrides };
   const hash = useSyncExternalStore(subscribeRoute, () => window.location.hash);
   const route = parseProductRoute(hash);
   const identity = useWorkbenchIdentity();

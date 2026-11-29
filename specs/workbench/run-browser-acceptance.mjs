@@ -73,7 +73,12 @@ try {
   }
   const probe = NodeChildProcess.spawn(
     process.execPath,
-    [NodePath.join(import.meta.dirname, "session-browser.mjs")],
+    [
+      NodePath.join(
+        import.meta.dirname,
+        process.argv.includes("--root-goal") ? "root-goal-browser.mjs" : "session-browser.mjs",
+      ),
+    ],
     {
       stdio: "inherit",
       env: {

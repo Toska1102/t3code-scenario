@@ -79,3 +79,4 @@ export * from "./secretReference.ts";
 export * from "./settingsSecretValue.ts";
 export * from "./clientRpcPermissions.ts";
 export * from "./workbench.ts";
+export * from "./workbenchGoals.ts";

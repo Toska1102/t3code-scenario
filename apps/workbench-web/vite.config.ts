@@ -10,7 +10,18 @@ const unitTestProject = {
   test: {
     name: "unit",
     include: ["src/**/*.test.{ts,tsx}"],
-    exclude: ["src/**/*.browser.test.{ts,tsx}"],
+    exclude: ["src/**/*.browser.test.{ts,tsx}", "src/**/*.dom.test.{ts,tsx}"],
+    hookTimeout: 15_000,
+    testTimeout: 15_000,
+  },
+} satisfies TestProjectInlineConfiguration;
+
+const domTestProject = {
+  extends: true,
+  test: {
+    name: "dom",
+    environment: "jsdom",
+    include: ["src/**/*.dom.test.{ts,tsx}"],
     hookTimeout: 15_000,
     testTimeout: 15_000,
   },
@@ -43,6 +54,10 @@ export default defineConfig({
   server: { proxy: { "/api": `http://127.0.0.1:${process.env.T3CODE_PORT ?? "3773"}` } },
   resolve: { tsconfigPaths: true, dedupe: ["react", "react-dom"] },
   test: {
-    projects: [defineProject(unitTestProject), defineProject(browserTestProject)],
+    projects: [
+      defineProject(unitTestProject),
+      defineProject(domTestProject),
+      defineProject(browserTestProject),
+    ],
   },
 });

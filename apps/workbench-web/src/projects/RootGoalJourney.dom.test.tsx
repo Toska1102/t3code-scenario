@@ -1,0 +1,314 @@
+import { act } from "react";
+import { afterEach, expect, it, vi } from "vite-plus/test";
+
+import { renderDom } from "../../test/renderDom";
+import { ProductApp } from "./ProductApp";
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  window.history.replaceState({}, "", "/");
+  sessionStorage.clear();
+});
+
+it("isolates task drafts and late message responses, retrying only the original root message", async () => {
+  window.history.replaceState({}, "", "/#/projects/project-a/tasks/task-a");
+  const late = Promise.withResolvers<Response>();
+  const attempts: { path: string; body: unknown }[] = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (init?.method === "POST") {
+      attempts.push({ path, body: JSON.parse(String(init.body)) });
+      return attempts.length === 1 ? late.promise : new Response(null, { status: 204 });
+    }
+    if (path.includes("/goals/")) {
+      const taskId = path.endsWith("task-a") ? "task-a" : "task-b";
+      return Response.json({
+        taskId,
+        goal: taskId,
+        status: "waiting_input",
+        message: `${taskId} 的根节点问题`,
+        result: null,
+        steps: [],
+      });
+    }
+    return Response.json({
+      id: "project-a",
+      name: "研究项目",
+      teamId: "team-a",
+      workDirectory: null,
+    });
+  });
+  await using screen = await renderDom(<ProductApp />);
+  await vi.waitFor(() => expect(screen.container.textContent).toContain("task-a 的根节点问题"));
+  await fillText(screen.container, "发给根节点", "A 的补充材料");
+  await act(() => screen.container.querySelector("form")!.requestSubmit());
+  await act(() => {
+    window.location.hash = "#/projects/project-a/tasks/task-b";
+  });
+  await vi.waitFor(() => expect(screen.container.textContent).toContain("task-b 的根节点问题"));
+  expect(screen.container.querySelector<HTMLTextAreaElement>("textarea")!.value).toBe("");
+  await fillText(screen.container, "发给根节点", "B 的草稿");
+  await act(() => late.resolve(new Response(null, { status: 204 })));
+  expect(screen.container.querySelector<HTMLTextAreaElement>("textarea")!.value).toBe("B 的草稿");
+  expect(screen.container.textContent).not.toContain("消息已交给根节点");
+  await act(() => {
+    window.location.hash = "#/projects/project-a/tasks/task-a";
+  });
+  await vi.waitFor(() => expect(screen.container.textContent).toContain("task-a 的根节点问题"));
+  expect(screen.container.querySelector<HTMLTextAreaElement>("textarea")!.value).toBe(
+    "A 的补充材料",
+  );
+  await act(() => screen.container.querySelector("form")!.requestSubmit());
+  expect(attempts).toHaveLength(2);
+  expect(attempts[0]).toEqual(attempts[1]);
+  expect(attempts[1]).toEqual({
+    path: "/api/workbench/projects/project-a/goals/task-a/messages",
+    body: { text: "A 的补充材料", requestId: expect.any(String) },
+  });
+});
+
+it("does not let a late goal receipt navigate away from a different project", async () => {
+  window.history.replaceState({}, "", "/#/projects/project-a/assistant");
+  const late = Promise.withResolvers<Response>();
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    if (init?.method === "POST") return late.promise;
+    const projectId = String(input).endsWith("project-a") ? "project-a" : "project-b";
+    return Response.json({ id: projectId, name: projectId, teamId: "team-a", workDirectory: null });
+  });
+  await using screen = await renderDom(<ProductApp />);
+  await vi.waitFor(() => expect(screen.container.querySelector("textarea")).not.toBeNull());
+  await fillGoal(screen.container, "A 的目标");
+  await act(() => screen.container.querySelector("form")!.requestSubmit());
+  await act(() => {
+    window.location.hash = "#/projects/project-b/assistant";
+  });
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector("h1")?.textContent).toBe("项目助手 · project-b"),
+  );
+  await fillGoal(screen.container, "B 的目标");
+  await act(() => late.resolve(Response.json({ taskId: "late-task-a" })));
+  expect(window.location.hash).toBe("#/projects/project-b/assistant");
+  expect(screen.container.querySelector<HTMLTextAreaElement>("textarea")!.value).toBe("B 的目标");
+});
+
+it.each([403, 404, 200])(
+  "does not expose a root message composer for a denied or mismatched task (%s)",
+  async (status) => {
+    window.history.replaceState({}, "", "/#/projects/project-a/tasks/internal-thread");
+    const transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      if (String(input).includes("/goals/"))
+        return Response.json(
+          status === 200
+            ? {
+                taskId: "other-task",
+                goal: "别人的目标",
+                status: "running",
+                message: "私有回复",
+                result: null,
+                steps: [],
+              }
+            : { error: { code: "denied", message: "无法访问当前项目的此项任务" } },
+          { status },
+        );
+      return Response.json({
+        id: "project-a",
+        name: "研究项目",
+        teamId: "team-a",
+        workDirectory: null,
+      });
+    });
+    await using screen = await renderDom(<ProductApp />);
+    await vi.waitFor(() => expect(screen.container.querySelector('[role="alert"]')).not.toBeNull());
+    expect(screen.container.querySelector("textarea")).toBeNull();
+    expect(screen.container.textContent).not.toContain("私有回复");
+    expect(transport.mock.calls.every(([, options]) => options?.method !== "POST")).toBe(true);
+  },
+);
+
+it("refreshes server progress without overlapping reads and stops polling once delivery is saved", async () => {
+  vi.useFakeTimers();
+  window.history.replaceState({}, "", "/#/projects/project-a/tasks/task-a");
+  let reads = 0;
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    if (String(input).includes("/goals/")) {
+      reads += 1;
+      return Response.json({
+        taskId: "task-a",
+        goal: "实时目标",
+        status: reads === 1 ? "running" : "completed",
+        message: null,
+        result: reads === 1 ? null : "已保存的交付",
+        steps: [],
+      });
+    }
+    return Response.json({
+      id: "project-a",
+      name: "研究项目",
+      teamId: "team-a",
+      workDirectory: null,
+    });
+  });
+  await using screen = await renderDom(<ProductApp />);
+  expect(screen.container.querySelector('[aria-label="任务状态"]')?.textContent).toBe("执行中");
+  await act(() => vi.advanceTimersByTimeAsync(4_000));
+  expect(screen.container.querySelector('[aria-label="任务状态"]')?.textContent).toBe("已完成");
+  await act(() => vi.advanceTimersByTimeAsync(12_000));
+  expect(reads).toBe(2);
+});
+
+async function fillGoal(container: HTMLElement, value: string) {
+  await fillText(container, "目标", value);
+}
+
+async function fillText(container: HTMLElement, label: string, value: string) {
+  const input = container.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${label}"]`)!;
+  expect(input).not.toBeNull();
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
+      input,
+      value,
+    );
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+it("keeps an uncertain goal submission across remounts and retries the same scoped request", async () => {
+  window.history.replaceState({}, "", "/#/projects/project-a/assistant");
+  const attempts: unknown[] = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (init?.method === "POST") {
+      expect(path).toBe("/api/workbench/projects/project-a/goals");
+      attempts.push(JSON.parse(String(init.body)));
+      if (attempts.length === 1) throw new TypeError("连接中断");
+      return Response.json({ taskId: "task-a" });
+    }
+    if (path.endsWith("/goals/task-a"))
+      return Response.json({
+        taskId: "task-a",
+        goal: "保留的目标",
+        status: "running",
+        message: null,
+        result: null,
+        steps: [],
+      });
+    return Response.json({
+      id: "project-a",
+      name: "研究项目",
+      teamId: "team-a",
+      workDirectory: null,
+    });
+  });
+  {
+    await using screen = await renderDom(<ProductApp />);
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector('textarea[aria-label="目标"]')).not.toBeNull(),
+    );
+    await fillGoal(screen.container, "保留的目标");
+    await act(() => screen.container.querySelector("form")!.requestSubmit());
+    await vi.waitFor(() => expect(screen.container.textContent).toContain("连接中断"));
+  }
+  await using screen = await renderDom(<ProductApp />);
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector('textarea[aria-label="目标"]')).not.toBeNull(),
+  );
+  expect(screen.container.querySelector<HTMLTextAreaElement>("textarea")!.value).toBe("保留的目标");
+  await act(() => screen.container.querySelector("form")!.requestSubmit());
+  await vi.waitFor(() => expect(screen.container.textContent).toContain("根节点会话"));
+  expect(attempts).toHaveLength(2);
+  expect(attempts[0]).toEqual(attempts[1]);
+  expect(attempts[0]).toEqual({ goal: "保留的目标", requestId: expect.any(String) });
+});
+
+it.each(["completed", "succeeded"])(
+  "keeps progress read-only and requires a saved result before showing %s as complete",
+  async (status) => {
+    window.history.replaceState({}, "", "/#/projects/project-a/tasks/task-a");
+    const writes: unknown[] = [];
+    let saved = false;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const path = String(input);
+      if (init?.method === "POST") {
+        expect(path).toBe("/api/workbench/projects/project-a/goals/task-a/messages");
+        writes.push(JSON.parse(String(init.body)));
+        saved = true;
+        return new Response(null, { status: 204 });
+      }
+      if (path.endsWith("/goals/task-a"))
+        return Response.json({
+          taskId: "task-a",
+          goal: "完成研究",
+          status,
+          message: saved ? "交付物已保存" : "正式结果保存失败，请重试保存",
+          result: saved ? "正式研究结论" : null,
+          steps: [
+            {
+              stepId: "leaf",
+              title: "资料研究",
+              status: "succeeded",
+              executor: "研究岗",
+              dependsOn: [],
+            },
+          ],
+        });
+      return Response.json({
+        id: "project-a",
+        name: "研究项目",
+        teamId: "team-a",
+        workDirectory: null,
+      });
+    });
+    await using screen = await renderDom(<ProductApp />);
+    await vi.waitFor(() => expect(screen.container.textContent).toContain("正式结果保存失败"));
+    expect(screen.container.querySelector('[aria-label="任务状态"]')?.textContent).toBe(
+      "待保存正式结果",
+    );
+    const progress = screen.container.querySelector('[aria-label="子任务进度（只读）"]')!;
+    expect(progress.textContent).toContain("资料研究");
+    expect(progress.querySelector("textarea, input, button, a")).toBeNull();
+    await fillText(screen.container, "发给根节点", "请重试保存正式结果，保留有效产出");
+    await act(() => screen.container.querySelector("form")!.requestSubmit());
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector('[aria-label="任务状态"]')?.textContent).toBe("已完成"),
+    );
+    expect(screen.container.textContent).toContain("正式研究结论");
+    expect(writes).toEqual([
+      { text: "请重试保存正式结果，保留有效产出", requestId: expect.any(String) },
+    ]);
+  },
+);
+
+it("preserves a confirmed task receipt when returning to its project", async () => {
+  window.history.replaceState({}, "", "/#/projects/project-a/assistant");
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    if (init?.method === "POST") return Response.json({ taskId: "confirmed-task" });
+    if (String(input).endsWith("/goals/confirmed-task"))
+      return Response.json({
+        taskId: "confirmed-task",
+        goal: "分析市场",
+        status: "running",
+        message: null,
+        result: null,
+        steps: [],
+      });
+    return Response.json({
+      id: "project-a",
+      name: "研究项目",
+      teamId: "team-a",
+      workDirectory: null,
+    });
+  });
+  await using screen = await renderDom(<ProductApp />);
+  await vi.waitFor(() => expect(screen.container.querySelector("textarea")).not.toBeNull());
+  await fillGoal(screen.container, "分析市场");
+  await act(() => screen.container.querySelector("form")!.requestSubmit());
+  await vi.waitFor(() => expect(screen.container.textContent).toContain("根节点会话"));
+  await act(() => {
+    window.location.hash = "#/projects/project-a/assistant";
+  });
+  await vi.waitFor(() => expect(screen.container.querySelector("textarea")).not.toBeNull());
+  expect(
+    screen.container.querySelector<HTMLAnchorElement>('[aria-label="最近提交的目标任务"]')?.hash,
+  ).toBe("#/projects/project-a/tasks/confirmed-task");
+});

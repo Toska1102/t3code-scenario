@@ -1,0 +1,244 @@
+import { createHash, randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import type { WorkbenchGoalSnapshot } from "../../../../packages/contracts/src/workbenchGoals.ts";
+import { OrganizationDraft } from "@t3tools/contracts/workbenchOrganization";
+import { layerSchema } from "../../../../packages/workbench-adapters/src/sqlite/schema.ts";
+import { ServerConfig } from "../config.ts";
+import type { AgentTurn } from "../workflows/WorkflowAgents.ts";
+
+export class GoalError extends Schema.TaggedError<GoalError>()("GoalError", {
+  status: Schema.Number,
+  code: Schema.String,
+  message: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
+}) {}
+
+export class GoalDatabase extends Context.Service<
+  GoalDatabase,
+  { readonly database: DatabaseSync }
+>()("t3/workbench/GoalDatabase") {}
+
+export const layerDatabase = Layer.effect(
+  GoalDatabase,
+  Effect.gen(function* () {
+    const { dbPath } = yield* ServerConfig;
+    const database = yield* Effect.acquireRelease(
+      Effect.sync(() => new DatabaseSync(dbPath)),
+      (db) => Effect.sync(() => db.close()),
+    );
+    return { database };
+  }),
+).pipe(Layer.provide(layerSchema));
+
+export interface GoalContext {
+  readonly teamId: string;
+  readonly revision: number;
+  readonly project: string | null;
+  readonly organization: typeof OrganizationDraft.Type;
+}
+
+export interface GoalState extends WorkbenchGoalSnapshot {
+  projectId: string;
+  actor: string;
+  round: number;
+  revision: number;
+  rootThread?: string;
+  executionContext?: GoalContext;
+  planSaved: boolean;
+  messages: Array<{ requestId: string; text: string; handled: boolean }>;
+}
+
+export interface GoalActivity {
+  turn?: AgentTurn;
+  output?: Schema.Json;
+  failed?: boolean;
+  attempt: number;
+}
+
+export const goalKey = (value: unknown) =>
+  createHash("sha256").update(JSON.stringify(value)).digest("hex");
+
+export function openGoalStore(database: DatabaseSync) {
+  database.exec(`PRAGMA busy_timeout = 5000;
+    PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = FULL;
+    CREATE TABLE IF NOT EXISTS workbench_goals (
+      task_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, request_id TEXT NOT NULL,
+      goal TEXT NOT NULL, snapshot TEXT NOT NULL, UNIQUE(project_id, request_id)
+    );
+    CREATE TABLE IF NOT EXISTS workbench_goal_activities (
+      task_id TEXT NOT NULL REFERENCES workbench_goals(task_id), activity_key TEXT NOT NULL,
+      snapshot TEXT NOT NULL, PRIMARY KEY(task_id, activity_key)
+    );
+    CREATE TABLE IF NOT EXISTS workbench_goal_results (
+      task_id TEXT PRIMARY KEY REFERENCES workbench_goals(task_id), result_id TEXT NOT NULL,
+      text TEXT NOT NULL
+    );`);
+
+  function transaction<Value>(action: () => Value) {
+    database.exec("BEGIN IMMEDIATE");
+    try {
+      const value = action();
+      database.exec("COMMIT");
+      return value;
+    } catch (cause) {
+      database.exec("ROLLBACK");
+      throw cause;
+    }
+  }
+  function get(taskId: string): GoalState {
+    const row = database
+      .prepare("SELECT snapshot FROM workbench_goals WHERE task_id = ?")
+      .get(taskId) as { snapshot: string } | undefined;
+    if (!row)
+      throw new GoalError({
+        status: 404,
+        code: "not_found",
+        message: "The goal was not found in this project.",
+      });
+    return JSON.parse(row.snapshot) as GoalState;
+  }
+  function write(state: GoalState) {
+    database
+      .prepare("UPDATE workbench_goals SET snapshot = ? WHERE task_id = ?")
+      .run(JSON.stringify(state), state.taskId);
+    return state;
+  }
+  function context(projectId: string) {
+    const project = database
+      .prepare("SELECT team_id, work_directory FROM workbench_projects WHERE id = ?")
+      .get(projectId) as { team_id: string | null; work_directory: string | null } | undefined;
+    if (!project)
+      throw new GoalError({
+        status: 404,
+        code: "not_found",
+        message: "The project was not found.",
+      });
+    if (!project.team_id)
+      throw new GoalError({
+        status: 422,
+        code: "project_unbound",
+        message: "请先为项目选择团队，再向根节点提交目标。",
+      });
+    const row = database
+      .prepare(
+        "SELECT revision, snapshot FROM workbench_organization_revisions WHERE team_id = ? ORDER BY revision DESC LIMIT 1",
+      )
+      .get(project.team_id) as { revision: number; snapshot: string } | undefined;
+    if (!row)
+      throw new GoalError({
+        status: 422,
+        code: "organization_missing",
+        message:
+          "Save the team's organization and agent bindings, then retry in this conversation.",
+      });
+    const stored = Schema.decodeUnknownSync(Schema.Struct({ organization: OrganizationDraft }))(
+      JSON.parse(row.snapshot),
+    );
+    return {
+      project: project.work_directory,
+      teamId: project.team_id,
+      revision: row.revision,
+      organization: stored.organization,
+    };
+  }
+  return {
+    get,
+    context,
+    create(projectId: string, actor: string, input: { goal: string; requestId: string }) {
+      return transaction(() => {
+        const existing = database
+          .prepare(
+            "SELECT task_id, goal FROM workbench_goals WHERE project_id = ? AND request_id = ?",
+          )
+          .get(projectId, input.requestId) as { task_id: string; goal: string } | undefined;
+        if (existing) {
+          if (existing.goal !== input.goal)
+            throw new GoalError({
+              status: 409,
+              code: "idempotency_conflict",
+              message: "This requestId already belongs to a different goal.",
+            });
+          return get(existing.task_id);
+        }
+        const project = database
+          .prepare("SELECT id FROM workbench_projects WHERE id = ?")
+          .get(projectId);
+        if (!project)
+          throw new GoalError({
+            status: 404,
+            code: "not_found",
+            message: "The project was not found.",
+          });
+        const state: GoalState = {
+          taskId: randomUUID(),
+          projectId,
+          actor,
+          goal: input.goal,
+          status: "queued",
+          message: "Goal accepted.",
+          result: null,
+          steps: [],
+          round: 0,
+          revision: 0,
+          planSaved: false,
+          messages: [],
+        };
+        database
+          .prepare("INSERT INTO workbench_goals VALUES (?, ?, ?, ?, ?)")
+          .run(state.taskId, projectId, input.requestId, input.goal, JSON.stringify(state));
+        return state;
+      });
+    },
+    mutate(taskId: string, change: (state: GoalState) => void) {
+      return transaction(() => {
+        const state = get(taskId);
+        change(state);
+        return write(state);
+      });
+    },
+    pending() {
+      return (
+        database
+          .prepare(
+            "SELECT task_id FROM workbench_goals WHERE json_extract(snapshot, '$.status') NOT IN ('completed', 'failed', 'waiting_input') OR EXISTS (SELECT 1 FROM json_each(json_extract(snapshot, '$.messages')) WHERE json_extract(value, '$.handled') = 0)",
+          )
+          .all() as Array<{ task_id: string }>
+      ).map((row) => row.task_id);
+    },
+    activity(taskId: string, key: string): GoalActivity {
+      const row = database
+        .prepare(
+          "SELECT snapshot FROM workbench_goal_activities WHERE task_id = ? AND activity_key = ?",
+        )
+        .get(taskId, key) as { snapshot: string } | undefined;
+      return row ? (JSON.parse(row.snapshot) as GoalActivity) : { attempt: 1 };
+    },
+    saveActivity(taskId: string, key: string, state: GoalActivity) {
+      database
+        .prepare(
+          "INSERT INTO workbench_goal_activities VALUES (?, ?, ?) ON CONFLICT(task_id,activity_key) DO UPDATE SET snapshot = excluded.snapshot",
+        )
+        .run(taskId, key, JSON.stringify(state));
+    },
+    complete(taskId: string, text: string) {
+      return transaction(() => {
+        const state = get(taskId);
+        const result = { id: `goal-result-${taskId}`, text };
+        database
+          .prepare(
+            "INSERT INTO workbench_goal_results VALUES (?, ?, ?) ON CONFLICT(task_id) DO NOTHING",
+          )
+          .run(taskId, result.id, text);
+        state.result = result;
+        state.message = text;
+        state.status = "completed";
+        return write(state);
+      });
+    },
+  };
+}

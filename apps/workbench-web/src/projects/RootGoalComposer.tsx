@@ -1,0 +1,235 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+
+import { useWorkbenchIdentity } from "../WorkbenchSession";
+import type { Project } from "./productClient";
+import { routeHref } from "./productRoutes";
+import { rootGoalClient } from "./rootGoalClient";
+
+interface Draft {
+  text: string;
+  materials: string;
+  pending?: { text: string; requestId: string };
+  receipt?: string;
+}
+
+function readDraft(key: string): Draft {
+  try {
+    const value: unknown = JSON.parse(sessionStorage.getItem(key) ?? "null");
+    if (
+      value &&
+      typeof value === "object" &&
+      "text" in value &&
+      typeof value.text === "string" &&
+      "materials" in value &&
+      typeof value.materials === "string"
+    ) {
+      const pending = "pending" in value ? value.pending : null;
+      const receipt =
+        "receipt" in value && typeof value.receipt === "string" && value.receipt
+          ? { receipt: value.receipt }
+          : {};
+      if (
+        pending &&
+        typeof pending === "object" &&
+        "text" in pending &&
+        typeof pending.text === "string" &&
+        "requestId" in pending &&
+        typeof pending.requestId === "string"
+      )
+        return {
+          text: value.text,
+          materials: value.materials,
+          pending: { text: pending.text, requestId: pending.requestId },
+          ...receipt,
+        };
+      return { text: value.text, materials: value.materials, ...receipt };
+    }
+  } catch {}
+  return { text: "", materials: "" };
+}
+
+function storeDraft(key: string, draft: Draft) {
+  try {
+    sessionStorage.setItem(key, JSON.stringify(draft));
+  } catch {}
+}
+
+export function RootGoalComposer({
+  project,
+  taskId,
+  onSent,
+}: {
+  project: Project;
+  taskId?: string;
+  onSent?: () => void;
+}) {
+  const identity = useWorkbenchIdentity();
+  const scope = JSON.stringify([identity.sessionId ?? "browser", project.id, taskId ?? null]);
+  return (
+    <ScopedRootComposer
+      key={scope}
+      project={project}
+      taskId={taskId}
+      onSent={onSent}
+      storageKey={`workbench:root-draft:${scope}`}
+    />
+  );
+}
+
+function ScopedRootComposer({
+  project,
+  taskId,
+  onSent,
+  storageKey,
+}: {
+  project: Project;
+  taskId: string | undefined;
+  onSent: (() => void) | undefined;
+  storageKey: string;
+}) {
+  const [draft, setDraft] = useState(() => readDraft(storageKey));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const [sent, setSent] = useState(false);
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => request.current?.abort(), []);
+  function update(next: Draft) {
+    storeDraft(storageKey, next);
+    setDraft(next);
+    setSent(false);
+  }
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (
+      (request.current && !request.current.signal.aborted) ||
+      !draft.text.trim() ||
+      (!taskId && !project.teamId)
+    )
+      return;
+    const text =
+      taskId || !draft.materials.trim()
+        ? draft.text.trim()
+        : `${draft.text.trim()}\n\n补充材料\n${draft.materials.trim()}`;
+    const pending = draft.pending ?? { text, requestId: SecureRandom.uuidV4Unsafe() };
+    update({ ...draft, pending });
+    const controller = new AbortController();
+    request.current = controller;
+    setBusy(true);
+    setError(undefined);
+    try {
+      if (taskId) {
+        await rootGoalClient.message(
+          project.id,
+          taskId,
+          { text: pending.text, requestId: pending.requestId },
+          controller.signal,
+        );
+        if (controller.signal.aborted) return;
+        update({ text: "", materials: "" });
+        setSent(true);
+        onSent?.();
+      } else {
+        const created = await rootGoalClient.create(
+          project.id,
+          { goal: pending.text, requestId: pending.requestId },
+          controller.signal,
+        );
+        if (controller.signal.aborted) return;
+        update({ text: "", materials: "", receipt: created });
+        window.location.hash = routeHref({ page: "task", projectId: project.id, taskId: created });
+      }
+    } catch (cause) {
+      if (controller.signal.aborted) return;
+      if (
+        cause &&
+        typeof cause === "object" &&
+        "status" in cause &&
+        (cause.status === 400 || cause.status === 422)
+      )
+        update({ text: draft.text, materials: draft.materials });
+      setError(cause instanceof Error ? cause.message : "发送失败，请重试。");
+    } finally {
+      if (!controller.signal.aborted) {
+        request.current = null;
+        setBusy(false);
+      }
+    }
+  }
+  return (
+    <form
+      className="product-card product-composer"
+      aria-label={taskId ? "根节点消息" : "项目目标"}
+      onSubmit={submit}
+    >
+      <h2>{taskId ? "补充给根节点" : "项目助手"}</h2>
+      <p className="product-muted">
+        你只与团队根节点对话。根节点负责拆分目标、自动派单、收齐产出并提交正式结论，无需逐个指定成员或创建工作流。
+      </p>
+      {!taskId && draft.receipt && (
+        <a
+          className="product-button"
+          aria-label="最近提交的目标任务"
+          href={routeHref({ page: "task", projectId: project.id, taskId: draft.receipt })}
+        >
+          查看最近提交的任务 · {draft.receipt}
+        </a>
+      )}
+      {!taskId && !project.teamId && (
+        <p role="status">请先在项目设置选择团队，再向团队根节点提交目标。</p>
+      )}
+      <label className="product-composer-label">
+        <span>{taskId ? "发给根节点" : "目标"}</span>
+        <textarea
+          aria-label={taskId ? "发给根节点" : "目标"}
+          required
+          value={draft.text}
+          disabled={busy || (!taskId && !project.teamId)}
+          readOnly={Boolean(draft.pending)}
+          placeholder={
+            taskId
+              ? "补充材料、答复澄清，或请根节点恢复当前任务…"
+              : "希望团队完成什么？说明目标、约束和预期交付物。"
+          }
+          onChange={(event) => update({ ...draft, text: event.target.value })}
+        />
+      </label>
+      {!taskId && (
+        <label className="product-composer-label">
+          <span>补充材料（可选）</span>
+          <textarea
+            aria-label="补充材料（可选）"
+            value={draft.materials}
+            disabled={busy || !project.teamId}
+            readOnly={Boolean(draft.pending)}
+            placeholder="粘贴背景、材料内容或团队可访问的链接；会与目标一同提交。"
+            onChange={(event) => update({ ...draft, materials: event.target.value })}
+          />
+        </label>
+      )}
+      {error && (
+        <p className="product-error" role="alert">
+          {error}
+        </p>
+      )}
+      {draft.pending && !busy && (
+        <p role="status">发送结果尚未确认。重试沿用原内容和请求编号，不会另建任务或重复发送。</p>
+      )}
+      {sent && (
+        <p role="status">消息已交给根节点，正在重新读取任务；进度和结果以服务端记录为准。</p>
+      )}
+      <footer className="product-title-row">
+        <a className="product-button" href={routeHref({ page: "settings", projectId: project.id })}>
+          项目设置
+        </a>
+        <button
+          className="product-button product-primary"
+          type="submit"
+          disabled={busy || !draft.text.trim() || (!taskId && !project.teamId)}
+        >
+          {busy ? "发送中…" : draft.pending ? "重试原提交" : taskId ? "发送给根节点" : "交给根节点"}
+        </button>
+      </footer>
+    </form>
+  );
+}

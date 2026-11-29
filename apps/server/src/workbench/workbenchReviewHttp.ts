@@ -62,7 +62,10 @@ const withAdmin = <Requirements>(
     }),
   );
 
-export function createWorkbenchReviewHttpLayer(deps: { service: WorkbenchReviewService }) {
+export function createWorkbenchReviewHttpLayer(deps: {
+  service: WorkbenchReviewService;
+  onDecision?: Effect.Effect<void>;
+}) {
   const app = createWorkbenchReviewApp(deps);
   return HttpRouter.addAll(
     [
@@ -103,7 +106,12 @@ export function createWorkbenchReviewHttpLayer(deps: { service: WorkbenchReviewS
                       { status: 400 },
                     ),
                   ),
-                onSuccess: (body) => respond(() => app.handleDecide({ authenticatedUserId, body })),
+                onSuccess: (body) =>
+                  respond(() => app.handleDecide({ authenticatedUserId, body })).pipe(
+                    Effect.tap((response) =>
+                      response.status === 200 ? (deps.onDecision ?? Effect.void) : Effect.void,
+                    ),
+                  ),
               }),
             );
           }),

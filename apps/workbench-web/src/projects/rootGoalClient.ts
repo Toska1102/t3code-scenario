@@ -1,0 +1,79 @@
+import { readResponse } from "./productClient";
+
+export interface RootGoalSnapshot {
+  taskId: string;
+  goal: string;
+  status: string;
+  message: unknown;
+  result: unknown;
+  steps: Record<string, unknown>[];
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function projectPath(projectId: string) {
+  return `/api/workbench/projects/${encodeURIComponent(projectId)}/goals`;
+}
+
+function taskPath(projectId: string, taskId: string) {
+  return `${projectPath(projectId)}/${encodeURIComponent(taskId)}`;
+}
+
+async function post(path: string, body: object, signal: AbortSignal) {
+  return fetch(path, {
+    method: "POST",
+    credentials: "same-origin",
+    cache: "no-store",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  });
+}
+
+export const rootGoalClient = {
+  async create(projectId: string, input: { goal: string; requestId: string }, signal: AbortSignal) {
+    const result = await readResponse<unknown>(await post(projectPath(projectId), input, signal));
+    if (!isRecord(result) || typeof result.taskId !== "string" || !result.taskId.trim())
+      throw new Error("提交回执缺少任务编号。请重试以找回同一任务。");
+    return result.taskId;
+  },
+  async read(projectId: string, taskId: string, signal: AbortSignal): Promise<RootGoalSnapshot> {
+    const result = await readResponse<unknown>(
+      await fetch(taskPath(projectId, taskId), {
+        credentials: "same-origin",
+        cache: "no-store",
+        signal,
+      }),
+    );
+    if (
+      !isRecord(result) ||
+      result.taskId !== taskId ||
+      typeof result.goal !== "string" ||
+      typeof result.status !== "string" ||
+      !Array.isArray(result.steps) ||
+      !result.steps.every(isRecord) ||
+      !("message" in result) ||
+      !("result" in result)
+    )
+      throw new Error("任务数据不完整或不属于当前任务，请重新读取。");
+    return {
+      taskId: result.taskId,
+      goal: result.goal,
+      status: result.status,
+      message: result.message,
+      result: result.result,
+      steps: result.steps,
+    };
+  },
+  async message(
+    projectId: string,
+    taskId: string,
+    input: { text: string; requestId: string },
+    signal: AbortSignal,
+  ) {
+    const response = await post(`${taskPath(projectId, taskId)}/messages`, input, signal);
+    if (!response.ok) await readResponse<unknown>(response);
+  },
+};

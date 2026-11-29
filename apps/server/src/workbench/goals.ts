@@ -1,0 +1,79 @@
+import { WorkbenchActor } from "@t3tools/workbench-adapters";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as ByteSize from "effect/ByteSize";
+import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import {
+  SendWorkbenchGoalMessage,
+  SubmitWorkbenchGoal,
+} from "../../../../packages/contracts/src/workbenchGoals.ts";
+import * as ServerHttp from "../http.ts";
+import { layerAuthenticatedAdmin } from "./auth.ts";
+import { GoalError } from "./WorkbenchGoalStore.ts";
+import { WorkbenchGoals } from "./WorkbenchGoals.ts";
+
+const json = (body: unknown, status = 200) =>
+  HttpServerResponse.jsonUnsafe(body, { status, headers: { "cache-control": "no-store" } });
+const respond = (error: GoalError) =>
+  json({ error: { code: error.code, message: error.message } }, error.status);
+const body = Effect.fn("WorkbenchGoalsHttp.body")(function* <Value, Encoded>(
+  schema: Schema.Codec<Value, Encoded>,
+) {
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  if (new URL(request.url, "http://localhost").search)
+    return yield* new GoalError({
+      status: 400,
+      code: "invalid_request",
+      message: "Goal routes do not accept target overrides or query parameters.",
+    });
+  return yield* request.json.pipe(
+    Effect.provideService(
+      HttpIncomingMessage.MaxBodySize,
+      ByteSize.bytes(ServerHttp.API_MAX_BODY_BYTES),
+    ),
+    Effect.flatMap(Schema.decodeUnknownEffect(schema, { onExcessProperty: "error" })),
+    Effect.mapError(
+      () =>
+        new GoalError({
+          status: 400,
+          code: "invalid_request",
+          message: "Invalid goal request. Node and thread targets are resolved by the server only.",
+        }),
+    ),
+  );
+});
+
+const submit = Effect.gen(function* () {
+  const { subject } = yield* WorkbenchActor.WorkbenchActor;
+  const { projectId } = yield* HttpRouter.params;
+  const input = yield* body(SubmitWorkbenchGoal);
+  return json(yield* (yield* WorkbenchGoals).submit(projectId!, subject, input));
+}).pipe(Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }));
+const get = Effect.gen(function* () {
+  yield* WorkbenchActor.WorkbenchActor;
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  if (new URL(request.url, "http://localhost").search)
+    return yield* new GoalError({
+      status: 400,
+      code: "invalid_request",
+      message: "Goal routes do not accept target overrides or query parameters.",
+    });
+  const { projectId, taskId } = yield* HttpRouter.params;
+  return json(yield* (yield* WorkbenchGoals).get(projectId!, taskId!));
+}).pipe(Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }));
+const message = Effect.gen(function* () {
+  const { subject } = yield* WorkbenchActor.WorkbenchActor;
+  const { projectId, taskId } = yield* HttpRouter.params;
+  const input = yield* body(SendWorkbenchGoalMessage);
+  return json(yield* (yield* WorkbenchGoals).message(projectId!, taskId!, subject, input));
+}).pipe(Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }));
+
+export const layer = HttpRouter.addAll([
+  HttpRouter.route("POST", "/api/workbench/projects/:projectId/goals", submit),
+  HttpRouter.route("GET", "/api/workbench/projects/:projectId/goals/:taskId", get),
+  HttpRouter.route("POST", "/api/workbench/projects/:projectId/goals/:taskId/messages", message),
+]).pipe(Layer.provide(layerAuthenticatedAdmin));

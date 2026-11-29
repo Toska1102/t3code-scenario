@@ -1,0 +1,54 @@
+import * as Schema from "effect/Schema";
+
+const text = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(100_000));
+const requestId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200));
+
+export const SubmitWorkbenchGoal = Schema.Struct({ goal: text, requestId });
+export const SendWorkbenchGoalMessage = Schema.Struct({ text, requestId });
+export const WorkbenchGoalPlan = Schema.Struct({
+  message: text,
+  needsInput: Schema.Boolean,
+  steps: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      nodeId: Schema.String,
+      input: text,
+      dependsOn: Schema.Array(Schema.String),
+      expectedOutput: text,
+      taskType: Schema.String,
+    }),
+  ).check(Schema.isMaxLength(64)),
+});
+export type WorkbenchGoalPlan = typeof WorkbenchGoalPlan.Type;
+
+export const WorkbenchGoalSnapshot = Schema.Struct({
+  taskId: Schema.String,
+  goal: Schema.String,
+  status: Schema.Literals([
+    "queued",
+    "planning",
+    "running",
+    "waiting_input",
+    "waiting_review",
+    "failed",
+    "saving",
+    "completed",
+  ]),
+  message: Schema.String,
+  result: Schema.NullOr(Schema.Struct({ id: Schema.String, text: Schema.String })),
+  steps: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      nodeId: Schema.String,
+      input: Schema.String,
+      dependsOn: Schema.Array(Schema.String),
+      expectedOutput: Schema.String,
+      taskType: Schema.String,
+      status: Schema.Literals(["pending", "running", "succeeded", "failed", "waiting_review"]),
+      attempt: Schema.Number,
+      output: Schema.optional(Schema.String),
+      message: Schema.optional(Schema.String),
+    }),
+  ),
+});
+export type WorkbenchGoalSnapshot = typeof WorkbenchGoalSnapshot.Type;
