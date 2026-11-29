@@ -1,5 +1,5 @@
 import { AUTH_REQUEST_REPLAY_SCOPE_HEADER } from "@t3tools/contracts";
-import type { ProductIdentity } from "./productMounts.ts";
+import type { ProductIdentity } from "./productIdentity.ts";
 
 export function workflowReplayIdentity(identity: ProductIdentity) {
   if (!identity.authenticated) return;

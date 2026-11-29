@@ -15,12 +15,8 @@ import type {
   ProjectActivityWorkflow,
 } from "../../../../packages/workbench-contracts/src/projectActivity";
 
-export interface ProductIdentity {
-  authenticated: boolean;
-  sessionId?: string;
-  requestReplayScope?: string;
-  scopes?: readonly string[];
-}
+import type { ProductIdentity } from "./productIdentity.ts";
+export type { ProductIdentity } from "./productIdentity.ts";
 
 export interface WorkflowLink {
   id: string;
