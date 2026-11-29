@@ -31,6 +31,18 @@ describe("Agent connection HTTP routes", () => {
     expect(JSON.stringify(response.body)).not.toContain("sk-placeholder");
   });
 
+  it("retains provider-qualified model IDs across the settings transport", async () => {
+    const id = "vendor/model%2Fone";
+    await gateway.addCustomModel("pi-local", id);
+    const snapshot = await gateway.setModelEnabled("pi-local", id, true);
+    expect(
+      snapshot.instances.find((instance) => instance.instanceId === "pi-local")?.models,
+    ).toContainEqual(expect.objectContaining({ id, enabled: true }));
+    expect(
+      (await call("PATCH", "/workbench/agents/pi-local/models/%", { enabled: true })).status,
+    ).toBe(422);
+  });
+
   it("maps the five write commands onto routes", async () => {
     expect((await call("POST", "/workbench/agents/claude-local/default")).status).toBe(200);
     expect(

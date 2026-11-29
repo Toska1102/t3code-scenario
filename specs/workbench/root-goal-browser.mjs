@@ -29,20 +29,40 @@ try {
   const project = await projectReply.json();
   const provider = process.env.WORKBENCH_TEST_PROVIDER;
   let selected;
-  for (let i = 0; i < 30 && !selected; i++) {
+  for (let i = 0; i < 60 && !selected; i++) {
     const catalog = await api.get(`${base}/agents`);
     assert.equal(catalog.status(), 200);
-    selected = (await catalog.json()).instances.find(
+    const { instances } = await catalog.json();
+    const requested = instances.find((instance) => instance.provider === provider);
+    if (
+      requested &&
+      i % 10 === 1 &&
+      (!requested.available || !requested.models.some((entry) => entry.verified))
+    ) {
+      const url = `${base}/agents/${encodeURIComponent(requested.instanceId)}`;
+      if (!requested.enabled)
+        assert.equal((await api.post(`${url}/enabled`, { data: { enabled: true } })).status(), 200);
+      assert.equal((await api.post(`${url}/check`, { data: {} })).status(), 200);
+    }
+    selected = instances.find(
       (instance) =>
         instance.available &&
         (!provider || instance.provider === provider) &&
-        instance.models.some((model) => model.enabled && model.verified),
+        instance.models.some((model) => model.verified),
     );
     if (!selected) await delay(1000);
   }
   assert.ok(selected, `No verified model for ${provider ?? "any local provider"}`);
-  const models = selected.models.filter((entry) => entry.enabled && entry.verified);
-  const model = models.find((entry) => /haiku|mini|flash/i.test(entry.id)) ?? models[0];
+  const models = selected.models.filter((entry) => entry.verified);
+  const model =
+    models.find((entry) => entry.enabled && /haiku|mini|flash/i.test(entry.id)) ??
+    models.find((entry) => entry.enabled) ??
+    models.find((entry) => /haiku|mini|flash/i.test(entry.id)) ??
+    models[0];
+  if (!model.enabled) {
+    const url = `${base}/agents/${encodeURIComponent(selected.instanceId)}/models/${encodeURIComponent(model.id)}`;
+    assert.equal((await api.patch(url, { data: { enabled: true } })).status(), 200);
+  }
   const orgUrl = `${base}/teams/${team.id}/organization`;
   const stored = await (await api.get(orgUrl)).json();
   const marker = { research: randomUUID(), budget: randomUUID() };

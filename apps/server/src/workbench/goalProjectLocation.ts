@@ -1,14 +1,16 @@
-import { createHash } from "node:crypto";
+import { hashTelemetryId as hash } from "@t3tools/shared/telemetryId";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- The same pure path calculation is used before the runtime project is created.
 import * as NodePath from "node:path";
 import { CommandId, ProjectId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as Layer from "effect/Layer";
 import * as Context from "effect/Context";
 import { ServerConfig } from "../config.ts";
 import * as FileSystem from "effect/FileSystem";
 import { ProjectOperationError, ProjectService } from "../project/ProjectService.ts";
 
-const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+const encodeProjectLocation = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 
 export function goalProjectLocation(stateDir: string, projectId: string, directory: string | null) {
   return {
@@ -26,7 +28,7 @@ export class GoalProject extends Context.Service<
       title: string,
     ) => Effect.Effect<ProjectId, import("../project/ProjectService.ts").ProjectServiceError>;
   }
->()("t3/workbench/GoalProject") {}
+>()("t3/workbench/goalProjectLocation/GoalProject") {}
 
 export const layer = Layer.effect(
   GoalProject,
@@ -38,20 +40,18 @@ export const layer = Layer.effect(
       resolve: Effect.fn("GoalProject.resolve")(function* (projectId, directory, title) {
         const location = goalProjectLocation(stateDir, projectId, directory);
         if (location.createWorkspaceRootIfMissing) {
-          yield* fs
-            .makeDirectory(location.workspaceRoot, { recursive: true, mode: 0o700 })
-            .pipe(
-              Effect.mapError(
-                (cause) =>
-                  new ProjectOperationError({
-                    operation: "normalize-workspace",
-                    workspaceRoot: location.workspaceRoot,
-                    cause,
-                  }),
-              ),
-            );
+          yield* fs.makeDirectory(location.workspaceRoot, { recursive: true, mode: 0o700 }).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProjectOperationError({
+                  operation: "normalize-workspace",
+                  workspaceRoot: location.workspaceRoot,
+                  cause,
+                }),
+            ),
+          );
         }
-        const key = `workbench:${hash(JSON.stringify([projectId, location.workspaceRoot]))}`;
+        const key = `workbench:${hash(encodeProjectLocation([projectId, location.workspaceRoot]))}`;
         const { project } = yield* projects.bootstrap({
           ...location,
           title,

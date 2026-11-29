@@ -66,6 +66,7 @@ const storageFailure = (cause: unknown) =>
       });
 const invalid = (message: string) =>
   new GoalError({ status: 422, code: "not_executable", message });
+const jsonText = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const readText = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200_000));
 
 const make = Effect.gen(function* () {
@@ -153,7 +154,8 @@ const make = Effect.gen(function* () {
     }
     const model = yield* binding(node);
     if (activity.failed) activity = { attempt: activity.attempt + 1 };
-    if (!activity.turn) {
+    let turn = activity.turn;
+    if (!turn) {
       const thread = root ? task.rootThread : undefined;
       const project =
         thread === undefined
@@ -171,7 +173,7 @@ const make = Effect.gen(function* () {
                 ),
               )
           : undefined;
-      const turn = yield* agents
+      turn = yield* agents
         .start({
           key: `workbench-goal/${taskId}/${activityKey}/${activity.attempt}`,
           origin: { runId: taskId, workflow: "workbench-goal", step: stage },
@@ -195,25 +197,20 @@ const make = Effect.gen(function* () {
           ),
         );
       activity = { ...activity, turn };
-      yield* io(() => store.saveActivity(taskId, activityKey, activity));
-      if (root)
-        yield* change(taskId, (state) => {
-          state.rootThread = turn.threadId;
-        });
+      const rootThread = root ? turn.threadId : undefined;
+      yield* io(() => store.started(taskId, activityKey, activity, rootThread));
     }
-    const ended = yield* agents
-      .result(activity.turn)
-      .pipe(
-        Effect.mapError(
-          (cause) =>
-            new GoalError({
-              status: 422,
-              code: "agent_result_unavailable",
-              message: `The ${stage} agent's result could not be read. Reply here to reconnect to the same turn.`,
-              cause,
-            }),
-        ),
-      );
+    const ended = yield* agents.result(turn).pipe(
+      Effect.mapError(
+        (cause) =>
+          new GoalError({
+            status: 422,
+            code: "agent_result_unavailable",
+            message: `The ${stage} agent's result could not be read. Reply here to reconnect to the same turn.`,
+            cause,
+          }),
+      ),
+    );
     if (ended.ending !== "completed") {
       yield* io(() => store.saveActivity(taskId, activityKey, { ...activity, failed: true }));
       return yield* invalid(
@@ -287,7 +284,7 @@ const make = Effect.gen(function* () {
         `plan/${task.round}`,
         "plan",
         root,
-        `Act as the team's root planner. Use the original goal and role responsibilities to delegate only to bound leaf roles. Return steps with id, nodeId, input, dependsOn, expectedOutput, taskType. If essential information is missing, set needsInput=true, steps=[] and ask a specific question in message. Never request internal thread ids.\nRoot instructions: ${root.prompt}\nOriginal goal: ${task.goal}\nOrganization: ${JSON.stringify(context.organization)}\nUser answers: ${JSON.stringify(incoming.map((item) => item.text))}`,
+        `Act as the team's root planner. Use the original goal and role responsibilities to delegate only to bound leaf roles. Return steps with id, nodeId, input, dependsOn, expectedOutput, taskType. If essential information is missing, set needsInput=true, steps=[] and ask a specific question in message. Never request internal thread ids.\nRoot instructions: ${root.prompt}\nOriginal goal: ${task.goal}\nOrganization: ${jsonText(context.organization)}\nUser answers: ${jsonText(incoming.map((item) => item.text))}`,
         WorkbenchGoalPlan,
         true,
       );
@@ -469,7 +466,7 @@ const make = Effect.gen(function* () {
               `leaf/${item.id}/${attempt}`,
               item.id,
               role,
-              `Role: ${role.name}\nResponsibility: ${role.responsibility}\nInstructions: ${role.prompt}\nOriginal goal: ${current.goal}\nSubtask: ${item.id}\nAttempt: ${attempt}\nInput: ${item.input}\nUpstream outputs: ${JSON.stringify(upstream)}\nExpected output: ${item.expectedOutput}`,
+              `Role: ${role.name}\nResponsibility: ${role.responsibility}\nInstructions: ${role.prompt}\nOriginal goal: ${current.goal}\nSubtask: ${item.id}\nAttempt: ${attempt}\nInput: ${item.input}\nUpstream outputs: ${jsonText(upstream)}\nExpected output: ${item.expectedOutput}`,
               readText,
               false,
             );
@@ -516,7 +513,7 @@ const make = Effect.gen(function* () {
       `synthesis/${goalKey(task.steps.map((item) => [item.id, item.attempt, item.output]))}`,
       "synthesis",
       root,
-      `Write the team's formal conclusion addressing the original goal. Synthesize the verified subtask outputs, do not merely concatenate them.\nRoot instructions: ${root.prompt}\nOriginal goal: ${task.goal}\nOutputs with subtask and attempt identifiers: ${JSON.stringify(task.steps)}\nReviews: ${JSON.stringify(reviewed.reviews)}`,
+      `Write the team's formal conclusion addressing the original goal. Synthesize the verified subtask outputs, do not merely concatenate them.\nRoot instructions: ${root.prompt}\nOriginal goal: ${task.goal}\nOutputs with subtask and attempt identifiers: ${jsonText(task.steps)}\nReviews: ${jsonText(reviewed.reviews)}`,
       readText,
       true,
     );
@@ -593,7 +590,8 @@ const make = Effect.gen(function* () {
     }),
     get: Effect.fn("WorkbenchGoals.get")(function* (projectId, taskId) {
       const task = yield* scopedTask(projectId, taskId);
-      return Schema.decodeUnknownSync(WorkbenchGoalSnapshot)(task);
+      const { taskId: id, goal, status, message, result, steps } = task;
+      return { taskId: id, goal, status, message, result, steps };
     }),
     message: Effect.fn("WorkbenchGoals.message")(function* (projectId, taskId, _actor, input) {
       yield* scopedTask(projectId, taskId);

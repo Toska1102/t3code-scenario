@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import type * as Scope from "effect/Scope";
 import * as Deferred from "effect/Deferred";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as FileSystem from "effect/FileSystem";
@@ -100,7 +101,7 @@ const scriptedAgents = (
 const withGoals = <Value, Error>(
   db: DatabaseSync,
   agents: WorkflowAgents["Service"],
-  test: Effect.Effect<Value, Error, WorkbenchGoals>,
+  test: Effect.Effect<Value, Error, WorkbenchGoals | Scope.Scope>,
 ) =>
   Effect.scoped(
     test.pipe(
@@ -249,7 +250,7 @@ it.effect(
               };
             if (input.origin.step === "draft" && interrupted) {
               yield* Deferred.succeed(startedDraft, undefined);
-              yield* Effect.never;
+              return yield* Effect.never;
             }
             return `${input.origin.step} durable output`;
           }),

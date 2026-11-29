@@ -255,10 +255,11 @@ it.effect(
       expect(Object.keys(accepted)).toEqual(["taskId"]);
       await vi.waitFor(async () => {
         const response = await send(handler, "GET", `${path}/${accepted.taskId}`, admin);
-        expect((await response.json()).status).toBe("completed");
+        expect(await response.json()).toMatchObject({ status: "completed" });
       });
       const snapshot = await send(handler, "GET", `${path}/${accepted.taskId}`, admin);
       const task = await snapshot.json();
+      if (typeof task !== "object" || !task) throw new Error("Expected a goal snapshot");
       expect(Object.keys(task).sort()).toEqual(
         ["taskId", "goal", "status", "message", "result", "steps"].sort(),
       );

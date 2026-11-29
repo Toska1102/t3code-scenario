@@ -1,6 +1,7 @@
 import { WorkbenchActor } from "@t3tools/workbench-adapters";
 import { AuthSettingsWriteScope } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
 import * as HttpRouter from "effect/http/HttpRouter";
@@ -37,17 +38,23 @@ const authenticateAdmin = Effect.gen(function* () {
  * authenticated. One scope gates the whole workbench: anyone who may change
  * this environment's settings is a workbench admin, and there is no lesser role.
  */
-export const layerAuthenticatedAdmin = HttpRouter.middleware<{
-  provides: WorkbenchActor.WorkbenchActor;
-}>()((httpEffect) =>
-  authenticateAdmin.pipe(
-    Effect.flatMap((actor) =>
-      Effect.provideService(httpEffect, WorkbenchActor.WorkbenchActor, actor),
-    ),
-    Effect.catchTags({
-      EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
-      EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
-      EnvironmentInternalError: HttpServerRespondable.toResponse,
-    }),
-  ),
-).layer;
+export const layerAuthenticatedAdmin = Layer.unwrap(
+  Effect.gen(function* () {
+    const auth = yield* EnvironmentAuth.EnvironmentAuth;
+    return HttpRouter.middleware<{
+      provides: WorkbenchActor.WorkbenchActor;
+    }>()((httpEffect) =>
+      authenticateAdmin.pipe(
+        Effect.provideService(EnvironmentAuth.EnvironmentAuth, auth),
+        Effect.flatMap((actor) =>
+          Effect.provideService(httpEffect, WorkbenchActor.WorkbenchActor, actor),
+        ),
+        Effect.catchTags({
+          EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
+          EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
+          EnvironmentInternalError: HttpServerRespondable.toResponse,
+        }),
+      ),
+    ).layer;
+  }),
+);

@@ -155,8 +155,9 @@ export async function handleAgentConnectionRequest(
     const match = route.pattern.exec(request.path);
     if (match && route.method === request.method) {
       try {
-        return await route.handle(request, match.slice(1));
+        return await route.handle(request, match.slice(1).map(decodeURIComponent));
       } catch (error) {
+        if (error instanceof URIError) return invalidRequest();
         return toErrorResponse(error);
       }
     }

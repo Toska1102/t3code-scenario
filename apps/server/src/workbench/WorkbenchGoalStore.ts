@@ -1,4 +1,5 @@
-import { createHash, randomUUID } from "node:crypto";
+import { hashTelemetryId } from "@t3tools/shared/telemetryId";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import { DatabaseSync } from "node:sqlite";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -20,7 +21,7 @@ export class GoalError extends Schema.TaggedError<GoalError>()("GoalError", {
 export class GoalDatabase extends Context.Service<
   GoalDatabase,
   { readonly database: DatabaseSync }
->()("t3/workbench/GoalDatabase") {}
+>()("t3/workbench/WorkbenchGoalStore/GoalDatabase") {}
 
 export const layerDatabase = Layer.effect(
   GoalDatabase,
@@ -41,7 +42,10 @@ export interface GoalContext {
   readonly organization: typeof OrganizationDraft.Type;
 }
 
-export interface GoalState extends WorkbenchGoalSnapshot {
+type Mutable<T> = { -readonly [K in keyof T]: T[K] };
+
+export interface GoalState extends Omit<Mutable<WorkbenchGoalSnapshot>, "steps"> {
+  steps: Array<Mutable<WorkbenchGoalSnapshot["steps"][number]>>;
   projectId: string;
   actor: string;
   round: number;
@@ -59,8 +63,7 @@ export interface GoalActivity {
   attempt: number;
 }
 
-export const goalKey = (value: unknown) =>
-  createHash("sha256").update(JSON.stringify(value)).digest("hex");
+export const goalKey = (value: unknown) => hashTelemetryId(JSON.stringify(value));
 
 export function openGoalStore(database: DatabaseSync) {
   database.exec(`PRAGMA busy_timeout = 5000;
@@ -146,6 +149,13 @@ export function openGoalStore(database: DatabaseSync) {
       organization: stored.organization,
     };
   }
+  function saveActivity(taskId: string, key: string, state: GoalActivity) {
+    database
+      .prepare(
+        "INSERT INTO workbench_goal_activities VALUES (?, ?, ?) ON CONFLICT(task_id,activity_key) DO UPDATE SET snapshot = excluded.snapshot",
+      )
+      .run(taskId, key, JSON.stringify(state));
+  }
   return {
     get,
     context,
@@ -175,7 +185,7 @@ export function openGoalStore(database: DatabaseSync) {
             message: "The project was not found.",
           });
         const state: GoalState = {
-          taskId: randomUUID(),
+          taskId: SecureRandom.uuidV4Unsafe(),
           projectId,
           actor,
           goal: input.goal,
@@ -218,12 +228,12 @@ export function openGoalStore(database: DatabaseSync) {
         .get(taskId, key) as { snapshot: string } | undefined;
       return row ? (JSON.parse(row.snapshot) as GoalActivity) : { attempt: 1 };
     },
-    saveActivity(taskId: string, key: string, state: GoalActivity) {
-      database
-        .prepare(
-          "INSERT INTO workbench_goal_activities VALUES (?, ?, ?) ON CONFLICT(task_id,activity_key) DO UPDATE SET snapshot = excluded.snapshot",
-        )
-        .run(taskId, key, JSON.stringify(state));
+    saveActivity,
+    started(taskId: string, key: string, state: GoalActivity, rootThread?: string) {
+      transaction(() => {
+        saveActivity(taskId, key, state);
+        if (rootThread !== undefined) write({ ...get(taskId), rootThread });
+      });
     },
     complete(taskId: string, text: string) {
       return transaction(() => {
