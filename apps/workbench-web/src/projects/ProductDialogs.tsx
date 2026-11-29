@@ -22,18 +22,35 @@ export function OrganizationMount({
 }) {
   const load = useCallback(
     async (signal: AbortSignal) => {
-      const [stored, teams] = await Promise.all([
-        productClient.organization(teamId, signal),
-        productClient.teams(signal),
+      const stored = await productClient.organization(teamId, signal);
+      if (mounts.loadOrganizationReferences) {
+        return { stored, references: await mounts.loadOrganizationReferences(teamId, signal) };
+      }
+      const [{ people }, catalog] = await Promise.all([
+        productClient.organizationPeople(teamId, signal),
+        (mounts.agentGateway ?? browserAgentGateway).getSnapshot(),
       ]);
-      const team = teams.teams.find((candidate) => candidate.id === teamId);
-      if (!team) throw new Error("此团队不存在。");
-      const references = mounts.loadOrganizationReferences
-        ? await mounts.loadOrganizationReferences(teamId, signal)
-        : { people: [], agentInstances: [], availableModels: [], availableTools: [] };
-      return { stored, team, references };
+      const references = {
+        people,
+        agentInstances: catalog.instances.map((instance) => ({
+          id: instance.instanceId,
+          name: instance.displayName,
+          available: instance.available,
+        })),
+        availableModels: [
+          ...new Set(
+            catalog.instances.flatMap((instance) =>
+              instance.models
+                .filter((model) => model.enabled && model.verified)
+                .map((model) => model.id),
+            ),
+          ),
+        ],
+        agentSummary: { available: catalog.availableCount, total: catalog.totalCount },
+      };
+      return { stored, references };
     },
-    [teamId, mounts.loadOrganizationReferences],
+    [teamId, mounts.loadOrganizationReferences, mounts.agentGateway],
   );
   const { resource, retry } = useResource(load);
   if (resource.status !== "ready")

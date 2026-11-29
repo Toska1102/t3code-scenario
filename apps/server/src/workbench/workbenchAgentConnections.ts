@@ -77,7 +77,7 @@ const settingsPort = (
 
 const secretsPort = (
   store: ServerSecretStore.ServerSecretStore["Service"],
-  resolver: SecretResolver.SecretResolver["Service"],
+  resolver: SecretResolverCore.SecretResolver["Service"],
 ): T3AgentSecretsPort => {
   const decoder = new TextDecoder();
   return {
@@ -96,7 +96,7 @@ const secretsPort = (
 };
 
 export const layerWorkbenchAgentConnections = Layer.mergeAll(
-  Layer.unwrapEffect(
+  Layer.unwrap(
     Effect.gen(function* () {
       const registry = yield* ProviderRegistry.ProviderRegistry;
       const settings = yield* ServerSettingsServiceModule.ServerSettingsService;

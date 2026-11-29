@@ -83,6 +83,11 @@ export function createProductClient(transport: typeof fetch = (...args) => fetch
         headers: { "content-type": "application/json" },
         body: JSON.stringify(input),
       }),
+    organizationPeople: (teamId: string, signal?: AbortSignal) =>
+      request<{ people: { id: string; name: string }[] }>(
+        `/teams/${encodeURIComponent(teamId)}/organization/people`,
+        { signal: signal ?? null },
+      ),
     organization: (teamId: string, signal?: AbortSignal) =>
       request<StoredOrganization>(`/teams/${encodeURIComponent(teamId)}/organization`, {
         signal: signal ?? null,

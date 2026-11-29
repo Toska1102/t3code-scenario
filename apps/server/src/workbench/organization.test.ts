@@ -155,6 +155,24 @@ it.effect("requires real T3 authentication and the settings scope on the mounted
   }),
 );
 
+it.effect("offers the authenticated actor as a review assignee for an existing team", () =>
+  withServer(async (handler, databasePath) => {
+    const url = `${path}/people`;
+    expect((await send(handler, "GET", url)).status).toBe(401);
+    const admin = await signIn(handler);
+    expect((await send(handler, "GET", url.replace("team-A", "missing"), admin)).status).toBe(404);
+    const reply = await send(handler, "GET", url, admin);
+    expect(reply.status).toBe(200);
+    const db = new NodeSqlite.DatabaseSync(databasePath(), { readOnly: true });
+    try {
+      const session = db.prepare("SELECT subject FROM auth_sessions LIMIT 1").get();
+      expect(await reply.json()).toEqual({ people: [{ id: session?.subject, name: "我" }] });
+    } finally {
+      db.close();
+    }
+  }),
+);
+
 it.effect("publishes immutable revisions and team edits atomically, taking the actor from T3", () =>
   withServer(async (handler, databasePath) => {
     const admin = await signIn(handler);

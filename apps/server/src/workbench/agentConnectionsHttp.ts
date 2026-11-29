@@ -4,9 +4,9 @@ import {
   HttpServerResponse,
   HttpServerRespondable,
 } from "effect/http";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
+import * as Semaphore from "effect/Semaphore";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import {
   failEnvironmentAuthInvalid,
@@ -18,12 +18,6 @@ import {
   handleAgentConnectionRequest,
   type WorkbenchRoute,
 } from "../../../../packages/workbench-adapters/src/http/agents/AgentConnectionRoutes.ts";
-
-/**
- * Server mount for the framework-neutral Agent connection routes; ticket 01
- * owns the final registration in `layerMakeRoutes`. Responses are the core's
- * redacted snapshots, so no secret value ever reaches the wire.
- */
 
 const authenticateRawRoute = Effect.fn("AgentConnections.authenticateRawRoute")(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
@@ -39,12 +33,14 @@ const authenticateRawRoute = Effect.fn("AgentConnections.authenticateRawRoute")(
       failEnvironmentInternal("internal_error", error),
     ),
   );
-  if (!session.scopes.includes(AuthOrchestrationOperateScope)) {
-    return yield* failEnvironmentScopeRequired(AuthOrchestrationOperateScope);
+  const requiredScope =
+    request.method === "GET" ? AuthOrchestrationOperateScope : AuthSettingsWriteScope;
+  if (!session.scopes.includes(requiredScope)) {
+    return yield* failEnvironmentScopeRequired(requiredScope);
   }
 });
 
-const dispatchAgentConnectionRoute = (routes: ReadonlyArray<WorkbenchRoute>) => {
+const dispatchAgentConnectionRoute = (routes: WorkbenchRoute[], writes: Semaphore.Semaphore) => {
   const handler = Effect.fn("AgentConnections.dispatchRoute")(function* () {
     yield* authenticateRawRoute();
     const request = yield* HttpServerRequest.HttpServerRequest;
@@ -53,13 +49,14 @@ const dispatchAgentConnectionRoute = (routes: ReadonlyArray<WorkbenchRoute>) => 
       body = yield* request.json.pipe(Effect.orElseSucceed(() => undefined));
     }
     const url = requestUrl(request);
-    const response = yield* Effect.promise(() =>
+    const dispatch = Effect.tryPromise(() =>
       handleAgentConnectionRequest(routes, {
         method: request.method,
         path: url._tag === "Some" ? stripApiPrefix(url.value.pathname) : "/",
         body,
       }),
-    );
+    ).pipe(Effect.catch(() => failEnvironmentInternal("internal_error")));
+    const response = yield* request.method === "GET" ? dispatch : writes.withPermits(1)(dispatch);
     return HttpServerResponse.jsonUnsafe(response.body, { status: response.status });
   });
   return handler();
@@ -78,16 +75,14 @@ const AGENT_ROUTE_PATHS = [
   ["PATCH", "/api/workbench/agents/:instanceId/models/:modelId"],
 ] as const;
 
-/** One layer per registered path, merged the same way `layerMakeRoutes` composes raw routes. */
-export const layerAgentConnectionRoutes = (
-  routes: ReadonlyArray<WorkbenchRoute>,
-): Layer.Layer<HttpRouter.HttpRouter> =>
-  Layer.mergeAll(
-    ...AGENT_ROUTE_PATHS.map(([method, path]) =>
-      HttpRouter.add(
+export const layerAgentConnectionRoutes = (routes: WorkbenchRoute[]) => {
+  const writes = Semaphore.makeUnsafe(1);
+  return HttpRouter.addAll(
+    AGENT_ROUTE_PATHS.map(([method, path]) =>
+      HttpRouter.route(
         method,
         path,
-        dispatchAgentConnectionRoute(routes).pipe(
+        dispatchAgentConnectionRoute(routes, writes).pipe(
           Effect.catchTags({
             EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
             EnvironmentInternalError: HttpServerRespondable.toResponse,
@@ -98,3 +93,4 @@ export const layerAgentConnectionRoutes = (
       ),
     ),
   );
+};

@@ -33,6 +33,18 @@ const get = Effect.gen(function* () {
   return json(yield* service.load(teamId!, subject));
 }).pipe(Effect.catchTags({ OrganizationRequestError: respond }));
 
+const people = Effect.gen(function* () {
+  const { subject } = yield* WorkbenchActor.WorkbenchActor;
+  const { teamId } = yield* HttpRouter.params;
+  const service = yield* OrganizationService.OrganizationService;
+  const stored = yield* service.load(teamId!, subject);
+  const ids = new Set([subject]);
+  for (const { assignee } of stored.organization.nodes) {
+    if (assignee?.kind === "person") ids.add(assignee.personId);
+  }
+  return json({ people: [...ids].map((id) => ({ id, name: id === subject ? "我" : id })) });
+}).pipe(Effect.catchTags({ OrganizationRequestError: respond }));
+
 const put = Effect.gen(function* () {
   const { subject } = yield* WorkbenchActor.WorkbenchActor;
   const { teamId } = yield* HttpRouter.params;
@@ -53,6 +65,7 @@ const put = Effect.gen(function* () {
 
 export const layer = HttpRouter.addAll([
   HttpRouter.route("GET", ORGANIZATION_ROUTE, get),
+  HttpRouter.route("GET", `${ORGANIZATION_ROUTE}/people`, people),
   HttpRouter.route("PUT", ORGANIZATION_ROUTE, put),
 ]).pipe(
   Layer.provide(layerAuthenticatedAdmin),
