@@ -14,7 +14,7 @@ import { checkOptions } from "./options.ts";
 import { type StepReferences, stepReferences } from "./runReferences.ts";
 import type { WorkflowDefinition } from "./workflow.ts";
 import { WorkflowForge } from "./WorkflowForge.ts";
-import type { WorkflowError, WorkflowInputError } from "./Workflows.ts";
+import { type WorkflowError, WorkflowInputError } from "./Workflows.ts";
 import type {
   RunParent,
   SignalAddress,
@@ -333,6 +333,13 @@ export class StoreValueError extends Schema.TaggedError<StoreValueError>()("Stor
  * deletes the key.
  */
 const entry = <A, I>(key: string, schema: Schema.Codec<A, I>) => {
+  const writable = key.startsWith("workbench/")
+    ? Effect.fail(
+        new WorkflowInputError({
+          problem: "The workbench/ store namespace is reserved for internal dispatch state.",
+        }),
+      )
+    : Effect.void;
   const codec = Schema.fromJsonString(Schema.toCodecJson(schema));
   const decode = Schema.decodeEffect(codec);
   const encode = Schema.encodeEffect(codec);
@@ -351,8 +358,9 @@ const entry = <A, I>(key: string, schema: Schema.Codec<A, I>) => {
   return {
     key,
     get: Effect.flatMap(KeyValues, read),
-    set: (value: A) => Effect.flatMap(KeyValues, (store) => write(store, value)),
-    delete: Effect.flatMap(KeyValues, (store) => store.delete(key)),
+    set: (value: A) =>
+      Effect.andThen(writable, Effect.flatMap(KeyValues, (store) => write(store, value))),
+    delete: Effect.andThen(writable, Effect.flatMap(KeyValues, (store) => store.delete(key))),
     update: (change: (current: Option.Option<A>) => A | undefined) =>
       Effect.flatMap(KeyValues, (store) =>
         store.transaction(

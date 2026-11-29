@@ -36,6 +36,11 @@ export type { WorkbenchMaterialLimits } from "@t3tools/shared/workbenchMaterials
 
 export type WorkbenchMaterialScope = { readonly kind: "project"; readonly projectId: string };
 
+export type WorkbenchTaskFileAccess = {
+  readonly projectId: string;
+  readonly taskId: string;
+};
+
 export type WorkbenchMaterialActor =
   | { readonly kind: "workbench-admin"; readonly userId: string }
   | { readonly kind: "unauthenticated" };
@@ -141,6 +146,7 @@ export function createWorkbenchMaterialStore(input: {
     materialId: string,
     actor: WorkbenchMaterialActor,
     taskId?: string,
+    authorizedTask?: WorkbenchTaskFileAccess,
   ): WorkbenchMaterial {
     requireAdmin(actor);
     if (!MATERIAL_ID_PATTERN.test(materialId)) {
@@ -148,13 +154,17 @@ export function createWorkbenchMaterialStore(input: {
     }
     const row = database
       .open()
-      .prepare(`SELECT payload FROM materials WHERE id = ? AND owner_id = ? AND ready = 1
-      AND (active = 1 OR EXISTS (SELECT 1 FROM material_pins WHERE material_id = materials.id AND task_id = ? AND project_id = ?))`)
+      .prepare(`SELECT payload FROM materials WHERE id = ? AND ready = 1
+      AND ((owner_id = ? AND active = 1) OR EXISTS (
+        SELECT 1 FROM material_pins WHERE material_id = materials.id AND task_id = ? AND project_id = ?
+        AND (materials.owner_id = ? OR ? = 1)))`)
       .get(
         materialId,
         actor.kind === "workbench-admin" ? workbenchFileOwnerId(actor.userId) : "",
         taskId ?? "",
         scope.projectId,
+        actor.kind === "workbench-admin" ? actor.userId : "",
+        authorizedTask?.projectId === scope.projectId && authorizedTask.taskId === taskId ? 1 : 0,
       );
     const material = row ? (JSON.parse(String(row.payload)) as WorkbenchMaterial) : undefined;
     if (!material || material.scope.projectId !== scope.projectId) {
@@ -365,7 +375,7 @@ export function createWorkbenchMaterialStore(input: {
       readonly actor: WorkbenchMaterialActor;
       readonly taskId: string;
       readonly materialId: string;
-    }): WorkbenchMaterialRead {
+    }, authorizedTask?: WorkbenchTaskFileAccess): WorkbenchMaterialRead {
       const pinned = database
         .open()
         .prepare(
@@ -373,7 +383,7 @@ export function createWorkbenchMaterialStore(input: {
         )
         .get(input.scope.projectId, input.taskId, input.materialId);
       if (!pinned) throw new WorkbenchMaterialAccessError("材料不在当前任务内。");
-      const material = lookupAuthorized(input.scope, input.materialId, input.actor, input.taskId);
+      const material = lookupAuthorized(input.scope, input.materialId, input.actor, input.taskId, authorizedTask);
       const absolutePath = materialPath(material);
       const bytes = new Uint8Array(NodeFS.readFileSync(absolutePath));
       if (NodeCrypto.createHash("sha256").update(bytes).digest("hex") !== material.digest)

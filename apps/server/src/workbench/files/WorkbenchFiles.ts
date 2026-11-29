@@ -235,7 +235,7 @@ export const layerAt = (config: {
           );
         }),
         read: Effect.fn("WorkbenchFiles.read")(function* (input) {
-          yield* access(input);
+          const authorizedTask = yield* access(input);
           const request = {
             ...input,
             scope: { kind: "project", projectId: input.projectId } as const,
@@ -243,7 +243,7 @@ export const layerAt = (config: {
           return yield* attempt(() =>
             input.taskId === undefined
               ? materials.read(request)
-              : materials.readForTask({ ...request, taskId: input.taskId }),
+              : materials.readForTask({ ...request, taskId: input.taskId }, authorizedTask),
           );
         }),
         remove: Effect.fn("WorkbenchFiles.remove")(function* (input) {

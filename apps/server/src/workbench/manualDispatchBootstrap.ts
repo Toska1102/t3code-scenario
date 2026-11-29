@@ -19,15 +19,15 @@ const layerDispatch = Dispatch.layer.pipe(
   Layer.provide(layerKeyValues),
 );
 
-const layerRecovery = Layer.effectDiscard(
+export const layerRecovery = Layer.effectDiscard(
   Effect.gen(function* () {
     const dispatch = yield* Dispatch.WorkbenchDispatch;
     const settings = yield* ServerSettings.ServerSettingsService;
     const reviews = yield* WorkbenchRuntimeReviews;
     const workflows = yield* Workflows;
     const recover = dispatch.recover().pipe(
-      Effect.tap(() => reviews.wakePending(workflows)),
       Effect.catch((error) => Effect.logWarning("Manual dispatch recovery remains pending", error)),
+      Effect.andThen(reviews.wakePending(workflows)),
     );
     yield* recover;
     yield* (yield* settings.subscribeChanges).pipe(

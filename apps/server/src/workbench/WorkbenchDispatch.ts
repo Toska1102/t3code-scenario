@@ -99,14 +99,14 @@ export const checkDispatch = (options: {
       });
     }
   }
-  if (options.snapshot.steps.length === 0) {
+  const reviews =
+    options.snapshot.reviews ?? (options.snapshot.review ? [options.snapshot.review] : []);
+  if (options.snapshot.steps.length === 0 && reviews.length === 0) {
     return new DispatchRefused({
       reason: "structure",
       problem: "The snapshot has no steps to run.",
     });
   }
-  const reviews =
-    options.snapshot.reviews ?? (options.snapshot.review ? [options.snapshot.review] : []);
   const nodes = [
     ...options.snapshot.steps,
     ...reviews.map((review) => ({
@@ -450,12 +450,16 @@ export const layer = Layer.effect(
             yield* watch(task.taskId, task.runId);
             continue;
           }
-          yield* settleTask(
+          const settlement = yield* settleTask(
             task.taskId,
             task.runId,
             settlementOf(run.status, run.result, run.detail),
-          );
-          settled++;
+          ).pipe(Effect.result);
+          if (Result.isSuccess(settlement)) settled++;
+          else yield* Effect.logWarning("Workbench task settlement remains pending", {
+            taskId: task.taskId,
+            cause: settlement.failure,
+          });
         }
         return { launched: intents.length, settled };
       }),

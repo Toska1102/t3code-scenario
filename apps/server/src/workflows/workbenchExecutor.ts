@@ -235,8 +235,8 @@ const payloadProblem = ({ snapshot, input, materials }: ExecutorPayload): string
     return "The snapshot must pin a workflow version, team and project";
   if (materials !== undefined && materials.projectId !== snapshot.projectId)
     return "Materials belong to another project";
-  if (snapshot.steps.length === 0) return "The workflow snapshot has no execution steps";
   const nodes = nodesOf(snapshot);
+  if (nodes.length === 0) return "The workflow snapshot has no execution or review steps";
   if (new Set(nodes.map((entry) => entry.id)).size !== nodes.length)
     return "Execution step IDs must be unique";
   if ((snapshot.hardLimits?.length ?? 0) > 0)
@@ -447,6 +447,7 @@ export const makeWorkbenchExecutor = (
             });
         if (Option.isNone(verdict)) return yield* stop("The review timed out without a verdict.");
         let decision: { choice: string; reason?: string } = verdict.value;
+        let approval = `Review ${node.id} approved (attempt ${attempt}).`;
         if (businessReview !== undefined) {
           const durable = yield* businessReview.service.decision(
             businessReview.taskId,
@@ -466,6 +467,7 @@ export const makeWorkbenchExecutor = (
           )
             return yield* stop("The durable review does not belong to this output attempt.");
           if (record.status === "invalidated") return { kind: "invalidated" };
+          approval = `Review ${node.id} approved by ${record.decidedByActorId ?? record.assignedReviewerId} (attempt ${record.attempt})${record.decidedAt === undefined ? "." : ` at ${record.decidedAt}.`}`;
           decision =
             record.status === "approved"
               ? { choice: "approve" }
@@ -474,7 +476,13 @@ export const makeWorkbenchExecutor = (
                   ...(record.reason === undefined ? {} : { reason: record.reason }),
                 };
         }
-        if (decision.choice === "approve") return { kind: "output", output };
+        if (decision.choice === "approve") return {
+          kind: "output",
+          output: node.dependsOn.length === 0 ? {
+            text: `${Object.entries(input).map(([field, value]) => `${field}: ${value}`).join("\n")}\n\n${approval}`.trim(),
+            files: [],
+          } : output,
+        };
         if (decision.choice !== "return" && !decision.choice.startsWith("return:"))
           return yield* stop("The review verdict is invalid.");
         const target =
