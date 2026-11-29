@@ -524,7 +524,11 @@ it("replays an uncertain upload submission and releases every staged file from a
       return Response.json({ id: "project-a", name: "招聘", teamId: null, workDirectory: null });
     if (path.endsWith("/versions"))
       return Response.json(
-        [1, 2].map((versionNumber) => ({ ...native.version, workflowId: "multi-file", versionNumber })),
+        [1, 2].map((versionNumber) => ({
+          ...native.version,
+          workflowId: "multi-file",
+          versionNumber,
+        })),
       );
     if (path.endsWith("/form")) {
       const fields = [{ id: "keep", label: "保留", kind: "file", required: true }];
@@ -571,8 +575,9 @@ it("replays an uncertain upload submission and releases every staged file from a
     });
     await act(() => screen.container.querySelector("form")!.requestSubmit());
     await vi.waitFor(() => expect(screen.container.textContent).toContain("Connection lost"));
-    const storageKey = Array.from({ length: sessionStorage.length }, (_, i) => sessionStorage.key(i))
-      .find((key) => key?.includes('"multi-file"'))!;
+    const storageKey = Array.from({ length: sessionStorage.length }, (_, i) =>
+      sessionStorage.key(i),
+    ).find((key) => key?.includes('"multi-file"'))!;
     expect(JSON.parse(sessionStorage.getItem(storageKey)!)?.uploads).toMatchObject({
       drop: [{ materialId: "wbmat-drop-one.txt" }, { materialId: "wbmat-drop-two.txt" }],
       keep: [{ materialId: "wbmat-keep-one.txt" }, { materialId: "wbmat-keep-two.txt" }],

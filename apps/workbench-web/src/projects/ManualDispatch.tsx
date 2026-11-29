@@ -10,7 +10,10 @@ import {
 import { MaterialsPanel } from "../files/MaterialsPanel";
 import { useCopy } from "../i18n/LanguageProvider";
 import type { Translate } from "../i18n/runtime";
-import { createMaterialsDraftController, type StagedMaterial } from "../files/materialsDraftController";
+import {
+  createMaterialsDraftController,
+  type StagedMaterial,
+} from "../files/materialsDraftController";
 import { createWorkbenchFilesClient } from "../files/filesClient";
 import { ResourceMessage } from "../product-shell/ProductShell";
 import { ProductModal } from "../product-shell/ProductModal";
@@ -83,7 +86,8 @@ function readSubmission(key: string): PendingDispatch | undefined {
   if (pending) return pending;
   try {
     const value: unknown = JSON.parse(sessionStorage.getItem(key) ?? "null");
-    const envelope = value && typeof value === "object" && "submission" in value ? value : undefined;
+    const envelope =
+      value && typeof value === "object" && "submission" in value ? value : undefined;
     const submission = decodeSubmission(envelope ? envelope.submission : value);
     let uploads: PendingDispatch["uploads"] = {};
     try {
@@ -298,28 +302,30 @@ function DispatchForm({
     // Direct navigation can bypass the locked version selector while another version is pending.
     const protectedIds = new Set(previousPending?.submission.materialIds);
     const isProtected = (controller: ReturnType<typeof createMaterialsDraftController>) =>
-      controller.getState().items.some(
-        ({ materialId }) => materialId !== undefined && protectedIds.has(materialId),
-      );
+      controller
+        .getState()
+        .items.some(({ materialId }) => materialId !== undefined && protectedIds.has(materialId));
     const materials = new Map(
-      form.fields.filter((field) => field.kind === "file").map((field) => {
-        const prior = matchingIds.has(field.id) ? previous?.materials.get(field.id) : undefined;
-        const current = prior && !isProtected(prior) ? prior : undefined;
-        const staged = restored?.uploads[field.id];
-        const primary = values[field.id];
-        // Older submissions only identified the primary file. Replay the original payload, but
-        // never rematch secondary IDs whose field is unknown.
-        const legacy =
-          primary && pending?.materialIds?.includes(primary) && !staged
-            ? [{ materialId: primary, name: primary }]
-            : [];
-        return [
-          field.id,
-          staged
-            ? createMaterialsDraftController({ staged })
-            : current ?? createMaterialsDraftController({ staged: legacy }),
-        ];
-      }),
+      form.fields
+        .filter((field) => field.kind === "file")
+        .map((field) => {
+          const prior = matchingIds.has(field.id) ? previous?.materials.get(field.id) : undefined;
+          const current = prior && !isProtected(prior) ? prior : undefined;
+          const staged = restored?.uploads[field.id];
+          const primary = values[field.id];
+          // Older submissions only identified the primary file. Replay the original payload, but
+          // never rematch secondary IDs whose field is unknown.
+          const legacy =
+            primary && pending?.materialIds?.includes(primary) && !staged
+              ? [{ materialId: primary, name: primary }]
+              : [];
+          return [
+            field.id,
+            staged
+              ? createMaterialsDraftController({ staged })
+              : (current ?? createMaterialsDraftController({ staged: legacy })),
+          ];
+        }),
     );
     const next = {
       storageKey,

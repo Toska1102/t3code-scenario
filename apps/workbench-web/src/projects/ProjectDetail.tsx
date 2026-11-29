@@ -503,7 +503,9 @@ export function WorkflowComposer({
                   <button
                     type="button"
                     disabled={disabled}
-                    aria-label={t("移除附件 {file}", "Remove attachment {file}", { file: item.name })}
+                    aria-label={t("移除附件 {file}", "Remove attachment {file}", {
+                      file: item.name,
+                    })}
                     onClick={() => void materials.removeUploaded(item.localId, files.remove)}
                   >
                     ×
@@ -546,7 +548,11 @@ export function WorkflowComposer({
             }}
           />
         </label>
-        <button type="submit" className="product-button product-primary" disabled={busy || removing}>
+        <button
+          type="submit"
+          className="product-button product-primary"
+          disabled={busy || removing}
+        >
           {busy ? t("创建中…", "Creating…") : t("创建工作流草稿 →", "Create workflow draft →")}
         </button>
       </footer>

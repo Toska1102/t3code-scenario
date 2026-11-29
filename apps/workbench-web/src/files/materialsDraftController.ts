@@ -25,7 +25,9 @@ export type MaterialsDraftState = {
 };
 
 export type MaterialsDraftUploadItem = MaterialsDraftItem & { readonly file: File };
-export type MaterialsDraftUpload = (item: MaterialsDraftUploadItem) => Promise<{ materialId: string }>;
+export type MaterialsDraftUpload = (
+  item: MaterialsDraftUploadItem,
+) => Promise<{ materialId: string }>;
 export type StagedMaterial = { readonly materialId: string; readonly name: string };
 
 export type ReplaceWorkbenchMaterial = (input: {
@@ -204,11 +206,7 @@ export function createMaterialsDraftController(input?: {
       uploadPending = Promise.resolve()
         .then(async () => {
           let error: string | undefined = lastError;
-          for (
-            let item = items.find(isReady);
-            item !== undefined;
-            item = items.find(isReady)
-          ) {
+          for (let item = items.find(isReady); item !== undefined; item = items.find(isReady)) {
             setState({
               items: items.map((candidate) =>
                 candidate.localId === item.localId
