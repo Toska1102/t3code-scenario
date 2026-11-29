@@ -378,8 +378,12 @@ const make = Effect.gen(function* () {
         `The ${stage} branch ${ended.ending}. Reply here to retry; successful branches are retained.`,
       );
     }
+    const output =
+      ended.output === undefined && stage === "message" && ended.reply.trim()
+        ? ended.reply
+        : ended.output;
     const decoded = yield* Schema.decodeUnknownEffect(returns, { onExcessProperty: "error" })(
-      ended.output,
+      output,
     ).pipe(
       Effect.mapError(() =>
         invalid(`The ${stage} agent did not return the required output. Reply here to retry.`),
@@ -388,7 +392,6 @@ const make = Effect.gen(function* () {
         io(() => store.saveActivity(taskId, activityKey, { ...activity, failed: true })),
       ),
     );
-    const output = ended.output;
     if (output === undefined) return yield* invalid(`The ${stage} agent returned no output.`);
     yield* io(() => store.saveActivity(taskId, activityKey, { ...activity, output }));
     return decoded;

@@ -1686,9 +1686,16 @@ it.effect(
           return "A root-written conclusion";
         }),
       );
+      const nativeReply = "I will retry the failed branch.";
       yield* withGoals(
         db,
-        agents.service,
+        WorkflowAgents.of({
+          ...agents.service,
+          result: (turn) =>
+            turn.turnId.includes("/message/")
+              ? Effect.succeed({ ending: "completed" as const, detail: "", reply: nativeReply })
+              : agents.service.result(turn),
+        }),
         Effect.gen(function* () {
           const goals = yield* WorkbenchGoals;
           const { taskId } = yield* goals.submit("project-1", "admin", {
@@ -1714,6 +1721,9 @@ it.effect(
             { id: "research", attempt: 1 },
             { id: "draft", attempt: 2 },
           ]);
+          expect(completed.conversation).toContainEqual(
+            expect.objectContaining({ role: "assistant", text: nativeReply }),
+          );
           expect(agents.calls.filter((item) => item.origin.step === "research")).toHaveLength(1);
           expect(
             agents.calls
