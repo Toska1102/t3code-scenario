@@ -273,6 +273,7 @@ function DispatchForm({
                   <MaterialsPanel
                     controller={materials.get(field.id)!}
                     label={`${field.label}${field.required ? " *" : ""}`}
+                    emptyText="尚未选择简历"
                     onUpload={files.upload}
                     disabled={busy || locked}
                   />

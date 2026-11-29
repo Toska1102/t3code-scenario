@@ -82,6 +82,7 @@ export function ManualTask({
         selectedTaskId={taskId}
         ports={client.ports}
         readOnly
+        showNavigation={false}
         refreshToken={revision}
         onSnapshot={setLiveSnapshot}
         onSelectTask={(selected) =>

@@ -384,15 +384,31 @@ body {
 .product-dispatch-modal {
   width: 720px;
   padding: 32px;
+  background: #0a0f1a;
+}
+.product-dispatch-modal > header {
+  min-height: 30px;
+}
+.product-dispatch-modal > header h2 {
+  font-size: 22.5px;
+  line-height: 30px;
+}
+.product-dispatch-modal > header button {
+  border: 0;
+  padding: 0;
+  min-height: 0;
+  color: var(--product-muted);
+  background: transparent;
 }
 .product-modal.product-dispatch-modal > p {
   margin-top: 4px;
   font-size: 17.5px;
+  line-height: 25px;
 }
 .product-dispatch-modal legend {
   color: #f3f4f7;
   font-weight: 600;
-  margin-bottom: 24px;
+  margin-bottom: 20px;
 }
 .product-dispatch-modal fieldset {
   gap: 20px;
@@ -401,6 +417,53 @@ body {
 .product-dispatch-modal textarea {
   min-height: 100px;
   resize: vertical;
+}
+.product-dispatch-field-label {
+  margin-bottom: 7.5px;
+  color: var(--product-muted);
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 500;
+}
+.product-dispatch-materials > section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 16px;
+  min-height: 70px;
+  padding: 12px 16px;
+  border: 1px dashed var(--product-border);
+  border-radius: 12.5px;
+}
+.product-dispatch-materials > section > div:first-child {
+  grid-column: 2;
+  grid-row: 1;
+}
+.product-dispatch-materials > section > div[role="status"]:empty {
+  display: none;
+}
+.product-dispatch-materials > section > p,
+.product-dispatch-materials > section > ul {
+  grid-column: 1;
+  grid-row: 1;
+  font-size: 17.5px;
+}
+.product-dispatch-materials > section > ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.product-dispatch-materials button {
+  border: 1px solid var(--product-border);
+  border-radius: 12.5px;
+  min-height: 36px;
+  padding: 6px 12px;
+  font-size: 15px;
+}
+.product-dispatch-materials > section > div:first-child button {
+  min-height: 45px;
+  padding: 10px 16px;
+  font-size: 17.5px;
 }
 .product-dispatch-tasks {
   margin-top: 24px;
@@ -420,10 +483,12 @@ body {
 .product-dispatch-tasks th,
 .product-dispatch-tasks td {
   padding: 20px;
+  height: 70px;
   text-align: left;
   border-bottom: 1px solid var(--product-border);
 }
 .product-dispatch-tasks th {
+  height: 62px;
   color: var(--product-muted);
   font-weight: 500;
 }
@@ -432,6 +497,35 @@ body {
 }
 .product-modal.product-dispatch-modal form footer {
   margin-top: 24px;
+}
+.product-dispatch-modal footer small {
+  max-width: 340px;
+  font-size: 15px;
+  line-height: 22px;
+  color: var(--product-muted);
+}
+.product-dispatch-modal footer small a {
+  margin-left: 8px;
+  color: var(--product-accent);
+}
+@media (max-width: 767px) {
+  .product-dispatch-modal {
+    padding: 20px;
+  }
+  .product-dispatch-materials > section {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .product-dispatch-materials > section > div:first-child {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .product-dispatch-materials li {
+    flex-wrap: wrap;
+  }
+  .product-dispatch-tasks th,
+  .product-dispatch-tasks td {
+    padding: 10px;
+  }
 }
 .product-modal > p {
   margin-top: 24px;

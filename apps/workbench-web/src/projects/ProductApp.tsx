@@ -41,8 +41,8 @@ export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: Pro
   const route = parseProductRoute(hash);
   const [location, setLocation] = useState<{
     hash: string;
-    background?: { hash: string; opener: Element | null } | undefined;
-  }>({ hash });
+    background: { hash: string; opener: Element | null } | undefined;
+  }>({ hash, background: undefined });
   if (location.hash !== hash) {
     const previous = parseProductRoute(location.hash);
     setLocation({
@@ -123,6 +123,8 @@ export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: Pro
   const back =
     route.page === "home" || route.page === "projects"
       ? undefined
+      : contentRoute.page === "task" || contentRoute.page === "goal-task"
+      ? { page: "project" as const, projectId: contentRoute.projectId }
       : {
           page: "projects" as const,
           teamId:
@@ -158,10 +160,7 @@ export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: Pro
             mounts={mounts}
             onOrganization={organization}
             onSettings={() => {
-              window.location.hash = routeHref({
-                page: "settings",
-                projectId: contentRoute.projectId,
-              });
+              window.location.hash = routeHref({ page: "settings", projectId: contentRoute.projectId });
             }}
           />
         ) : contentRoute.page === "not-found" ? (

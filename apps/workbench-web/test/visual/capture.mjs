@@ -234,6 +234,7 @@ if (values["audit-only"]) {
                   : await native.agents.setModelEnabled(id, model, input.enabled),
               );
             }
+            if (url.pathname === "/api/workbench/teams/hr/organization/impact" || url.pathname === "/api/workbench/configuration-impact") return send({ nodes: [], workflows: [] });
             if (url.pathname === "/api/workbench/teams/hr/organization/people")
               return send({ people: [{ id: "hr-lead", name: "HR 总管" }] });
             if (url.pathname === "/api/workbench/projects/recruiting/activity")
@@ -456,6 +457,7 @@ if (values["audit-only"]) {
     }
     const pageErrors = [];
     for (const board of report.boards) {
+      native = await createNativeFixtures();
       const context = await browser.newContext({
         viewport: { width: board.width, height: board.height },
         deviceScaleFactor: 1,
@@ -472,7 +474,12 @@ if (values["audit-only"]) {
         page.on("pageerror", (error) =>
           pageErrors.push({ board: board.id, message: error.message }),
         );
-        await page.goto(`${origin}/test/visual/index.html${board.route}`);
+        await page.goto(`${origin}/test/visual/index.html${board.from ?? board.route}`);
+        if (board.from) {
+          await page.getByRole("link", { name: "用此流程再派一单", exact: true }).click();
+        }
+        if (board.selectStep)
+          await page.locator(".wb-node").filter({ hasText: "明确岗位审核标准" }).click();
         if (board.dialog === "organization") {
           await page
             .locator(".product-team-card")
@@ -490,8 +497,6 @@ if (values["audit-only"]) {
             .getByRole("button")
             .click();
         }
-        if (board.selectStep)
-          await page.locator(".wb-node").filter({ hasText: "明确岗位审核标准" }).click();
         await page.locator(board.ready).first().waitFor({ state: "visible" });
         await page.evaluate(async () => {
           await document.fonts.ready;
@@ -580,6 +585,7 @@ if (values["audit-only"]) {
       }
     }
     async function check(name, route, run, viewport = { width: 1440, height: 1000 }) {
+      native = await createNativeFixtures();
       const context = await browser.newContext({
         viewport,
         deviceScaleFactor: 1,
@@ -612,14 +618,13 @@ if (values["audit-only"]) {
       await page.getByRole("button", { name: "交给根节点", exact: true }).click();
       await page.getByRole("heading", { name: "根节点会话", exact: true }).waitFor();
       NodeAssert.match(page.url(), /\/goals\/goal-/);
-      await page.goto(`${origin}/test/visual/index.html#/projects/recruiting/tasks/task-1`);
-      const progress = page.getByRole("region", { name: "子任务进度（只读）" });
+      await page.goto(`${origin}/test/visual/index.html#/projects/recruiting/goals/task-1`);
+      const progress = page.getByRole("region", { name: "任务详情（内部会话只读）" });
       await progress.waitFor();
       NodeAssert.equal(await progress.locator("input,textarea,form").count(), 0);
-      NodeAssert.equal(
-        await page.getByRole("textbox", { name: "发给根节点", exact: true }).count(),
-        1,
-      );
+      await page.locator("[data-step-id]").first().click();
+      NodeAssert.equal(await progress.locator("textarea,form").count(), 0);
+      await page.getByRole("link", { name: "用此流程再派一单", exact: true }).waitFor();
     });
     await check(
       "workflow-edit-focus-and-validation",
@@ -656,6 +661,7 @@ if (values["audit-only"]) {
         .click();
       const toggle = dialog.getByRole("switch", { name: "启用", exact: true });
       await toggle.click();
+      await page.getByRole("button", {name: "确认停用", exact: true}).click();
       await page.waitForFunction(
         () =>
           document
@@ -692,11 +698,15 @@ if (values["audit-only"]) {
         const modal = page.locator(".product-dispatch-modal");
         await modal.waitFor();
         const attempts = [];
-        await page.route("**/api/visual-dispatch", async (request) => {
-          const data = request.request().postDataBuffer().toString();
-          attempts.push(/name="requestId"\r\n\r\n([^\r]+)/.exec(data)?.[1]);
+        const uploads = [];
+        await page.route("**/api/workbench/projects/recruiting/files/materials", async (request) => {
+          uploads.push(request.request().postDataBuffer());
+          await request.continue();
+        });
+        await page.route("**/api/workbench/projects/recruiting/workflows/resume/versions/1/dispatch", async (request) => {
+          attempts.push(request.request().postDataJSON());
           if (attempts.length === 1) await request.abort("failed");
-          else await request.fulfill({ json: { taskId: "task-1" } });
+          else await request.fulfill({ json: { taskId: "task-1", runId: "isolated-retry-run" } });
         });
         await modal.getByRole("button", { name: "派发并运行" }).click();
         NodeAssert.equal(attempts.length, 0);
@@ -709,11 +719,16 @@ if (values["audit-only"]) {
         });
         await modal.getByRole("button", { name: "派发并运行" }).click();
         await modal.getByRole("alert").waitFor();
-        await modal.getByRole("button", { name: "重试原派发" }).click();
+        NodeAssert.equal(await modal.getByLabel("岗位 *", { exact: true }).isDisabled(), true);
+        await modal.getByRole("button", { name: "重试本次派发" }).click();
         await modal.waitFor({ state: "detached" });
         NodeAssert.equal(attempts.length, 2);
-        NodeAssert.ok(attempts[0]);
-        NodeAssert.equal(attempts[0], attempts[1]);
+        NodeAssert.ok(attempts[0].requestId);
+        NodeAssert.deepEqual(attempts[0], attempts[1]);
+        NodeAssert.equal(uploads.length, 1);
+        NodeAssert.equal(uploads[0].toString(), "isolated fixture resume");
+        NodeAssert.equal(attempts[0].materialIds.length, 1);
+        NodeAssert.equal(attempts[0].input.resumes, attempts[0].materialIds[0]);
       },
     );
     await check("empty-team-and-access-denied", "#/", async (page) => {
@@ -740,6 +755,8 @@ if (values["audit-only"]) {
           "02-02-project-settings",
           "03-01-workflow-editor",
           "04-01-task-detail",
+          "01-02-organization",
+          "03-02-dispatch",
           "05-03-agent-claude",
         ].includes(entry.id),
       )) {
@@ -747,6 +764,9 @@ if (values["audit-only"]) {
           `${board.id}-${width}`,
           board.route,
           async (page) => {
+            if (board.dialog === "organization") {
+              await page.locator(".product-team-card").first().getByRole("button", { name: "组织架构" }).click();
+            }
             if (board.dialog === "agents") {
               await page.getByRole("button", { name: /^Agent 连接/ }).click();
               await page

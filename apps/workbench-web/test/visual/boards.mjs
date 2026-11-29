@@ -47,6 +47,7 @@ export const boards = [
   },
   {
     id: "03-02-dispatch",
+    from: "#/projects/recruiting/tasks/task-1",
     route: "#/projects/recruiting/workflows/resume/versions/1/dispatch",
     ready: ".product-dispatch-modal",
     anchors: [
@@ -57,7 +58,7 @@ export const boards = [
   {
     id: "04-01-task-detail",
     route: "#/projects/recruiting/tasks/task-1",
-    ready: ".root-goal-graph",
+    ready: ".workbench-task-detail [data-step-id]",
     anchors: [["顶部导航", ".product-nav"]],
   },
   {

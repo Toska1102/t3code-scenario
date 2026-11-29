@@ -27,7 +27,7 @@ export function ProductShell({
         <div className="product-actions">
           {back && (
             <a className="product-button" href={routeHref(back)}>
-              返回项目列表
+              {back.page === "project" ? "返回项目详情" : "返回项目列表"}
             </a>
           )}
           <button className="product-button" onClick={onAgents}>

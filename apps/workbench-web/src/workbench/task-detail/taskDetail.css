@@ -1,0 +1,86 @@
+.workbench-task-detail {
+  font: 17.5px/1.5 Inter, system-ui, sans-serif;
+}
+.task-sidebar {
+  background: #101927;
+}
+.task-sidebar h2,
+.task-sidebar dl,
+.task-sidebar [data-task-id] > span:first-child > span:first-child {
+  font-size: 17.5px;
+}
+.task-sidebar [data-task-id] > span:first-child > span:first-child {
+  white-space: normal;
+}
+.task-project-settings {
+  margin-top: 12px;
+  color: #9aa8bc;
+  font-size: 15px;
+}
+.task-main {
+  padding-inline: 20px;
+}
+.task-toolbar {
+  min-height: 65px;
+  padding-block: 0;
+}
+.task-toolbar h2 {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  padding-bottom: 0;
+  font-size: 17.5px;
+}
+.task-title {
+  min-height: 67px;
+  flex-shrink: 0;
+}
+.task-title h1 {
+  font-size: 22.5px;
+}
+.task-progress-panel {
+  display: flex;
+  flex-shrink: 0;
+  min-height: 566px;
+  border: 1px solid #2a384b;
+  border-radius: 20px;
+  overflow: hidden;
+}
+.task-step-canvas {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.task-step-canvas > p {
+  padding: 24px 20px;
+  font-size: 15px;
+}
+.task-progress-panel > aside {
+  width: 356px;
+  border-left: 1px solid #2a384b;
+  border-top: 0;
+  background: #0a0f1a;
+}
+.task-conversation-column > .product-card {
+  margin-top: 20px;
+}
+@media (max-width: 1279px) {
+  .task-progress-panel {
+    flex-direction: column;
+  }
+  .task-progress-panel > aside {
+    width: 100%;
+    border-left: 0;
+    border-top: 1px solid #2a384b;
+  }
+}
+@media (max-width: 767px) {
+  .task-main {
+    padding-inline: 12px;
+  }
+  .task-toolbar {
+    gap: 12px;
+    padding-block: 12px;
+  }
+}

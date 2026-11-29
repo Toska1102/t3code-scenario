@@ -10,6 +10,7 @@ import { ActivityRail } from "./ActivityRail";
 import { ConversationPanel } from "./ConversationPanel";
 import { StepGraph } from "./StepGraph";
 import { cn } from "./cn";
+import "./taskDetail.css";
 
 export interface TaskDetailPageProps {
   readonly projectName: string;
@@ -26,6 +27,7 @@ export interface TaskDetailPageProps {
   /** Results area owned by the delivery flow; rendered next to the review slot. */
   readonly resultsSlot?: ReactNode;
   readonly readOnly?: boolean;
+  readonly showNavigation?: boolean;
   readonly refreshToken?: number;
   readonly onSnapshot?: (snapshot: import("./domain").TaskDetailSnapshot) => void;
   readonly onViewWorkflow?: () => void;
@@ -59,6 +61,7 @@ export function TaskDetailPage({
   reviewSlot,
   resultsSlot,
   readOnly = false,
+  showNavigation = true,
   refreshToken = 0,
   onSnapshot,
   onViewWorkflow,
@@ -282,8 +285,8 @@ export function TaskDetailPage({
   );
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[#0A0F1A] text-[#F3F4F7]">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#2A384B] bg-[#101927] px-4 py-4 sm:px-6">
+    <div className="workbench-task-detail flex h-full min-h-0 flex-col bg-[#0A0F1A] text-[#F3F4F7]" role="region" aria-label={readOnly ? "任务详情（内部会话只读）" : "任务详情"}>
+      {showNavigation && <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#2A384B] bg-[#101927] px-4 py-4 sm:px-6">
         <div className="flex items-center gap-2 text-sm">
           <span className="flex h-8 w-8 items-center justify-center rounded-full border border-cyan-300/40 font-semibold text-cyan-300">
             A
@@ -316,9 +319,9 @@ export function TaskDetailPage({
             ) : null}
           </button>
         </div>
-      </header>
+      </header>}
       <div className="flex min-h-0 flex-1">
-        <aside className="hidden w-[300px] shrink-0 flex-col border-r border-[#2A384B] bg-[#101A29] lg:flex">
+        <aside className="task-sidebar hidden w-[361px] shrink-0 flex-col border-r border-[#2A384B] bg-[#101A29] lg:flex">
           <section className="border-b border-[#2A384B] p-5">
             <h2 className="text-sm font-semibold">团队管理</h2>
             <dl className="mt-4 space-y-2 text-sm">
@@ -352,6 +355,7 @@ export function TaskDetailPage({
                 </dd>
               </div>
             </dl>
+            {!showNavigation && onOpenProjectSettings && <button type="button" className="task-project-settings" onClick={onOpenProjectSettings}>项目设置</button>}
           </section>
           <section className="flex min-h-0 flex-1 flex-col p-5">
             <div className="flex items-center justify-between">
@@ -403,7 +407,7 @@ export function TaskDetailPage({
             </ul>
           </section>
         </aside>
-        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-4 sm:px-6">
+        <main className="task-main flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-4 sm:px-6">
           <label className="flex items-center gap-2 py-2 text-sm lg:hidden">
             项目任务
             <select
@@ -418,7 +422,7 @@ export function TaskDetailPage({
               ))}
             </select>
           </label>
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#2A384B] py-4">
+          <div className="task-toolbar flex flex-wrap items-center justify-between gap-3 border-b border-[#2A384B] py-4">
             <h2 className="border-b-2 border-cyan-300 pb-4 text-sm font-medium text-cyan-300">
               运行进度 · AgentTrail
             </h2>
@@ -478,21 +482,35 @@ export function TaskDetailPage({
           ) : null}
           {snapshot ? (
             <div className="flex min-h-0 flex-1 flex-col">
-              <div className="flex items-center justify-between py-4">
+              <div className="task-title flex items-center justify-between py-4">
                 <h1 className="text-lg font-semibold">{snapshot.title}</h1>
                 <span className="rounded-full border border-emerald-400/60 px-3 py-1 text-xs text-emerald-300">
                   {TASK_STATUS_LABEL[snapshot.status]} · {snapshot.completedSteps} /{" "}
                   {snapshot.totalSteps} 步完成
                 </span>
               </div>
-              <div className="flex min-h-0 flex-1 flex-col xl:flex-row">
-                <div className="flex min-w-0 flex-1 flex-col overflow-y-auto xl:pr-4">
+              <div className="flex min-h-0 flex-1 flex-col">
+                <div className="task-conversation-column flex min-w-0 flex-1 flex-col">
+                  <div className="task-progress-panel">
+                  <div className="task-step-canvas">
                   <p className="pb-2 text-xs text-[#9AA8BC]">本次任务步骤</p>
                   <StepGraph
                     graph={snapshot.graph}
                     selectedStepId={selectedStepId}
                     onSelectStep={(stepId) => focusStep(selectedTaskId, stepId)}
                   />
+                  </div>
+                  <ActivityRail
+                    feedTitle={`${shortTaskId(snapshot.title)} 运行活动`}
+                    activities={snapshot.activities}
+                    agentTrail={snapshot.agentTrail}
+                    stepIds={stepIds}
+                    focusedStepId={selectedStepId}
+                    onJumpToStep={(stepId) => focusStep(selectedTaskId, stepId)}
+                    onClearStepFocus={() => focusStep(selectedTaskId, null)}
+                    onRetryAgentTrail={() => setSnapshotAttempt((attempt) => attempt + 1)}
+                  />
+                  </div>
                   {selectedStepId ? (
                     <div className="flex items-center gap-3 pt-3">
                       <span className="text-xs text-[#9AA8BC]">已选中步骤</span>
@@ -615,16 +633,6 @@ export function TaskDetailPage({
                     onRetry={handleRetrySend}
                   />
                 </div>
-                <ActivityRail
-                  feedTitle={`${shortTaskId(snapshot.title)} 运行活动`}
-                  activities={snapshot.activities}
-                  agentTrail={snapshot.agentTrail}
-                  stepIds={stepIds}
-                  focusedStepId={selectedStepId}
-                  onJumpToStep={(stepId) => focusStep(selectedTaskId, stepId)}
-                  onClearStepFocus={() => focusStep(selectedTaskId, null)}
-                  onRetryAgentTrail={() => setSnapshotAttempt((attempt) => attempt + 1)}
-                />
               </div>
             </div>
           ) : runtime.phase === "loading" || runtime.phase === "idle" ? (
