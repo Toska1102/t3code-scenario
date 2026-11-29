@@ -188,25 +188,57 @@ export async function verifyManualDispatch({
     runIds.add(receipt.runId);
     await page.waitForURL((url) => url.hash.endsWith(`/tasks/${receipt.taskId}`));
     if (reviewerId) {
-      const decision = (label) =>
+      const decision = (actorPage, label) =>
         Promise.all([
-          page.waitForResponse(
+          actorPage.waitForResponse(
             (response) =>
               response.url().endsWith("/reviews/decide") && response.request().method() === "POST",
           ),
-          page.getByRole("button", { name: label, exact: true }).click({ timeout: 240_000 }),
+          actorPage.getByRole("button", { name: label, exact: true }).click({ timeout: 240_000 }),
         ]).then(([response]) =>
           NodeAssert.ok(response.ok(), `Review returned ${response.status()}`),
         );
       if (index === 0) {
-        await page
-          .getByLabel("退回原因（必填）")
-          .fill("请重新核对输入中的编号。", { timeout: 240_000 });
-        await page.getByLabel("返工目标").selectOption("receipt");
-        await decision("退回");
+        const pairing = await request.post(`${origin}/api/auth/pairing-token`, {
+          data: { label: "评审代办验收" },
+        });
+        NodeAssert.equal(pairing.status(), 200);
+        const deputyContext = await page.context().browser().newContext();
+        try {
+          const deputy = await deputyContext.newPage();
+          const paired = await deputy.request.post(`${origin}/api/auth/browser-session`, {
+            data: { credential: (await pairing.json()).credential },
+          });
+          NodeAssert.equal(paired.status(), 200);
+          const scopedPeople = await deputy.request.get(`${orgUrl}/people`);
+          NodeAssert.ok(scopedPeople.ok());
+          const deputyId = (await scopedPeople.json()).people.find(
+            (person) => person.name === "我",
+          )?.id;
+          NodeAssert.ok(deputyId && deputyId !== reviewerId);
+          await deputy.goto(page.url());
+          await deputy.getByRole("combobox", { name: "Language", exact: true }).selectOption("zh");
+          await deputy
+            .getByLabel("退回原因（必填）")
+            .fill("请重新核对输入中的编号。", { timeout: 240_000 });
+          await deputy.getByLabel("返工目标").selectOption("receipt");
+          await decision(deputy, "退回");
+          const history = await (
+            await request.get(`${base}/tasks/${receipt.taskId}/review`)
+          ).json();
+          const returned = history.task.reviews.find((entry) => entry.status === "returned");
+          NodeAssert.equal(returned?.assignedReviewerId, reviewerId);
+          NodeAssert.equal(returned?.decidedByActorId, deputyId);
+          NodeAssert.equal(returned?.attempt, 1);
+          console.log(
+            "PASS a separately paired deputy returned the assigned review under their own identity",
+          );
+        } finally {
+          await deputyContext.close();
+        }
         await page.getByRole("region", { name: "评审历史" }).waitFor();
       }
-      await decision("通过");
+      await decision(page, "通过");
       const review = await (await request.get(`${base}/tasks/${receipt.taskId}/review`)).json();
       const approved = review.task.reviews.find((record) => record.status === "approved");
       NodeAssert.equal(approved?.decidedByActorId, reviewerId);
