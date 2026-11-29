@@ -12,6 +12,17 @@ function decode(row: SnapshotRow): StoredOrganization {
   return { ...JSON.parse(row.snapshot), revision: row.revision };
 }
 
+export function readSqliteOrganizationRevision(
+  db: NodeSqlite.DatabaseSync,
+  teamId: string,
+  revision: number,
+): StoredOrganization | null {
+  const row = db
+    .prepare("SELECT revision, snapshot FROM workbench_organization_revisions WHERE team_id = ? AND revision = ?")
+    .get(teamId, revision) as SnapshotRow | undefined;
+  return row ? decode(row) : null;
+}
+
 export function openOrganizationRepository(db: NodeSqlite.DatabaseSync, actor: string) {
   db.exec(`CREATE TABLE IF NOT EXISTS workbench_organization_revisions (
     team_id TEXT NOT NULL REFERENCES workbench_teams(id),
@@ -23,9 +34,6 @@ export function openOrganizationRepository(db: NodeSqlite.DatabaseSync, actor: s
   const teamById = db.prepare("SELECT name, description FROM workbench_teams WHERE id = ?");
   const latest = db.prepare(
     "SELECT revision, snapshot FROM workbench_organization_revisions WHERE team_id = ? ORDER BY revision DESC LIMIT 1",
-  );
-  const byRevision = db.prepare(
-    "SELECT revision, snapshot FROM workbench_organization_revisions WHERE team_id = ? AND revision = ?",
   );
   const insert = db.prepare(
     "INSERT INTO workbench_organization_revisions(team_id,revision,snapshot,saved_by) VALUES (?,?,?,?)",
@@ -65,8 +73,7 @@ export function openOrganizationRepository(db: NodeSqlite.DatabaseSync, actor: s
       };
     },
     async atRevision(teamId, revision) {
-      const row = byRevision.get(teamId, revision) as SnapshotRow | undefined;
-      return row ? decode(row) : null;
+      return readSqliteOrganizationRevision(db, teamId, revision);
     },
     async save(teamId, expectedRevision, data) {
       db.exec("BEGIN IMMEDIATE");

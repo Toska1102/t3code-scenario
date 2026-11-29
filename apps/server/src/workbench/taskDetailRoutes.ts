@@ -8,9 +8,11 @@ import * as GoalStepDetails from "./GoalStepDetails.ts";
 import * as GoalStepRoutes from "./goalStepRoutes.ts";
 import { layerDatabase } from "./WorkbenchGoalStore.ts";
 import * as GoalProject from "./goalProjectLocation.ts";
+import * as ManualRootRoutes from "./manualRootRoutes.ts";
 
 export const layer = Layer.mergeAll(
   TaskDetailHttp.layer,
+  ManualRootRoutes.layer,
   GoalStepRoutes.layer.pipe(
     Layer.provide(
       GoalStepDetails.layer.pipe(Layer.provide(layerDatabase), Layer.provide(GoalProject.layer)),

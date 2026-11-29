@@ -59,11 +59,13 @@ import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as WorkflowRuntime from "../workflows/WorkflowRuntime.ts";
+import * as WorkflowStore from "../workflows/WorkflowStore.ts";
 import * as WorkflowAgentThreads from "../workflows/WorkflowAgentThreads.ts";
 import * as WorkbenchFiles from "../workbench/files/bootstrap.ts";
 import * as WorkbenchGoals from "../workbench/WorkbenchGoals.ts";
 import * as WorkbenchGoalExecution from "../workbench/WorkbenchGoalExecution.ts";
 import * as ManualDispatchBootstrap from "../workbench/manualDispatchBootstrap.ts";
+import * as ManualRootConversation from "../workbench/ManualRootConversation.ts";
 import * as WorkbenchAgentDeltas from "../workbench/t3AgentDeltaFile.ts";
 import * as WorkbenchRuntimeReviews from "../workbench/WorkbenchRuntimeReviews.ts";
 import * as WorkbenchDispatchStore from "../workbench/WorkbenchDispatchStore.ts";
@@ -333,12 +335,8 @@ const layerWorkbenchRuntimeReviews = WorkbenchRuntimeReviews.layer.pipe(
   Layer.provide(WorkbenchDispatchStore.layer),
   Layer.provide(layerKeyValues),
 );
-const layerWorkbenchGoalExecutionProvided = WorkbenchGoalExecution.layer.pipe(
+const layerWorkbenchAgentThreads = WorkflowAgentThreads.layer.pipe(
   Layer.provide(WorkbenchFiles.layerService),
-  Layer.provide(WorkbenchAgentDeltas.layerConfig),
-  Layer.provide(GoalProject.layer.pipe(Layer.provide(layerProjectService))),
-  Layer.provide(GoalStore.layerDatabase),
-  Layer.provide(WorkflowAgentThreads.layer.pipe(Layer.provide(WorkbenchFiles.layerService))),
   Layer.provide(
     Layer.mergeAll(
       layerThreadLaunchProvided,
@@ -347,6 +345,13 @@ const layerWorkbenchGoalExecutionProvided = WorkbenchGoalExecution.layer.pipe(
     ).pipe(Layer.provideMerge(layerProjectService)),
   ),
   Layer.provide(PeerMcpClient.layer.pipe(Layer.provideMerge(PeerLinks.layer))),
+);
+const layerWorkbenchGoalExecutionProvided = WorkbenchGoalExecution.layer.pipe(
+  Layer.provide(WorkbenchFiles.layerService),
+  Layer.provide(WorkbenchAgentDeltas.layerConfig),
+  Layer.provide(GoalProject.layer.pipe(Layer.provide(layerProjectService))),
+  Layer.provide(GoalStore.layerDatabase),
+  Layer.provide(layerWorkbenchAgentThreads),
 );
 const layerWorkflowsProvided = WorkflowRuntime.layer.pipe(
   Layer.provide(layerWorkbenchGoalExecutionProvided),
@@ -366,6 +371,15 @@ const layerWorkflowsProvided = WorkflowRuntime.layer.pipe(
 const layerWorkbenchGoalsProvided = WorkbenchGoals.layer.pipe(
   Layer.provide(layerWorkflowsProvided),
   Layer.provide(layerWorkbenchGoalExecutionProvided),
+);
+const layerManualRootConversation = ManualRootConversation.layer.pipe(
+  Layer.provide(WorkflowStore.layer),
+  Layer.provide(WorkbenchDispatchStore.layer),
+  Layer.provide(layerKeyValues),
+  Layer.provide(GoalStore.layerDatabase),
+  Layer.provide(WorkbenchFiles.layerService),
+  Layer.provide(WorkbenchAgentDeltas.layerConfig),
+  Layer.provide(layerWorkbenchAgentThreads),
 );
 const layerManualDispatchProvided = ManualDispatchBootstrap.layer.pipe(
   Layer.provide(layerWorkflowsProvided),
@@ -488,6 +502,7 @@ export const layerProduction = Layer.mergeAll(
   layerWorkbenchRuntimeReviews,
   layerWorkbenchGoalsProvided,
   layerManualDispatchProvided,
+  layerManualRootConversation,
   layerScratchThreadPromotionProvided,
   layerSecretRequestsProvided,
   layerFeedbackStoreProvided,

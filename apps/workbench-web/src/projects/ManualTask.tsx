@@ -14,6 +14,7 @@ import type { TaskDetailSnapshot } from "../workbench/task-detail/domain";
 import { productClient, readResponse } from "./productClient";
 import type { ProductMountContext } from "./productMounts";
 import { RootGoalTask } from "./RootGoalTask";
+import { ManualRootConversation } from "./ManualRootConversation";
 import { RootGoalReview } from "./RootGoalReview";
 import { routeHref } from "./productRoutes";
 import { useResource } from "./useResource";
@@ -83,6 +84,9 @@ export function ManualTask({
         selectedTaskId={taskId}
         ports={client.ports}
         readOnly
+        rootConversation={(current) => (
+          <ManualRootConversation key={current.taskId} project={project} snapshot={current} />
+        )}
         showNavigation={false}
         refreshToken={revision}
         onSnapshot={setLiveSnapshot}

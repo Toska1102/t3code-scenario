@@ -120,6 +120,94 @@ it("mounts the real task detail with scoped reads, read-only history, pinned red
   await vi.waitFor(() => expect(closed).toBe(true));
 });
 
+it("mounts the manual root composer, keeps leaf history read-only and scopes a late send", async () => {
+  window.history.replaceState({}, "", "/#/projects/project-a/tasks/manual-2");
+  const late = Promise.withResolvers<Response>();
+  const sends: { path: string; body: unknown }[] = [];
+  const testedScopes = ["manual-2", "manual-3"];
+  using _drafts = {
+    [Symbol.dispose]() {
+      for (const key of Object.keys(sessionStorage)) {
+        if (key.startsWith("workbench:root-draft:") && testedScopes.some((id) => key.includes(id)))
+          sessionStorage.removeItem(key);
+      }
+    },
+  };
+  using _transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const path = String(input);
+    const taskId = path.includes("manual-3") ? "manual-3" : "manual-2";
+    if (init?.method === "POST") {
+      sends.push({ path, body: JSON.parse(String(init.body)) });
+      return sends.length === 1 ? late.promise : Response.json({ taskId }, { status: 202 });
+    }
+    if (path.endsWith("/projects/project-a"))
+      return Response.json({ id: "project-a", name: "招聘", teamId: null, workDirectory: null });
+    if (path.endsWith(`/tasks/${taskId}`))
+      return Response.json({
+        ...task,
+        taskId,
+        conversations: [
+          { label: "根节点会话", scope: { taskId, kind: "project-assistant", stepId: null } },
+          { label: "步骤记录", scope: { taskId, kind: "step-thread", stepId: "draft" } },
+        ],
+      });
+    if (path.endsWith("/root-conversation"))
+      return Response.json({
+        taskId,
+        replyPending: false,
+        conversation: [{ id: "root-question", role: "assistant", actorId: "root", text: `${taskId} 的根节点问题` }],
+      });
+    if (path.endsWith("/tasks")) return Response.json([task]);
+    if (path.endsWith("/workflow-version"))
+      return Response.json({ workflowVersionId: "hiring/v2", projectId: "project-a", teamId: "team-a", steps: [] });
+    if (path.endsWith("/execution/result")) return Response.json(null);
+    if (path.endsWith("/result")) return Response.json({ taskStatus: "running" });
+    if (path.endsWith("/review")) return Response.json({ error: { code: "unknown_task" } }, { status: 404 });
+    if (path.includes("/messages?kind=step-thread&stepId=draft"))
+      return Response.json({ messages: [{ id: "leaf-reply", role: "assistant", text: "步骤内部记录", status: "sent" }], nextCursor: null });
+    if (path.endsWith("/events")) return new Response(new ReadableStream());
+    throw new Error(`Unexpected request ${path}`);
+  });
+  await using screen = await renderDom(<ProductApp />);
+  const textarea = () => screen.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="发给根节点"]');
+  const fill = (value: string) => act(() => {
+    const input = textarea()!;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await vi.waitFor(() => expect(screen.container.textContent).toContain("manual-2 的根节点问题"));
+  await fill("任务二的补充材料");
+  const select = screen.container.querySelector<HTMLSelectElement>('select[aria-label="切换会话"]')!;
+  await act(() => {
+    select.selectedIndex = 1;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await vi.waitFor(() => expect(screen.container.textContent).toContain("步骤内部记录"));
+  expect(textarea()).toBeNull();
+  await act(() => {
+    select.selectedIndex = 0;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await vi.waitFor(() => expect(textarea()?.value).toBe("任务二的补充材料"));
+  await act(() => textarea()!.form!.requestSubmit());
+  await act(() => { window.location.hash = "#/projects/project-a/tasks/manual-3"; });
+  await vi.waitFor(() => expect(screen.container.textContent).toContain("manual-3 的根节点问题"));
+  expect(textarea()?.value).toBe("");
+  await fill("任务三的草稿");
+  await act(() => late.resolve(Response.json({ taskId: "manual-2" }, { status: 202 })));
+  expect(textarea()?.value).toBe("任务三的草稿");
+  expect(screen.container.textContent).not.toContain("消息已交给根节点");
+  await act(() => { window.location.hash = "#/projects/project-a/tasks/manual-2"; });
+  await vi.waitFor(() => expect(textarea()?.value).toBe("任务二的补充材料"));
+  await act(() => textarea()!.form!.requestSubmit());
+  expect(sends).toHaveLength(2);
+  expect(sends[0]).toEqual(sends[1]);
+  expect(sends[0]).toEqual({
+    path: "/api/workbench/projects/project-a/tasks/manual-2/root-conversation/messages",
+    body: { text: "任务二的补充材料", requestId: expect.any(String) },
+  });
+});
+
 it("keeps older root-goal task links usable after an authoritative manual-task 404", async () => {
   window.history.replaceState({}, "", "/#/projects/project-a/tasks/old-goal");
   using _transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {

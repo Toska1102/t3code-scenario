@@ -21,7 +21,7 @@ import { rootGoalClient, type RootGoalSnapshot } from "./rootGoalClient";
 import { routeHref } from "./productRoutes";
 import "./rootGoal.css";
 
-function GoalMaterialLinks({
+export function GoalMaterialLinks({
   projectId,
   taskId,
   materialIds,

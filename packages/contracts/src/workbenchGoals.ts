@@ -64,6 +64,14 @@ export const WorkbenchGoalMessage = Schema.Struct({
 });
 export type WorkbenchGoalMessage = typeof WorkbenchGoalMessage.Type;
 
+export const ManualRootConversationSnapshot = Schema.Struct({
+  taskId: Schema.String,
+  conversation: Schema.Array(WorkbenchGoalMessage),
+  replyPending: Schema.Boolean,
+  error: Schema.optional(Schema.String),
+});
+export type ManualRootConversationSnapshot = typeof ManualRootConversationSnapshot.Type;
+
 export const WorkbenchGoalSnapshot = Schema.Struct({
   taskId: Schema.String,
   execution: Schema.optional(WorkbenchGoalExecution),

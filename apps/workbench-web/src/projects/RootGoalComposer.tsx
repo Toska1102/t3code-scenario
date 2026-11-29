@@ -12,6 +12,7 @@ import {
 import type { Project } from "./productClient";
 import { routeHref } from "./productRoutes";
 import { rootGoalClient } from "./rootGoalClient";
+import { manualRootClient } from "./manualRootClient";
 
 interface Draft {
   text: string;
@@ -86,19 +87,23 @@ export function RootGoalComposer({
   project,
   taskId,
   onSent,
+  manual = false,
 }: {
   project: Project;
   taskId?: string;
   onSent?: () => void;
+  manual?: boolean;
 }) {
   const identity = useWorkbenchIdentity();
-  const scope = JSON.stringify([identity.sessionId ?? "browser", project.id, taskId ?? null]);
+  const context = [identity.sessionId ?? "browser", project.id, taskId ?? null];
+  const scope = JSON.stringify(manual ? [...context, "manual"] : context);
   return (
     <ScopedRootComposer
       key={scope}
       project={project}
       taskId={taskId}
       onSent={onSent}
+      manual={manual}
       storageKey={`workbench:root-draft:${scope}`}
     />
   );
@@ -108,11 +113,13 @@ function ScopedRootComposer({
   project,
   taskId,
   onSent,
+  manual,
   storageKey,
 }: {
   project: Project;
   taskId: string | undefined;
   onSent: (() => void) | undefined;
+  manual: boolean;
   storageKey: string;
 }) {
   const t = useCopy();
@@ -209,7 +216,8 @@ function ScopedRootComposer({
     setError(undefined);
     try {
       if (taskId) {
-        await rootGoalClient.message(project.id, taskId, { ...pending }, controller.signal);
+        const client = manual ? manualRootClient : rootGoalClient;
+        await client.message(project.id, taskId, pending, controller.signal);
         if (controller.signal.aborted) return;
         for (const item of materialsController.getState().items)
           materialsController.remove(item.localId);
@@ -259,7 +267,7 @@ function ScopedRootComposer({
     <>
       <MaterialsPanel
         controller={materialsController}
-        label={t("目标附件", "Goal attachments")}
+        label={manual ? t("补充材料（可选）", "Additional materials (optional)") : t("目标附件", "Goal attachments")}
         emptyText={t(
           "可上传文件给根节点，也可继续粘贴补充材料。",
           "Upload files for the root agent or paste additional materials.",
@@ -304,12 +312,14 @@ function ScopedRootComposer({
         </h2>
         {!taskId && <span className="product-badge">{t("团队根节点", "Team root agent")}</span>}
       </div>
-      <p className="product-muted root-goal-composer-hint">
-        {t(
-          "目标交给团队根节点，自动拆分与派单；子任务只读，正式结论由根节点提交。",
-          "The root agent splits and assigns the work, then submits the formal result. Subtasks are read-only.",
-        )}
-      </p>
+      {!manual && (
+        <p className="product-muted root-goal-composer-hint">
+          {t(
+            "目标交给团队根节点，自动拆分与派单；子任务只读，正式结论由根节点提交。",
+            "The root agent splits and assigns the work, then submits the formal result. Subtasks are read-only.",
+          )}
+        </p>
+      )}
       {!taskId && draft.receipt && (
         <a
           className="product-button"

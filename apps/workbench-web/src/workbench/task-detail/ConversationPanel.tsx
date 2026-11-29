@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { ConversationDescriptor, ConversationScope } from "./domain";
 import { useCopy } from "../../i18n/LanguageProvider";
 import { conversationScopeKey, isRootConversation } from "./domain";
@@ -19,6 +20,7 @@ export function ConversationPanel({
   onSend,
   onRetry,
   readOnly = false,
+  rootConversation,
 }: {
   conversations: readonly ConversationDescriptor[];
   activeScopeKey: string;
@@ -29,6 +31,7 @@ export function ConversationPanel({
   onSend: (scope: ConversationScope, text: string) => void;
   onRetry: (scope: ConversationScope, messageId: string, text: string) => void;
   readOnly?: boolean;
+  rootConversation?: ReactNode;
 }) {
   const t = useCopy();
   const active =
@@ -60,48 +63,52 @@ export function ConversationPanel({
                 key={conversationScopeKey(conversation.scope)}
                 value={conversationScopeKey(conversation.scope)}
               >
-                {conversation.label}
+                {isRootConversation(conversation.scope) && conversation.label === "根节点会话"
+                  ? t("根节点会话", "Root agent conversation")
+                  : conversation.label}
               </option>
             ))}
           </select>
         </div>
         <p className="text-xs text-[#9AA8BC]">切换任务时，进度、活动、评审与会话一起切换</p>
       </div>
-      <ConversationMessages
-        messages={messages}
-        {...(writable
-          ? {
-              onRetry: (message) => onRetry(active.scope, message.id, message.text),
-            }
-          : {})}
-      />
-      {writable ? (
-        <div className="flex items-end gap-3 border-t border-[#2A384B] py-4">
-          <textarea
-            value={draft}
-            placeholder={composerPlaceholder}
-            onChange={(event) => {
-              store.setDraft(active.scope, event.target.value);
-              onDraftChange();
-            }}
-            rows={2}
-            className="min-h-11 flex-1 resize-none rounded-lg border border-[#2A384B] bg-[#101A29] px-4 py-3 text-sm text-[#F3F4F7] placeholder:text-[#9AA8BC]"
+      {rootConversation ?? (
+        <>
+          <ConversationMessages
+            messages={messages}
+            {...(writable
+              ? { onRetry: (message) => onRetry(active.scope, message.id, message.text) }
+              : {})}
           />
-          <button
-            type="button"
-            disabled={!store.canSend(active.scope, draft)}
-            onClick={() => onSend(active.scope, draft)}
-            className="rounded-lg bg-cyan-400 px-4 py-2.5 text-sm font-medium text-[#0A0F1A] disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            {sending ? "发送中…" : "发送"}
-          </button>
-        </div>
-      ) : (
-        <p className="py-4 text-sm text-[#9AA8BC]">
-          {readOnly
-            ? "只读运行记录。如需调整输入，请用此版本再派一单。"
-            : "只读记录。如需补充信息，请切换到根节点会话。"}
-        </p>
+          {writable ? (
+            <div className="flex items-end gap-3 border-t border-[#2A384B] py-4">
+              <textarea
+                value={draft}
+                placeholder={composerPlaceholder}
+                onChange={(event) => {
+                  store.setDraft(active.scope, event.target.value);
+                  onDraftChange();
+                }}
+                rows={2}
+                className="min-h-11 flex-1 resize-none rounded-lg border border-[#2A384B] bg-[#101A29] px-4 py-3 text-sm text-[#F3F4F7] placeholder:text-[#9AA8BC]"
+              />
+              <button
+                type="button"
+                disabled={!store.canSend(active.scope, draft)}
+                onClick={() => onSend(active.scope, draft)}
+                className="rounded-lg bg-cyan-400 px-4 py-2.5 text-sm font-medium text-[#0A0F1A] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {sending ? "发送中…" : "发送"}
+              </button>
+            </div>
+          ) : (
+            <p className="py-4 text-sm text-[#9AA8BC]">
+              {conversations.some((conversation) => isRootConversation(conversation.scope))
+                ? "只读记录。如需补充信息，请切换到根节点会话。"
+                : "只读运行记录。如需调整输入，请用此版本再派一单。"}
+            </p>
+          )}
+        </>
       )}
     </section>
   );

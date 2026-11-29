@@ -20,6 +20,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   GitCommandError,
+  MANUAL_ROOT_CONVERSATION_ORIGIN,
   MessageId,
   NodeId,
   RunId,
@@ -559,6 +560,7 @@ it.effect.each([
   { workflow: "workbench-goal", step: "worker" },
   { workflow: "workbench-root-goal", step: "root" },
   { workflow: "workbench-root-goal", step: "worker" },
+  { workflow: MANUAL_ROOT_CONVERSATION_ORIGIN, step: "root" },
 ])(
   "rejects native messages to a guessed internal $workflow/$step thread without recording a command",
   ({ workflow, step }) => {
@@ -603,7 +605,12 @@ it.effect.each([
   },
 );
 
-it.effect.each(["t3-workbench/task-executor", "workbench-goal", "workbench-root-goal"])(
+it.effect.each([
+  "t3-workbench/task-executor",
+  "workbench-goal",
+  "workbench-root-goal",
+  MANUAL_ROOT_CONVERSATION_ORIGIN,
+])(
   "denies native continuations of internal %s threads without changing their state",
   (workflow) => {
     const harness = makeHarness();
@@ -697,6 +704,15 @@ it.effect.each(["t3-workbench/task-executor", "workbench-goal", "workbench-root-
           messageId: MessageId.make("notification"),
         },
         {
+          type: "thread.fork",
+          commandId: CommandId.make("command:fork"),
+          sourceThreadId: threadId,
+          targetThreadId: ThreadId.make("fork:internal"),
+          sourcePoint: { type: "latest_stable" },
+          createdBy: "system",
+          creationSource: "server",
+        },
+        {
           type: "thread.merge_back",
           commandId: CommandId.make("command:merge"),
           sourceThreadId: ThreadId.make("external-fork"),
@@ -737,7 +753,12 @@ it.effect.each(["t3-workbench/task-executor", "workbench-goal", "workbench-root-
   },
 );
 
-it.effect.each(["t3-workbench/task-executor", "workbench-goal", "workbench-root-goal"])(
+it.effect.each([
+  "t3-workbench/task-executor",
+  "workbench-goal",
+  "workbench-root-goal",
+  MANUAL_ROOT_CONVERSATION_ORIGIN,
+])(
   "keeps system workflow sends and internal continuations working for %s",
   (workflow) => {
     const harness = makeHarness();

@@ -10,6 +10,7 @@ import {
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -17,6 +18,8 @@ import * as Workflows from "../workflows/Workflows.ts";
 import * as WorkflowStore from "../workflows/WorkflowStore.ts";
 import * as TaskDetailThreads from "./TaskDetailThreads.ts";
 import { agentTrailAvailability } from "./agentTrailAvailability.ts";
+
+import { ManualRootConversation } from "./ManualRootConversation.ts";
 
 export class TaskDetailError extends Schema.TaggedError<TaskDetailError>()("TaskDetailError", {
   status: Schema.Number,
@@ -98,6 +101,8 @@ const make = Effect.gen(function* () {
   const workflows = yield* Workflows.Workflows;
   const store = yield* WorkflowStore.WorkflowStore;
   const threads = yield* TaskDetailThreads.TaskDetailThreads;
+  const root = yield* Effect.serviceOption(ManualRootConversation);
+  const rootChanges: Stream.Stream<string> = root.pipe(Option.match({ onNone: () => Stream.empty, onSome: (value) => value.changes }));
   const stored = Effect.fn("TaskDetail.stored")(function* (key: string) {
     const rows = yield* workflows.stored(key).pipe(Effect.mapError(unavailable));
     return rows.find((row) => row.key === key)?.value;
@@ -194,9 +199,17 @@ const make = Effect.gen(function* () {
       detail?.run.status === "cancelled";
     const done =
       record.status === "completed" && detail?.run.status === "completed" && saved !== null;
-    const conversations: TaskDetailSnapshot["conversations"][number][] = [
-      { scope: { projectId, taskId, kind: "observer", stepId: null }, label: "只读观察" },
-    ];
+    const conversations: TaskDetailSnapshot["conversations"][number][] = [];
+    if (Option.isSome(root)) {
+      conversations.push({
+        scope: { projectId, taskId, kind: "project-assistant", stepId: null },
+        label: "根节点会话",
+      });
+    }
+    conversations.push({
+      scope: { projectId, taskId, kind: "observer", stepId: null },
+      label: "只读观察",
+    });
     for (const step of record.snapshot.steps) {
       const actual = currentSteps.get(step.id);
       if (actual && actual.threadId !== null)
@@ -382,8 +395,11 @@ const make = Effect.gen(function* () {
           return Stream.concat(
             Stream.make("resync"),
             Stream.merge(
-              runs.pipe(Stream.map(() => "resync")),
-              chat.pipe(Stream.map(() => "resync")),
+              Stream.merge(runs, chat).pipe(Stream.map(() => "resync")),
+              rootChanges.pipe(
+                Stream.filter((changedTaskId) => changedTaskId === taskId),
+                Stream.map(() => "resync"),
+              ),
             ),
           );
         }),

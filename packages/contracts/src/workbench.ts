@@ -9,6 +9,7 @@ import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
 
 /** The exact trusted T3 executor this workbench runs every task with. */
 export const WORKBENCH_EXECUTOR_NAME = "t3-workbench/task-executor";
+export const MANUAL_ROOT_CONVERSATION_ORIGIN = "t3-workbench/manual-root-conversation";
 export const WORKBENCH_EXECUTOR_VERSION = 1;
 
 /** One field of a dispatch form, as the workflow author defined it. */

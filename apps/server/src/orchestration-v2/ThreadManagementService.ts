@@ -904,7 +904,10 @@ const make = Effect.gen(function* () {
             yield* assertPublicThreadAllowed({ ...command, threadId: command.parentThreadId });
           }
           return;
+        case "thread.fork":
+          return yield* assertPublicThreadAllowed({ ...command, threadId: command.sourceThreadId });
         case "thread.merge_back":
+          yield* assertPublicThreadAllowed({ ...command, threadId: command.sourceThreadId });
           return yield* assertPublicThreadAllowed({ ...command, threadId: command.targetThreadId });
         case "runtime-request.respond": {
           const { runtimeRequests } = yield* orchestrator.getThreadRecords(command.threadId, [

@@ -3,7 +3,7 @@ import type { TaskDetailHistoryCursor } from "@t3tools/contracts";
 import { useCopy } from "../../i18n/LanguageProvider";
 
 import type { ConversationScope } from "./domain";
-import { conversationScopeKey, TASK_STATUS_LABEL } from "./domain";
+import { conversationScopeKey, isRootConversation, TASK_STATUS_LABEL } from "./domain";
 import { createConversationStore } from "./conversations";
 import { initialTaskRuntime, reduceTaskRuntime, type TaskRuntimeState } from "./runtime";
 import type { TeamInfo, TaskDetailPorts, TaskSummary } from "./ports";
@@ -27,6 +27,7 @@ export interface TaskDetailPageProps {
   readonly reviewSlot?: ReactNode;
   /** Results area owned by the delivery flow; rendered next to the review slot. */
   readonly resultsSlot?: ReactNode;
+  readonly rootConversation?: (snapshot: import("./domain").TaskDetailSnapshot) => ReactNode;
   readonly readOnly?: boolean;
   readonly showNavigation?: boolean;
   readonly refreshToken?: number;
@@ -61,6 +62,7 @@ export function TaskDetailPage({
   onOpenAgentConnections,
   reviewSlot,
   resultsSlot,
+  rootConversation,
   readOnly = false,
   showNavigation = true,
   refreshToken = 0,
@@ -178,13 +180,14 @@ export function TaskDetailPage({
       null
     );
   }, [snapshot, activeScopeKey]);
+  const showRoot = Boolean(rootConversation && activeScope && isRootConversation(activeScope));
   const historyRequest = useMemo(
     () => ({
-      scope: activeScope,
+      scope: showRoot ? null : activeScope,
       attempt: historyAttempt,
       cursor: historyPages?.scopeKey === activeScopeKey ? historyPages.cursors.at(-1) : undefined,
     }),
-    [activeScope, historyAttempt, historyPages, activeScopeKey],
+    [activeScope, historyAttempt, historyPages, activeScopeKey, showRoot],
   );
   const [historyPage, setHistoryPage] = useState<{
     request: typeof historyRequest;
@@ -571,7 +574,7 @@ export function TaskDetailPage({
                       {resultsSlot ? <section>{resultsSlot}</section> : null}
                     </div>
                   ) : null}
-                  {historyError && (
+                  {!showRoot && historyError && (
                     <div role="alert">
                       {historyError}
                       <button type="button" onClick={() => setHistoryAttempt((value) => value + 1)}>
@@ -579,7 +582,7 @@ export function TaskDetailPage({
                       </button>
                     </div>
                   )}
-                  {ports.conversations.readHistoryPage && (
+                  {!showRoot && ports.conversations.readHistoryPage && (
                     <nav
                       aria-label={t("会话分页", "Conversation pages")}
                       className="flex items-center gap-3 py-2"
@@ -640,6 +643,7 @@ export function TaskDetailPage({
                     </nav>
                   )}
                   <ConversationPanel
+                    rootConversation={showRoot && rootConversation ? rootConversation(snapshot) : undefined}
                     readOnly={readOnly}
                     conversations={snapshot.conversations}
                     activeScopeKey={activeScopeKey}

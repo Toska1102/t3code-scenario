@@ -5,6 +5,8 @@ import { assert, it } from "@effect/vitest";
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  MANUAL_ROOT_CONVERSATION_ORIGIN,
+  WORKBENCH_EXECUTOR_NAME,
   ServerProvider,
   type ChatAttachment,
 } from "@t3tools/contracts";
@@ -58,7 +60,7 @@ const provider = Schema.decodeSync(ServerProvider)({
 });
 
 it.effect(
-  "dispatch and direct goal turns receive real pinned attachments through the production thread adapter",
+  "dispatch and root turns receive pinned attachments and the manual root cannot continue a step thread",
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -95,7 +97,7 @@ it.effect(
             bytes: new TextEncoder().encode("provider receives these bytes"),
           },
         });
-        for (const taskId of ["dispatch-task", "goal-task"])
+        for (const taskId of ["dispatch-task", "goal-task", "manual-root-task"])
           yield* files.capture({
             projectId: "project",
             taskId,
@@ -104,6 +106,7 @@ it.effect(
           });
         yield* files.remove({ projectId: "project", actor, materialId: material.materialId });
         const received: (readonly ChatAttachment[])[] = [];
+        const origins = new Map<string, NonNullable<Parameters<ThreadLaunchService["Service"]["launch"]>[0]["workflowRun"]>>();
         const threads = WorkflowAgentThreads.layer.pipe(
           Layer.provide(
             Layer.mergeAll(
@@ -113,12 +116,13 @@ it.effect(
                 getEnvironmentId: Effect.succeed(EnvironmentId.make("local")),
               }),
               Layer.mock(ThreadManagementService)({
-                getThreadShell: () =>
-                  Effect.succeed({
+                getThreadShell: (threadId) =>
+                  Effect.sync(() => ({
                     projectId: "runtime-project",
                     deletedAt: null,
+                    workflowRun: origins.get(threadId),
                     modelSelection: { instanceId: "provider", model: "test" },
-                  } as never),
+                  }) as never),
                 sendToThread: (request) =>
                   Effect.sync(() => {
                     received.push(request.attachments ?? []);
@@ -128,7 +132,9 @@ it.effect(
               Layer.mock(ThreadLaunchService)({
                 launch: (request) =>
                   Effect.sync(() => {
-                    if (!request.initialMessage) throw new Error("Expected an initial message");
+                    if (!request.initialMessage || !request.threadId || !request.workflowRun)
+                      throw new Error("Expected a scoped initial message");
+                    origins.set(request.threadId, request.workflowRun);
                     received.push(request.initialMessage.attachments ?? []);
                     return {
                       threadId: request.threadId,
@@ -156,10 +162,13 @@ it.effect(
         );
         yield* Effect.gen(function* () {
           const agents = yield* WorkflowAgents;
-          for (const taskId of ["dispatch-task", "goal-task"]) {
+          let dispatchThread: string | undefined;
+          for (const taskId of ["dispatch-task", "goal-task", "manual-root-task"]) {
+            const workflow = taskId === "manual-root-task" ? MANUAL_ROOT_CONVERSATION_ORIGIN :
+              taskId === "dispatch-task" ? WORKBENCH_EXECUTOR_NAME : "workbench";
             const input = {
               key: taskId,
-              origin: { runId: "attempt", workflow: "workbench", step: "execute" },
+              origin: { runId: taskId, workflow, step: taskId === "manual-root-task" ? "root" : "execute" },
               title: taskId,
               prompt: "Read the attachment",
               outputSchema: undefined,
@@ -180,14 +189,23 @@ it.effect(
                 .pipe(Effect.flip);
               assert.include(mismatch.reason, "different provider or model");
             }
-            yield* agents.start(input);
+            const turn = yield* agents.start(input);
+            if (taskId === "dispatch-task") dispatchThread = turn.threadId;
+            if (taskId === "manual-root-task") {
+              assert.notEqual(turn.threadId, dispatchThread);
+              const followup = { ...input, key: `${taskId}/followup`, thread: turn.threadId };
+              const refusal = yield* agents.start({ ...followup, thread: dispatchThread }).pipe(Effect.flip);
+              assert.include(refusal.reason, "Internal workbench threads");
+              const continued = yield* agents.start(followup);
+              assert.equal(continued.threadId, turn.threadId);
+            }
             const remote = yield* agents
               .start({ ...input, environment: "remote" })
               .pipe(Effect.flip);
             assert.include(remote.reason, "staged in the target environment");
           }
         }).pipe(Effect.provide(threads));
-        assert.lengthOf(received, 2);
+        assert.lengthOf(received, 4);
         for (const attachments of received) {
           assert.lengthOf(attachments, 1);
           const attachmentPath = resolveAttachmentPathById({

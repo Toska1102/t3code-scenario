@@ -46,6 +46,20 @@ export const writeDispatchConfirmation = Effect.fn("WorkflowStore.writeDispatchC
   },
 );
 
+export function readSqliteWorkflowVersion(
+  db: NodeSqlite.DatabaseSync,
+  projectId: string,
+  workflowId: string,
+  version: number,
+): WorkflowVersionRecord | null {
+  const row = db
+    .prepare(
+      "SELECT v.snapshot FROM workbench_workflow_versions v JOIN workbench_workflow_drafts d ON d.id=v.workflow_id WHERE d.project_id=? AND v.workflow_id=? AND v.version_number=?",
+    )
+    .get(projectId, workflowId, version) as JsonRow | undefined;
+  return row ? (JSON.parse(row.snapshot) as WorkflowVersionRecord) : null;
+}
+
 export function openSqliteWorkflowStore(db: NodeSqlite.DatabaseSync, projectId: string) {
   db.exec(`CREATE TABLE IF NOT EXISTS workbench_workflow_drafts (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES workbench_projects(id),
@@ -75,14 +89,8 @@ export function openSqliteWorkflowStore(db: NodeSqlite.DatabaseSync, projectId: 
       .get(id, projectId) as JsonRow | undefined;
     return row ? (JSON.parse(row.snapshot) as WorkflowDraft) : null;
   };
-  const getVersion = (id: string, version: number): WorkflowVersionRecord | null => {
-    const row = db
-      .prepare(
-        "SELECT v.snapshot FROM workbench_workflow_versions v JOIN workbench_workflow_drafts d ON d.id=v.workflow_id WHERE d.project_id=? AND v.workflow_id=? AND v.version_number=?",
-      )
-      .get(projectId, id, version) as JsonRow | undefined;
-    return row ? (JSON.parse(row.snapshot) as WorkflowVersionRecord) : null;
-  };
+  const getVersion = (id: string, version: number) =>
+    readSqliteWorkflowVersion(db, projectId, id, version);
   const context = () => {
     const project = db
       .prepare(

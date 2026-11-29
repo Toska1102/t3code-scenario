@@ -1,6 +1,8 @@
 // Agent steps as threads: a step's turn is an ordinary thread turn that was asked for a result.
 import {
   CommandId,
+  GOAL_EXECUTOR_NAME,
+  MANUAL_ROOT_CONVERSATION_ORIGIN,
   MessageId,
   type ModelSelection,
   ProjectId,
@@ -21,6 +23,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
 import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
+import * as WorkbenchThreadInput from "../orchestration-v2/WorkbenchThreadInput.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -188,6 +191,18 @@ const make = Effect.gen(function* () {
           return yield* new WorkflowAgentError({
             reason: `Thread ${input.thread} no longer exists, so it cannot be continued.`,
           });
+        }
+        if (WorkbenchThreadInput.isWorkbenchThread(shell)) {
+          const origin = shell.workflowRun;
+          const sameTrustedConversation =
+            origin?.workflow === input.origin.workflow &&
+            ((WorkbenchThreadInput.isManualRootThread(shell) &&
+              origin.runId === input.origin.runId && origin.step === input.origin.step) ||
+              (origin.workflow === GOAL_EXECUTOR_NAME && input.key.startsWith("workbench-goal/")));
+          if (!sameTrustedConversation)
+            return yield* new WorkflowAgentError({ reason: WorkbenchThreadInput.refusalMessage });
+        } else if (input.origin.workflow === MANUAL_ROOT_CONVERSATION_ORIGIN) {
+          return yield* new WorkflowAgentError({ reason: WorkbenchThreadInput.refusalMessage });
         }
         if (
           input.model &&
