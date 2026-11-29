@@ -60,7 +60,6 @@ export function RootGoalStepDetails({
       );
     return () => controller.abort();
   }, [projectId, taskId, stepId, attempt, historyRevision]);
-  const activityLoading = settledActivity !== activityRevision;
   useEffect(() => {
     const controller = new AbortController();
     void rootGoalClient.stepActivity(projectId, taskId, stepId, attempt, controller.signal).then(

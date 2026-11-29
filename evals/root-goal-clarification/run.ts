@@ -1,12 +1,13 @@
 import * as NodeUtil from "node:util";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { WorkbenchGoalExecutionAnswers, WorkbenchGoalLeafResult } from "@t3tools/contracts";
+import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { jsonSchemaOf } from "../../apps/server/src/workflows/workflow.ts";
 import { proxyConfig } from "../shared/proxy.ts";
 import { cases } from "./cases.ts";
@@ -55,6 +56,7 @@ const Response = Schema.fromJsonString(
   }),
 );
 const decodeResponse = Schema.decodeUnknownEffect(Response);
+const encodeSummary = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeResults = Schema.encodeEffect(Results);
 const decodeResults = Schema.decodeUnknownEffect(Results);
 const summarize = (rows: typeof Results.Type) =>
@@ -92,8 +94,7 @@ await Effect.runPromise(
           }),
           Effect.flatMap(client.execute),
         );
-        if (response.status !== 200)
-          return yield* Effect.fail(new Error(`Model API returned HTTP ${response.status}.`));
+        yield* HttpClientResponse.filterStatus(response, (status) => status === 200);
         const decoded = yield* decodeResponse(yield* response.text);
         const text = decoded.output
           .filter((item) => item.type === "message")
@@ -120,7 +121,8 @@ await Effect.runPromise(
       tokens: rows.reduce((total, row) => total + row.tokens, 0),
       cost: "Use the configured provider's recorded billing; token counts are not a price estimate.",
     };
-    yield* fs.writeFileString(path.join(out, "summary.json"), JSON.stringify(summary, null, 2));
-    console.log(JSON.stringify(summary, null, 2));
+    const encoded = yield* encodeSummary(summary);
+    yield* fs.writeFileString(path.join(out, "summary.json"), encoded);
+    yield* Console.log(encoded);
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, FetchHttpClient.layer))),
 );

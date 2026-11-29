@@ -7,10 +7,13 @@ export const isSqliteBusy = (cause: unknown) =>
 export const sqliteEffect = Effect.fn("workbenchSqlite.operation")(<Value>(action: () => Value) =>
   Effect.try({
     try: action,
-    catch: (cause) =>
-      cause instanceof Error ? cause : new Error("SQLite operation failed", { cause }),
+    catch: (cause) => ({ _tag: "WorkbenchSqliteError" as const, cause }),
   }).pipe(
-    Effect.retry({ while: isSqliteBusy, schedule: Schedule.spaced("25 millis"), times: 200 }),
-    Effect.orDie,
+    Effect.retry({
+      while: (error) => isSqliteBusy(error.cause),
+      schedule: Schedule.spaced("25 millis"),
+      times: 200,
+    }),
+    Effect.catch((error) => Effect.die(error.cause)),
   ),
 );
