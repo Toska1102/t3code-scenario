@@ -64,6 +64,7 @@ export interface GoalState extends Omit<Mutable<WorkbenchGoalSnapshot>, "steps">
     handled: boolean;
     actorId?: string;
     materialIds?: readonly string[];
+    allowMaterials?: boolean;
   }>;
 }
 
@@ -189,7 +190,12 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
         .get(projectId, requestId) as { task_id: string } | undefined;
       return row ? get(row.task_id) : undefined;
     },
-    create(projectId: string, actor: string, input: typeof SubmitWorkbenchGoal.Type) {
+    create(
+      projectId: string,
+      actor: string,
+      input: typeof SubmitWorkbenchGoal.Type,
+      authorize: (state: GoalState) => void,
+    ) {
       return transaction(() => {
         const existing = database
           .prepare(
@@ -198,6 +204,7 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
           .get(projectId, input.requestId) as { task_id: string; goal: string } | undefined;
         if (existing) {
           const task = get(existing.task_id);
+          authorize(task);
           if (
             existing.goal !== input.goal ||
             task.actor !== actor ||
@@ -245,6 +252,7 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
             },
           ],
         };
+        authorize(state);
         database
           .prepare("INSERT INTO workbench_goals VALUES (?, ?, ?, ?, ?)")
           .run(state.taskId, projectId, input.requestId, input.goal, JSON.stringify(state));

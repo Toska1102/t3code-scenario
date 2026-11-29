@@ -18,71 +18,74 @@ async function selectFile(container: HTMLElement, name = "补充.txt") {
   });
 }
 
-it("retains clarification attachments across upload retry, removal, reload and message retry", async () => {
-  sessionStorage.clear();
-  const uploads: string[] = [];
-  const messages: Record<string, unknown>[] = [];
-  using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-    if (String(input).endsWith("/materials")) {
-      uploads.push(new Headers(init?.headers).get("idempotency-key")!);
-      if (uploads.length === 1)
-        return Response.json({ error: { message: "上传中断" } }, { status: 503 });
-      return Response.json({ material: { materialId: `wbmat-${uploads.length}` } });
-    }
-    expect(String(input)).toBe("/api/workbench/projects/message-project/goals/task/messages");
-    messages.push(JSON.parse(String(init?.body)));
-    return Response.json({ error: { message: "消息回执丢失" } }, { status: 503 });
-  });
-  {
-    await using screen = await renderDom(<RootGoalComposer project={project} taskId="task" />);
-    await act(() => {
-      const textarea = screen.container.querySelector("textarea")!;
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
-        textarea,
-        "请结合附件澄清",
-      );
-      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+it.each([401, 403, 404, 503])(
+  "retains clarification attachments across upload retry, removal, reload and message retry after HTTP %s",
+  async (status) => {
+    sessionStorage.clear();
+    const uploads: string[] = [];
+    const messages: Record<string, unknown>[] = [];
+    using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      if (String(input).endsWith("/materials")) {
+        uploads.push(new Headers(init?.headers).get("idempotency-key")!);
+        if (uploads.length === 1)
+          return Response.json({ error: { message: "上传中断" } }, { status: 503 });
+        return Response.json({ material: { materialId: `wbmat-${uploads.length}` } });
+      }
+      expect(String(input)).toBe("/api/workbench/projects/message-project/goals/task/messages");
+      messages.push(JSON.parse(String(init?.body)));
+      return Response.json({ error: { code: "not_found", message: "消息回执丢失" } }, { status });
     });
-    await selectFile(screen.container);
-    await vi.waitFor(() => expect(screen.container.textContent).toContain("上传中断"));
-    expect(
-      screen.container.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled,
-    ).toBe(true);
-    await act(() =>
-      [...screen.container.querySelectorAll("button")]
-        .find((button) => button.textContent === "重试上传")!
-        .click(),
-    );
-    await vi.waitFor(() => expect(screen.container.textContent).toContain("已附上"));
-    expect(uploads[1]).toBe(uploads[0]);
-    await selectFile(screen.container, "丢弃.txt");
-    await vi.waitFor(() => expect(uploads).toHaveLength(3));
-    await act(() =>
-      screen.container.querySelector<HTMLButtonElement>('[aria-label="移除 丢弃.txt"]')!.click(),
-    );
-    expect(screen.container.textContent).not.toContain("丢弃.txt");
-  }
-  {
+    {
+      await using screen = await renderDom(<RootGoalComposer project={project} taskId="task" />);
+      await act(() => {
+        const textarea = screen.container.querySelector("textarea")!;
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
+          textarea,
+          "请结合附件澄清",
+        );
+        textarea.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await selectFile(screen.container);
+      await vi.waitFor(() => expect(screen.container.textContent).toContain("上传中断"));
+      expect(
+        screen.container.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled,
+      ).toBe(true);
+      await act(() =>
+        [...screen.container.querySelectorAll("button")]
+          .find((button) => button.textContent === "重试上传")!
+          .click(),
+      );
+      await vi.waitFor(() => expect(screen.container.textContent).toContain("已附上"));
+      expect(uploads[1]).toBe(uploads[0]);
+      await selectFile(screen.container, "丢弃.txt");
+      await vi.waitFor(() => expect(uploads).toHaveLength(3));
+      await act(() =>
+        screen.container.querySelector<HTMLButtonElement>('[aria-label="移除 丢弃.txt"]')!.click(),
+      );
+      expect(screen.container.textContent).not.toContain("丢弃.txt");
+    }
+    {
+      await using screen = await renderDom(<RootGoalComposer project={project} taskId="task" />);
+      expect(screen.container.textContent).toContain("补充.txt");
+      await act(() => screen.container.querySelector("form")!.requestSubmit());
+      await vi.waitFor(() => expect(screen.container.textContent).toContain("消息回执丢失"));
+    }
     await using screen = await renderDom(<RootGoalComposer project={project} taskId="task" />);
-    expect(screen.container.textContent).toContain("补充.txt");
+    expect(screen.container.querySelector<HTMLInputElement>('input[type="file"]')!.disabled).toBe(
+      true,
+    );
     await act(() => screen.container.querySelector("form")!.requestSubmit());
-    await vi.waitFor(() => expect(screen.container.textContent).toContain("消息回执丢失"));
-  }
-  await using screen = await renderDom(<RootGoalComposer project={project} taskId="task" />);
-  expect(screen.container.querySelector<HTMLInputElement>('input[type="file"]')!.disabled).toBe(
-    true,
-  );
-  await act(() => screen.container.querySelector("form")!.requestSubmit());
-  await vi.waitFor(() => expect(messages).toHaveLength(2));
-  expect(messages[0]).toEqual({
-    text: "请结合附件澄清",
-    requestId: expect.any(String),
-    materialIds: ["wbmat-2"],
-  });
-  expect(messages[1]).toEqual(messages[0]);
-  expect(uploads).toHaveLength(3);
-  sessionStorage.clear();
-});
+    await vi.waitFor(() => expect(messages).toHaveLength(2));
+    expect(messages[0]).toEqual({
+      text: "请结合附件澄清",
+      requestId: expect.any(String),
+      materialIds: ["wbmat-2"],
+    });
+    expect(messages[1]).toEqual(messages[0]);
+    expect(uploads).toHaveLength(3);
+    sessionStorage.clear();
+  },
+);
 
 it("keeps valid uploads after validation rejection and clears them only after an acknowledged message", async () => {
   sessionStorage.clear();
@@ -137,6 +140,86 @@ it("keeps valid uploads after validation rejection and clears them only after an
   expect(uploads).toBe(1);
   sessionStorage.clear();
 });
+
+it.each([undefined, "task"])(
+  "allows replacing a missing receipt before retrying without changing uncertain retry identity (task %s)",
+  async (taskId) => {
+    sessionStorage.clear();
+    const submissions: Record<string, unknown>[] = [];
+    let uploads = 0;
+    using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      if (String(input).endsWith("/materials")) {
+        uploads += 1;
+        return Response.json({ material: { materialId: `wbmat-${uploads}` } });
+      }
+      expect(String(input)).toBe(
+        `/api/workbench/projects/message-project/goals${taskId ? "/task/messages" : ""}`,
+      );
+      submissions.push(JSON.parse(String(init?.body)));
+      return submissions.length === 1
+        ? Response.json(
+            { error: { code: "materials_not_found", message: "附件已移除" } },
+            { status: 404 },
+          )
+        : Response.json({ error: { message: "发送回执丢失" } }, { status: 503 });
+    });
+    {
+      await using screen = await renderDom(
+        <RootGoalComposer project={project} {...(taskId ? { taskId } : {})} />,
+      );
+      await act(() => {
+        const textarea = screen.container.querySelector("textarea")!;
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
+          textarea,
+          "请读取附件",
+        );
+        textarea.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await selectFile(screen.container, "已移除.txt");
+      await vi.waitFor(() => expect(screen.container.textContent).toContain("已附上"));
+      await act(() => screen.container.querySelector("form")!.requestSubmit());
+      await vi.waitFor(() => expect(screen.container.textContent).toContain("附件已移除"));
+      expect(screen.container.querySelector<HTMLInputElement>('input[type="file"]')!.disabled).toBe(
+        false,
+      );
+    }
+    {
+      await using screen = await renderDom(
+        <RootGoalComposer project={project} {...(taskId ? { taskId } : {})} />,
+      );
+      expect(screen.container.querySelector("textarea")!.value).toBe("请读取附件");
+      expect(screen.container.querySelector("textarea")!.readOnly).toBe(false);
+      await act(() =>
+        screen.container
+          .querySelector<HTMLButtonElement>('[aria-label="移除 已移除.txt"]')!
+          .click(),
+      );
+      await selectFile(screen.container, "重新上传.txt");
+      await vi.waitFor(() => expect(screen.container.textContent).toContain("已附上"));
+      await act(() => screen.container.querySelector("form")!.requestSubmit());
+      await vi.waitFor(() => expect(screen.container.textContent).toContain("发送回执丢失"));
+      expect(screen.container.querySelector<HTMLInputElement>('input[type="file"]')!.disabled).toBe(
+        true,
+      );
+      expect(submissions[1]!.requestId).not.toBe(submissions[0]!.requestId);
+      expect(submissions.map((submission) => submission.materialIds)).toEqual([
+        ["wbmat-1"],
+        ["wbmat-2"],
+      ]);
+    }
+    await using screen = await renderDom(
+      <RootGoalComposer project={project} {...(taskId ? { taskId } : {})} />,
+    );
+    expect(screen.container.querySelector<HTMLInputElement>('input[type="file"]')!.disabled).toBe(
+      true,
+    );
+    await act(() => screen.container.querySelector("form")!.requestSubmit());
+    await vi.waitFor(() => expect(submissions).toHaveLength(3));
+    expect(submissions[2]).toEqual(submissions[1]);
+    expect(uploads).toBe(2);
+    sessionStorage.clear();
+  },
+);
 
 it("does not submit an upload in flight or more than twenty selected receipts", async () => {
   sessionStorage.clear();

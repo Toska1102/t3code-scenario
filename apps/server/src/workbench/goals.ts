@@ -34,15 +34,15 @@ const respond = (error: GoalError) =>
 const authorizeMaterials = Effect.fn("WorkbenchGoalsHttp.authorizeMaterials")(function* (
   materialIds: readonly string[] | undefined,
 ) {
-  if (!materialIds?.length) return;
   const scopes = yield* WorkbenchAdminScopes;
-  for (const required of [
+  const missing = [
     AuthFilesystemReadScope,
     AuthFilesystemWriteScope,
     AuthOrchestrationReadScope,
     AuthOrchestrationOperateScope,
-  ])
-    if (!scopes.includes(required)) return yield* failEnvironmentScopeRequired(required);
+  ].find((required) => !scopes.includes(required));
+  if (materialIds?.length && missing) return yield* failEnvironmentScopeRequired(missing);
+  return { allowMaterials: missing === undefined };
 });
 const body = Effect.fn("WorkbenchGoalsHttp.body")(function* <Value, Encoded>(
   schema: Schema.Codec<Value, Encoded>,
@@ -75,8 +75,8 @@ const submit = Effect.gen(function* () {
   const { subject } = yield* WorkbenchActor.WorkbenchActor;
   const { projectId } = yield* HttpRouter.params;
   const input = yield* body(SubmitWorkbenchGoal);
-  yield* authorizeMaterials(input.materialIds);
-  return json(yield* (yield* WorkbenchGoals).submit(projectId!, subject, input));
+  const access = yield* authorizeMaterials(input.materialIds);
+  return json(yield* (yield* WorkbenchGoals).submit(projectId!, subject, input, access));
 }).pipe(Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }));
 const get = Effect.gen(function* () {
   yield* WorkbenchActor.WorkbenchActor;
@@ -96,8 +96,11 @@ const message = Effect.gen(function* () {
   const input = yield* body(SendWorkbenchGoalMessage);
   const goals = yield* WorkbenchGoals;
   const task = yield* goals.get(projectId!, taskId!);
-  yield* authorizeMaterials([...(task.materialIds ?? []), ...(input.materialIds ?? [])]);
-  return json(yield* goals.message(projectId!, taskId!, subject, input));
+  const access = yield* authorizeMaterials([
+    ...(task.materialIds ?? []),
+    ...(input.materialIds ?? []),
+  ]);
+  return json(yield* goals.message(projectId!, taskId!, subject, input, access));
 }).pipe(Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }));
 
 export const layer = Layer.mergeAll(

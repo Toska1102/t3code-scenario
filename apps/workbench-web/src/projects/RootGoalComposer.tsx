@@ -240,7 +240,9 @@ function ScopedRootComposer({
         cause &&
         typeof cause === "object" &&
         "status" in cause &&
-        (cause.status === 400 || cause.status === 422)
+        (cause.status === 400 ||
+          cause.status === 422 ||
+          (cause.status === 404 && "code" in cause && cause.code === "materials_not_found"))
       )
         update({ ...draft, pending: undefined });
       setError(cause instanceof Error ? cause.message : "发送失败，请重试。");

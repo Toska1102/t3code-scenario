@@ -43,6 +43,8 @@ import {
   type GoalState,
 } from "./WorkbenchGoalStore.ts";
 
+const isMaterialIds = Schema.is(WorkbenchGoalMaterialIds);
+
 export class WorkbenchGoals extends Context.Service<
   WorkbenchGoals,
   {
@@ -50,6 +52,7 @@ export class WorkbenchGoals extends Context.Service<
       projectId: string,
       actor: string,
       input: typeof SubmitWorkbenchGoal.Type,
+      access?: { readonly allowMaterials: boolean },
     ) => Effect.Effect<{ taskId: string }, GoalError>;
     readonly get: (
       projectId: string,
@@ -60,6 +63,7 @@ export class WorkbenchGoals extends Context.Service<
       taskId: string,
       actor: string,
       input: typeof SendWorkbenchGoalMessage.Type,
+      access?: { readonly allowMaterials: boolean },
     ) => Effect.Effect<{ taskId: string }, GoalError>;
     readonly wakePending: Effect.Effect<void>;
     readonly awaitIdle: (taskId: string) => Effect.Effect<void>;
@@ -79,6 +83,42 @@ const storageFailure = (cause: unknown) =>
       });
 const invalid = (message: string) =>
   new GoalError({ status: 422, code: "not_executable", message });
+const authorizeMaterials = (materialIds: readonly string[], allowMaterials: boolean) => {
+  if (materialIds.length && !allowMaterials)
+    throw new GoalError({
+      status: 403,
+      code: "scope_required",
+      message: "File and operation permissions are required to use goal attachments.",
+    });
+};
+const authorizeMessageMaterials = (
+  task: GoalState,
+  actor: string,
+  materialIds: readonly string[],
+  allowMaterials: boolean,
+) => {
+  const effective = [...(task.materialIds ?? []), ...materialIds];
+  authorizeMaterials(effective, allowMaterials);
+  if (effective.length && task.actor !== actor)
+    throw new GoalError({
+      status: 404,
+      code: "not_found",
+      message: "The goal was not found for this actor.",
+    });
+};
+const isMaterialAccessFailure = (error: GoalError) =>
+  error.code === "scope_required" || error.code === "not_found";
+const rejectMessage = (state: GoalState, requestId: string) => {
+  const message = state.messages.find((entry) => entry.requestId === requestId);
+  if (!message || message.handled) return;
+  message.handled = true;
+  recordGoalMessage(state, {
+    id: `rejected/${requestId}`,
+    role: "assistant",
+    actorId: "workbench",
+    text: "这条消息提交后任务新增了附件，原权限不足，未交给根节点。请由任务发起者重新发送。",
+  });
+};
 const jsonText = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const readText = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200_000));
 
@@ -131,6 +171,7 @@ const make = Effect.gen(function* () {
   ) {
     if (!isMaterialIds(materialIds))
       return yield* invalid("Attach at most 20 valid file receipts to a goal.");
+    if (materialIds.length === 0) return;
     yield* files
       .reserve({
         projectId,
@@ -141,14 +182,16 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError(fileFailure));
   });
   const capture = (task: GoalState) =>
-    files
-      .capture({
-        projectId: task.projectId,
-        taskId: task.taskId,
-        actor: { kind: "workbench-admin", userId: task.actor },
-        materialIds: task.materialIds ?? [],
-      })
-      .pipe(Effect.mapError(fileFailure));
+    task.materialIds?.length
+      ? files
+          .capture({
+            projectId: task.projectId,
+            taskId: task.taskId,
+            actor: { kind: "workbench-admin", userId: task.actor },
+            materialIds: task.materialIds,
+          })
+          .pipe(Effect.mapError(fileFailure))
+      : Effect.void;
 
   const binding = Effect.fn("WorkbenchGoals.binding")(function* (node: OrgNode | undefined) {
     if (!node || node.assignee?.kind !== "agent" || !node.models[0]?.trim()) {
@@ -201,8 +244,18 @@ const make = Effect.gen(function* () {
     prompt: string,
     returns: Schema.Codec<Value, Encoded>,
     root: boolean,
+    messages: ReadonlyArray<GoalState["messages"][number]> = [],
   ) {
     const task = yield* io(() => store.get(taskId));
+    yield* io(() => {
+      for (const message of messages)
+        authorizeMessageMaterials(
+          task,
+          message.actorId ?? task.actor,
+          [],
+          message.allowMaterials === true,
+        );
+    });
     const context = task.executionContext ?? (yield* io(() => store.context(task.projectId)));
     const activityKey = `${key}/${goalKey([node, prompt])}`;
     let activity = yield* io(() => store.activity(taskId, activityKey));
@@ -306,6 +359,18 @@ const make = Effect.gen(function* () {
 
   const execute = Effect.fn("WorkbenchGoals.execute")(function* (taskId: string) {
     let task = yield* io(() => store.get(taskId));
+    if (
+      task.materialIds?.length &&
+      task.messages.some(
+        (entry) => !entry.handled && (!entry.allowMaterials || entry.actorId !== task.actor),
+      )
+    ) {
+      task = yield* change(taskId, (state) => {
+        for (const entry of state.messages)
+          if (!entry.handled && (!entry.allowMaterials || entry.actorId !== state.actor))
+            rejectMessage(state, entry.requestId);
+      });
+    }
     yield* capture(task);
     const context = task.executionContext ?? (yield* io(() => store.context(task.projectId)));
     if (validateOrganization(context.organization).length > 0)
@@ -334,7 +399,12 @@ const make = Effect.gen(function* () {
         `Reply as the root role to this user message in the original goal conversation.\nOriginal goal: ${task.goal}\nTask status: ${task.status}\nUser: ${message.text}`,
         readText,
         true,
-      );
+        [message],
+      ).pipe(Effect.catchIf(isMaterialAccessFailure, () => Effect.undefined));
+      if (response === undefined) {
+        task = yield* change(taskId, (state) => rejectMessage(state, message.requestId));
+        continue;
+      }
       task = yield* change(taskId, (state) => {
         state.messages.find((item) => item.requestId === message.requestId)!.handled = true;
         state.message = response;
@@ -362,7 +432,12 @@ const make = Effect.gen(function* () {
         `Act as the team's root planner. Use the original goal and role responsibilities to delegate only to bound leaf roles. Return steps with id, nodeId, input, dependsOn, expectedOutput, taskType. If essential information is missing, set needsInput=true, steps=[] and ask a specific question in message. Never request internal thread ids.\nRoot instructions: ${root.prompt}\nOriginal goal: ${task.goal}\nOrganization: ${jsonText(context.organization)}\nUser answers: ${jsonText(incoming.map((item) => item.text))}`,
         WorkbenchGoalPlan,
         true,
-      );
+        incoming,
+      ).pipe(Effect.catchIf(isMaterialAccessFailure, () => Effect.undefined));
+      if (plan === undefined) {
+        dirty.add(taskId);
+        return;
+      }
       if (plan.needsInput && plan.steps.length > 0)
         return yield* invalid(
           "The planner mixed a question with executable work. Reply here to request a corrected plan.",
@@ -678,10 +753,16 @@ const make = Effect.gen(function* () {
       return task;
     });
   return WorkbenchGoals.of({
-    submit: Effect.fn("WorkbenchGoals.submit")(function* (projectId, actor, input) {
+    submit: Effect.fn("WorkbenchGoals.submit")(function* (projectId, actor, input, access) {
       if (!input.goal.trim() || !input.requestId.trim())
         return yield* invalid("A nonblank goal and requestId are required.");
       const existing = yield* io(() => store.byRequest(projectId, input.requestId));
+      yield* io(() =>
+        authorizeMaterials(
+          [...(existing?.materialIds ?? []), ...(input.materialIds ?? [])],
+          access?.allowMaterials === true,
+        ),
+      );
       if (!existing)
         yield* reserve(
           projectId,
@@ -689,7 +770,11 @@ const make = Effect.gen(function* () {
           actor,
           input.materialIds ?? [],
         );
-      const task = yield* io(() => store.create(projectId, actor, input));
+      const task = yield* io(() =>
+        store.create(projectId, actor, input, (state) =>
+          authorizeMaterials(state.materialIds ?? [], access?.allowMaterials === true),
+        ),
+      );
       yield* capture(task);
       if (task.status !== "completed" && task.status !== "waiting_input") yield* wake(task.taskId);
       return { taskId: task.taskId };
@@ -710,66 +795,77 @@ const make = Effect.gen(function* () {
           task.messages.some((entry) => !entry.handled) && { replyPending: true }),
       };
     }),
-    message: Effect.fn("WorkbenchGoals.message")(function* (projectId, taskId, actor, input) {
-      const task = yield* scopedTask(projectId, taskId);
-      if (!input.text.trim() || !input.requestId.trim())
-        return yield* invalid("A nonblank message and requestId are required.");
-      if (task.actor !== actor && (task.materialIds?.length || input.materialIds?.length))
-        return yield* new GoalError({
-          status: 404,
-          code: "not_found",
-          message: "The goal was not found for this actor.",
-        });
-      const previous = task.messages.find((item) => item.requestId === input.requestId);
-      if (!previous) {
-        const materialIds = [
-          ...new Set([...(task.materialIds ?? []), ...(input.materialIds ?? [])]),
-        ];
-        if (!isMaterialIds(materialIds))
-          return yield* invalid("Attach at most 20 files to a goal conversation.");
-        yield* reserve(projectId, taskId, actor, materialIds);
-      }
-      const saved = yield* change(taskId, (state) => {
-        const existing = state.messages.find((item) => item.requestId === input.requestId);
-        if (
-          existing &&
-          (existing.text !== input.text ||
-            JSON.stringify(existing.materialIds ?? []) !==
-              JSON.stringify(input.materialIds ?? []) ||
-            (existing.actorId !== undefined && existing.actorId !== actor))
-        )
-          throw new GoalError({
-            status: 409,
-            code: "idempotency_conflict",
-            message: "This requestId already belongs to a different message.",
-          });
-        if (!existing) {
+    message: Effect.fn("WorkbenchGoals.message")(
+      function* (projectId, taskId, actor, input, access) {
+        const task = yield* scopedTask(projectId, taskId);
+        if (!input.text.trim() || !input.requestId.trim())
+          return yield* invalid("A nonblank message and requestId are required.");
+        yield* io(() =>
+          authorizeMessageMaterials(
+            task,
+            actor,
+            input.materialIds ?? [],
+            access?.allowMaterials === true,
+          ),
+        );
+        const previous = task.messages.find((item) => item.requestId === input.requestId);
+        if (!previous) {
           const materialIds = [
-            ...new Set([...(state.materialIds ?? []), ...(input.materialIds ?? [])]),
+            ...new Set([...(task.materialIds ?? []), ...(input.materialIds ?? [])]),
           ];
           if (!isMaterialIds(materialIds))
-            throw invalid("Attach at most 20 files to a goal conversation.");
-          if (materialIds.length) state.materialIds = materialIds;
-          state.messages.push({
-            text: input.text,
-            requestId: input.requestId,
-            materialIds: input.materialIds ?? [],
-            handled: false,
-            actorId: actor,
-          });
-          recordGoalMessage(state, {
-            id: `user/${input.requestId}`,
-            role: "user",
-            text: input.text,
-            actorId: actor,
-            ...(input.materialIds?.length ? { materialIds: input.materialIds } : {}),
-          });
+            return yield* invalid("Attach at most 20 files to a goal conversation.");
+          yield* reserve(projectId, taskId, actor, materialIds);
         }
-      });
-      yield* capture(saved);
-      yield* wake(taskId);
-      return { taskId };
-    }),
+        const saved = yield* change(taskId, (state) => {
+          authorizeMessageMaterials(
+            state,
+            actor,
+            input.materialIds ?? [],
+            access?.allowMaterials === true,
+          );
+          const existing = state.messages.find((item) => item.requestId === input.requestId);
+          if (
+            existing &&
+            (existing.text !== input.text ||
+              JSON.stringify(existing.materialIds ?? []) !==
+                JSON.stringify(input.materialIds ?? []) ||
+              (existing.actorId !== undefined && existing.actorId !== actor))
+          )
+            throw new GoalError({
+              status: 409,
+              code: "idempotency_conflict",
+              message: "This requestId already belongs to a different message.",
+            });
+          if (!existing) {
+            const materialIds = [
+              ...new Set([...(state.materialIds ?? []), ...(input.materialIds ?? [])]),
+            ];
+            if (!isMaterialIds(materialIds))
+              throw invalid("Attach at most 20 files to a goal conversation.");
+            if (materialIds.length) state.materialIds = materialIds;
+            state.messages.push({
+              text: input.text,
+              requestId: input.requestId,
+              materialIds: input.materialIds ?? [],
+              allowMaterials: access?.allowMaterials === true,
+              handled: false,
+              actorId: actor,
+            });
+            recordGoalMessage(state, {
+              id: `user/${input.requestId}`,
+              role: "user",
+              text: input.text,
+              actorId: actor,
+              ...(input.materialIds?.length ? { materialIds: input.materialIds } : {}),
+            });
+          }
+        });
+        yield* capture(saved);
+        yield* wake(taskId);
+        return { taskId };
+      },
+    ),
     wakePending,
     awaitIdle: Effect.fn("WorkbenchGoals.awaitIdle")((taskId) =>
       Effect.suspend(() => {

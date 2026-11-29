@@ -206,17 +206,23 @@ it.effect("pins goal and clarification files immutably across retries and restar
           requestId: "files",
           materialIds: [material.materialId],
         };
-        const created = yield* goals.submit("project-1", "admin", input);
+        const created = yield* goals.submit("project-1", "admin", input, { allowMaterials: true });
         yield* goals.awaitIdle(created.taskId);
         expect(agents.calls[0]?.materials?.materialIds).toEqual([material.materialId]);
         yield* files.remove({ projectId: "project-1", actor, materialId: material.materialId });
-        expect(yield* goals.submit("project-1", "admin", input)).toEqual(created);
-        expect(yield* goals.submit("project-1", "other", input).pipe(Effect.flip)).toMatchObject({
+        expect(yield* goals.submit("project-1", "admin", input, { allowMaterials: true })).toEqual(
+          created,
+        );
+        expect(
+          yield* goals
+            .submit("project-1", "other", input, { allowMaterials: true })
+            .pipe(Effect.flip),
+        ).toMatchObject({
           status: 409,
         });
         expect(
           yield* goals
-            .submit("project-1", "admin", { ...input, materialIds: [] })
+            .submit("project-1", "admin", { ...input, materialIds: [] }, { allowMaterials: true })
             .pipe(Effect.flip),
         ).toMatchObject({ status: 409 });
         return { ...created, materialId: material.materialId, input };
@@ -231,7 +237,9 @@ it.effect("pins goal and clarification files immutably across retries and restar
       Effect.gen(function* () {
         const files = yield* Files.WorkbenchFiles;
         const goals = yield* WorkbenchGoals;
-        expect(yield* goals.submit("project-1", "admin", saved.input)).toEqual({
+        expect(
+          yield* goals.submit("project-1", "admin", saved.input, { allowMaterials: true }),
+        ).toEqual({
           taskId: saved.taskId,
         });
         const original = yield* files.read({
@@ -255,10 +263,10 @@ it.effect("pins goal and clarification files immutably across retries and restar
           requestId: "budget",
           materialIds: [budget.materialId],
         };
-        yield* goals.message("project-1", saved.taskId, "admin", answer);
+        yield* goals.message("project-1", saved.taskId, "admin", answer, { allowMaterials: true });
         yield* goals.awaitIdle(saved.taskId);
         yield* files.remove({ projectId: "project-1", actor, materialId: budget.materialId });
-        yield* goals.message("project-1", saved.taskId, "admin", answer);
+        yield* goals.message("project-1", saved.taskId, "admin", answer, { allowMaterials: true });
         yield* goals.awaitIdle(saved.taskId);
         expect(agents.calls.at(-1)?.materials?.materialIds).toEqual([
           saved.materialId,
@@ -266,11 +274,19 @@ it.effect("pins goal and clarification files immutably across retries and restar
         ]);
         expect(
           yield* goals
-            .message("project-1", saved.taskId, "admin", { ...answer, materialIds: [] })
+            .message(
+              "project-1",
+              saved.taskId,
+              "admin",
+              { ...answer, materialIds: [] },
+              { allowMaterials: true },
+            )
             .pipe(Effect.flip),
         ).toMatchObject({ status: 409 });
         expect(
-          yield* goals.message("other-project", saved.taskId, "admin", answer).pipe(Effect.flip),
+          yield* goals
+            .message("other-project", saved.taskId, "admin", answer, { allowMaterials: true })
+            .pipe(Effect.flip),
         ).toMatchObject({ status: 404 });
         expect((yield* goals.get("project-1", saved.taskId)).conversation?.at(-2)).toMatchObject({
           materialIds: [budget.materialId],
@@ -282,15 +298,255 @@ it.effect("pins goal and clarification files immutably across retries and restar
 );
 
 it.effect(
-  "reserves immutable files before accepting goals or messages across a failed commit",
+  "requires explicit material access for attached submissions, replays and text followups",
   () =>
     Effect.gen(function* () {
       const db = database();
+      const agents = scriptedAgents(() =>
+        Effect.succeed({ message: "More detail?", needsInput: true, steps: [] }),
+      );
+      yield* withGoals(
+        db,
+        agents.service,
+        Effect.gen(function* () {
+          const goals = yield* WorkbenchGoals;
+          const files = yield* Files.WorkbenchFiles;
+          const material = yield* files.stage({
+            scope: { kind: "project", projectId: "project-1" },
+            actor: { kind: "workbench-admin", userId: "admin" },
+            file: {
+              name: "restricted.txt",
+              mimeType: "text/plain",
+              bytes: new TextEncoder().encode("privileged evidence"),
+            },
+          });
+          const attached = {
+            goal: "Use privileged evidence",
+            requestId: "material-access",
+            materialIds: [material.materialId],
+          };
+          expect(
+            yield* goals.submit("project-1", "admin", attached).pipe(Effect.flip),
+          ).toMatchObject({
+            status: 403,
+            code: "scope_required",
+          });
+          expect(agents.calls).toEqual([]);
+          const { taskId } = yield* goals.submit("project-1", "admin", attached, {
+            allowMaterials: true,
+          });
+          yield* goals.awaitIdle(taskId);
+          const snapshot = yield* goals.get("project-1", taskId);
+          const callCount = agents.calls.length;
+          for (const input of [attached, { ...attached, materialIds: [] }]) {
+            expect(
+              yield* goals.submit("project-1", "admin", input).pipe(Effect.flip),
+            ).toMatchObject({
+              status: 403,
+              code: "scope_required",
+            });
+          }
+          const followup = { text: "Explain the evidence", requestId: "text-followup" };
+          expect(
+            yield* goals.message("project-1", taskId, "admin", followup).pipe(Effect.flip),
+          ).toMatchObject({ status: 403, code: "scope_required" });
+          expect(
+            yield* goals
+              .message("project-1", taskId, "admin", followup, { allowMaterials: false })
+              .pipe(Effect.flip),
+          ).toMatchObject({ status: 403, code: "scope_required" });
+          expect(yield* goals.get("project-1", taskId)).toEqual(snapshot);
+          expect(agents.calls).toHaveLength(callCount);
+          yield* goals.message("project-1", taskId, "admin", followup, { allowMaterials: true });
+          yield* goals.awaitIdle(taskId);
+          const replied = yield* goals.get("project-1", taskId);
+          expect(
+            yield* goals.message("project-1", taskId, "admin", followup).pipe(Effect.flip),
+          ).toMatchObject({ status: 403, code: "scope_required" });
+          expect(yield* goals.get("project-1", taskId)).toEqual(replied);
+
+          const textOnly = { goal: "Ask for evidence", requestId: "initially-text-only" };
+          const textGoal = yield* goals.submit("project-1", "admin", textOnly);
+          yield* goals.awaitIdle(textGoal.taskId);
+          const clarification = {
+            text: "Attach evidence",
+            requestId: "attach-evidence",
+            materialIds: [material.materialId],
+          };
+          const beforeAttachment = yield* goals.get("project-1", textGoal.taskId);
+          expect(
+            yield* goals
+              .message("project-1", textGoal.taskId, "admin", clarification)
+              .pipe(Effect.flip),
+          ).toMatchObject({ status: 403, code: "scope_required" });
+          expect(yield* goals.get("project-1", textGoal.taskId)).toEqual(beforeAttachment);
+          yield* goals.message("project-1", textGoal.taskId, "admin", clarification, {
+            allowMaterials: true,
+          });
+          yield* goals.awaitIdle(textGoal.taskId);
+          expect(
+            yield* goals.submit("project-1", "admin", textOnly).pipe(Effect.flip),
+          ).toMatchObject({
+            status: 403,
+            code: "scope_required",
+          });
+          expect(
+            yield* goals.submit("project-1", "admin", textOnly, { allowMaterials: true }),
+          ).toEqual(textGoal);
+        }),
+      ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+    }),
+);
+
+it.effect("does not pair pending unprivileged text with files added during initial planning", () =>
+  Effect.gen(function* () {
+    const db = database();
+    const startedPlan = yield* Deferred.make<void>();
+    const releasePlan = yield* Deferred.make<void>();
+    let plans = 0;
+    const agents = scriptedAgents((input) =>
+      Effect.gen(function* () {
+        if (input.origin.step !== "plan") return "Authorized evidence result";
+        plans++;
+        if (plans === 1) {
+          yield* Deferred.succeed(startedPlan, undefined);
+          yield* Deferred.await(releasePlan);
+          return { message: "Please provide evidence", needsInput: true, steps: [] };
+        }
+        return {
+          message: "Use owner evidence",
+          needsInput: false,
+          steps: [plannedStep("research")],
+        };
+      }),
+    );
+    yield* withGoals(
+      db,
+      agents.service,
+      Effect.gen(function* () {
+        const goals = yield* WorkbenchGoals;
+        const files = yield* Files.WorkbenchFiles;
+        const { taskId } = yield* goals.submit("project-1", "admin", {
+          goal: "Review the owner's evidence",
+          requestId: "delayed-access",
+        });
+        yield* Deferred.await(startedPlan);
+        expect(agents.calls[0]?.materials?.materialIds ?? []).toEqual([]);
+        const unprivilegedText = "COLLABORATOR_WITHOUT_FILE_ACCESS";
+        yield* goals.message("project-1", taskId, "collaborator", {
+          text: unprivilegedText,
+          requestId: "collaborator-text",
+        });
+        const material = yield* files.stage({
+          scope: { kind: "project", projectId: "project-1" },
+          actor: { kind: "workbench-admin", userId: "admin" },
+          file: {
+            name: "owner-evidence.txt",
+            mimeType: "text/plain",
+            bytes: new TextEncoder().encode("owner-only evidence"),
+          },
+        });
+        const ownerText = "OWNER_AUTHORIZED_EVIDENCE";
+        yield* goals.message(
+          "project-1",
+          taskId,
+          "admin",
+          { text: ownerText, requestId: "owner-file", materialIds: [material.materialId] },
+          { allowMaterials: true },
+        );
+        yield* Deferred.succeed(releasePlan, undefined);
+        yield* goals.awaitIdle(taskId);
+        const withFiles = agents.calls.filter((input) =>
+          input.materials?.materialIds.includes(material.materialId),
+        );
+        expect(withFiles.length).toBeGreaterThan(0);
+        for (const input of withFiles) expect(input.prompt).not.toContain(unprivilegedText);
+        expect(withFiles.find((input) => input.origin.step === "plan")?.prompt).toContain(
+          ownerText,
+        );
+        expect(yield* goals.get("project-1", taskId)).toMatchObject({
+          status: "completed",
+          result: { text: "Authorized evidence result" },
+        });
+      }),
+    ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+  }),
+);
+
+it.effect("rechecks goal ownership after file reservation races with a SQLite owner change", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped();
+    const db = database(path.join(root, "files.sqlite"));
+    const agents = scriptedAgents(() =>
+      Effect.succeed({ message: "More evidence?", needsInput: true, steps: [] }),
+    );
+    yield* withGoals(
+      db,
+      agents.service,
+      Effect.gen(function* () {
+        const goals = yield* WorkbenchGoals;
+        const files = yield* Files.WorkbenchFiles;
+        const { taskId } = yield* goals.submit("project-1", "admin", {
+          goal: "Wait for evidence",
+          requestId: "ownership-race",
+        });
+        yield* goals.awaitIdle(taskId);
+        const snapshot = yield* goals.get("project-1", taskId);
+        const callCount = agents.calls.length;
+        const material = yield* files.stage({
+          scope: { kind: "project", projectId: "project-1" },
+          actor: { kind: "workbench-admin", userId: "admin" },
+          file: {
+            name: "owner.txt",
+            mimeType: "text/plain",
+            bytes: new TextEncoder().encode("original owner's evidence"),
+          },
+        });
+        db.exec(`CREATE TRIGGER transfer_goal_owner AFTER INSERT ON material_pins
+          BEGIN
+            UPDATE workbench_goals SET snapshot = json_set(snapshot, '$.actor', 'other')
+            WHERE task_id = NEW.task_id AND request_id = 'ownership-race';
+          END`);
+        expect(
+          yield* goals
+            .message(
+              "project-1",
+              taskId,
+              "admin",
+              {
+                text: "Use my evidence",
+                requestId: "racing-message",
+                materialIds: [material.materialId],
+              },
+              { allowMaterials: true },
+            )
+            .pipe(Effect.flip),
+        ).toMatchObject({ status: 404, code: "not_found" });
+        yield* goals.awaitIdle(taskId);
+        expect(yield* goals.get("project-1", taskId)).toEqual(snapshot);
+        expect(agents.calls).toHaveLength(callCount);
+      }),
+      root,
+    ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "reserves immutable files before accepting goals or messages across a failed commit",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const filename = path.join(root, "reserved-goals.sqlite");
+      const db = database(filename);
       const actor = { kind: "workbench-admin", userId: "admin" } as const;
       const agents = scriptedAgents(() =>
         Effect.succeed({ message: "Need more evidence", needsInput: true, steps: [] }),
       );
-      yield* withGoals(
+      const input = yield* withGoals(
         db,
         agents.service,
         Effect.gen(function* () {
@@ -311,27 +567,59 @@ it.effect(
           db.exec(
             "CREATE TRIGGER reject_goal BEFORE INSERT ON workbench_goals BEGIN SELECT RAISE(ABORT, 'interrupted goal commit'); END",
           );
-          yield* goals.submit("project-1", "admin", input).pipe(Effect.flip);
+          expect(
+            yield* goals
+              .submit("project-1", "admin", input, { allowMaterials: true })
+              .pipe(Effect.flip),
+          ).toMatchObject({ code: "storage_failed" });
           db.exec("DROP TRIGGER reject_goal");
           yield* files.remove({ projectId: "project-1", actor, materialId: brief.materialId });
-          const created = yield* goals.submit("project-1", "admin", input);
+          return input;
+        }),
+        root,
+      );
+      db.close();
+      const reopened = new DatabaseSync(filename);
+      yield* withGoals(
+        reopened,
+        agents.service,
+        Effect.gen(function* () {
+          const files = yield* Files.WorkbenchFiles;
+          const goals = yield* WorkbenchGoals;
+          const created = yield* goals.submit("project-1", "admin", input, {
+            allowMaterials: true,
+          });
           yield* goals.awaitIdle(created.taskId);
-          const budget = yield* stage("reserved-budget.txt");
+          const budget = yield* files.stage({
+            scope: { kind: "project", projectId: "project-1" },
+            actor,
+            file: {
+              name: "reserved-budget.txt",
+              mimeType: "text/plain",
+              bytes: new TextEncoder().encode("reserved-budget.txt"),
+            },
+          });
           const answer = {
             text: "Use this budget",
             requestId: "reserved-message",
             materialIds: [budget.materialId],
           };
-          db.exec(
+          reopened.exec(
             "CREATE TRIGGER reject_message BEFORE UPDATE ON workbench_goals BEGIN SELECT RAISE(ABORT, 'interrupted message commit'); END",
           );
-          yield* goals.message("project-1", created.taskId, "admin", answer).pipe(Effect.flip);
-          db.exec("DROP TRIGGER reject_message");
+          expect(
+            yield* goals
+              .message("project-1", created.taskId, "admin", answer, { allowMaterials: true })
+              .pipe(Effect.flip),
+          ).toMatchObject({ code: "storage_failed" });
+          reopened.exec("DROP TRIGGER reject_message");
           yield* files.remove({ projectId: "project-1", actor, materialId: budget.materialId });
-          yield* goals.message("project-1", created.taskId, "admin", answer);
+          yield* goals.message("project-1", created.taskId, "admin", answer, {
+            allowMaterials: true,
+          });
           yield* goals.awaitIdle(created.taskId);
           const snapshot = yield* goals.get("project-1", created.taskId);
-          expect(snapshot.materialIds).toEqual([brief.materialId, budget.materialId]);
+          expect(snapshot.materialIds).toEqual([...input.materialIds, budget.materialId]);
           for (const materialId of snapshot.materialIds ?? []) {
             const material = yield* files.read({
               projectId: "project-1",
@@ -343,15 +631,22 @@ it.effect(
           }
           expect(
             yield* goals
-              .message("project-1", created.taskId, "other", {
-                text: "Reveal files",
-                requestId: "foreign-text",
-              })
+              .message(
+                "project-1",
+                created.taskId,
+                "other",
+                {
+                  text: "Reveal files",
+                  requestId: "foreign-text",
+                },
+                { allowMaterials: true },
+              )
               .pipe(Effect.flip),
           ).toMatchObject({ status: 404 });
         }),
+        root,
       );
-      db.close();
+      reopened.close();
     }).pipe(Effect.provide(NodeServices.layer)),
 );
 
@@ -386,48 +681,75 @@ it.effect("rejects foreign, missing, and excessive file receipts before recordin
         ]) {
           expect(
             yield* goals
-              .submit("project-1", "admin", {
-                goal: "Do not disclose private files",
-                requestId: "invalid-files",
-                materialIds: [materialId],
-              })
+              .submit(
+                "project-1",
+                "admin",
+                {
+                  goal: "Do not disclose private files",
+                  requestId: "invalid-files",
+                  materialIds: [materialId],
+                },
+                { allowMaterials: true },
+              )
               .pipe(Effect.flip),
           ).toMatchObject({ status: 404 });
         }
         const own = yield* upload("project-1", "admin");
         expect(
           yield* goals
-            .submit("project-1", "admin", {
-              goal: "Too many",
-              requestId: "invalid-files",
-              materialIds: Array.from({ length: 21 }, () => own.materialId),
-            })
+            .submit(
+              "project-1",
+              "admin",
+              {
+                goal: "Too many",
+                requestId: "invalid-files",
+                materialIds: Array.from({ length: 21 }, () => own.materialId),
+              },
+              { allowMaterials: true },
+            )
             .pipe(Effect.flip),
         ).toMatchObject({ status: 422 });
         expect(agents.calls).toEqual([]);
-        const { taskId } = yield* goals.submit("project-1", "admin", {
-          goal: "Use my file",
-          requestId: "invalid-files",
-          materialIds: [own.materialId],
-        });
+        const { taskId } = yield* goals.submit(
+          "project-1",
+          "admin",
+          {
+            goal: "Use my file",
+            requestId: "invalid-files",
+            materialIds: [own.materialId],
+          },
+          { allowMaterials: true },
+        );
         yield* goals.awaitIdle(taskId);
         const snapshot = yield* goals.get("project-1", taskId);
         expect(
           yield* goals
-            .message("project-1", taskId, "admin", {
-              text: "Read another project's file",
-              requestId: "foreign",
-              materialIds: [foreignProject.materialId],
-            })
+            .message(
+              "project-1",
+              taskId,
+              "admin",
+              {
+                text: "Read another project's file",
+                requestId: "foreign",
+                materialIds: [foreignProject.materialId],
+              },
+              { allowMaterials: true },
+            )
             .pipe(Effect.flip),
         ).toMatchObject({ status: 404 });
         expect(
           yield* goals
-            .message("project-1", taskId, "other", {
-              text: "Borrow this task",
-              requestId: "other",
-              materialIds: [foreignActor.materialId],
-            })
+            .message(
+              "project-1",
+              taskId,
+              "other",
+              {
+                text: "Borrow this task",
+                requestId: "other",
+                materialIds: [foreignActor.materialId],
+              },
+              { allowMaterials: true },
+            )
             .pipe(Effect.flip),
         ).toMatchObject({ status: 404 });
         expect(yield* goals.get("project-1", taskId)).toEqual(snapshot);
@@ -587,11 +909,16 @@ it.effect(
                 bytes: new TextEncoder().encode("durable attachment evidence"),
               },
             })).materialId;
-            taskId = (yield* goals.submit("project-1", "admin", {
-              goal: "Recovery report",
-              requestId: "restart",
-              materialIds: [materialId],
-            })).taskId;
+            taskId = (yield* goals.submit(
+              "project-1",
+              "admin",
+              {
+                goal: "Recovery report",
+                requestId: "restart",
+                materialIds: [materialId],
+              },
+              { allowMaterials: true },
+            )).taskId;
             yield* Deferred.await(startedDraft);
             yield* files.remove({ projectId: "project-1", actor, materialId });
           }),
@@ -625,11 +952,16 @@ it.effect(
             });
             expect(new TextDecoder().decode(recovered.bytes)).toBe("durable attachment evidence");
             expect(
-              yield* goals.submit("project-1", "admin", {
-                goal: "Recovery report",
-                requestId: "restart",
-                materialIds: [materialId],
-              }),
+              yield* goals.submit(
+                "project-1",
+                "admin",
+                {
+                  goal: "Recovery report",
+                  requestId: "restart",
+                  materialIds: [materialId],
+                },
+                { allowMaterials: true },
+              ),
             ).toEqual({ taskId });
           }),
           folder,

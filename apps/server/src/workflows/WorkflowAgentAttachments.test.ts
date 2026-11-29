@@ -223,10 +223,15 @@ it.effect(
           },
           "goal-project-request",
         );
-        const goal = openGoalStore(goalDatabase).create("goal-project", "owner", {
-          goal: "Review applicants",
-          requestId: "root-goal-request",
-        });
+        const goal = openGoalStore(goalDatabase).create(
+          "goal-project",
+          "owner",
+          {
+            goal: "Review applicants",
+            requestId: "root-goal-request",
+          },
+          () => undefined,
+        );
         const fileLayer = Files.layerAt({ storageRoot: `${root}/files` }).pipe(
           Layer.provide(layerTasks),
         );

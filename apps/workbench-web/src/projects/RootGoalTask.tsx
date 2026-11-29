@@ -150,7 +150,12 @@ export function RootGoalTask({ project, taskId }: { project: Project; taskId: st
                     {snapshot.conversation.map((entry) => (
                       <li key={entry.id}>
                         <p className="product-muted">
-                          {entry.role === "user" ? "用户" : "根节点"} · {entry.actorId}
+                          {entry.role === "user"
+                            ? "用户"
+                            : entry.id.startsWith("rejected/") && entry.actorId === "workbench"
+                              ? "工作台"
+                              : "根节点"}{" "}
+                          · {entry.actorId}
                         </p>
                         <p className="root-goal-copy">{entry.text}</p>
                         <GoalMaterialLinks

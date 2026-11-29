@@ -513,6 +513,19 @@ it.effect("requires file scopes for text-only follow-ups reusing persisted attac
           })
         ).status,
       ).toBe(403);
+      const initial = { goal: "Wait for evidence", requestId: "scope-replay" };
+      const createdWithoutFiles = await send(handler, "POST", path, admin, initial);
+      const original = (await createdWithoutFiles.json()) as { taskId: string };
+      expect(
+        (
+          await send(handler, "POST", `${path}/${original.taskId}/messages`, admin, {
+            text: "Evidence attached",
+            requestId: "scope-replay-materials",
+            materialIds: [receipt.materialId],
+          })
+        ).status,
+      ).toBe(200);
+      expect((await send(handler, "POST", path, restricted, initial)).status).toBe(403);
     },
     { question: true },
   ),
