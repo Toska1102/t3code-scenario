@@ -1,10 +1,14 @@
 import { rootStatus } from "./RootGoalContent";
 
-export function RootGoalProgress({ steps }: { steps: Record<string, unknown>[] }) {
+export function RootGoalProgress({ steps, selectedStepId, onSelectStep }: {
+  steps: Record<string, unknown>[];
+  selectedStepId?: string | undefined;
+  onSelectStep?: (stepId: string) => void;
+}) {
   const nodes = steps.map((step, index) => ({
     id: String(step.stepId ?? step.id ?? index),
     title: String(step.title ?? step.name ?? `子任务 ${index + 1}`),
-    executor: typeof step.executor === "string" ? step.executor : "团队岗位",
+    executor: String(step.executor ?? step.nodeId ?? "团队岗位"),
     status: String(step.status ?? "pending"),
     dependencies: Array.isArray(step.dependsOn) ? step.dependsOn.map(String) : [],
   }));
@@ -33,6 +37,8 @@ export function RootGoalProgress({ steps }: { steps: Record<string, unknown>[] }
           <ol key={column} className="root-goal-graph-column">
             {entries.map((node) => (
               <li key={node.id} className="root-goal-graph-node">
+                <button type="button" aria-label={`查看${node.title}`}
+                  aria-pressed={selectedStepId === node.id} onClick={() => onSelectStep?.(node.id)}>
                 <strong>{node.title}</strong>
                 <span>
                   {node.executor} · {rootStatus(node.status)}
@@ -42,6 +48,7 @@ export function RootGoalProgress({ steps }: { steps: Record<string, unknown>[] }
                     前置 · {node.dependencies.map((id) => byId.get(id)?.title ?? id).join("、")}
                   </small>
                 )}
+                </button>
               </li>
             ))}
           </ol>

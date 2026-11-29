@@ -1,0 +1,84 @@
+import { useEffect, useState } from "react";
+import type { WorkbenchGoalStepActivity } from "../../../../packages/contracts/src/workbenchGoals";
+import type { ChatMessage } from "../workbench/task-detail/conversations";
+import { ConversationMessages } from "../workbench/task-detail/ConversationMessages";
+import { ActivityRail } from "../workbench/task-detail/ActivityRail";
+import { rootGoalClient } from "./rootGoalClient";
+import { RootGoalContent, rootStatus } from "./RootGoalContent";
+
+export function RootGoalStepDetails({ projectId, taskId, stepId, title, step, onClose, onSelectStep }: {
+  projectId: string;
+  taskId: string;
+  stepId: string;
+  title: string;
+  step: Record<string, unknown>;
+  onClose: () => void;
+  onSelectStep: (stepId: string) => void;
+}) {
+  const attempt = typeof step.attempt === "number" ? step.attempt : 1;
+  const [history, setHistory] = useState<readonly ChatMessage[]>([]);
+  const [historyError, setHistoryError] = useState<string>();
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [historyRevision, setHistoryRevision] = useState(0);
+  const [activity, setActivity] = useState<WorkbenchGoalStepActivity>();
+  const [activityError, setActivityError] = useState<string>();
+  const [activityLoading, setActivityLoading] = useState(true);
+  const [activityRevision, setActivityRevision] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    setHistoryLoading(true);
+    void rootGoalClient.stepHistory(projectId, taskId, stepId, controller.signal, setHistory).then(
+      () => { if (!controller.signal.aborted) { setHistoryError(undefined); setHistoryLoading(false); } },
+      (cause: unknown) => { if (!controller.signal.aborted) {
+        setHistoryError(cause instanceof Error ? cause.message : "内部线程记录读取失败。");
+        setHistoryLoading(false);
+      } },
+    );
+    return () => controller.abort();
+  }, [projectId, taskId, stepId, attempt, historyRevision]);
+  useEffect(() => {
+    const controller = new AbortController();
+    setActivityLoading(true);
+    void rootGoalClient.stepActivity(projectId, taskId, stepId, attempt, controller.signal).then(
+      (value) => { if (!controller.signal.aborted) { setActivity(value); setActivityError(undefined); setActivityLoading(false); } },
+      (cause: unknown) => { if (!controller.signal.aborted) {
+        setActivityError(cause instanceof Error ? cause.message : "AgentTrail 活动读取失败。");
+        setActivityLoading(false);
+      } },
+    );
+    return () => controller.abort();
+  }, [projectId, taskId, stepId, attempt, activityRevision]);
+  return <section className="root-goal-step-detail" aria-label={`${title} · 第 ${attempt} 次尝试`}>
+    <header className="product-title-row">
+      <div><h3>{title} · 第 {attempt} 次尝试</h3>
+        <p className="product-muted">{String(step.nodeId ?? step.executor ?? "团队岗位")} · {rootStatus(String(step.status ?? "pending"))}</p>
+      </div>
+      <button className="product-button" onClick={onClose}>返回任务总览</button>
+    </header>
+    <div className="root-goal-step-grid">
+      <div className="root-goal-section root-goal-step-records">
+        <section aria-label="步骤输入与产出" className="root-goal-section">
+          <h3>输入与产出</h3>
+          <RootGoalContent value={{ input: step.input, output: step.output ?? "尚无产出", message: step.message }} />
+        </section>
+        <section aria-label="内部线程记录" className="root-goal-section">
+          <div className="product-title-row"><h3>内部线程记录</h3>
+            <button className="product-button" disabled={historyLoading} onClick={() => setHistoryRevision((value) => value + 1)}>
+              {historyError ? "重试内部线程记录" : "刷新内部线程记录"}
+            </button>
+          </div>
+          <p className="product-muted">只读记录。如需补充信息，请返回根节点会话。</p>
+          {historyLoading && <p role="status">正在读取内部线程记录…</p>}
+          {historyError && <p role="alert" className="product-error">{historyError}</p>}
+          {!historyLoading && !historyError && history.length === 0 && <p>此尝试暂无内部线程记录。</p>}
+          <ConversationMessages messages={history} />
+        </section>
+      </div>
+      <ActivityRail feedTitle="AgentTrail · 步骤活动" activities={activity?.activities ?? []}
+        agentTrail={activityError ? { available: false, reason: activityError } : activity?.agentTrail ?? { available: false, reason: "正在读取 AgentTrail…" }}
+        stepIds={new Set([stepId])} focusedStepId={null} onJumpToStep={onSelectStep}
+        onClearStepFocus={onClose} onRetryAgentTrail={() => setActivityRevision((value) => value + 1)} retrying={activityLoading}
+      />
+    </div>
+  </section>;
+}

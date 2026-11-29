@@ -15,6 +15,7 @@ export function ActivityRail({
   onJumpToStep,
   onClearStepFocus,
   onRetryAgentTrail,
+  retrying = false,
 }: {
   feedTitle: string;
   activities: readonly ActivityItem[];
@@ -25,6 +26,7 @@ export function ActivityRail({
   onJumpToStep: (stepId: string) => void;
   onClearStepFocus: () => void;
   onRetryAgentTrail: () => void;
+  retrying?: boolean;
 }) {
   const focusedActivities =
     focusedStepId !== null
@@ -53,9 +55,10 @@ export function ActivityRail({
           <button
             type="button"
             onClick={onRetryAgentTrail}
+            disabled={retrying}
             className="mt-2 rounded-md border border-[#2A384B] px-3 py-1 text-xs text-[#F3F4F7] hover:bg-[#16233A]"
           >
-            重试 AgentTrail
+            {retrying ? "正在重试 AgentTrail…" : "重试 AgentTrail"}
           </button>
         </div>
       ) : null}

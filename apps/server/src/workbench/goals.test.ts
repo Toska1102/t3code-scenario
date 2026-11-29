@@ -2,7 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as WorkbenchFiles from "./files/bootstrap.ts";
 import * as FileRoutes from "./files/http.ts";
-import { EnvironmentHttpApi, ProjectId } from "@t3tools/contracts";
+import { EnvironmentHttpApi, MessageId, OrchestrationV2ProjectedTurnItem, ProjectId, ThreadId } from "@t3tools/contracts";
 import { vi } from "vite-plus/test";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -24,11 +24,20 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import * as Schema from "effect/Schema";
+import * as DateTime from "effect/DateTime";
+import * as Stream from "effect/Stream";
 import { WorkbenchGoalSnapshot } from "../../../../packages/contracts/src/workbenchGoals.ts";
 import type { WorkbenchTaskReviewState } from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore.ts";
 import { WorkflowAgentError, WorkflowAgents } from "../workflows/WorkflowAgents.ts";
 import { layerSchema } from "../../../../packages/workbench-adapters/src/sqlite/schema.ts";
-import { GoalProject } from "./goalProjectLocation.ts";
+import { GoalProject, goalNativeProjectId } from "./goalProjectLocation.ts";
+import * as GoalStepDetails from "./GoalStepDetails.ts";
+import * as GoalStepRoutes from "./goalStepRoutes.ts";
+import * as TaskDetailThreads from "./TaskDetailThreads.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
+import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
+import type { TaskDetailHistoryPage } from "@t3tools/contracts";
 import * as Goals from "./WorkbenchGoals.ts";
 import * as GoalStore from "./WorkbenchGoalStore.ts";
 import * as GoalRoutes from "./goals.ts";
@@ -107,16 +116,19 @@ const withServer = <Value>(
     handler: (request: Request) => Promise<Response>,
     calls: string[],
     awaitIdle: (taskId: string) => Effect.Effect<void>,
+    store: () => ReturnType<typeof GoalStore.openGoalStore>,
   ) => Promise<Value> | Effect.Effect<Value>,
   options: {
     question?: boolean;
     failFollowup?: boolean;
     review?: boolean;
+    existingProjectId?: string; historyPages?: boolean; foreignHistoryProject?: boolean;
     resolve?: GoalProject["Service"]["resolve"];
   } = {},
 ) => {
   const calls: string[] = [];
   let goals: Goals.WorkbenchGoals["Service"];
+  let persisted: ReturnType<typeof GoalStore.openGoalStore>;
   const requests = new Map<string, string>();
   const agents = Layer.succeed(
     WorkflowAgents,
@@ -185,12 +197,18 @@ const withServer = <Value>(
       } as never,
     ]),
   });
+  const goalProjects = Layer.effect(GoalProject, Effect.map(ServerConfig.ServerConfig, ({ stateDir }) => ({
+    resolve: options.resolve ?? ((projectId: string, directory: string | null) =>
+      Effect.succeed(ProjectId.make(options.existingProjectId ?? goalNativeProjectId(stateDir, projectId, directory)))),
+    find: (projectId: string, directory: string | null) => {
+      expect(directory).toBe("/tmp/goal-http");
+      return Effect.succeed(ProjectId.make(options.existingProjectId ?? goalNativeProjectId(stateDir, projectId, directory)));
+    },
+  })));
   const goalLayer = Goals.layer.pipe(
     Layer.provide(WorkbenchFiles.layerService),
     Layer.provide(
-      Layer.succeed(GoalProject, {
-        resolve: options.resolve ?? (() => Effect.succeed(ProjectId.make("native-project"))),
-      }),
+      goalProjects,
     ),
     Layer.provide(GoalStore.layerDatabase),
     Layer.provide(agents),
@@ -207,6 +225,50 @@ const withServer = <Value>(
     Layer.provide(ServerEnvironment.layerIdentity),
   );
   const routes = Layer.mergeAll(
+    GoalStepRoutes.layer.pipe(
+      Layer.provide(Layer.unwrap(Effect.map(GoalStore.GoalDatabase, ({ database }) => {
+        persisted = GoalStore.openGoalStore(database);
+        return GoalStepDetails.layer;
+      }))),
+      Layer.provide(GoalStore.layerDatabase),
+      Layer.provide(TaskDetailThreads.layer),
+      Layer.provide(goalProjects),
+      Layer.provide(Layer.mock(PeerMcpClient.PeerMcpClient)({})),
+      Layer.provide(Layer.unwrap(Effect.map(ServerConfig.ServerConfig, ({ stateDir }) => {
+        const shell = (threadId: ThreadId) => ({
+          ...liveThreadShell(threadId),
+          projectId: ProjectId.make(options.foreignHistoryProject ? "foreign-project" : options.existingProjectId ?? goalNativeProjectId(stateDir, "project-1", "/tmp/goal-http")),
+        });
+        const at = DateTime.makeUnsafe("2026-11-29T00:00:00Z");
+        return Layer.mock(ThreadManagement.ThreadManagementService)({
+          getThreadShell: (threadId) => Effect.succeed(shell(threadId)),
+          getTimelinePage: (threadId, page) => {
+            const position = (page.afterPosition ?? -1) + 1;
+            return Effect.succeed({
+            items: [Schema.decodeSync(OrchestrationV2ProjectedTurnItem)({
+              position, visibility: "local", sourceThreadId: threadId, sourceItemId: `item-${position}`,
+              item: {
+                id: `item-${position}`, threadId, runId: null, nodeId: null, providerThreadId: null,
+                providerTurnId: null, nativeItemRef: null, parentItemId: null, ordinal: 0,
+                status: "completed", title: null, startedAt: null, completedAt: null,
+                updatedAt: at, type: "assistant_message", messageId: `message-${position}`,
+                text: "Internal leaf evidence", streaming: false,
+              },
+            })], hasMore: options.historyPages === true && position === 0, hasEarlier: false, totalItems: options.historyPages ? 2 : 1,
+          }); },
+          getProjectThreadRecords: ({ threadId }, _fields, filter) => Effect.succeed({
+            ...idleThreadProjection(shell(threadId)),
+            messages: [{
+              id: filter?.messageIds?.[0] ?? MessageId.make("missing"), threadId, runId: null, nodeId: null,
+              role: "assistant", text: threadId === "thread-leaf" ? "Internal leaf evidence" : threadId,
+              attachments: [], streaming: false,
+              createdBy: "agent", creationSource: "web", createdAt: at, updatedAt: at,
+            }],
+          }),
+          streamDomainEvents: Stream.empty,
+        });
+      }))),
+    ),
     FileRoutes.layer.pipe(Layer.provide(WorkbenchFiles.layerService)),
     Layer.mergeAll(
       Layer.unwrap(
@@ -248,7 +310,7 @@ const withServer = <Value>(
     Effect.sync(() => HttpRouter.toWebHandler(routes, { disableLogger: true })),
     ({ handler }) =>
       Effect.suspend(() => {
-        const result = test(handler, calls, (taskId) => goals.awaitIdle(taskId));
+        const result = test(handler, calls, (taskId) => goals.awaitIdle(taskId), () => persisted);
         return Effect.isEffect(result) ? result : Effect.promise(() => result);
       }),
     ({ dispose }) => Effect.promise(dispose),
@@ -276,6 +338,137 @@ const signIn = async (handler: (request: Request) => Promise<Response>, token = 
   return response.headers.getSetCookie()[0]!.split(";", 1)[0]!;
 };
 const path = "/api/workbench/projects/project-1/goals";
+
+it.effect("reads a persisted goal's leaf history through authenticated project scope", () =>
+  withServer(async (handler, calls, awaitIdle) => {
+    const admin = await signIn(handler);
+    const submitted = await send(handler, "POST", path, admin, {
+      goal: "Research with internal history",
+      requestId: "history-goal",
+    });
+    const { taskId } = (await submitted.json()) as { taskId: string };
+    await Effect.runPromise(awaitIdle(taskId));
+    const historyPath = `${path}/${taskId}/steps/leaf/messages`;
+    const response = await send(handler, "GET", historyPath, admin);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      messages: [{ role: "assistant", text: "Internal leaf evidence" }],
+      nextCursor: null,
+    });
+    expect((await send(handler, "GET", historyPath)).status).toBe(401);
+    expect(
+      (await send(handler, "GET", historyPath.replace("project-1", "other-project"), admin))
+        .status,
+    ).toBe(404);
+    expect((await send(handler, "POST", historyPath, admin, { text: "Continue leaf" })).status)
+      .not.toBe(200);
+    expect(calls).toEqual(["plan", "leaf", "synthesis"]);
+  }),
+);
+
+it.effect("reads only the pinned leaf attempt and independently reports unavailable AgentTrail", () =>
+  withServer(async (handler, calls, awaitIdle, persisted) => {
+    const admin = await signIn(handler);
+    const submitted = await send(handler, "POST", path, admin, {
+      goal: "Pinned attempt evidence", requestId: "pinned-history",
+    });
+    const { taskId } = (await submitted.json()) as { taskId: string };
+    await Effect.runPromise(awaitIdle(taskId));
+    const store = persisted();
+    store.mutate(taskId, (goal) => { goal.steps[0]!.attempt = 2; });
+    store.saveActivity(taskId, "leaf/leaf/2/saved", {
+      attempt: 1, turn: { threadId: "current-leaf", turnId: "current-turn" }, output: "Saved output",
+    });
+    store.saveActivity(taskId, "leaf/leaf/3/future", {
+      attempt: 1, turn: { threadId: "future-leaf", turnId: "future-turn" },
+    });
+    store.saveActivity(taskId, "plan/root", {
+      attempt: 1, turn: { threadId: "private-root", turnId: "root-turn" },
+    });
+    const stepPath = `${path}/${taskId}/steps/leaf`;
+    expect(await (await send(handler, "GET", `${stepPath}/messages`, admin)).json()).toMatchObject({
+      messages: [{ text: "current-leaf" }], nextCursor: null,
+    });
+    const activity = await send(handler, "GET", `${stepPath}/activity`, admin);
+    expect(activity.status).toBe(200);
+    expect(await activity.json()).toMatchObject({
+      stepId: "leaf", attempt: 2,
+      agentTrail: { available: false, reason: expect.stringContaining("AgentTrail") },
+      activities: [{ stepId: "leaf", actor: "T3" }],
+    });
+    for (const suffix of ["messages", "activity"]) {
+      for (const query of ["threadId=private-root", "projectId=other-project", "attempt=3", "environmentId=other"]) {
+        expect((await send(handler, "GET", `${stepPath}/${suffix}?${query}`, admin)).status).toBe(400);
+      }
+      expect((await send(handler, "GET", `${stepPath}/${suffix}`)).status).toBe(401);
+    }
+    const pairing = await send(handler, "POST", "/api/auth/pairing-token", admin, { scopes: ["settings:write"] });
+    const restricted = await signIn(handler, ((await pairing.json()) as { credential: string }).credential);
+    expect((await send(handler, "GET", `${stepPath}/messages`, restricted)).status).toBe(403);
+    expect((await send(handler, "GET", `${stepPath}/activity`, restricted)).status).toBe(403);
+    expect(calls).toEqual(["plan", "leaf", "synthesis"]);
+  }),
+);
+
+it.effect("reads historical leaf threads in an already registered native workspace", () =>
+  withServer(async (handler, _calls, awaitIdle) => {
+    const admin = await signIn(handler);
+    const submitted = await send(handler, "POST", path, admin, {
+      goal: "Use the existing workspace", requestId: "existing-project-history",
+    });
+    const { taskId } = await submitted.json() as { taskId: string };
+    await Effect.runPromise(awaitIdle(taskId));
+    const response = await send(handler, "GET", `${path}/${taskId}/steps/leaf/messages`, admin);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ messages: [{ text: "Internal leaf evidence" }] });
+  }, { existingProjectId: "registered-native-project" }),
+);
+
+it.effect("pages pinned history and rejects cursors after rebinding a leaf attempt", () =>
+  withServer(async (handler, _calls, awaitIdle, persisted) => {
+    const admin = await signIn(handler);
+    const submitted = await send(handler, "POST", path, admin, {
+      goal: "Paged goal", requestId: "paged-history",
+    });
+    const { taskId } = (await submitted.json()) as { taskId: string };
+    await Effect.runPromise(awaitIdle(taskId));
+    const historyPath = `${path}/${taskId}/steps/leaf/messages`;
+    const first = await (await send(handler, "GET", historyPath, admin)).json() as TaskDetailHistoryPage;
+    expect(first.messages.map((message) => message.id)).toEqual(["thread-leaf/message-0"]);
+    expect(first.nextCursor).not.toBeNull();
+    const query = new URLSearchParams(Object.entries(first.nextCursor!).map(([key, value]) => [key, String(value)]));
+    const next = await (await send(handler, "GET", `${historyPath}?${query}`, admin)).json() as TaskDetailHistoryPage;
+    expect(next.messages.map((message) => message.id)).toEqual(["thread-leaf/message-1"]);
+    expect(next.nextCursor).toBeNull();
+    for (const invalid of ["afterPosition=-2&stepIndex=0&binding=other", "stepIndex=0", "binding=a&binding=b", `${query}&stepIndex=0`]) {
+      expect((await send(handler, "GET", `${historyPath}?${invalid}`, admin)).status).toBe(400);
+    }
+    query.set("stepIndex", "1");
+    expect((await send(handler, "GET", `${historyPath}?${query}`, admin)).status).toBe(404);
+    query.set("stepIndex", "0");
+    persisted().mutate(taskId, (goal) => { goal.steps[0]!.attempt = 2; });
+    persisted().saveActivity(taskId, "leaf/leaf/2/new", {
+      attempt: 1, turn: { threadId: "replacement-leaf", turnId: "new-turn" },
+    });
+    expect((await send(handler, "GET", `${historyPath}?${query}`, admin)).status).toBe(404);
+    const fresh = await (await send(handler, "GET", historyPath, admin)).json() as TaskDetailHistoryPage;
+    expect(fresh.messages[0]!.text).toBe("replacement-leaf");
+    expect((await send(handler, "GET", `${path}/${taskId}/steps/missing/messages`, admin)).status).toBe(404);
+  }, { historyPages: true }),
+);
+
+it.effect("never reads a linked native thread owned by a different project", () =>
+  withServer(async (handler, _calls, awaitIdle) => {
+    const admin = await signIn(handler);
+    const submitted = await send(handler, "POST", path, admin, {
+      goal: "Foreign thread", requestId: "foreign-history",
+    });
+    const { taskId } = (await submitted.json()) as { taskId: string };
+    await Effect.runPromise(awaitIdle(taskId));
+    expect((await send(handler, "GET", `${path}/${taskId}/steps/leaf/messages`, admin)).status).toBe(503);
+    expect((await send(handler, "GET", `${path}/${taskId}`, admin)).status).toBe(200);
+  }, { foreignHistoryProject: true }),
+);
 
 it.effect("requires execution scope for goal mutations without restricting goal reads", () =>
   withServer((handler, calls, awaitIdle) =>

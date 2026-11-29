@@ -1,6 +1,8 @@
 import { workbenchFetch } from "../http";
 import { readResponse } from "./productClient";
-import type { WorkbenchGoalMessage } from "../../../../packages/contracts/src/workbenchGoals";
+import type { WorkbenchGoalMessage, WorkbenchGoalStepActivity } from "../../../../packages/contracts/src/workbenchGoals";
+import { readTaskHistory } from "../workbench/task-detail/httpAdapter";
+import type { ChatMessage } from "../workbench/task-detail/conversations";
 
 export interface RootGoalSnapshot {
   taskId: string;
@@ -38,6 +40,18 @@ async function post(path: string, body: object, signal: AbortSignal) {
 }
 
 export const rootGoalClient = {
+  stepHistory(projectId: string, taskId: string, stepId: string, signal: AbortSignal, onMessages: (messages: ChatMessage[]) => void) {
+    return readTaskHistory(`${taskPath(projectId, taskId)}/steps/${encodeURIComponent(stepId)}/messages`, workbenchFetch, signal, onMessages);
+  },
+  async stepActivity(projectId: string, taskId: string, stepId: string, attempt: number, signal: AbortSignal) {
+    const value = await readResponse<WorkbenchGoalStepActivity>(await workbenchFetch(
+      `${taskPath(projectId, taskId)}/steps/${encodeURIComponent(stepId)}/activity`,
+      { credentials: "same-origin", cache: "no-store", signal },
+    ));
+    if (value.stepId !== stepId || value.attempt !== attempt || !Array.isArray(value.activities) || typeof value.agentTrail?.available !== "boolean")
+      throw new Error("步骤活动已变化或数据不完整，请刷新任务。");
+    return value;
+  },
   async create(
     projectId: string,
     input: { goal: string; requestId: string; materialIds?: readonly string[] },

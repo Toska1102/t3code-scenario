@@ -1,4 +1,10 @@
 import * as Schema from "effect/Schema";
+import type { TaskDetailSnapshot } from "./workbenchTaskDetail.ts";
+
+export interface WorkbenchGoalStepActivity extends Pick<TaskDetailSnapshot, "agentTrail" | "activities"> {
+  readonly stepId: string;
+  readonly attempt: number;
+}
 
 const text = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(100_000));
 const requestId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200));

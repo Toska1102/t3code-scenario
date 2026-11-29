@@ -283,6 +283,18 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
         .get(taskId, key) as { snapshot: string } | undefined;
       return row ? (JSON.parse(row.snapshot) as GoalActivity) : { attempt: 1 };
     },
+    leafActivity(taskId: string, stepId: string, attempt: number) {
+      const prefix = `leaf/${stepId}/${attempt}/`;
+      const rows = database
+        .prepare(
+          "SELECT activity_key, snapshot FROM workbench_goal_activities WHERE task_id = ? ORDER BY rowid DESC",
+        )
+        .all(taskId) as Array<{ activity_key: string; snapshot: string }>;
+      const row = rows.find((entry) => entry.activity_key.startsWith(prefix));
+      return row
+        ? { key: row.activity_key, activity: JSON.parse(row.snapshot) as GoalActivity }
+        : undefined;
+    },
     saveActivity,
     started(taskId: string, key: string, state: GoalActivity, rootThread?: string) {
       transaction(() => {

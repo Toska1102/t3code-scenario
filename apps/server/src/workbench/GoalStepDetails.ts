@@ -1,0 +1,111 @@
+import type { TaskDetailHistoryCursor, TaskDetailHistoryPage } from "@t3tools/contracts";
+import type { WorkbenchGoalStepActivity } from "../../../../packages/contracts/src/workbenchGoals.ts";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+
+import { ServerConfig } from "../config.ts";
+import { goalNativeProjectId } from "./goalProjectLocation.ts";
+import { GoalDatabase, GoalError, openGoalStore } from "./WorkbenchGoalStore.ts";
+import * as TaskDetailThreads from "./TaskDetailThreads.ts";
+
+export class GoalStepDetails extends Context.Service<
+  GoalStepDetails,
+  {
+    readonly activity: (
+      projectId: string,
+      taskId: string,
+      stepId: string,
+    ) => Effect.Effect<WorkbenchGoalStepActivity, GoalError>;
+    readonly history: (
+      projectId: string,
+      taskId: string,
+      stepId: string,
+      cursor?: TaskDetailHistoryCursor,
+    ) => Effect.Effect<TaskDetailHistoryPage, GoalError>;
+  }
+>()("t3/workbench/GoalStepDetails") {}
+
+const missing = () =>
+  new GoalError({ status: 404, code: "not_found", message: "Goal step not found in this project." });
+const unavailable = () =>
+  new GoalError({ status: 503, code: "history_unavailable", message: "内部线程记录暂不可用，请重试。" });
+const encodeBinding = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
+const make = Effect.gen(function* () {
+  const { database } = yield* GoalDatabase;
+  const { stateDir } = yield* ServerConfig;
+  const threads = yield* TaskDetailThreads.TaskDetailThreads;
+  const store = yield* Effect.try({ try: () => openGoalStore(database), catch: unavailable });
+  const readStep = Effect.fn("GoalStepDetails.readStep")(function* (projectId: string, taskId: string, stepId: string) {
+    const goal = yield* Effect.try({ try: () => store.get(taskId), catch: missing });
+    if (goal.projectId !== projectId) return yield* missing();
+    const step = goal.steps.find((entry) => entry.id === stepId);
+    if (!step) return yield* missing();
+    const saved = yield* Effect.try({
+      try: () => store.leafActivity(taskId, stepId, step.attempt),
+      catch: unavailable,
+    });
+    return { goal, step, saved };
+  });
+  return GoalStepDetails.of({
+    activity: Effect.fn("GoalStepDetails.activity")(function* (projectId, taskId, stepId) {
+      const { step, saved } = yield* readStep(projectId, taskId, stepId);
+      const startedAt = saved?.activity.turn?.startedAt;
+      return {
+        stepId,
+        attempt: step.attempt,
+        agentTrail: {
+          available: false,
+          reason: "AgentTrail 未连接；任务、内部线程记录、产出与评审仍可查看。",
+        },
+        activities: saved?.activity.turn?.threadId ? [{
+          id: `${saved.key}/${saved.activity.attempt}/${step.status}`,
+          kind: "step" as const,
+          title: step.message ?? `内部线程运行 · ${step.status}`,
+          time: startedAt === undefined ? "时间未记录" : DateTime.formatIso(DateTime.makeUnsafe(startedAt)),
+          actor: "T3",
+          stepId,
+        }] : [],
+      };
+    }),
+    history: Effect.fn("GoalStepDetails.history")(function* (projectId, taskId, stepId, cursor) {
+      const { goal, step, saved } = yield* readStep(projectId, taskId, stepId);
+      if (!saved?.activity.turn?.threadId) {
+        if (cursor) return yield* missing();
+        return { messages: [], nextCursor: null };
+      }
+      if (!goal.executionContext) return yield* unavailable();
+      const target = {
+        projectId: goalNativeProjectId(stateDir, projectId, goal.executionContext.project),
+        threadId: saved.activity.turn.threadId,
+        environmentId: saved.activity.turn.environment ?? null,
+      };
+      const binding = encodeBinding([
+        projectId,
+        taskId,
+        stepId,
+        step.attempt,
+        saved.key,
+        saved.activity.attempt,
+        target,
+      ]);
+      if (cursor && (cursor.stepIndex !== 0 || cursor.binding !== binding))
+        return yield* missing();
+      const page = yield* threads.history(target, cursor?.afterPosition).pipe(
+        Effect.mapError(unavailable),
+      );
+      return {
+        messages: page.messages,
+        nextCursor:
+          page.nextPosition === null
+            ? null
+            : { stepIndex: 0, afterPosition: page.nextPosition, binding },
+      };
+    }),
+  });
+});
+
+export const layer = Layer.effect(GoalStepDetails, make);

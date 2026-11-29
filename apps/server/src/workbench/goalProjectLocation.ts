@@ -19,6 +19,11 @@ export function goalProjectLocation(stateDir: string, projectId: string, directo
   };
 }
 
+export function goalNativeProjectId(stateDir: string, projectId: string, directory: string | null) {
+  const { workspaceRoot } = goalProjectLocation(stateDir, projectId, directory);
+  return ProjectId.make(`workbench:${hash(encodeProjectLocation([projectId, workspaceRoot]))}`);
+}
+
 export class GoalProject extends Context.Service<
   GoalProject,
   {
@@ -51,7 +56,7 @@ export const layer = Layer.effect(
             ),
           );
         }
-        const key = `workbench:${hash(encodeProjectLocation([projectId, location.workspaceRoot]))}`;
+        const key = goalNativeProjectId(stateDir, projectId, directory);
         const { project } = yield* projects.bootstrap({
           ...location,
           title,

@@ -10,6 +10,37 @@ import { readResponse } from "../../projects/productClient";
 import type { ConversationScope, TaskDetailSnapshot } from "./domain";
 import type { TaskDetailEventPort, TaskDetailPorts, TaskSummary } from "./ports";
 
+export async function readTaskHistory(
+  path: string,
+  transport: typeof fetch = workbenchFetch,
+  signal?: AbortSignal,
+  onMessages?: (messages: ChatMessage[]) => void,
+) {
+  const [base, search] = path.split("?");
+  const query = new URLSearchParams(search);
+  const messages = new Map<string, ChatMessage>();
+  const cursors = new Set<string>();
+  for (;;) {
+    const page = await readResponse<TaskDetailHistoryPage>(await transport(
+      `${base}${query.size ? `?${query}` : ""}`,
+      { credentials: "same-origin", cache: "no-store", ...(signal ? { signal } : {}) },
+    ));
+    signal?.throwIfAborted();
+    if (!Array.isArray(page.messages) || !("nextCursor" in page))
+      throw new Error("会话记录不完整，请重试。");
+    for (const message of page.messages) messages.set(message.id, message);
+    const history = [...messages.values()];
+    onMessages?.(history);
+    if (page.nextCursor === null) return history;
+    const cursor = JSON.stringify(page.nextCursor);
+    if (cursors.has(cursor)) throw new Error("会话分页未前进，请重新读取。");
+    cursors.add(cursor);
+    query.set("stepIndex", String(page.nextCursor.stepIndex));
+    query.set("afterPosition", String(page.nextCursor.afterPosition));
+    query.set("binding", page.nextCursor.binding);
+  }
+}
+
 export function createTaskDetailClient(
   projectId: string,
   transport: typeof fetch = workbenchFetch,

@@ -10,6 +10,7 @@ export interface ChatMessage {
   readonly role: "user" | "assistant";
   readonly text: string;
   readonly status: "sent" | "pending" | "failed";
+  readonly textTruncated?: boolean;
 }
 
 interface ScopeState {
