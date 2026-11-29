@@ -647,7 +647,7 @@ it.effect(
           const files = yield* Files.WorkbenchFiles;
           const material = yield* files.stage({
             scope: { kind: "project", projectId: "project-1" },
-            actor: { kind: "workbench-admin", userId: "admin" },
+            actor: { kind: "workbench-admin", userId: "desktop-bootstrap" },
             file: {
               name: "restricted.txt",
               mimeType: "text/plain",
@@ -660,13 +660,13 @@ it.effect(
             materialIds: [material.materialId],
           };
           expect(
-            yield* goals.submit("project-1", "admin", attached).pipe(Effect.flip),
+            yield* goals.submit("project-1", "desktop-bootstrap", attached).pipe(Effect.flip),
           ).toMatchObject({
             status: 403,
             code: "scope_required",
           });
           expect(agents.calls).toEqual([]);
-          const { taskId } = yield* goals.submit("project-1", "admin", attached, {
+          const { taskId } = yield* goals.submit("project-1", "desktop-bootstrap", attached, {
             allowMaterials: true,
           });
           yield* goals.awaitIdle(taskId);
@@ -674,7 +674,7 @@ it.effect(
           const callCount = agents.calls.length;
           for (const input of [attached, { ...attached, materialIds: [] }]) {
             expect(
-              yield* goals.submit("project-1", "admin", input).pipe(Effect.flip),
+              yield* goals.submit("project-1", "desktop-bootstrap", input).pipe(Effect.flip),
             ).toMatchObject({
               status: 403,
               code: "scope_required",
@@ -682,25 +682,36 @@ it.effect(
           }
           const followup = { text: "Explain the evidence", requestId: "text-followup" };
           expect(
-            yield* goals.message("project-1", taskId, "admin", followup).pipe(Effect.flip),
+            yield* goals
+              .message("project-1", taskId, "desktop-bootstrap", followup)
+              .pipe(Effect.flip),
           ).toMatchObject({ status: 403, code: "scope_required" });
           expect(
             yield* goals
-              .message("project-1", taskId, "admin", followup, { allowMaterials: false })
+              .message("project-1", taskId, "desktop-bootstrap", followup, {
+                allowMaterials: false,
+              })
               .pipe(Effect.flip),
           ).toMatchObject({ status: 403, code: "scope_required" });
           expect(yield* goals.get("project-1", taskId)).toEqual(snapshot);
           expect(agents.calls).toHaveLength(callCount);
-          yield* goals.message("project-1", taskId, "admin", followup, { allowMaterials: true });
+          yield* goals.message("project-1", taskId, "one-time-token", followup, {
+            allowMaterials: true,
+          });
           yield* goals.awaitIdle(taskId);
           const replied = yield* goals.get("project-1", taskId);
+          expect(replied.conversation?.find((entry) => entry.text === followup.text)?.actorId).toBe(
+            "one-time-token",
+          );
           expect(
-            yield* goals.message("project-1", taskId, "admin", followup).pipe(Effect.flip),
+            yield* goals
+              .message("project-1", taskId, "desktop-bootstrap", followup)
+              .pipe(Effect.flip),
           ).toMatchObject({ status: 403, code: "scope_required" });
           expect(yield* goals.get("project-1", taskId)).toEqual(replied);
 
           const textOnly = { goal: "Ask for evidence", requestId: "initially-text-only" };
-          const textGoal = yield* goals.submit("project-1", "admin", textOnly);
+          const textGoal = yield* goals.submit("project-1", "desktop-bootstrap", textOnly);
           yield* goals.awaitIdle(textGoal.taskId);
           const clarification = {
             text: "Attach evidence",
@@ -710,22 +721,24 @@ it.effect(
           const beforeAttachment = yield* goals.get("project-1", textGoal.taskId);
           expect(
             yield* goals
-              .message("project-1", textGoal.taskId, "admin", clarification)
+              .message("project-1", textGoal.taskId, "desktop-bootstrap", clarification)
               .pipe(Effect.flip),
           ).toMatchObject({ status: 403, code: "scope_required" });
           expect(yield* goals.get("project-1", textGoal.taskId)).toEqual(beforeAttachment);
-          yield* goals.message("project-1", textGoal.taskId, "admin", clarification, {
+          yield* goals.message("project-1", textGoal.taskId, "desktop-bootstrap", clarification, {
             allowMaterials: true,
           });
           yield* goals.awaitIdle(textGoal.taskId);
           expect(
-            yield* goals.submit("project-1", "admin", textOnly).pipe(Effect.flip),
+            yield* goals.submit("project-1", "desktop-bootstrap", textOnly).pipe(Effect.flip),
           ).toMatchObject({
             status: 403,
             code: "scope_required",
           });
           expect(
-            yield* goals.submit("project-1", "admin", textOnly, { allowMaterials: true }),
+            yield* goals.submit("project-1", "desktop-bootstrap", textOnly, {
+              allowMaterials: true,
+            }),
           ).toEqual(textGoal);
         }),
       ).pipe(Effect.ensuring(Effect.sync(() => db.close())));

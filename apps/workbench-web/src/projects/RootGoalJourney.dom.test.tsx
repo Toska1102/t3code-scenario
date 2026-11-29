@@ -165,10 +165,10 @@ it("handles exact open root reviews and reloads only persisted root-user convers
   expect(transcript.textContent).toContain("original-author");
   expect(transcript.textContent).toContain("answer-author");
   expect(transcript.textContent).not.toContain("Internal leaf output");
-  const downloads = [...transcript.querySelectorAll<HTMLAnchorElement>("a[download]")];
-  expect(downloads.map((link) => link.getAttribute("href"))).toEqual([
-    "/api/workbench/projects/project-a/tasks/review-goal/materials/wbmat-original/download",
-    "/api/workbench/projects/project-a/tasks/review-goal/materials/wbmat-answer/download",
+  const downloads = transcript.querySelectorAll('ul[aria-label="已提交附件"] button');
+  expect([...downloads].map((button) => button.textContent)).toEqual([
+    "wbmat-original",
+    "wbmat-answer",
   ]);
   await vi.waitFor(() =>
     expect(screen.container.querySelector('[aria-label="评审历史"]')?.textContent).toContain(
