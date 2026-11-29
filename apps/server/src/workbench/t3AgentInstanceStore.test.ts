@@ -1,11 +1,14 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
+  ClaudeSettings,
   ProviderDriverKind,
   ProviderInstanceId,
   SecretProviderId,
   type ProviderInstanceConfig,
   type ServerProvider,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { createT3AgentConnections } from "./t3AgentConnections.ts";
 import type { AgentInstance } from "../../../../packages/workbench-core/src/agents/domain/AgentAvailability.ts";
 import {
   createT3AgentInstanceStore,
@@ -15,6 +18,8 @@ import {
   type T3AgentSettingsPort,
   type WorkbenchAgentDeltas,
 } from "./t3AgentInstanceStore.ts";
+
+const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
 
 // Isolated fixtures: synthetic snapshots and settings, placeholder secrets.
 // Nothing here touches the live install or real credentials.
@@ -126,6 +131,60 @@ function createDeps(overrides: Partial<Parameters<typeof createT3AgentInstanceSt
 }
 
 describe("T3 agent instance store", () => {
+  it("clears Claude idle compression back to the inherited setting after save and reload", async () => {
+    const settings = settingsFixture({
+      claudeAgent: {
+        driver: ProviderDriverKind.make("claudeAgent"),
+        config: { idleCompaction: "off" },
+      },
+    });
+    const service = createT3AgentConnections({
+      store: createT3AgentInstanceStore(createDeps({ settings })),
+    });
+    const instance = (await service.getSnapshot()).instances.find(
+      (entry) => entry.instanceId === "claudeAgent",
+    )!;
+
+    await service.saveInstance(instance.instanceId, {
+      launch: { ...instance.launch, idleCompression: "" },
+      envVars: instance.envVars,
+    });
+
+    const persisted = await settings.getProviderInstance(instance.instanceId);
+    expect(decodeClaudeSettings(persisted!.config).idleCompaction).toBe("default");
+    const reloaded = (await service.getSnapshot()).instances.find(
+      (entry) => entry.instanceId === instance.instanceId,
+    )!;
+    expect(reloaded.launch.idleCompression).toBeUndefined();
+  });
+
+  it.each([{ idleCompression: "invalid" }, { compressionThreshold: "80%" }])(
+    "rejects invalid Claude launch settings before any persistence: %j",
+    async (launch) => {
+      const settings = settingsFixture({
+        claudeAgent: {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          config: { idleCompaction: "off" },
+        },
+      });
+      const deltas = deltasFixture();
+      const service = createT3AgentConnections({
+        store: createT3AgentInstanceStore(createDeps({ settings, deltas })),
+      });
+      const before = await service.getSnapshot();
+      const instance = before.instances.find((entry) => entry.instanceId === "claudeAgent")!;
+
+      await expect(
+        service.saveInstance(instance.instanceId, {
+          launch: { ...instance.launch, ...launch },
+          envVars: instance.envVars,
+        }),
+      ).rejects.toMatchObject({ code: "invalid_launch_config", field: "launch" });
+      expect(await service.getSnapshot()).toEqual(before);
+      expect(deltas.current()).toEqual(emptyWorkbenchAgentDeltas());
+    },
+  );
+
   it("keeps redacted and reference credentials secret even with an inconsistent sensitive flag", async () => {
     const store = createT3AgentInstanceStore(
       createDeps({

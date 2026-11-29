@@ -12,6 +12,7 @@ export interface AgentInstanceStore {
 /** One health probe attempt against a concrete launch configuration. */
 export interface AgentHealthProbeInput {
   instanceId: string;
+  origin: "saved" | "draft";
   provider: AgentInstance["provider"];
   launch: AgentLaunchConfig;
   envVars: AgentInstance["envVars"];

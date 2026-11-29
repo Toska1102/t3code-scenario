@@ -1,5 +1,6 @@
 import type { ServerProvider } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import { AgentConnectionError } from "../../../../packages/workbench-core/src/agents/application/AgentConnections.ts";
 import type { AgentHealthProbe } from "../../../../packages/workbench-core/src/agents/application/AgentInstanceStore.ts";
 import type { ConnectionCheckResult } from "../../../../packages/workbench-core/src/agents/domain/AgentAvailability.ts";
 
@@ -23,14 +24,15 @@ const rejectOnAbort = (signal: AbortSignal) =>
 /**
  * Real health check: the provider registry does the per-CLI work (executable
  * lookup, auth detection, model discovery); this probe re-runs it for the
- * instance and maps the fresh snapshot onto the dialog's check result. Only
- * the observation is returned; the draft and saved config stay untouched.
+ * saved instance and maps the fresh snapshot onto the dialog's check result.
+ * Draft evaluation is unsupported and rejected without refreshing saved health.
  */
 export function createT3AgentHealthProbe(deps: T3AgentHealthProbeDeps): AgentHealthProbe {
   const timeoutMs = deps.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const nowIso = deps.nowIso ?? (() => DateTime.formatIso(DateTime.nowUnsafe()));
   return {
     async probe(input) {
+      if (input.origin === "draft") throw new AgentConnectionError("draft_probe_unsupported");
       const checkedAt = nowIso();
       const timeout = abortAfter(timeoutMs);
       try {

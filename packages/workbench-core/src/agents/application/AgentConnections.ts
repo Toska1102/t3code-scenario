@@ -16,8 +16,10 @@ export type AgentConnectionErrorCode =
   | "default_unavailable"
   | "invalid_env_var"
   | "duplicate_env_var"
+  | "invalid_launch_config"
   | "invalid_model_id"
   | "duplicate_model_id"
+  | "draft_probe_unsupported"
   | "probe_unconfigured";
 
 // @effect-diagnostics-next-line extendsNativeError:off -- This error also crosses the framework-independent browser gateway.
@@ -144,6 +146,7 @@ export class AgentConnections {
 
     const result = await this.#probe.probe({
       instanceId,
+      origin: fromDraft ? "draft" : "saved",
       provider: instance.provider,
       launch,
       envVars,

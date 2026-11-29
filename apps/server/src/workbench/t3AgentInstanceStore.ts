@@ -1,10 +1,14 @@
 import {
+  ClaudeSettings,
   ProviderDriverKind,
   SecretProviderId,
   type ProviderInstanceConfig,
   type SecretReference,
   type ServerProvider,
 } from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { AgentConnectionError } from "../../../../packages/workbench-core/src/agents/application/AgentConnections.ts";
 import {
   isInstanceAvailable,
   type AgentInstance,
@@ -22,6 +26,8 @@ const DRIVER_TO_PROVIDER = {
 } as const;
 
 type WorkbenchDriverKind = keyof typeof DRIVER_TO_PROVIDER;
+
+const decodeClaudeSettings = Schema.decodeOption(ClaudeSettings);
 
 const LAUNCH_FIELDS_BY_DRIVER: Record<
   WorkbenchDriverKind,
@@ -144,7 +150,11 @@ function launchToConfig(
   for (const [launchKey, configKey] of Object.entries(mapping)) {
     const value = launch[launchKey as keyof AgentLaunchConfig];
     if (value === baseline[launchKey as keyof AgentLaunchConfig]) continue;
-    next[configKey] = typeof value === "string" ? value : "";
+    if (typeof value === "string" && value.trim()) next[configKey] = value;
+    else delete next[configKey];
+  }
+  if (driver === "claudeAgent" && Option.isNone(decodeClaudeSettings(next))) {
+    throw new AgentConnectionError("invalid_launch_config", "launch");
   }
   return next;
 }

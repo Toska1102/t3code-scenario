@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vite-plus/test";
 import { ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import { createT3AgentHealthProbe } from "./t3AgentHealthProbe.ts";
+import { createT3AgentConnections } from "./t3AgentConnections.ts";
+import {
+  createAgentConnectionRoutes,
+  createAgentConnectionsGateway,
+  handleAgentConnectionRequest,
+} from "../../../../packages/workbench-adapters/src/http/agents/AgentConnectionRoutes.ts";
+import {
+  availableInstance,
+  inMemoryStore,
+} from "../../../../packages/workbench-core/test/agents/fixtures.ts";
 
 const snapshot = (overrides: Partial<ServerProvider>): ServerProvider =>
   ({
@@ -19,6 +29,31 @@ const snapshot = (overrides: Partial<ServerProvider>): ServerProvider =>
 const fixedNow = () => "2026-11-27T10:00:00.000Z";
 
 describe("T3 agent health probe", () => {
+  it.each([
+    { launch: { executable: "/nonexistent/draft-codex" }, envVars: [] },
+    { launch: {}, envVars: [{ name: "API_KEY", value: "invalid-draft-key", secret: true }] },
+  ])("rejects unsupported draft checks instead of reporting saved health: %j", async (draft) => {
+    const routes = createAgentConnectionRoutes(
+      createT3AgentConnections({
+        store: inMemoryStore([availableInstance("codex", "codex")]),
+        probe: createT3AgentHealthProbe({ nowIso: fixedNow, refresh: async () => snapshot({}) }),
+      }),
+    );
+    const gateway = createAgentConnectionsGateway((request) =>
+      handleAgentConnectionRequest(routes, request),
+    );
+    expect(await gateway.checkConnection("codex")).toMatchObject({
+      status: "available",
+      evaluatedOrigin: "saved",
+    });
+    const before = await gateway.getSnapshot();
+
+    await expect(gateway.checkConnection("codex", { draft })).rejects.toMatchObject({
+      code: "draft_probe_unsupported",
+    });
+    expect(await gateway.getSnapshot()).toEqual(before);
+  });
+
   it("checks the requested instance instead of the driver's default instance", async () => {
     const requested: string[] = [];
     const probe = createT3AgentHealthProbe({
@@ -27,7 +62,13 @@ describe("T3 agent health probe", () => {
         return snapshot({ instanceId: ProviderInstanceId.make(instanceId) });
       },
     });
-    await probe.probe({ instanceId: "codex-work", provider: "codex", launch: {}, envVars: [] });
+    await probe.probe({
+      instanceId: "codex-work",
+      origin: "saved",
+      provider: "codex",
+      launch: {},
+      envVars: [],
+    });
     expect(requested).toEqual(["codex-work"]);
   });
   it("reports available with the models the registry discovered", async () => {
@@ -44,6 +85,7 @@ describe("T3 agent health probe", () => {
 
     const result = await probe.probe({
       instanceId: "codex",
+      origin: "saved",
       provider: "codex",
       launch: {},
       envVars: [],
@@ -71,6 +113,7 @@ describe("T3 agent health probe", () => {
 
     const unauthenticated = await probe.probe({
       instanceId: "codex",
+      origin: "saved",
       provider: "codex",
       launch: {},
       envVars: [],
@@ -80,6 +123,7 @@ describe("T3 agent health probe", () => {
 
     const missing = await probe.probe({
       instanceId: "pi",
+      origin: "saved",
       provider: "pi",
       launch: {},
       envVars: [],
@@ -97,6 +141,7 @@ describe("T3 agent health probe", () => {
 
     const result = await probe.probe({
       instanceId: "codex",
+      origin: "saved",
       provider: "codex",
       launch: {},
       envVars: [],
@@ -113,6 +158,7 @@ describe("T3 agent health probe", () => {
     });
     const result = await probe.probe({
       instanceId: "pi",
+      origin: "saved",
       provider: "pi",
       launch: {},
       envVars: [],
