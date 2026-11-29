@@ -576,9 +576,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
               <h2 style={{ fontSize: 28, lineHeight: "44px", fontWeight: 600, margin: 0 }}>
                 团队配置
               </h2>
-              <p className="organization-team-hint">
-                从上到下按层级展开，连线表示直接汇报关系。
-              </p>
+              <p className="organization-team-hint">从上到下按层级展开，连线表示直接汇报关系。</p>
             </div>
             <div style={{ flex: "0 1 300px" }}>
               <label htmlFor="team-name" style={labelStyle}>
