@@ -288,6 +288,29 @@ it.effect(
               ),
             ),
           );
+        const settingsPair = yield* authRequest(
+          "/api/auth/pairing-token",
+          { scopes: ["settings:write"] },
+          cookie,
+        );
+        const settingsLogin = yield* authRequest(
+          "/api/auth/browser-session",
+          yield* Effect.promise(() => settingsPair.json()),
+        );
+        const settingsCookie = settingsLogin.headers.getSetCookie()[0]!.split(";", 1)[0]!;
+        for (const suffix of [
+          "",
+          "/workflow-version",
+          "/execution/result",
+          "/messages",
+          "/events",
+        ]) {
+          const denied = yield* get("project-a", suffix, settingsCookie);
+          expect(denied.status).toBe(403);
+          expect(yield* Effect.promise(() => denied.json())).toMatchObject({
+            requiredPermission: "orchestration:read",
+          });
+        }
         const response = yield* get("project-a");
         expect(response.status).toBe(200);
         const snapshot = (yield* Effect.promise(() => response.json())) as TaskDetailSnapshot;

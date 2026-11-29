@@ -233,14 +233,12 @@ try {
       ctx.fillText(code, 32, 116);
       return canvas.toDataURL("image/png").split(",")[1];
     }, attachmentCode);
-    await page
-      .locator('input[type="file"]')
-      .first()
-      .setInputFiles({
-        name: "reference.png",
-        mimeType: "image/png",
-        buffer: Buffer.from(png, "base64"),
-      });
+    await page.locator("details.root-goal-materials > summary").click();
+    await page.getByLabel("目标附件", { exact: true }).setInputFiles({
+      name: "reference.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(png, "base64"),
+    });
     await page.getByText("已附上", { exact: true }).first().waitFor();
   }
   const submitted = page.waitForResponse(
