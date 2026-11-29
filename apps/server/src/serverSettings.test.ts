@@ -3321,7 +3321,6 @@ it.effect("publishes edits made before the restored settings watch is registered
       const service = yield* ServerSettingsModule.ServerSettingsService;
       yield* fs.symlink(target, config.settingsPath);
       yield* service.start;
-      const changes = yield* service.subscribeChanges;
 
       yield* fs.rename(active, path.join(dotfiles, "previous"));
       yield* fs.rename(restored, active);
@@ -3333,6 +3332,7 @@ it.effect("publishes edits made before the restored settings watch is registered
       yield* TestClock.adjust("1 second");
       yield* Deferred.await(registering);
       yield* service.withSettingsSnapshot(() => Effect.void);
+      const changes = yield* service.subscribeChanges;
       yield* fs.writeFileString(target, `{ "responseStreamingMode": "paragraph" }`);
       yield* Deferred.succeed(allowRegistration, undefined).pipe(
         Effect.delay(1),
