@@ -1,3 +1,4 @@
+import { SnapshotReview } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -163,9 +164,19 @@ it.effect("projects DAG review-node attempts without inferring execution-step id
     const { detail, store } = yield* setup({
       review: undefined,
       reviews: [
-        { id: "editorial", title: "Editorial review", stepId: "draft", dependsOn: ["draft"] },
-        { id: "approval", title: "Final approval", stepId: "draft", dependsOn: ["editorial"] },
-        { title: "Unidentified review", stepId: "publish" },
+        new SnapshotReview({
+          id: "editorial",
+          title: "Editorial review",
+          stepId: "draft",
+          dependsOn: ["draft"],
+        }),
+        new SnapshotReview({
+          id: "approval",
+          title: "Final approval",
+          stepId: "draft",
+          dependsOn: ["editorial"],
+        }),
+        new SnapshotReview({ title: "Unidentified review", stepId: "publish" }),
       ],
     });
     yield* store.stepStarted("run-task", "review/editorial", "ask");

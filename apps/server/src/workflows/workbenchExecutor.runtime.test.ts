@@ -1,3 +1,4 @@
+import { SnapshotReview, SnapshotStep, HardLimit } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -35,7 +36,6 @@ import {
   guardWorkbenchAgents,
   makeWorkbenchExecutor,
 } from "./workbenchExecutor.ts";
-import type { SnapshotStep } from "../workbench/WorkbenchSchema.ts";
 import * as RuntimeReviews from "../workbench/WorkbenchRuntimeReviews.ts";
 import { createWorkbenchReviewService } from "../../../../packages/workbench-core/src/tasks/workbenchReviewService.ts";
 import { createWorkbenchReviewMemoryStore } from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore.ts";
@@ -134,68 +134,150 @@ const setup = (
     return { starts, boot, store };
   });
 
-const waitForQuestions = (workflows: Workflows.Workflows["Service"], names: ReadonlyArray<string>) =>
+const waitForQuestions = (
+  workflows: Workflows.Workflows["Service"],
+  names: ReadonlyArray<string>,
+) =>
   workflows.watch.pipe(
-    Stream.filter((state) => names.every((name) => state.questions.some((question) => question.name === name))),
+    Stream.filter((state) =>
+      names.every((name) => state.questions.some((question) => question.name === name)),
+    ),
     Stream.runHead,
   );
 
 it.effect("mid-graph review approvals unlock only their own ready descendants", () =>
   Effect.gen(function* () {
     const { starts, boot } = yield* setup();
-    yield* boot(Effect.gen(function* () {
-      const workflows = yield* Workflows.Workflows;
-      const execution = (id: string, dependsOn: Array<string> = []) => ({
-        id, name: id, agentInstanceId: "local", model: "test-model", brief: id, dependsOn,
-      });
-      const started = yield* workflows.start(workbenchExecutor.name, new ExecutorPayload({
-        snapshot: snapshot({
-          steps: [execution("draft"), execution("legalText"), execution("publish", ["editorial"]), execution("archive", ["legal"])],
-          reviews: [
-            { id: "editorial", title: "Editorial", stepId: "draft", dependsOn: ["draft"] },
-            { id: "legal", title: "Legal", stepId: "legalText", dependsOn: ["legalText"] },
-          ],
-        }), input: {},
-      }), { idempotencyKey: "review-dag" });
-      yield* waitForQuestions(workflows, ["review/editorial", "review/legal"]);
-      assert.equal(starts.length, 2);
-      yield* workflows.answer(started.runId, "review/editorial", { choice: "approve" });
-      yield* workflows.waitFor(started.runId, (run) => run.detail === "step/publish" || run.endedAt !== null);
-      assert.equal(starts.filter((entry) => entry.title === "publish").length, 1);
-      assert.equal(starts.filter((entry) => entry.title === "archive").length, 0);
-      yield* workflows.answer(started.runId, "review/legal", { choice: "approve" });
-      assert.equal((yield* workflows.waitFor(started.runId, (run) => run.endedAt !== null)).status, "completed");
-      assert.equal(starts.length, 4);
-    }));
-  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped));
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const execution = (id: string, dependsOn: Array<string> = []) => ({
+          id,
+          name: id,
+          agentInstanceId: "local",
+          model: "test-model",
+          brief: id,
+          dependsOn,
+        });
+        const started = yield* workflows.start(
+          workbenchExecutor.name,
+          new ExecutorPayload({
+            snapshot: snapshot({
+              steps: [
+                execution("draft"),
+                execution("legalText"),
+                execution("publish", ["editorial"]),
+                execution("archive", ["legal"]),
+              ],
+              reviews: [
+                new SnapshotReview({
+                  id: "editorial",
+                  title: "Editorial",
+                  stepId: "draft",
+                  dependsOn: ["draft"],
+                }),
+                new SnapshotReview({
+                  id: "legal",
+                  title: "Legal",
+                  stepId: "legalText",
+                  dependsOn: ["legalText"],
+                }),
+              ],
+            }),
+            input: {},
+          }),
+          { idempotencyKey: "review-dag" },
+        );
+        yield* waitForQuestions(workflows, ["review/editorial", "review/legal"]);
+        assert.equal(starts.length, 2);
+        yield* workflows.answer(started.runId, "review/editorial", { choice: "approve" });
+        yield* workflows.waitFor(
+          started.runId,
+          (run) => run.detail === "step/publish" || run.endedAt !== null,
+        );
+        assert.equal(starts.filter((entry) => entry.title === "publish").length, 1);
+        assert.equal(starts.filter((entry) => entry.title === "archive").length, 0);
+        yield* workflows.answer(started.runId, "review/legal", { choice: "approve" });
+        assert.equal(
+          (yield* workflows.waitFor(started.runId, (run) => run.endedAt !== null)).status,
+          "completed",
+        );
+        assert.equal(starts.length, 4);
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
 
-it.effect("return invalidates concurrent downstream reviews without rerunning unrelated branches", () =>
-  Effect.gen(function* () {
-    const { starts, boot } = yield* setup();
-    yield* boot(Effect.gen(function* () {
-      const workflows = yield* Workflows.Workflows;
-      const started = yield* workflows.start(workbenchExecutor.name, new ExecutorPayload({
-        snapshot: snapshot({
-          steps: [
-            { id: "draft", name: "Draft", agentInstanceId: "local", model: "test-model", brief: "Draft" },
-            { id: "independent", name: "Independent", agentInstanceId: "local", model: "test-model", brief: "Independent" },
-          ],
-          reviews: [
-            { id: "editorial", title: "Editorial", stepId: "draft", dependsOn: ["draft"] },
-            { id: "legal", title: "Legal", stepId: "draft", dependsOn: ["draft"] },
-          ],
-        }), input: {},
-      }), { idempotencyKey: "review-invalidation" });
-      yield* waitForQuestions(workflows, ["review/editorial", "review/legal"]);
-      yield* workflows.answer(started.runId, "review/editorial", { choice: "return:draft", reason: "Correct source" });
-      yield* waitForQuestions(workflows, ["review/editorial/attempt/2", "review/legal/attempt/2"]);
-      assert.equal(starts.filter((entry) => entry.title === "Independent").length, 1);
-      assert.equal(starts.filter((entry) => entry.title === "Draft").length, 2);
-      yield* workflows.answer(started.runId, "review/editorial/attempt/2", { choice: "approve" });
-      yield* workflows.answer(started.runId, "review/legal/attempt/2", { choice: "approve" });
-      assert.equal((yield* workflows.waitFor(started.runId, (run) => run.endedAt !== null)).status, "completed");
-    }));
-  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped));
+it.effect(
+  "return invalidates concurrent downstream reviews without rerunning unrelated branches",
+  () =>
+    Effect.gen(function* () {
+      const { starts, boot } = yield* setup();
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          const started = yield* workflows.start(
+            workbenchExecutor.name,
+            new ExecutorPayload({
+              snapshot: snapshot({
+                steps: [
+                  new SnapshotStep({
+                    id: "draft",
+                    name: "Draft",
+                    agentInstanceId: "local",
+                    model: "test-model",
+                    brief: "Draft",
+                  }),
+                  new SnapshotStep({
+                    id: "independent",
+                    name: "Independent",
+                    agentInstanceId: "local",
+                    model: "test-model",
+                    brief: "Independent",
+                  }),
+                ],
+                reviews: [
+                  new SnapshotReview({
+                    id: "editorial",
+                    title: "Editorial",
+                    stepId: "draft",
+                    dependsOn: ["draft"],
+                  }),
+                  new SnapshotReview({
+                    id: "legal",
+                    title: "Legal",
+                    stepId: "draft",
+                    dependsOn: ["draft"],
+                  }),
+                ],
+              }),
+              input: {},
+            }),
+            { idempotencyKey: "review-invalidation" },
+          );
+          yield* waitForQuestions(workflows, ["review/editorial", "review/legal"]);
+          yield* workflows.answer(started.runId, "review/editorial", {
+            choice: "return:draft",
+            reason: "Correct source",
+          });
+          yield* waitForQuestions(workflows, [
+            "review/editorial/attempt/2",
+            "review/legal/attempt/2",
+          ]);
+          assert.equal(starts.filter((entry) => entry.title === "Independent").length, 1);
+          assert.equal(starts.filter((entry) => entry.title === "Draft").length, 2);
+          yield* workflows.answer(started.runId, "review/editorial/attempt/2", {
+            choice: "approve",
+          });
+          yield* workflows.answer(started.runId, "review/legal/attempt/2", { choice: "approve" });
+          assert.equal(
+            (yield* workflows.waitFor(started.runId, (run) => run.endedAt !== null)).status,
+            "completed",
+          );
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
 
 it.effect(
   "structured delivery validates task-scoped material references and keeps verified file names",
@@ -321,7 +403,12 @@ it.effect(
       );
       const { starts, boot, store } = yield* setup(true, true, undefined, reviews);
       const pinned = snapshot({
-        review: { title: "Review", stepId: "draft", reviewerId: "person", ownerNodeId: "owner" },
+        review: new SnapshotReview({
+          title: "Review",
+          stepId: "draft",
+          reviewerId: "person",
+          ownerNodeId: "owner",
+        }),
       });
       const { task } = yield* store.register({
         dispatchKey: "business-review",
@@ -373,7 +460,12 @@ it.effect(
       );
       const { starts, boot, store } = yield* setup(true, true, undefined, reviews);
       const pinned = snapshot({
-        review: { title: "Review", stepId: "draft", reviewerId: "person", ownerNodeId: "owner" },
+        review: new SnapshotReview({
+          title: "Review",
+          stepId: "draft",
+          reviewerId: "person",
+          ownerNodeId: "owner",
+        }),
       });
       const { task } = yield* store.register({
         dispatchKey: "durable-rework",
@@ -510,12 +602,12 @@ it.effect(
             workbenchExecutor.name,
             new ExecutorPayload({
               snapshot: snapshot({
-                review: {
+                review: new SnapshotReview({
                   title: "Review",
                   stepId: "draft",
                   reviewerId: "person",
                   ownerNodeId: "owner",
-                },
+                }),
               }),
               input: { topic: "report" },
             }),
@@ -541,7 +633,10 @@ it.effect(
           yield* workflows.resume(started.runId);
           const resumed = yield* workflows.waitFor(
             started.runId,
-            (run) => run.detail === "review/draft/attempt/2" || run.status === "paused" || run.endedAt !== null,
+            (run) =>
+              run.detail === "review/draft/attempt/2" ||
+              run.status === "paused" ||
+              run.endedAt !== null,
           );
           assert.equal(resumed.status, "waiting", JSON.stringify(resumed));
           assert.equal(starts.length, 2);
@@ -653,13 +748,15 @@ it.effect("native starts refuse malformed graphs and unsupported hard limits bef
         const draft = snapshot().steps[0]!;
         const invalid = [
           snapshot({ steps: [draft, draft] }),
-          snapshot({ steps: [{ ...draft, dependsOn: ["missing"] }] }),
-          snapshot({ steps: [{ ...draft, dependsOn: ["draft"] }] }),
-          snapshot({ steps: [{ ...draft, agentInstanceId: " " }] }),
-          snapshot({ steps: [{ ...draft, model: " " }] }),
-          snapshot({ hardLimits: [{ stepId: "draft", kind: "tokens", value: "4000" }] }),
-          snapshot({ review: { title: "Review", stepId: "missing" } }),
-          snapshot({ steps: [{ ...draft, brief: "Write {unknown}" }] }),
+          snapshot({ steps: [new SnapshotStep({ ...draft, dependsOn: ["missing"] })] }),
+          snapshot({ steps: [new SnapshotStep({ ...draft, dependsOn: ["draft"] })] }),
+          snapshot({ steps: [new SnapshotStep({ ...draft, agentInstanceId: " " })] }),
+          snapshot({ steps: [new SnapshotStep({ ...draft, model: " " })] }),
+          snapshot({
+            hardLimits: [new HardLimit({ stepId: "draft", kind: "tokens", value: "4000" })],
+          }),
+          snapshot({ review: new SnapshotReview({ title: "Review", stepId: "missing" }) }),
+          snapshot({ steps: [new SnapshotStep({ ...draft, brief: "Write {unknown}" })] }),
         ];
         for (const [index, pinned] of invalid.entries()) {
           const rejected = yield* workflows
@@ -694,15 +791,20 @@ it.effect("returning an ancestor creates audited attempts and preserves unrelate
             snapshot: snapshot({
               steps: [
                 draft,
-                { ...draft, id: "final", brief: "Final {draft}", dependsOn: ["draft"] },
-                { ...draft, id: "independent", brief: "Independent" },
+                new SnapshotStep({
+                  ...draft,
+                  id: "final",
+                  brief: "Final {draft}",
+                  dependsOn: ["draft"],
+                }),
+                new SnapshotStep({ ...draft, id: "independent", brief: "Independent" }),
               ],
-              review: {
+              review: new SnapshotReview({
                 title: "Review report",
                 stepId: "final",
                 reviewerId: "reviewer-1",
                 ownerNodeId: "human-1",
-              },
+              }),
             }),
             input: { topic: "report" },
           }),

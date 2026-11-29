@@ -80,7 +80,9 @@ export const authorizeWorkbenchStart = (store: WorkbenchDispatchStore["Service"]
     )
       return yield* refused();
     if (
-      reviewsOf(task.snapshot).some((review) => !review.reviewerId?.trim() || !review.ownerNodeId?.trim())
+      reviewsOf(task.snapshot).some(
+        (review) => !review.reviewerId?.trim() || !review.ownerNodeId?.trim(),
+      )
     ) {
       return yield* new Workflows.WorkflowInputError({
         problem: "The review needs a pinned reviewer and owner node.",
@@ -142,7 +144,9 @@ const fillBrief = (brief: string, input: DispatchInput): string =>
   brief.replace(/\{([A-Za-z][A-Za-z0-9_-]*)\}/g, (whole, id: string) => input[id] ?? whole);
 
 /** How `steps` order by dependency: layers of steps whose upstream are all in earlier layers. */
-export const layersOf = <Node extends { readonly id: string; readonly dependsOn?: ReadonlyArray<string> }>(
+export const layersOf = <
+  Node extends { readonly id: string; readonly dependsOn?: ReadonlyArray<string> | undefined },
+>(
   steps: ReadonlyArray<Node>,
 ): ReadonlyArray<ReadonlyArray<Node>> | string => {
   const byId = new Map(steps.map((step) => [step.id, step]));
@@ -174,17 +178,35 @@ export const layersOf = <Node extends { readonly id: string; readonly dependsOn?
   return layers.map((layer) => [...layer]);
 };
 
-const reviewsOf = (snapshot: ExecutionSnapshot) => snapshot.reviews ?? (snapshot.review === undefined ? [] : [snapshot.review]);
+const reviewsOf = (snapshot: ExecutionSnapshot) =>
+  snapshot.reviews ?? (snapshot.review === undefined ? [] : [snapshot.review]);
 
 type ExecutorNode =
-  | { readonly kind: "execution"; readonly id: string; readonly dependsOn: ReadonlyArray<string>; readonly step: SnapshotStep }
-  | { readonly kind: "review"; readonly id: string; readonly dependsOn: ReadonlyArray<string>; readonly review: SnapshotReview };
+  | {
+      readonly kind: "execution";
+      readonly id: string;
+      readonly dependsOn: ReadonlyArray<string>;
+      readonly step: SnapshotStep;
+    }
+  | {
+      readonly kind: "review";
+      readonly id: string;
+      readonly dependsOn: ReadonlyArray<string>;
+      readonly review: SnapshotReview;
+    };
 
 const nodesOf = (snapshot: ExecutionSnapshot): ReadonlyArray<ExecutorNode> => [
-  ...snapshot.steps.map((step) => ({ kind: "execution" as const, id: step.id, dependsOn: step.dependsOn ?? [], step })),
+  ...snapshot.steps.map((step) => ({
+    kind: "execution" as const,
+    id: step.id,
+    dependsOn: step.dependsOn ?? [],
+    step,
+  })),
   ...reviewsOf(snapshot).map((review) => ({
-    kind: "review" as const, id: review.id ?? `review/${review.stepId}`,
-    dependsOn: review.dependsOn ?? [review.stepId], review,
+    kind: "review" as const,
+    id: review.id ?? `review/${review.stepId}`,
+    dependsOn: review.dependsOn ?? [review.stepId],
+    review,
   })),
 ];
 
@@ -233,10 +255,15 @@ const payloadProblem = ({ snapshot, input, materials }: ExecutorPayload): string
   }
   for (const review of reviewsOf(snapshot)) {
     const id = review.id ?? `review/${review.stepId}`;
-    if (review.stepId !== id && (!snapshot.steps.some((entry) => entry.id === review.stepId) || !ancestorsOf(id, nodes).has(review.stepId)))
+    if (
+      review.stepId !== id &&
+      (!snapshot.steps.some((entry) => entry.id === review.stepId) ||
+        !ancestorsOf(id, nodes).has(review.stepId))
+    )
       return "The review's execution step does not exist";
     if (
-      !review.title.trim() || !id.trim() ||
+      !review.title.trim() ||
+      !id.trim() ||
       (review.reviewerId !== undefined && !review.reviewerId.trim()) ||
       (review.ownerNodeId !== undefined && !review.ownerNodeId.trim())
     )
@@ -342,8 +369,17 @@ export const makeWorkbenchExecutor = (
         | { readonly kind: "return"; readonly target: string; readonly reason: string }
         | { readonly kind: "invalidated" };
       const mergeOutputs = (ids: ReadonlyArray<string>): typeof stepOutput.Type => ({
-        text: ids.map((id) => outputs.get(id)?.text ?? "").filter(Boolean).join("\n\n"),
-        files: [...new Map(ids.flatMap((id) => outputs.get(id)?.files ?? []).map((file) => [file.materialId, file])).values()],
+        text: ids
+          .map((id) => outputs.get(id)?.text ?? "")
+          .filter(Boolean)
+          .join("\n\n"),
+        files: [
+          ...new Map(
+            ids
+              .flatMap((id) => outputs.get(id)?.files ?? [])
+              .map((file) => [file.materialId, file]),
+          ).values(),
+        ],
       });
       const executeNode = Effect.fn("workbenchExecutor.executeNode")(function* (
         node: ExecutorNode,
@@ -355,8 +391,14 @@ export const makeWorkbenchExecutor = (
             const output = outputs.get(upstream)!;
             values[upstream] = output.files.length === 0 ? output.text : serializeOutput(output);
           }
-          const result = yield* runStep(node.step, values, snapshot.runtimeProjectId ?? snapshot.projectId,
-            payload.materials, attempt, feedback.get(node.id));
+          const result = yield* runStep(
+            node.step,
+            values,
+            snapshot.runtimeProjectId ?? snapshot.projectId,
+            payload.materials,
+            attempt,
+            feedback.get(node.id),
+          );
           const output = yield* verifiedOutput(result.value, payload.materials, fileService);
           if (businessReview !== undefined)
             yield* businessReview.service.complete(businessReview.taskId, node.id, attempt);
@@ -365,58 +407,98 @@ export const makeWorkbenchExecutor = (
         const review = node.review;
         const key = review.id ?? review.stepId;
         const ancestors = ancestorsOf(node.id, nodes);
-        const returnTargets = snapshot.steps.filter((entry) => ancestors.has(entry.id)).map((entry) => entry.id);
+        const returnTargets = snapshot.steps
+          .filter((entry) => ancestors.has(entry.id))
+          .map((entry) => entry.id);
         const output = mergeOutputs(node.dependsOn);
-        const prior = businessReview === undefined ? Option.none()
-          : yield* businessReview.service.decision(businessReview.taskId, key, attempt);
-        const verdict = Option.isSome(prior) ? Option.some({ choice: "durable" })
+        const prior =
+          businessReview === undefined
+            ? Option.none()
+            : yield* businessReview.service.decision(businessReview.taskId, key, attempt);
+        const verdict = Option.isSome(prior)
+          ? Option.some({ choice: "durable" })
           : yield* ask(attemptName("review", key, attempt), {
-            title: review.title, kind: "review",
-            data: {
-              stepId: review.stepId, reviewId: node.id, attempt, input, output: output.text,
-              files: output.files.map((file) => ({ materialId: file.materialId, name: file.name ?? file.materialId })),
-              returnTargets,
-              ...(payload.materials === undefined ? {} : { taskId: payload.materials.taskId }),
-              ...(review.reviewerId === undefined ? {} : { reviewerId: review.reviewerId }),
-              ...(review.ownerNodeId === undefined ? {} : { ownerNodeId: review.ownerNodeId }),
-            },
-            choices: [
-              { value: "approve", description: "通过该产出" },
-              ...(returnTargets.length === 0 ? [] : [{ value: "return", description: "退回该产出", requireReason: true }]),
-              ...returnTargets.map((id) => ({ value: `return:${id}`, requireReason: true })),
-              ...(businessReview === undefined ? [] : [{ value: "rework" }]),
-            ],
-          });
+              title: review.title,
+              kind: "review",
+              data: {
+                stepId: review.stepId,
+                reviewId: node.id,
+                attempt,
+                input,
+                output: output.text,
+                files: output.files.map((file) => ({
+                  materialId: file.materialId,
+                  name: file.name ?? file.materialId,
+                })),
+                returnTargets,
+                ...(payload.materials === undefined ? {} : { taskId: payload.materials.taskId }),
+                ...(review.reviewerId === undefined ? {} : { reviewerId: review.reviewerId }),
+                ...(review.ownerNodeId === undefined ? {} : { ownerNodeId: review.ownerNodeId }),
+              },
+              choices: [
+                { value: "approve", description: "通过该产出" },
+                ...(returnTargets.length === 0
+                  ? []
+                  : [{ value: "return", description: "退回该产出", requireReason: true }]),
+                ...returnTargets.map((id) => ({ value: `return:${id}`, requireReason: true })),
+                ...(businessReview === undefined ? [] : [{ value: "rework" }]),
+              ],
+            });
         if (Option.isNone(verdict)) return yield* stop("The review timed out without a verdict.");
         let decision: { choice: string; reason?: string } = verdict.value;
         if (businessReview !== undefined) {
-          const durable = yield* businessReview.service.decision(businessReview.taskId, key, attempt);
+          const durable = yield* businessReview.service.decision(
+            businessReview.taskId,
+            key,
+            attempt,
+          );
           if (Option.isNone(durable))
-            return yield* stop("A runtime answer cannot replace the durable business review decision.");
+            return yield* stop(
+              "A runtime answer cannot replace the durable business review decision.",
+            );
           const record = durable.value;
-          if (record.taskId !== businessReview.taskId || record.stepId !== node.id ||
-              record.attempt !== attempt || record.assignedReviewerId !== review.reviewerId)
+          if (
+            record.taskId !== businessReview.taskId ||
+            record.stepId !== node.id ||
+            record.attempt !== attempt ||
+            record.assignedReviewerId !== review.reviewerId
+          )
             return yield* stop("The durable review does not belong to this output attempt.");
           if (record.status === "invalidated") return { kind: "invalidated" };
-          decision = record.status === "approved" ? { choice: "approve" }
-            : { choice: `return:${record.returnToStepId}`, ...(record.reason === undefined ? {} : { reason: record.reason }) };
+          decision =
+            record.status === "approved"
+              ? { choice: "approve" }
+              : {
+                  choice: `return:${record.returnToStepId}`,
+                  ...(record.reason === undefined ? {} : { reason: record.reason }),
+                };
         }
         if (decision.choice === "approve") return { kind: "output", output };
         if (decision.choice !== "return" && !decision.choice.startsWith("return:"))
           return yield* stop("The review verdict is invalid.");
-        const target = decision.choice === "return" ? review.stepId : decision.choice.slice("return:".length);
+        const target =
+          decision.choice === "return" ? review.stepId : decision.choice.slice("return:".length);
         if (!returnTargets.includes(target) || !decision.reason?.trim())
           return yield* stop("The review return target or reason is invalid.");
         return { kind: "return", target, reason: decision.reason };
       });
-      const completed = yield* Queue.unbounded<{ id: string; attempt: number; exit: Exit.Exit<NodeResult, WorkflowStop> }>();
+      const completed = yield* Queue.unbounded<{
+        id: string;
+        attempt: number;
+        exit: Exit.Exit<NodeResult, WorkflowStop>;
+      }>();
       const running = new Map<string, Fiber.Fiber<void>>();
       const invalidated = new Map<string, number>();
       while (outputs.size < nodes.length) {
         for (const node of ordered) {
           const attempt = attempts.get(node.id) ?? 1;
-          if (outputs.has(node.id) || running.has(node.id) || invalidated.get(node.id) === attempt ||
-              !node.dependsOn.every((upstream) => outputs.has(upstream))) continue;
+          if (
+            outputs.has(node.id) ||
+            running.has(node.id) ||
+            invalidated.get(node.id) === attempt ||
+            !node.dependsOn.every((upstream) => outputs.has(upstream))
+          )
+            continue;
           const work = executeNode(node, attempt).pipe(
             Effect.exit,
             Effect.flatMap((exit) => Queue.offer(completed, { id: node.id, attempt, exit })),
@@ -443,7 +525,10 @@ export const makeWorkbenchExecutor = (
           if (node.dependsOn.some((upstream) => affected.has(upstream))) affected.add(node.id);
         for (const id of affected) {
           const previous = outputs.get(id);
-          feedback.set(id, { reason: result.reason, previousOutput: previous === undefined ? "" : serializeOutput(previous) });
+          feedback.set(id, {
+            reason: result.reason,
+            previousOutput: previous === undefined ? "" : serializeOutput(previous),
+          });
           outputs.delete(id);
           attempts.set(id, (attempts.get(id) ?? 1) + 1);
         }
@@ -453,7 +538,9 @@ export const makeWorkbenchExecutor = (
           running.delete(id);
         }
       }
-      const sinkIds = nodes.filter((node) => !nodes.some((other) => other.dependsOn.includes(node.id))).map((node) => node.id);
+      const sinkIds = nodes
+        .filter((node) => !nodes.some((other) => other.dependsOn.includes(node.id)))
+        .map((node) => node.id);
       const { text, files } = mergeOutputs(sinkIds);
       if (files.length > 20) return yield* stop("The formal result has too many files.");
       const summary =
