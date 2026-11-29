@@ -70,11 +70,12 @@ const COLORS = {
   nodeBorder: "rgb(57, 80, 104)",
   accent: "rgb(26, 221, 255)",
   connector: "rgb(82, 199, 217)",
+  reportingEdge: "#5598ac",
   text: "rgb(243, 244, 247)",
   muted: "rgb(154, 168, 188)",
   danger: "rgb(239, 67, 67)",
   link: "rgb(69, 96, 118)",
-  overlayAmber: "rgb(245, 183, 76)",
+  overlayAmber: "#dbae65",
 };
 
 const DEFAULT_TOOLS = ["读取文件", "写入文件", "执行命令", "网络检索"];
@@ -151,6 +152,10 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
   const layout = useMemo(() => organizationLayout(draft), [draft]);
   const selected = selectedId ? (draft.nodes.find((n) => n.id === selectedId) ?? null) : null;
   const boundAgentCount = draft.nodes.filter((n) => n.assignee?.kind === "agent").length;
+  const reportingParentIds = useMemo(
+    () => new Set(draft.nodes.flatMap((node) => node.parentIds)),
+    [draft.nodes],
+  );
   const root = draft.nodes.find((n) => n.id === draft.rootNodeId) ?? null;
 
   // 未保存修改守卫：弹窗退出规则（取消、返回、Esc、关闭走同一入口）。
@@ -176,38 +181,54 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
       if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus();
     };
   }, []);
-  const overlayRef = useRef<SVGSVGElement>(null);
-  const [linkLine, setLinkLine] = useState<{
-    x1: number;
-    y1: number;
-    x2: number;
-    y2: number;
-  } | null>(null);
-  const selection = selectedId;
+  const mainRef = useRef<HTMLElement>(null);
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const selectedNodeRef = useRef<HTMLButtonElement>(null);
+  const formRef = useRef<HTMLElement>(null);
+  const linkRef = useRef<SVGPathElement>(null);
   useLayoutEffect(() => {
-    const dialogEl = dialogRef.current;
-    if (!dialogEl || !selection) {
-      setLinkLine(null);
-      return;
-    }
-    const nodeEl = dialogEl.querySelector(`[data-node-id="${selection}"]`);
-    const formEl = dialogEl.querySelector('[data-role="node-form"]');
-    if (!(nodeEl instanceof HTMLElement) || !(formEl instanceof HTMLElement)) {
-      setLinkLine(null);
-      return;
-    }
-    const base = dialogEl.getBoundingClientRect();
-    const nodeBox = nodeEl.getBoundingClientRect();
-    const formBox = formEl.getBoundingClientRect();
-    setLinkLine({
-      x1: nodeBox.left + nodeBox.width / 2 - base.left,
-      y1: nodeBox.bottom - base.top,
-      x2: formBox.left + 24 - base.left,
-      y2: formBox.top - base.top + 8,
-    });
-    // draft/layout 变化会改变节点位置，需要重测；规则误报额外依赖。
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- 重测依赖布局变化而非具体引用
-  }, [selection, draft, zoom]);
+    const main = mainRef.current;
+    const canvas = canvasRef.current;
+    const node = selectedNodeRef.current;
+    const form = formRef.current;
+    const link = linkRef.current;
+    if (!main || !canvas || !node || !form || !link) return;
+
+    const positionLink = () => {
+      const base = main.getBoundingClientRect();
+      const canvasBox = canvas.getBoundingClientRect();
+      const nodeBox = node.getBoundingClientRect();
+      const formBox = form.getBoundingClientRect();
+      const nodeCenter = nodeBox.left + nodeBox.width / 2;
+      if (
+        nodeCenter < canvasBox.left ||
+        nodeCenter > canvasBox.right ||
+        nodeBox.bottom < canvasBox.top ||
+        nodeBox.top > canvasBox.bottom
+      ) {
+        link.removeAttribute("d");
+        return;
+      }
+      const x1 = nodeCenter - base.left;
+      const y1 = Math.min(nodeBox.bottom, canvasBox.bottom) - base.top;
+      const x2 = formBox.left - base.left + 24;
+      const y2 = formBox.top - base.top + 57;
+      const bend = (canvasBox.bottom + formBox.top) / 2 - base.top;
+      link.setAttribute("d", `M ${x1} ${y1} V ${bend} H ${x2} V ${y2} h 8`);
+    };
+    positionLink();
+    const observer =
+      typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(positionLink);
+    observer?.observe(main);
+    observer?.observe(canvas);
+    observer?.observe(node);
+    canvas.addEventListener("scroll", positionLink, { passive: true });
+    return () => {
+      observer?.disconnect();
+      canvas.removeEventListener("scroll", positionLink);
+    };
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- selection, graph and import changes move the endpoints
+  }, [selectedId, layout, zoom, importOpen]);
 
   const addNode = () => {
     const parent = selected ?? root;
@@ -531,6 +552,8 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
       </header>
 
       <main
+        ref={mainRef}
+        className="organization-content"
         style={{
           width: "calc(100% - 64px)",
           maxWidth: 2240,
@@ -545,25 +568,15 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
         {/* 团队配置 */}
         <section
           aria-label={t("团队配置", "Team settings")}
-          style={{
-            background: COLORS.card,
-            borderRadius: 14,
-            borderTop: `1px solid ${COLORS.border}`,
-            borderBottom: `1px solid ${COLORS.border}`,
-          }}
+          className="organization-team-card"
+          style={{ background: COLORS.card }}
         >
-          <div
-            style={{
-              display: "flex",
-              alignItems: "flex-start",
-              gap: 24,
-              padding: "24px 32px 25px",
-              flexWrap: "wrap",
-            }}
-          >
+          <div className="organization-team-fields">
             <div style={{ flex: "1 1 320px" }}>
-              <h2 style={{ fontSize: 28, fontWeight: 600, margin: 0 }}>团队配置</h2>
-              <p style={{ color: COLORS.muted, fontSize: 15, margin: "8px 0 0" }}>
+              <h2 style={{ fontSize: 28, lineHeight: "44px", fontWeight: 600, margin: 0 }}>
+                团队配置
+              </h2>
+              <p className="organization-team-hint">
                 从上到下按层级展开，连线表示直接汇报关系。
               </p>
             </div>
@@ -599,7 +612,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
               display: "flex",
               alignItems: "center",
               gap: 12,
-              borderTop: `1px solid ${COLORS.border}`,
+              borderBottom: `1px solid ${COLORS.border}`,
               padding: "14px 32px",
               flexWrap: "wrap",
             }}
@@ -695,6 +708,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
 
           {/* 组织汇报关系图 */}
           <div
+            ref={canvasRef}
             data-role="canvas"
             aria-label={t("组织汇报关系图", "Organization reporting graph")}
             onPointerDown={(e) => {
@@ -706,11 +720,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
               setZoom((z) => Math.min(1.6, Math.max(0.6, z - e.deltaY * 0.002)));
             }}
             style={{
-              background: COLORS.canvas,
-              margin: "0 1px",
-              backgroundImage:
-                "linear-gradient(#2a384b33 1px, transparent 1px), linear-gradient(90deg, #2a384b33 1px, transparent 1px)",
-              backgroundSize: "48px 48px",
+              backgroundColor: COLORS.canvas,
               height: 640,
               overflow: "auto",
               position: "relative",
@@ -792,17 +802,20 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
                 <defs>
                   <marker
                     id="wb-arrow"
-                    markerWidth="8"
-                    markerHeight="8"
-                    refX="6"
-                    refY="4"
+                    markerWidth="14"
+                    markerHeight="12"
+                    markerUnits="userSpaceOnUse"
+                    refX="12"
+                    refY="6"
                     orient="auto"
                   >
                     <path
-                      d="M0 0 L7 4 L0 8"
+                      d="M4 1 L12 6 L4 11"
                       fill="none"
-                      stroke={COLORS.connector}
-                      strokeWidth="1.4"
+                      stroke={COLORS.reportingEdge}
+                      strokeWidth="2.4"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
                     />
                   </marker>
                 </defs>
@@ -815,14 +828,15 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
                     const y1 = from.y + from.height;
                     const x2 = to.x + to.width / 2;
                     const y2 = to.y;
-                    const midY = y1 + (y2 - y1) / 2;
+                    const midY = (y1 + y2) / 2;
                     return (
                       <path
                         key={`${parentId}->${child.id}`}
-                        d={`M ${x1} ${y1} V ${midY} H ${x2} V ${y2 - 6}`}
+                        d={`M ${x1} ${y1} V ${midY} H ${x2} V ${y2 - 4}`}
                         fill="none"
-                        stroke={COLORS.connector}
-                        strokeWidth="1.5"
+                        stroke={COLORS.reportingEdge}
+                        strokeWidth="2.4"
+                        strokeLinejoin="round"
                         markerEnd="url(#wb-arrow)"
                       />
                     );
@@ -837,6 +851,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
                 return (
                   <button
                     key={node.id}
+                    ref={isSelected ? selectedNodeRef : undefined}
                     type="button"
                     data-node-id={node.id}
                     aria-pressed={isSelected}
@@ -861,6 +876,18 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
                       cursor: "pointer",
                     }}
                   >
+                    {node.parentIds.length > 0 && (
+                      <span
+                        aria-hidden="true"
+                        className="organization-node-port organization-node-port-in"
+                      />
+                    )}
+                    {reportingParentIds.has(node.id) && (
+                      <span
+                        aria-hidden="true"
+                        className="organization-node-port organization-node-port-out"
+                      />
+                    )}
                     <span
                       style={{
                         display: "block",
@@ -983,6 +1010,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
 
         {/* 所选岗位配置 */}
         <section
+          ref={formRef}
           data-role="node-form"
           aria-label="所选岗位配置"
           style={{
@@ -1020,6 +1048,19 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
             </p>
           )}
         </section>
+        {selected && (
+          <svg aria-hidden="true" className="organization-selection-link">
+            <path
+              ref={linkRef}
+              fill="none"
+              stroke={COLORS.overlayAmber}
+              strokeWidth="2.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeDasharray="7 6"
+            />
+          </svg>
+        )}
       </main>
 
       {/* 页脚 */}
@@ -1133,31 +1174,6 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
           {saving ? "正在保存" : "保存团队"}
         </button>
       </footer>
-
-      {/* 页内联动连线 */}
-      <svg
-        ref={overlayRef}
-        aria-hidden="true"
-        style={{
-          position: "absolute",
-          inset: 0,
-          pointerEvents: "none",
-          width: "100%",
-          height: "100%",
-        }}
-      >
-        {linkLine && (
-          <line
-            x1={linkLine.x1}
-            y1={linkLine.y1}
-            x2={linkLine.x2}
-            y2={linkLine.y2}
-            stroke={COLORS.overlayAmber}
-            strokeWidth="1.5"
-            strokeDasharray="6 5"
-          />
-        )}
-      </svg>
 
       {/* 删除预览 */}
       {deletePreview?.ok && (

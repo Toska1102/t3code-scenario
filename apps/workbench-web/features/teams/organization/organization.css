@@ -1,14 +1,57 @@
+.organization-content {
+  position: relative;
+}
+.organization-selection-link {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.organization-team-card {
+  border-radius: 14px;
+  outline: 1px solid #2a384b;
+  outline-offset: -1px;
+}
+.organization-team-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 15px;
+  padding: 24px 32px 25px;
+  border-bottom: 1px solid #2a384b;
+}
+.organization-team-fields .organization-team-hint {
+  margin: 6px 0 0;
+  color: #9aa8bc;
+  font-size: 15px;
+  line-height: 20px;
+}
 .organization-dialog [data-role="canvas"] {
-  /* The graph sets its background and margin inline. */
-  margin-inline: 0 !important;
   background-image:
     linear-gradient(#192536 1px, transparent 1px),
-    linear-gradient(90deg, #192536 1px, transparent 1px) !important;
+    linear-gradient(90deg, #192536 1px, transparent 1px);
   background-position: 32px 32px;
+  background-size: 48px 48px;
   border-radius: 0 0 14px 14px;
 }
 .organization-dialog [data-node-id]:focus-visible {
   outline: 2px solid #1addff !important;
+}
+.organization-node-port {
+  position: absolute;
+  left: calc(50% - 4px);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #52c7d9;
+  pointer-events: none;
+}
+.organization-node-port-in {
+  top: 0;
+}
+.organization-node-port-out {
+  bottom: -1px;
 }
 .organization-dialog [data-role="node-form"] > div:first-child h2 {
   line-height: 43px;

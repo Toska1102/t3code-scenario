@@ -206,7 +206,7 @@ export function AgentConnectionsDialog({
           }}
         >
           <DialogTitle onClose={() => close(vm, onClose)} />
-          <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
+          <div className="agent-connections-body">
             <AgentSummaryList
               summary={vm.summary}
               selectedId={vm.selectedInstanceId}
@@ -233,17 +233,7 @@ export function AgentConnectionsDialog({
                     }
                   }}
                 />
-                <div
-                  className="agent-connections-cards"
-                  style={{
-                    flex: 1,
-                    overflowY: "auto",
-                    padding: "20px",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 30,
-                  }}
-                >
+                <div className="agent-connections-cards">
                   <LaunchConfigCard vm={vm} instance={selected} rerender={rerender} />
                   <EnvVarsCard
                     vm={vm}
@@ -429,10 +419,10 @@ function AgentSummaryList({
         padding: 20,
         display: "flex",
         flexDirection: "column",
-        gap: 12,
+        gap: 15,
       }}
     >
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+      <div className="agent-sidebar-heading">
         <span style={{ fontSize: 17.5, fontWeight: 600 }}>本机 Agent</span>
         <span style={{ fontSize: 15, color: P.muted }}>
           {summary.availableCount} / {summary.totalCount} 可用
@@ -445,7 +435,7 @@ function AgentSummaryList({
           padding: 0,
           display: "flex",
           flexDirection: "column",
-          gap: 8,
+          gap: 10,
         }}
       >
         {summary.instances.map((instance) => (
@@ -453,46 +443,14 @@ function AgentSummaryList({
             <button
               onClick={() => onSelect(instance.instanceId)}
               aria-current={instance.instanceId === selectedId || undefined}
-              style={{
-                width: "100%",
-                textAlign: "left",
-                padding: "16px 17px",
-                minHeight: 83,
-                borderRadius: 10,
-                border: `1px solid ${instance.instanceId === selectedId ? P.accent : P.border}`,
-                background:
-                  instance.instanceId === selectedId ? "rgba(26, 221, 255, 0.08)" : P.field,
-                color: P.text,
-                cursor: "pointer",
-                display: "flex",
-                flexDirection: "column",
-                gap: 4,
-              }}
+              className="agent-summary-item"
             >
-              <span
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  fontSize: 17.5,
-                  fontWeight: 600,
-                }}
-              >
-                {instance.displayName}
+              <span className="agent-summary-heading">
+                <span>{instance.displayName}</span>
+                {instance.isDefault && <span className="agent-default-badge">默认</span>}
                 <StatusBadge instance={instance} />
               </span>
-              <span
-                style={{
-                  fontSize: 15,
-                  color: P.muted,
-                  display: "flex",
-                  gap: 6,
-                  alignItems: "center",
-                }}
-              >
-                {instance.isDefault && <span style={{ color: P.accent }}>默认</span>}
-                {instance.sourceLabel}
-              </span>
+              <span className="agent-summary-source">{instance.sourceLabel}</span>
             </button>
           </li>
         ))}
@@ -514,20 +472,10 @@ function StatusBadge({ instance }: { instance: AgentInstanceView }) {
   return (
     <span
       data-status={instance.statusBadge}
-      style={{
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 5,
-        fontSize: 11,
-        fontWeight: 500,
-        color,
-        background: `${color}1a`,
-        border: `1px solid ${color}55`,
-        borderRadius: 999,
-        padding: "2px 8px",
-      }}
+      className="agent-status-badge"
+      style={{ color, background: `${color}1a`, borderColor: `${color}55` }}
     >
-      <span aria-hidden style={{ width: 6, height: 6, borderRadius: "50%", background: color }} />
+      <span aria-hidden />
       {instance.statusBadge}
     </span>
   );
@@ -558,7 +506,7 @@ function AgentDetailHeader({
     <div
       className="agent-detail-header"
       style={{
-        padding: "15px 20px",
+        padding: "11px 20px",
         borderBottom: `1px solid ${P.border}`,
         display: "flex",
         alignItems: "center",
@@ -569,53 +517,54 @@ function AgentDetailHeader({
     >
       <div className="agent-header-summary">
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <h3 style={{ margin: 0, fontSize: 23, lineHeight: "35px", fontWeight: 600 }}>
+          <h3 style={{ margin: 0, fontSize: 22.5, lineHeight: "35px", fontWeight: 600 }}>
             {instance.displayName}
           </h3>
           <StatusBadge instance={instance} />
         </div>
-        <p style={{ margin: "3px 0 0", fontSize: 13, lineHeight: "20px", color: P.muted }}>
+        <p style={{ ...hintStyle, marginTop: 2.5 }}>
           {checkedAt}
           {lastCheck?.version && ` · ${lastCheck.version}`}
           {lastCheck && ` · ${lastCheck.message}`}
         </p>
-        {lastCheck && (
-          <p style={hintStyle} role="status">
-            {lastCheck.modelsDiscovered === undefined
-              ? t("未获得模型目录。", "No model catalog was returned.")
-              : t("提供方发现 {count} 个模型。", "The provider reported {count} models.", {
-                  count: lastCheck.modelsDiscovered.length,
-                })}
-          </p>
-        )}
-        <p style={hintStyle}>
-          {hasDraft
-            ? t(
-                "仅检查已保存的配置；请先保存再检查当前编辑。",
-                "Checks saved settings only. Save first to check these edits.",
-              )
-            : t(
-                "检查已保存的配置，不会保存编辑或派发任务。",
-                "Checks saved settings without saving edits or dispatching work.",
-              )}
-        </p>
       </div>
-      <div
-        className="agent-header-actions"
-        style={{ display: "flex", alignItems: "center", gap: 15 }}
-      >
-        <Switch checked={instance.enabled} label="启用" onChange={onToggleEnabled} />
-        <span>启用</span>
-        <button
-          onClick={onSetDefault}
-          disabled={!instance.available || instance.isDefault}
-          style={ghostButtonStyle}
-        >
-          {instance.isDefault ? "当前默认" : "设为默认"}
-        </button>
-        <button onClick={onCheck} disabled={checking} style={ghostButtonStyle}>
-          {checking ? t("检测中…", "Checking…") : t("⟳ 检查连接", "⟳ Check connection")}
-        </button>
+      <div className="agent-header-controls">
+        <div className="agent-header-actions">
+          <Switch checked={instance.enabled} label="启用" onChange={onToggleEnabled} />
+          <span>启用</span>
+          <button
+            onClick={onSetDefault}
+            disabled={!instance.available || instance.isDefault}
+            style={ghostButtonStyle}
+          >
+            {instance.isDefault ? "当前默认" : "设为默认"}
+          </button>
+          <button onClick={onCheck} disabled={checking} style={ghostButtonStyle}>
+            {checking ? t("检测中…", "Checking…") : t("⟳ 检查连接", "⟳ Check connection")}
+          </button>
+        </div>
+        <div className="agent-check-notes" style={hintStyle}>
+          <span>
+            {hasDraft
+              ? t(
+                  "仅检查已保存的配置；请先保存再检查当前编辑。",
+                  "Checks saved settings only. Save first to check these edits.",
+                )
+              : t(
+                  "检查已保存的配置，不会保存编辑或派发任务。",
+                  "Checks saved settings without saving edits or dispatching work.",
+                )}
+          </span>
+          {lastCheck && (
+            <span role="status">
+              {lastCheck.modelsDiscovered === undefined
+                ? t("未获得模型目录。", "No model catalog was returned.")
+                : t("提供方发现 {count} 个模型。", "The provider reported {count} models.", {
+                    count: lastCheck.modelsDiscovered.length,
+                  })}
+            </span>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -639,9 +588,7 @@ function LaunchConfigCard({
     placeholder: string,
     envSuffix?: string,
   ) => (
-    <label
-      style={{ display: "flex", flexDirection: "column", gap: 8, fontSize: 13, color: P.muted }}
-    >
+    <label className="agent-launch-field">
       {label}
       {envSuffix ? ` · ${envSuffix}` : ""}
       <input
@@ -668,10 +615,12 @@ function LaunchConfigCard({
           `~/${defaults.executablePlaceholder}`,
           defaults.configDirEnv,
         )}
-        {instance.provider === "claude-code" &&
-          field("压缩阈值", "compressionThreshold", "使用默认值")}
-        {instance.provider === "claude-code" &&
-          field("空闲压缩", "idleCompression", "继承环境设置")}
+        {instance.provider === "claude-code" && (
+          <div className="agent-compression-fields">
+            {field("压缩阈值", "compressionThreshold", "使用默认值")}
+            {field("空闲压缩", "idleCompression", "继承环境设置")}
+          </div>
+        )}
       </div>
       {instance.provider === "pi" && (
         <p style={hintStyle}>
@@ -724,7 +673,7 @@ function EnvVarsCard({
     rerender();
   };
   return (
-    <section aria-label="环境变量" style={cardStyle}>
+    <section aria-label="环境变量" className="agent-env-card" style={cardStyle}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         <h4 style={cardTitleStyle}>环境变量</h4>
         <button
@@ -777,32 +726,61 @@ function EnvVarsCard({
                   }}
                   style={{ ...inputStyle, flex: 1 }}
                 />
-                <Switch
-                  checked={envVar.secret}
-                  label="密钥"
-                  disabled={masked}
-                  onChange={(next) => {
-                    const copy = [...envVars];
-                    copy[index] = { ...envVar, secret: next };
-                    setEnvVars(copy);
-                  }}
-                />
+                <div className="agent-env-secret">
+                  <Switch
+                    checked={envVar.secret}
+                    label="密钥"
+                    disabled={masked}
+                    onChange={(next) => {
+                      const copy = [...envVars];
+                      copy[index] = { ...envVar, secret: next };
+                      setEnvVars(copy);
+                    }}
+                  />
+                  <span aria-hidden>密钥</span>
+                </div>
                 <button
                   aria-label="显示或隐藏值"
                   disabled={!envVar.secret || masked}
                   onClick={() =>
                     setSecretVisible({ ...secretVisible, [visibleKey]: !showTypedValue })
                   }
-                  style={ghostButtonStyle}
+                  className="agent-env-icon"
                 >
-                  {showTypedValue ? "🙈" : "👁"}
+                  <svg
+                    aria-hidden="true"
+                    width="20"
+                    height="20"
+                    viewBox="0 0 20 20"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M2 10s3-5 8-5 8 5 8 5-3 5-8 5-8-5-8-5Z" />
+                    <circle cx="10" cy="10" r="2" />
+                    {showTypedValue && <path d="m3 3 14 14" />}
+                  </svg>
                 </button>
                 <button
                   aria-label="删除变量"
                   onClick={() => setEnvVars(envVars.filter((_, i) => i !== index))}
-                  style={ghostButtonStyle}
+                  className="agent-env-icon"
                 >
-                  🗑
+                  <svg
+                    aria-hidden="true"
+                    width="20"
+                    height="20"
+                    viewBox="0 0 20 20"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M3 5h14M7 5V3h6v2M5 5l1 12h8l1-12M8 8v6m4-6v6" />
+                  </svg>
                 </button>
               </li>
             );
@@ -900,7 +878,7 @@ function ModelsCard({
           onChange={(event) => setModelInput(event.target.value)}
           style={{ ...inputStyle, flex: 1 }}
         />
-        <button onClick={onAddModel} style={ghostButtonStyle}>
+        <button onClick={onAddModel} className="agent-form-action" style={ghostButtonStyle}>
           添加模型
         </button>
       </div>
@@ -954,18 +932,28 @@ function DialogFooter({
         display: "flex",
         alignItems: "center",
         justifyContent: "space-between",
-        padding: "18px 20px",
+        padding: "16px 20px",
         borderTop: `1px solid ${P.border}`,
       }}
     >
       <span style={{ fontSize: 15, color: P.muted }}>
         {hasUnsavedChanges ? "有未保存的修改" : "所有修改已保存"}
       </span>
-      <div style={{ display: "flex", gap: 8 }}>
-        <button onClick={onDiscard} disabled={!selectedDirty} style={ghostButtonStyle}>
+      <div style={{ display: "flex", gap: 10 }}>
+        <button
+          onClick={onDiscard}
+          disabled={!selectedDirty}
+          className="agent-form-action"
+          style={ghostButtonStyle}
+        >
           放弃修改
         </button>
-        <button onClick={onSave} disabled={!selectedDirty} style={primaryButtonStyle}>
+        <button
+          onClick={onSave}
+          disabled={!selectedDirty}
+          className="agent-form-action"
+          style={primaryButtonStyle}
+        >
           保存
         </button>
       </div>
@@ -997,7 +985,7 @@ function Switch({
         height: 30,
         borderRadius: 999,
         border: "none",
-        background: checked ? P.accent : `${P.muted}44`,
+        background: checked ? P.accent : "#23272f",
         position: "relative",
         cursor: "pointer",
         padding: 0,
@@ -1007,12 +995,12 @@ function Switch({
         aria-hidden
         style={{
           position: "absolute",
-          top: 3,
-          left: checked ? 28 : 3,
-          width: 24,
-          height: 24,
+          top: 2.5,
+          left: checked ? 27.5 : 2.5,
+          width: 25,
+          height: 25,
           borderRadius: "50%",
-          background: checked ? P.surface : P.text,
+          background: checked ? P.pageBackground : P.text,
           transition: "left 120ms ease",
         }}
       />
@@ -1029,10 +1017,9 @@ const cardStyle: CSSProperties = {
   background: P.card,
   border: `1px solid ${P.border}`,
   borderRadius: 20,
-  padding: 26,
+  padding: 26.25,
   display: "flex",
   flexDirection: "column",
-  gap: 18,
 };
 const cardTitleStyle: CSSProperties = {
   margin: 0,
@@ -1040,15 +1027,16 @@ const cardTitleStyle: CSSProperties = {
   lineHeight: "25px",
   fontWeight: 600,
 };
-const hintStyle: CSSProperties = { margin: 0, fontSize: 13, lineHeight: "20px", color: P.muted };
+const hintStyle: CSSProperties = { margin: 0, fontSize: 15, lineHeight: "20px", color: P.muted };
 const inputStyle: CSSProperties = {
   background: P.field,
   border: `1px solid ${P.border}`,
   borderRadius: 12.5,
   color: P.text,
-  padding: "12px 16px",
+  padding: "10px 15px",
   minHeight: 50,
   fontSize: 17.5,
+  fontWeight: 400,
   minWidth: 0,
 };
 const ghostButtonStyle: CSSProperties = {
@@ -1056,9 +1044,11 @@ const ghostButtonStyle: CSSProperties = {
   border: `1px solid ${P.border}`,
   borderRadius: 12.5,
   color: P.text,
-  padding: "10px 16px",
-  minHeight: 45,
+  paddingBlock: 8,
+  paddingInline: "var(--agent-action-padding, 16px)",
+  minHeight: "var(--agent-action-height, 45px)",
   fontSize: 17.5,
+  lineHeight: "25px",
   cursor: "pointer",
 };
 const primaryButtonStyle: CSSProperties = {
