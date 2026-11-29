@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { AgentConnections } from "../../../../packages/workbench-core/src/agents/application/AgentConnections.ts";
+import { createT3AgentConnections } from "./t3AgentConnections.ts";
 import { createAgentConnectionRoutes } from "../../../../packages/workbench-adapters/src/http/agents/AgentConnectionRoutes.ts";
 import {
   fakeProbe,
@@ -12,22 +12,25 @@ import {
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { layerAgentConnectionRoutes } from "./agentConnectionsHttp.ts";
 
-const fakeEnvironmentAuth = (scopes: string[]) =>
+const fakeEnvironmentAuth = (scopes: string[] | null) =>
   Layer.succeed(EnvironmentAuth.EnvironmentAuth, {
     authenticateHttpRequest: () =>
-      Effect.succeed({
-        sessionId: "session-test",
-        userId: "user-test",
-        scopes,
-      }),
+      scopes === null
+        ? Effect.fail(new EnvironmentAuth.ServerAuthMissingCredentialError({}))
+        : Effect.succeed({
+            sessionId: "session-test",
+            userId: "user-test",
+            scopes,
+          }),
   } as unknown as EnvironmentAuth.EnvironmentAuth["Service"]);
 
-const handler = (scopes = [AuthOrchestrationOperateScope, AuthSettingsWriteScope]) =>
+const handler = (
+  scopes: string[] | null = [AuthOrchestrationOperateScope, AuthSettingsWriteScope],
+  store = inMemoryStore(),
+) =>
   HttpRouter.toWebHandler(
     layerAgentConnectionRoutes(
-      createAgentConnectionRoutes(
-        new AgentConnections({ store: inMemoryStore(), probe: fakeProbe() }),
-      ),
+      createAgentConnectionRoutes(createT3AgentConnections({ store, probe: fakeProbe() })),
     ).pipe(
       Layer.provideMerge(fakeEnvironmentAuth(scopes)),
       Layer.provideMerge(HttpServer.layerServices),
@@ -35,7 +38,7 @@ const handler = (scopes = [AuthOrchestrationOperateScope, AuthSettingsWriteScope
     { disableLogger: true },
   );
 
-const call = async (method: string, path: string, body?: unknown, scopes?: string[]) => {
+const call = async (method: string, path: string, body?: unknown, scopes?: string[] | null) => {
   const app = handler(scopes);
   try {
     const response = await app.handler(
@@ -54,6 +57,64 @@ const call = async (method: string, path: string, body?: unknown, scopes?: strin
 };
 
 describe("agent connections HTTP mount", () => {
+  it("rejects anonymous reads and writes", async () => {
+    expect((await call("GET", "/api/workbench/agents", undefined, null)).status).toBe(401);
+    expect(
+      (await call("POST", "/api/workbench/agents/pi-local/default", undefined, null)).status,
+    ).toBe(401);
+  });
+
+  it("serializes complete read-modify-write operations without losing concurrent edits", async () => {
+    const backing = inMemoryStore();
+    const store = { ...backing, load: async () => structuredClone(await backing.load()) };
+    const app = handler(undefined, store);
+    try {
+      const responses = await Promise.all(
+        ["model-a", "model-b"].map((modelId) =>
+          app.handler(
+            new Request("http://localhost/api/workbench/agents/codex-local/models", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ modelId }),
+            }),
+          ),
+        ),
+      );
+      expect(responses.map((response) => response.status)).toEqual([200, 200]);
+      const response = await app.handler(new Request("http://localhost/api/workbench/agents"));
+      const body = await response.json();
+      expect(body).toMatchObject({
+        instances: expect.arrayContaining([
+          expect.objectContaining({
+            instanceId: "codex-local",
+            models: expect.arrayContaining([
+              expect.objectContaining({ id: "model-a" }),
+              expect.objectContaining({ id: "model-b" }),
+            ]),
+          }),
+        ]),
+      });
+    } finally {
+      await app.dispose();
+    }
+  });
+
+  it("returns a sanitized internal error when persistence fails", async () => {
+    const backing = inMemoryStore();
+    const app = handler(undefined, {
+      ...backing,
+      load: async () => {
+        throw new Error("synthetic-private-credential");
+      },
+    });
+    try {
+      const response = await app.handler(new Request("http://localhost/api/workbench/agents"));
+      expect(response.status).toBe(500);
+      expect(await response.text()).not.toContain("synthetic-private-credential");
+    } finally {
+      await app.dispose();
+    }
+  });
   it("allows operators to read but requires settings:write for every mutation", async () => {
     const scopes = [AuthOrchestrationOperateScope];
     expect((await call("GET", "/api/workbench/agents", undefined, scopes)).status).toBe(200);

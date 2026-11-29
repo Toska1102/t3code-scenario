@@ -6,7 +6,8 @@ import {
 } from "effect/http";
 import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as Semaphore from "effect/Semaphore";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import {
   failEnvironmentAuthInvalid,
@@ -40,7 +41,16 @@ const authenticateRawRoute = Effect.fn("AgentConnections.authenticateRawRoute")(
   }
 });
 
-const dispatchAgentConnectionRoute = (routes: WorkbenchRoute[], writes: Semaphore.Semaphore) => {
+class AgentConnectionRequestError extends Schema.TaggedError<AgentConnectionRequestError>()(
+  "AgentConnectionRequestError",
+  { cause: Schema.Defect() },
+) {
+  override get message() {
+    return "Provider connection request failed.";
+  }
+}
+
+const dispatchAgentConnectionRoute = (routes: WorkbenchRoute[]) => {
   const handler = Effect.fn("AgentConnections.dispatchRoute")(function* () {
     yield* authenticateRawRoute();
     const request = yield* HttpServerRequest.HttpServerRequest;
@@ -49,14 +59,15 @@ const dispatchAgentConnectionRoute = (routes: WorkbenchRoute[], writes: Semaphor
       body = yield* request.json.pipe(Effect.orElseSucceed(() => undefined));
     }
     const url = requestUrl(request);
-    const dispatch = Effect.tryPromise(() =>
-      handleAgentConnectionRequest(routes, {
-        method: request.method,
-        path: url._tag === "Some" ? stripApiPrefix(url.value.pathname) : "/",
-        body,
-      }),
-    ).pipe(Effect.catch(() => failEnvironmentInternal("internal_error")));
-    const response = yield* request.method === "GET" ? dispatch : writes.withPermits(1)(dispatch);
+    const response = yield* Effect.tryPromise({
+      try: () =>
+        handleAgentConnectionRequest(routes, {
+          method: request.method,
+          path: url._tag === "Some" ? stripApiPrefix(url.value.pathname) : "/",
+          body,
+        }),
+      catch: (cause) => new AgentConnectionRequestError({ cause }),
+    }).pipe(Effect.catch(() => failEnvironmentInternal("internal_error")));
     return HttpServerResponse.jsonUnsafe(response.body, { status: response.status });
   });
   return handler();
@@ -76,21 +87,19 @@ const AGENT_ROUTE_PATHS = [
 ] as const;
 
 export const layerAgentConnectionRoutes = (routes: WorkbenchRoute[]) => {
-  const writes = Semaphore.makeUnsafe(1);
-  return HttpRouter.addAll(
-    AGENT_ROUTE_PATHS.map(([method, path]) =>
-      HttpRouter.route(
-        method,
-        path,
-        dispatchAgentConnectionRoute(routes, writes).pipe(
-          Effect.catchTags({
-            EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
-            EnvironmentInternalError: HttpServerRespondable.toResponse,
-            EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
-          }),
-          Effect.withTracerEnabled(false),
-        ),
+  const layers = AGENT_ROUTE_PATHS.map(([method, path]) =>
+    HttpRouter.add(
+      method,
+      path,
+      dispatchAgentConnectionRoute(routes).pipe(
+        Effect.catchTags({
+          EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
+          EnvironmentInternalError: HttpServerRespondable.toResponse,
+          EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
+        }),
+        Effect.withTracerEnabled(false),
       ),
     ),
   );
+  return Layer.mergeAll(layers[0]!, ...layers.slice(1));
 };

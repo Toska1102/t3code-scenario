@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import type { ServerProvider } from "@t3tools/contracts";
+import { describe, expect, it } from "vite-plus/test";
+import { ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import { createT3AgentHealthProbe } from "./t3AgentHealthProbe.ts";
 
 const snapshot = (overrides: Partial<ServerProvider>): ServerProvider =>
@@ -19,14 +19,25 @@ const snapshot = (overrides: Partial<ServerProvider>): ServerProvider =>
 const fixedNow = () => "2026-11-27T10:00:00.000Z";
 
 describe("T3 agent health probe", () => {
+  it("checks the requested instance instead of the driver's default instance", async () => {
+    const requested: string[] = [];
+    const probe = createT3AgentHealthProbe({
+      refresh: async (instanceId) => {
+        requested.push(instanceId);
+        return snapshot({ instanceId: ProviderInstanceId.make(instanceId) });
+      },
+    });
+    await probe.probe({ instanceId: "codex-work", provider: "codex", launch: {}, envVars: [] });
+    expect(requested).toEqual(["codex-work"]);
+  });
   it("reports available with the models the registry discovered", async () => {
     const probe = createT3AgentHealthProbe({
       nowIso: fixedNow,
       refresh: async () =>
         snapshot({
           models: [
-            { slug: "gpt-5.2", name: "GPT-5.2", isCustom: false },
-            { slug: "gpt-5.2-mini", name: "GPT-5.2 mini", isCustom: false },
+            { slug: "gpt-5.2", name: "GPT-5.2", isCustom: false, capabilities: null },
+            { slug: "gpt-5.2-mini", name: "GPT-5.2 mini", isCustom: false, capabilities: null },
           ],
         }),
     });
@@ -51,7 +62,11 @@ describe("T3 agent health probe", () => {
       refresh: async (instanceId) =>
         instanceId === "codex"
           ? snapshot({ auth: { status: "unauthenticated", label: "user@example.com" } })
-          : snapshot({ instanceId, installed: false, message: "codex: command not found" }),
+          : snapshot({
+              instanceId: ProviderInstanceId.make(instanceId),
+              installed: false,
+              message: "synthetic-private-diagnostic",
+            }),
     });
 
     const unauthenticated = await probe.probe({
@@ -61,7 +76,7 @@ describe("T3 agent health probe", () => {
       envVars: [],
     });
     expect(unauthenticated.status).toBe("unauthenticated");
-    expect(unauthenticated.message).toContain("user@example.com");
+    expect(unauthenticated.message).not.toContain("user@example.com");
 
     const missing = await probe.probe({
       instanceId: "pi",
@@ -69,7 +84,8 @@ describe("T3 agent health probe", () => {
       launch: {},
       envVars: [],
     });
-    expect(missing).toMatchObject({ status: "not_found", message: "codex: command not found" });
+    expect(missing.status).toBe("not_found");
+    expect(missing.message).not.toContain("synthetic-private-diagnostic");
   });
 
   it("maps a stalled refresh onto the timeout status instead of hanging the dialog", async () => {

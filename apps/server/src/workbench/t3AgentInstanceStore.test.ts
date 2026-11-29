@@ -1,5 +1,11 @@
-import { describe, expect, it } from "vite-plus/test";
-import type { ProviderInstanceConfig, ServerProvider } from "@t3tools/contracts";
+import { describe, expect, it, vi } from "vite-plus/test";
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  SecretProviderId,
+  type ProviderInstanceConfig,
+  type ServerProvider,
+} from "@t3tools/contracts";
 import type { AgentInstance } from "../../../../packages/workbench-core/src/agents/domain/AgentAvailability.ts";
 import {
   createT3AgentInstanceStore,
@@ -22,7 +28,11 @@ const snapshot = (overrides: { instanceId: string; driver: string } & Record<str
     auth: { status: "authenticated" },
     checkedAt: "2026-11-27T00:00:00.000Z",
     models: [],
+    slashCommands: [],
+    skills: [],
     ...overrides,
+    instanceId: ProviderInstanceId.make(overrides.instanceId),
+    driver: ProviderDriverKind.make(overrides.driver),
   }) as ServerProvider;
 
 export function settingsFixture(
@@ -40,9 +50,10 @@ export function settingsFixture(
   };
 }
 
-export function secretsFixture(
-  stored: Record<string, string> = {},
-): T3AgentSecretsPort & { store(): Record<string, string> } {
+export function secretsFixture(stored: Record<string, string> = {}): T3AgentSecretsPort & {
+  store(): Record<string, string>;
+  writeStored(name: string, value: string): Promise<void>;
+} {
   const values = { ...stored };
   return {
     async readStored(name) {
@@ -115,6 +126,28 @@ function createDeps(overrides: Partial<Parameters<typeof createT3AgentInstanceSt
 }
 
 describe("T3 agent instance store", () => {
+  it("keeps redacted and reference credentials secret even with an inconsistent sensitive flag", async () => {
+    const store = createT3AgentInstanceStore(
+      createDeps({
+        settings: settingsFixture({
+          codex: {
+            driver: ProviderDriverKind.make("codex"),
+            environment: [
+              { name: "ACCESS_TOKEN", value: "", sensitive: false, valueRedacted: true },
+              {
+                name: "CUSTOM_KEY",
+                value: { provider: SecretProviderId.make("vault"), reference: "key" },
+                sensitive: false,
+              },
+            ],
+          },
+        }),
+        secrets: secretsFixture({ "ref:vault:key": "synthetic-reference-secret" }),
+      }),
+    );
+    const instance = (await store.load()).find((entry) => entry.instanceId === "codex")!;
+    expect(instance.envVars.map((variable) => variable.secret)).toEqual([true, true]);
+  });
   it("derives instances from registry snapshots with true auth and install state", async () => {
     const store = createT3AgentInstanceStore(createDeps());
 
@@ -163,7 +196,7 @@ describe("T3 agent instance store", () => {
     );
 
     const instances = await store.load();
-    expect(instances[2].launch).toEqual({
+    expect(instances[2]!.launch).toEqual({
       executable: "/opt/tools/claude",
       configDir: "/tmp/claude-home",
       args: "--model claude-sonnet",
@@ -202,7 +235,10 @@ describe("T3 agent instance store", () => {
               // hands it over as the variable's value.
               {
                 name: "CUSTOM_ENDPOINT_KEY",
-                value: { provider: "onepassword", reference: "Custom Endpoint Key" },
+                value: {
+                  provider: SecretProviderId.make("onepassword"),
+                  reference: "Custom Endpoint Key",
+                },
                 sensitive: true,
               },
             ],
@@ -213,7 +249,7 @@ describe("T3 agent instance store", () => {
 
     const [instance] = (await store.load()).filter((entry) => entry.instanceId === "claudeAgent");
     expect(instance).toBeDefined();
-    expect(instance.envVars).toEqual([
+    expect(instance!.envVars).toEqual([
       { name: "ANTHROPIC_BASE_URL", value: "https://api.example.com", secret: false },
       { name: "ANTHROPIC_API_KEY", value: "sk-placeholder", secret: true },
       { name: "CUSTOM_ENDPOINT_KEY", value: "ref-resolved", secret: true },
@@ -258,7 +294,7 @@ describe("T3 agent instance store", () => {
     expect(settings.configs().codex!).toMatchObject({
       driver: "codex",
       enabled: false,
-      config: { binaryPath: "/opt/tools/codex", launchArgs: "--profile work", homePath: "" },
+      config: { binaryPath: "/opt/tools/codex", launchArgs: "--profile work" },
     });
     const saved = deltas.current();
     expect(saved.defaultInstanceId).toBe("claudeAgent");
@@ -278,7 +314,130 @@ describe("T3 agent instance store", () => {
     });
   });
 
-  it("keeps a secret in place when the dialog stored the mask and rewrites on replacement", async () => {
+  it.each(["delta", "settings"] as const)(
+    "does not independently rotate a secret when %s persistence fails",
+    async (stage) => {
+      const secretName = `provider-env-${Buffer.from("codex").toString("base64url")}-${Buffer.from("API_KEY").toString("base64url")}`;
+      const secrets = secretsFixture({ [secretName]: "synthetic-before" });
+      const directWrite = vi.spyOn(secrets, "writeStored");
+      const settings = settingsFixture({
+        codex: {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          environment: [{ name: "API_KEY", value: "", sensitive: true, valueRedacted: true }],
+        },
+      });
+      const deltas = deltasFixture();
+      const failure = new Error(`synthetic ${stage} persistence failure`);
+      const settingsUpdate = vi.spyOn(settings, "updateProviderInstanceConfigs");
+      if (stage === "delta") vi.spyOn(deltas, "write").mockRejectedValue(failure);
+      else settingsUpdate.mockRejectedValue(failure);
+      const store = createT3AgentInstanceStore(createDeps({ settings, secrets, deltas }));
+      const instances = await store.load();
+      const instance = instances.find((entry) => entry.instanceId === "codex")!;
+      instance.envVars[0]!.value = "synthetic-after";
+
+      await expect(store.save(instances)).rejects.toThrow(failure);
+
+      expect(secrets.store()[secretName]).toBe("synthetic-before");
+      expect(directWrite).not.toHaveBeenCalled();
+      expect(settings.configs().codex!.environment).toEqual([
+        { name: "API_KEY", value: "", sensitive: true, valueRedacted: true },
+      ]);
+      if (stage === "delta") expect(settingsUpdate).not.toHaveBeenCalled();
+    },
+  );
+
+  it("does not overwrite normal settings updates when saving only model deltas", async () => {
+    const settings = settingsFixture({
+      codex: {
+        driver: ProviderDriverKind.make("codex"),
+        enabled: true,
+        environment: [{ name: "API_KEY", value: "synthetic-before", sensitive: true }],
+        config: { binaryPath: "/opt/tools/codex", launchArgs: "--profile old" },
+      },
+    });
+    const deltas = deltasFixture();
+    const store = createT3AgentInstanceStore(createDeps({ settings, deltas }));
+    const instances = await store.load();
+    const instance = instances.find((entry) => entry.instanceId === "codex")!;
+    instance.models[0]!.favorite = true;
+    const concurrentConfig: ProviderInstanceConfig = {
+      driver: ProviderDriverKind.make("codex"),
+      enabled: false,
+      environment: [{ name: "API_KEY", value: "synthetic-rotated", sensitive: true }],
+      config: { binaryPath: "/opt/tools/codex-new", launchArgs: "--profile new" },
+    };
+    await settings.updateProviderInstanceConfigs([
+      { instanceId: "codex", config: concurrentConfig },
+    ]);
+    const settingsUpdate = vi.spyOn(settings, "updateProviderInstanceConfigs");
+
+    await store.save(instances);
+
+    expect(settingsUpdate).not.toHaveBeenCalled();
+    expect(settings.configs()).toEqual({ codex: concurrentConfig });
+    expect(deltas.current().models.codex!["gpt-5.2"]).toMatchObject({ favorite: true });
+  });
+
+  it("preserves concurrent unrelated settings when saving a target launch edit", async () => {
+    const settings = settingsFixture({
+      codex: {
+        driver: ProviderDriverKind.make("codex"),
+        enabled: true,
+        displayName: "Old account",
+        environment: [{ name: "API_KEY", value: "synthetic-before", sensitive: true }],
+        config: {
+          binaryPath: "/opt/tools/codex",
+          launchArgs: "--profile work",
+          homePath: "/tmp/codex-home",
+        },
+      },
+      claudeAgent: { driver: ProviderDriverKind.make("claudeAgent"), enabled: true },
+    });
+    const store = createT3AgentInstanceStore(createDeps({ settings }));
+    const instances = await store.load();
+    const instance = instances.find((entry) => entry.instanceId === "codex")!;
+    instance.launch.executable = "/opt/tools/codex-new";
+    const concurrentConfig: ProviderInstanceConfig = {
+      ...settings.configs().codex!,
+      enabled: false,
+      displayName: "Rotated account",
+      environment: [{ name: "API_KEY", value: "synthetic-rotated", sensitive: true }],
+      config: {
+        binaryPath: "/opt/tools/codex",
+        launchArgs: "--profile concurrent",
+        homePath: "/tmp/codex-concurrent",
+      },
+    };
+    const otherConfig: ProviderInstanceConfig = {
+      driver: ProviderDriverKind.make("claudeAgent"),
+      enabled: false,
+      config: { binaryPath: "/opt/tools/claude-new" },
+    };
+    await settings.updateProviderInstanceConfigs([
+      { instanceId: "codex", config: concurrentConfig },
+      { instanceId: "claudeAgent", config: otherConfig },
+    ]);
+    const settingsUpdate = vi.spyOn(settings, "updateProviderInstanceConfigs");
+    const expectedConfig = {
+      ...concurrentConfig,
+      config: {
+        binaryPath: "/opt/tools/codex-new",
+        launchArgs: "--profile concurrent",
+        homePath: "/tmp/codex-concurrent",
+      },
+    };
+
+    await store.save(instances);
+
+    expect(settingsUpdate).toHaveBeenCalledExactlyOnceWith([
+      { instanceId: "codex", config: expectedConfig },
+    ]);
+    expect(settings.configs()).toEqual({ codex: expectedConfig, claudeAgent: otherConfig });
+  });
+
+  it("keeps masked secrets unchanged and delegates replacements to settings as sensitive plaintext", async () => {
     const secretName = (name: string) =>
       `provider-env-${Buffer.from("claudeAgent", "utf8").toString("base64url")}-${Buffer.from(
         name,
@@ -287,6 +446,7 @@ describe("T3 agent instance store", () => {
     const secrets = secretsFixture({
       [secretName("ANTHROPIC_API_KEY")]: "sk-placeholder",
     });
+    const directWrite = vi.spyOn(secrets, "writeStored");
     const settings = settingsFixture({
       claudeAgent: {
         driver: "claudeAgent" as ProviderInstanceConfig["driver"],
@@ -307,10 +467,10 @@ describe("T3 agent instance store", () => {
     expect(instance).toBeDefined();
     // The core service resolves the dialog mask back to the stored plaintext
     // before the store saves; simulate that resolved draft here.
-    const same = instance.envVars.map((envVar) => ({ ...envVar }));
+    const same = instance!.envVars.map((envVar) => ({ ...envVar }));
     await store.save([{ ...instance, envVars: same } as AgentInstance]);
     expect(secrets.store()[secretName("ANTHROPIC_API_KEY")]).toBe("sk-placeholder");
-    expect(settings.configs().claudeAgent.environment).toEqual([
+    expect(settings.configs().claudeAgent!.environment).toEqual([
       {
         name: "ANTHROPIC_API_KEY",
         value: "••••••",
@@ -319,13 +479,14 @@ describe("T3 agent instance store", () => {
       },
     ]);
 
-    const replaced = instance.envVars.map((envVar) =>
+    const replaced = instance!.envVars.map((envVar) =>
       envVar.secret ? { ...envVar, value: "sk-replaced" } : envVar,
     );
     await store.save([{ ...instance, envVars: replaced } as AgentInstance]);
-    expect(secrets.store()[secretName("ANTHROPIC_API_KEY")]).toBe("sk-replaced");
-    expect(settings.configs().claudeAgent.environment).toEqual([
-      { name: "ANTHROPIC_API_KEY", value: "", sensitive: true, valueRedacted: true },
+    expect(secrets.store()[secretName("ANTHROPIC_API_KEY")]).toBe("sk-placeholder");
+    expect(directWrite).not.toHaveBeenCalled();
+    expect(settings.configs().claudeAgent!.environment).toEqual([
+      { name: "ANTHROPIC_API_KEY", value: "sk-replaced", sensitive: true },
     ]);
   });
 });

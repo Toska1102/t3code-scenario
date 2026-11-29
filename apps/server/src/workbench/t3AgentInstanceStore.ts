@@ -1,4 +1,10 @@
-import type { ProviderInstanceConfig, ServerProvider } from "@t3tools/contracts";
+import {
+  ProviderDriverKind,
+  SecretProviderId,
+  type ProviderInstanceConfig,
+  type SecretReference,
+  type ServerProvider,
+} from "@t3tools/contracts";
 import {
   isInstanceAvailable,
   type AgentInstance,
@@ -19,7 +25,7 @@ type WorkbenchDriverKind = keyof typeof DRIVER_TO_PROVIDER;
 
 const LAUNCH_FIELDS_BY_DRIVER: Record<
   WorkbenchDriverKind,
-  { [K in keyof AgentLaunchConfig]: string }
+  { [Key in keyof AgentLaunchConfig]: string }
 > = {
   claudeAgent: {
     executable: "binaryPath",
@@ -38,7 +44,7 @@ export interface WorkbenchAgentDeltas {
   /** Per-instance model overrides and the custom IDs the dialog added. */
   models: Record<string, Record<string, { enabled?: boolean; favorite?: boolean }>>;
   customModels: Record<string, string[]>;
-  lastCheck: Record<string, ConnectionCheckResult | undefined>;
+  lastCheck: Record<string, ConnectionCheckResult>;
 }
 
 export const emptyWorkbenchAgentDeltas = (): WorkbenchAgentDeltas => ({
@@ -58,9 +64,8 @@ export interface T3AgentSettingsPort {
 export interface T3AgentSecretsPort {
   /** Reads the server-side secret store slot named like the settings secret writer stores it. */
   readStored(name: string): Promise<string | undefined>;
-  writeStored(name: string, value: string): Promise<void>;
   /** Resolves a secret-provider reference (for example 1Password) to its current value. */
-  resolveReference(reference: { provider: string; reference: string }): Promise<string | undefined>;
+  resolveReference(reference: SecretReference): Promise<string | undefined>;
 }
 
 export interface T3AgentDeltaFilePort {
@@ -92,9 +97,9 @@ const driverOf = (snapshot: ServerProvider): WorkbenchDriverKind | undefined =>
 
 type StoredEnvVariable = NonNullable<ProviderInstanceConfig["environment"]>[number];
 
-const asReference = (value: unknown): { provider: string; reference: string } | undefined =>
+const asReference = (value: unknown): SecretReference | undefined =>
   isRecord(value) && typeof value.provider === "string" && typeof value.reference === "string"
-    ? { provider: value.provider, reference: value.reference }
+    ? { provider: SecretProviderId.make(value.provider), reference: value.reference }
     : undefined;
 
 function readStoredEnvValue(
@@ -132,11 +137,13 @@ function launchToConfig(
   driver: WorkbenchDriverKind,
   current: unknown,
   launch: AgentLaunchConfig,
+  baseline: AgentLaunchConfig,
 ): Record<string, unknown> {
   const next = { ...asRecord(current) };
   const mapping = LAUNCH_FIELDS_BY_DRIVER[driver];
   for (const [launchKey, configKey] of Object.entries(mapping)) {
     const value = launch[launchKey as keyof AgentLaunchConfig];
+    if (value === baseline[launchKey as keyof AgentLaunchConfig]) continue;
     next[configKey] = typeof value === "string" ? value : "";
   }
   return next;
@@ -177,6 +184,7 @@ async function modelsForInstance(
  * keeps the stored value in place.
  */
 export function createT3AgentInstanceStore(deps: T3AgentInstanceStoreDeps): AgentInstanceStore {
+  let baseline = new Map<string, AgentInstance>();
   return {
     async load() {
       const [snapshots, deltas] = await Promise.all([deps.snapshots(), deps.deltas.read()]);
@@ -193,10 +201,14 @@ export function createT3AgentInstanceStore(deps: T3AgentInstanceStoreDeps): Agen
           storedEnvironment.map(async (variable) => ({
             name: String(variable.name),
             value: await readStoredEnvValue(snapshot.instanceId, variable, deps.secrets),
-            secret: variable.sensitive === true,
+            secret:
+              variable.sensitive ||
+              variable.valueRedacted === true ||
+              asReference(variable.value) !== undefined,
           })),
         );
         const enabled = config?.enabled ?? snapshot.enabled;
+        const lastCheck = deltas.lastCheck[snapshot.instanceId];
         instances.push({
           instanceId: snapshot.instanceId,
           provider: DRIVER_TO_PROVIDER[driver],
@@ -213,7 +225,7 @@ export function createT3AgentInstanceStore(deps: T3AgentInstanceStoreDeps): Agen
           launch: launchFromConfig(driver, config?.config),
           envVars,
           models: await modelsForInstance(snapshot, deltas),
-          lastCheck: deltas.lastCheck[snapshot.instanceId],
+          ...(lastCheck ? { lastCheck } : {}),
         });
       }
       // R13: the stored default stays unless the instance disappeared; then the
@@ -222,6 +234,9 @@ export function createT3AgentInstanceStore(deps: T3AgentInstanceStoreDeps): Agen
       const fallback = instances.find(isInstanceAvailable);
       const defaultId = (stored ?? fallback)?.instanceId;
       for (const instance of instances) instance.isDefault = instance.instanceId === defaultId;
+      baseline = new Map(
+        instances.map((instance) => [instance.instanceId, structuredClone(instance)]),
+      );
       return instances;
     },
 
@@ -245,6 +260,13 @@ export function createT3AgentInstanceStore(deps: T3AgentInstanceStoreDeps): Agen
           Object.entries(DRIVER_TO_PROVIDER) as Array<[WorkbenchDriverKind, string]>
         ).find(([, provider]) => provider === instance.provider)?.[0];
         if (!driver) continue;
+        const before = baseline.get(instance.instanceId);
+        if (!before) throw new Error("Provider instance must be loaded before saving.");
+        const enabledChanged = instance.enabled !== before.enabled;
+        const launchChanged = JSON.stringify(instance.launch) !== JSON.stringify(before.launch);
+        const environmentChanged =
+          JSON.stringify(instance.envVars) !== JSON.stringify(before.envVars);
+        if (!enabledChanged && !launchChanged && !environmentChanged) continue;
         const current = await deps.settings.getProviderInstance(instance.instanceId);
         const storedByName = new Map(
           (current?.environment ?? []).map((variable) => [variable.name, variable]),
@@ -252,28 +274,17 @@ export function createT3AgentInstanceStore(deps: T3AgentInstanceStoreDeps): Agen
         const environment: StoredEnvVariable[] = [];
         for (const envVar of instance.envVars) {
           const stored = storedByName.get(envVar.name);
-          const unchangedSecret =
-            envVar.secret &&
-            stored !== undefined &&
-            // A value equal to the stored one means the core mask (or an
-            // untouched reference) kept it in place; writing is only needed
-            // on actual replacement.
-            (stored.valueRedacted === true || asReference(stored.value) !== undefined) &&
-            (await readStoredEnvValue(instance.instanceId, stored, deps.secrets)) === envVar.value;
-          if (unchangedSecret) {
+          const previous = before.envVars.find((candidate) => candidate.name === envVar.name);
+          const unchanged = previous?.value === envVar.value && previous.secret === envVar.secret;
+          if (unchanged && stored) {
             environment.push({ ...stored });
             continue;
           }
           if (envVar.secret) {
-            await deps.secrets.writeStored(
-              envSecretName(instance.instanceId, envVar.name),
-              envVar.value,
-            );
             environment.push({
               name: envVar.name,
-              value: "",
+              value: envVar.value,
               sensitive: true,
-              valueRedacted: true,
             });
             continue;
           }
@@ -286,17 +297,18 @@ export function createT3AgentInstanceStore(deps: T3AgentInstanceStoreDeps): Agen
         edits.push({
           instanceId: instance.instanceId,
           config: {
-            driver,
-            ...(current?.displayName !== undefined ? { displayName: current.displayName } : {}),
-            ...(current?.accentColor !== undefined ? { accentColor: current.accentColor } : {}),
-            enabled: instance.enabled,
-            environment,
-            config: launchToConfig(driver, current?.config, instance.launch),
+            ...current,
+            driver: ProviderDriverKind.make(driver),
+            ...(enabledChanged ? { enabled: instance.enabled } : {}),
+            ...(environmentChanged ? { environment } : {}),
+            ...(launchChanged
+              ? { config: launchToConfig(driver, current?.config, instance.launch, before.launch) }
+              : {}),
           },
         });
       }
       await deps.deltas.write(deltas);
-      await deps.settings.updateProviderInstanceConfigs(edits);
+      if (edits.length > 0) await deps.settings.updateProviderInstanceConfigs(edits);
     },
   };
 }

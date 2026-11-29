@@ -1,17 +1,7 @@
 import type { ServerProvider } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import type {
-  AgentHealthProbe,
-  AgentHealthProbeInput,
-} from "../../../../packages/workbench-core/src/agents/application/AgentInstanceStore.ts";
+import type { AgentHealthProbe } from "../../../../packages/workbench-core/src/agents/application/AgentInstanceStore.ts";
 import type { ConnectionCheckResult } from "../../../../packages/workbench-core/src/agents/domain/AgentAvailability.ts";
-
-/** Driver kind a workbench provider id maps to; the default instance per driver carries that id. */
-const PROVIDER_INSTANCE_ID: Record<AgentHealthProbeInput["provider"], string> = {
-  pi: "pi",
-  codex: "codex",
-  "claude-code": "claudeAgent",
-};
 
 const DEFAULT_TIMEOUT_MS = 20_000;
 
@@ -45,23 +35,21 @@ export function createT3AgentHealthProbe(deps: T3AgentHealthProbeDeps): AgentHea
       const timeout = abortAfter(timeoutMs);
       try {
         const snapshot = await Promise.race([
-          deps.refresh(PROVIDER_INSTANCE_ID[input.provider]),
+          deps.refresh(input.instanceId),
           rejectOnAbort(timeout),
         ]);
         if (!snapshot.installed) {
           return {
             checkedAt,
             status: "not_found",
-            message: snapshot.message ?? "未找到可执行文件，请先安装对应的 Agent CLI。",
+            message: "未找到可执行文件，请先安装对应的 Agent CLI。",
           } satisfies ConnectionCheckResult;
         }
-        if (snapshot.auth.status === "unauthenticated") {
+        if (snapshot.auth.status !== "authenticated") {
           return {
             checkedAt,
             status: "unauthenticated",
-            message: snapshot.auth.label
-              ? `需要认证：${snapshot.auth.label}`
-              : "需要认证：请在该 Agent 的登录入口完成认证。",
+            message: "需要认证：请在该 Agent 的登录入口完成认证。",
           } satisfies ConnectionCheckResult;
         }
         return {
