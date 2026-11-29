@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
 import type { WorkflowRunStatus } from "@t3tools/contracts";
@@ -26,6 +27,7 @@ import {
 } from "./WorkbenchSchema.ts";
 import { ExecutorPayload, layersOf } from "../workflows/workbenchExecutor.ts";
 import * as WorkbenchFiles from "./files/WorkbenchFiles.ts";
+import { isSqliteContention } from "./workbenchSqlite.ts";
 
 // The run's result is already a JSON object; this is the executor outcome shape inside it.
 const decodeOutcome = Schema.decodeUnknownOption(ExecutorOutcome);
@@ -287,20 +289,16 @@ export const layer = Layer.effect(
       return { kind: "failed", reason: detail ?? `the run ended as ${status}` };
     };
 
-    /** Watch a launched run and settle its task from how it ends. */
-    const settleTask = Effect.fn("WorkbenchDispatch.settleTask")(function* (
-      taskId: string,
-      runId: string,
-      settlement: RunSettlement,
-    ) {
-      const task = yield* store.get(taskId);
-      if (
-        settlement.kind === "completed" &&
-        task.submittedBy !== undefined &&
-        Option.isSome(files)
-      ) {
-        yield* files.value
-          .finalize({
+    const settleTask = Effect.fn("WorkbenchDispatch.settleTask")(
+      function* (taskId: string, runId: string, settlement: RunSettlement) {
+        const task = yield* store.get(taskId);
+        if (task.status === "completed" || task.status === "failed") return;
+        if (
+          settlement.kind === "completed" &&
+          task.submittedBy !== undefined &&
+          Option.isSome(files)
+        ) {
+          const outcome = yield* files.value.finalize({
             projectId: task.projectId,
             taskId,
             attemptId: runId,
@@ -311,12 +309,39 @@ export const layer = Layer.effect(
               materialId,
               ...(name === undefined ? {} : { name }),
             })),
-          })
-          .pipe(Effect.mapError((error) => new WorkbenchDispatchError({ problem: error.message })));
-        return;
-      }
-      yield* store.settle(taskId, settlement);
-    });
+          });
+          if (!outcome.committed)
+            return yield* new WorkbenchFiles.WorkbenchFilesError({
+              code: "unavailable",
+              message: "Formal delivery is still pending.",
+              ...(outcome.retryable ? { retryable: true as const } : {}),
+            });
+          return;
+        }
+        yield* store.settle(taskId, settlement);
+      },
+      Effect.catchDefect((cause) =>
+        isSqliteContention(cause)
+          ? Effect.fail(
+              new WorkbenchFiles.WorkbenchFilesError({
+                code: "unavailable",
+                message: "Task storage is busy.",
+                retryable: true,
+              }),
+            )
+          : Effect.die(cause),
+      ),
+      Effect.retry({
+        while: (error: WorkbenchFiles.WorkbenchFilesError | WorkbenchTaskNotFound) =>
+          error._tag === "WorkbenchFilesError" && error.retryable === true,
+        times: 4,
+        schedule: Schedule.exponential("100 millis"),
+      }),
+      Effect.catchTags({
+        WorkbenchFilesError: (error) =>
+          Effect.fail(new WorkbenchDispatchError({ problem: error.message })),
+      }),
+    );
     const settleFromRun = (taskId: string, runId: string) =>
       Effect.flatMap(
         workflows.waitFor(runId, (run) => settles(run.status)),
@@ -329,7 +354,10 @@ export const layer = Layer.effect(
       yield* Effect.forkIn(
         settleFromRun(taskId, runId).pipe(
           Effect.catch((error) =>
-            Effect.logWarning("Workbench task settlement remains pending", error),
+            Effect.logWarning("Workbench task settlement remains pending", {
+              taskId,
+              cause: error,
+            }),
           ),
           Effect.ensuring(Effect.sync(() => watching.delete(taskId))),
         ),

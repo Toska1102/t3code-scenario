@@ -27,12 +27,14 @@ import {
   type WorkbenchDeliverySink,
 } from "./workbenchDelivery.ts";
 import type { WorkbenchMaterialLimits } from "@t3tools/shared/workbenchMaterialsShared";
+import { isSqliteContention } from "../workbenchSqlite.ts";
 
 export class WorkbenchFilesError extends Schema.TaggedError<WorkbenchFilesError>()(
   "WorkbenchFilesError",
   {
     code: Schema.Literals(["invalid", "not_found", "conflict", "unavailable"]),
     message: Schema.String,
+    retryable: Schema.optional(Schema.Literal(true)),
   },
 ) {}
 
@@ -53,6 +55,13 @@ export class WorkbenchFileTasks extends Context.Service<
     readonly complete: (receipt: WorkbenchSavedReceipt) => Effect.Effect<void, WorkbenchFilesError>;
   }
 >()("t3/workbench/files/WorkbenchFiles/WorkbenchFileTasks") {}
+
+type Finalization = {
+  readonly receipt: WorkbenchSavedReceipt;
+  readonly committed: boolean;
+};
+
+type AutomaticFinalization = Finalization & { readonly retryable?: true };
 
 type ScopeRequest = {
   readonly projectId: string;
@@ -96,10 +105,7 @@ export class WorkbenchFiles extends Context.Service<
     ) => Effect.Effect<readonly ChatFileAttachment[], WorkbenchFilesError>;
     readonly finalize: (
       input: Omit<SaveFormalResultInput, "commit">,
-    ) => Effect.Effect<
-      { readonly receipt: WorkbenchSavedReceipt; readonly committed: boolean },
-      WorkbenchFilesError
-    >;
+    ) => Effect.Effect<AutomaticFinalization, WorkbenchFilesError>;
     readonly result: (input: ScopeRequest & { readonly taskId: string }) => Effect.Effect<
       {
         readonly receipt?: WorkbenchSavedReceipt;
@@ -111,32 +117,34 @@ export class WorkbenchFiles extends Context.Service<
     >;
     readonly retry: (
       input: ScopeRequest & { readonly taskId: string },
-    ) => Effect.Effect<
-      { readonly receipt: WorkbenchSavedReceipt; readonly committed: boolean },
-      WorkbenchFilesError
-    >;
+    ) => Effect.Effect<Finalization, WorkbenchFilesError>;
   }
 >()("t3/workbench/files/WorkbenchFiles") {}
+
+const storageError = (message: string, cause: unknown) =>
+  new WorkbenchFilesError({
+    code: "unavailable",
+    message,
+    ...(isSqliteContention(cause) ? { retryable: true as const } : {}),
+  });
 
 const attempt = <Result>(body: () => Result) =>
   Effect.try({
     try: body,
-    catch: (error) =>
-      new WorkbenchFilesError({
-        code:
-          error instanceof WorkbenchMaterialValidationError ||
-          error instanceof WorkbenchDeliveryValidationError
-            ? "invalid"
-            : error instanceof WorkbenchMaterialAccessError ||
-                error instanceof WorkbenchDeliveryAccessError
-              ? "not_found"
-              : "unavailable",
-        message:
-          error instanceof WorkbenchMaterialValidationError ||
-          error instanceof WorkbenchDeliveryValidationError
-            ? error.message
-            : "无法访问工作台文件。",
-      }),
+    catch: (error) => {
+      if (
+        error instanceof WorkbenchMaterialValidationError ||
+        error instanceof WorkbenchDeliveryValidationError
+      )
+        return new WorkbenchFilesError({ code: "invalid", message: error.message });
+      const message = "无法访问工作台文件。";
+      if (
+        error instanceof WorkbenchMaterialAccessError ||
+        error instanceof WorkbenchDeliveryAccessError
+      )
+        return new WorkbenchFilesError({ code: "not_found", message });
+      return storageError(message, error);
+    },
   });
 
 export const layerAt = (config: {
@@ -180,11 +188,7 @@ export const layerAt = (config: {
           });
         const project = yield* projects
           .findById(input.projectId)
-          .pipe(
-            Effect.mapError(
-              () => new WorkbenchFilesError({ code: "unavailable", message: "无法读取项目。" }),
-            ),
-          );
+          .pipe(Effect.mapError((error) => storageError("无法读取项目。", error.cause)));
         if (project === null)
           return yield* new WorkbenchFilesError({ code: "not_found", message: "项目不存在。" });
         if (input.taskId === undefined) return undefined;
@@ -205,7 +209,7 @@ export const layerAt = (config: {
       const finalize = Effect.fn("WorkbenchFiles.finalize")(function* (
         input: Omit<SaveFormalResultInput, "commit">,
         retrySaved = false,
-      ) {
+      ): Effect.fn.Return<AutomaticFinalization, WorkbenchFilesError> {
         const task = yield* access(input, retrySaved);
         if (
           !task ||
@@ -222,11 +226,21 @@ export const layerAt = (config: {
           !delivery.canMarkCompleted(outcome.receipt, input.actor, task)
         )
           return { receipt: outcome.receipt, committed: false };
-        const committed = yield* tasks.complete(outcome.receipt).pipe(
-          Effect.as(true),
-          Effect.orElseSucceed(() => false),
+        return yield* tasks.complete(outcome.receipt).pipe(
+          Effect.catchDefect((cause) =>
+            isSqliteContention(cause)
+              ? Effect.fail(storageError("无法登记结果。", cause))
+              : Effect.die(cause),
+          ),
+          Effect.match({
+            onSuccess: () => ({ receipt: outcome.receipt, committed: true }),
+            onFailure: (error) => ({
+              receipt: outcome.receipt,
+              committed: false,
+              ...(!retrySaved && error.retryable ? { retryable: true as const } : {}),
+            }),
+          }),
         );
-        return { receipt: outcome.receipt, committed };
       });
 
       const pin = (

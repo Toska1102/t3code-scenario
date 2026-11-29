@@ -16,6 +16,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -354,6 +355,8 @@ const harness = Effect.fnUntraced(function* (
       blocked?: boolean;
       modelEnabled?: boolean;
       onResolve?: () => void;
+      beforeResolve?: Effect.Effect<void>;
+      beforeStart?: Effect.Effect<void>;
       output?: (key: string) => Schema.Json;
       rootConversation?: { blockResult?: boolean };
     } = {},
@@ -439,6 +442,18 @@ const harness = Effect.fnUntraced(function* (
       Layer.provide(filesLayer),
       Layer.provide(NodeCrypto.layer),
     );
+    const { beforeStart } = options;
+    const workflowsLayer = beforeStart
+      ? Layer.effect(
+          Workflows.Workflows,
+          Effect.map(Workflows.Workflows, (workflows) =>
+            Workflows.Workflows.of({
+              ...workflows,
+              start: (...args) => Effect.andThen(beforeStart, workflows.start(...args)),
+            }),
+          ),
+        ).pipe(Layer.provide(engine))
+      : engine;
     const dispatchLayer = WorkbenchDispatch.layer.pipe(
       Layer.provide(storeLayer),
       Layer.provideMerge(filesLayer),
@@ -451,7 +466,7 @@ const harness = Effect.fnUntraced(function* (
             ),
         }),
       ),
-      Layer.provideMerge(engine),
+      Layer.provideMerge(workflowsLayer),
     );
     const runtime = Layer.mergeAll(
       dispatchLayer,
@@ -466,7 +481,7 @@ const harness = Effect.fnUntraced(function* (
             options.onResolve?.();
             projectResolutions.push({ projectId, directory, title });
             return ProjectId.make("native-project");
-          }),
+          }).pipe(Effect.tap(() => options.beforeResolve ?? Effect.void)),
       }),
       ServerSettings.layerTest({ workflowsEnabled: options.enabled ?? true }),
       options.modelEnabled === undefined ? Layer.empty : T3AgentDeltaFile.layer(folder),
@@ -508,10 +523,11 @@ const harness = Effect.fnUntraced(function* (
     );
     yield* Effect.addFinalizer(() => Effect.promise(dispose));
     const request = (body: unknown, token: string | null = session.token, endpoint = base) =>
-      Effect.promise(() =>
+      Effect.promise((signal) =>
         handler(
           new Request(`http://localhost${endpoint}`, {
             method: "POST",
+            signal,
             headers: {
               ...(token ? { authorization: `Bearer ${token}` } : {}),
               "content-type": "application/json",
@@ -1759,6 +1775,80 @@ it.live(
         expect(yield* server.workflows.list()).toHaveLength(1);
       }),
     ),
+);
+
+it.live("commits just one first dispatch when distinct requests validate the same draft", () =>
+  live(
+    Effect.gen(function* () {
+      const fixture = yield* harness({ firstDispatch: true });
+      const validated = yield* Deferred.make<void>();
+      const confirm = yield* Deferred.make<void>();
+      const launchRequested = yield* Deferred.make<void>();
+      const launch = yield* Deferred.make<void>();
+      const rejected = yield* Deferred.make<Response>();
+      let arrivals = 0;
+      const server = yield* fixture.boot({
+        blocked: true,
+        beforeResolve: Effect.gen(function* () {
+          if (++arrivals === 2) yield* Deferred.succeed(validated, undefined);
+          yield* Deferred.await(confirm);
+        }),
+        beforeStart: Deferred.succeed(launchRequested, undefined).pipe(
+          Effect.andThen(Deferred.await(launch)),
+        ),
+      });
+      const attachment = yield* server.files.stage({
+        scope: { kind: "project", projectId: "project" },
+        actor: { kind: "workbench-admin", userId: "actual-admin" },
+        file: {
+          name: "resume.txt",
+          mimeType: "text/plain",
+          bytes: new TextEncoder().encode("fixture evidence"),
+        },
+      });
+      const endpoint = fixture.base.replace("/versions/1/dispatch", "/first-dispatch");
+      const responses = yield* Effect.forEach(["left", "right"], (requestId) =>
+        Effect.forkScoped(
+          server
+            .request(
+              {
+                requestId,
+                draftRevision: fixture.confirmedDraft.revision,
+                input: { ...input, resume: attachment.materialId },
+                materialIds: [attachment.materialId],
+              },
+              fixture.session.token,
+              endpoint,
+            )
+            .pipe(Effect.tap((response) => Deferred.succeed(rejected, response))),
+        ),
+      );
+      yield* Deferred.await(validated);
+      expect(yield* server.store.intents).toEqual([]);
+      expect((yield* server.readWorkflow("/versions/1")).status).toBe(404);
+      yield* Deferred.succeed(confirm, undefined);
+      const conflict = yield* Deferred.await(rejected);
+      expect(conflict.status).toBe(409);
+      expect(yield* Effect.promise(() => conflict.clone().json())).toMatchObject({
+        error: { code: "dispatch.draft.changed" },
+      });
+      yield* Deferred.await(launchRequested);
+      expect((yield* server.readWorkflow("/versions/1")).status).toBe(200);
+      expect((yield* server.readWorkflow("/versions/2")).status).toBe(404);
+      const intents = yield* server.store.intents;
+      expect(intents).toHaveLength(1);
+      expect(yield* server.workflows.list()).toEqual([]);
+
+      yield* Deferred.succeed(launch, undefined);
+      const [left, right] = yield* Effect.forEach(responses, Fiber.join);
+      expect([left!.status, right!.status].sort()).toEqual([200, 409]);
+      const accepted = left!.status === 200 ? left! : right!;
+      const result = receipt(yield* Effect.promise(() => accepted.json()));
+      expect(result.taskId).toBe(intents[0]?.taskId);
+      expect(yield* server.store.intents).toEqual([]);
+      expect(yield* server.workflows.list()).toMatchObject([{ runId: result.runId }]);
+    }),
+  ),
 );
 
 it.live("validates stored form inputs without burning the retry key", () =>

@@ -56,9 +56,11 @@ export const make = (
     stepId: string,
     attempt: number,
   ) {
-    const state = service.getTask(taskId);
-    if (!state || (state.stepRuns[stepId]?.attempt ?? 0) > attempt) return;
-    yield* Effect.sync(() => service.completeStep({ taskId, stepId, attempt }));
+    yield* sqliteEffect(() => {
+      const state = service.getTask(taskId);
+      if (!state || (state.stepRuns[stepId]?.attempt ?? 0) > attempt) return;
+      service.completeStep({ taskId, stepId, attempt });
+    });
   }),
   decision: Effect.fn("WorkbenchRuntimeReviews.decision")(function* (
     taskId: string,

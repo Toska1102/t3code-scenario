@@ -1,12 +1,81 @@
 import * as NodeSqlite from "node:sqlite";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as TestClock from "effect/testing/TestClock";
 import * as Workflows from "../workflows/Workflows.ts";
 import { createWorkbenchReviewSqliteStore } from "../../../../packages/workbench-adapters/src/sqlite/workbenchReviewSqliteStore.ts";
 import { createWorkbenchReviewService } from "../../../../packages/workbench-core/src/tasks/workbenchReviewService.ts";
 import { ExecutionSnapshot, WorkbenchTask } from "./WorkbenchSchema.ts";
 import { make } from "./WorkbenchRuntimeReviews.ts";
+import { isSqliteBusy } from "./workbenchSqlite.ts";
+
+it.effect("step completion opens review after a concurrent SQLite writer releases its lock", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const filename = yield* fs.makeTempFileScoped({ prefix: "workbench-review-" });
+    const open = Effect.acquireRelease(
+      Effect.sync(() => new NodeSqlite.DatabaseSync(filename)),
+      (connection) => Effect.sync(() => connection.close()),
+    );
+    const database = yield* open;
+    const writer = yield* open;
+    const store = createWorkbenchReviewSqliteStore(database, { busyTimeoutMs: 0 });
+    const blocked = yield* Deferred.make<void>();
+    const service = createWorkbenchReviewService({
+      store: {
+        ...store,
+        mutateTask: (taskId, mutate) => {
+          try {
+            return store.mutateTask(taskId, mutate);
+          } catch (cause) {
+            if (isSqliteBusy(cause)) Deferred.doneUnsafe(blocked, Effect.void);
+            throw cause;
+          }
+        },
+      },
+    });
+    const runtime = make(service, Effect.succeed([]));
+    yield* runtime.ensure(
+      "task",
+      new ExecutionSnapshot({
+        workflowVersionId: "version",
+        projectId: "project",
+        teamId: "team",
+        steps: [
+          { id: "draft", name: "Draft", agentInstanceId: "fixture", model: "m", brief: "Draft" },
+        ],
+        review: { title: "Review", stepId: "draft", reviewerId: "reviewer" },
+      }),
+    );
+    const completionScope = yield* Effect.scope;
+    const completion = yield* Effect.gen(function* () {
+      yield* Effect.acquireRelease(
+        Effect.sync(() => writer.exec("BEGIN IMMEDIATE")),
+        () => Effect.sync(() => writer.exec("ROLLBACK")),
+      );
+      const completion = yield* Effect.forkIn(
+        runtime.complete("task", "draft", 1),
+        completionScope,
+        { startImmediately: true },
+      );
+      yield* Deferred.await(blocked);
+      expect(service.listOpenReviews()).toEqual([]);
+      return completion;
+    }).pipe(Effect.scoped);
+    yield* TestClock.adjust("25 millis");
+    yield* Fiber.join(completion);
+    const state = service.getTask("task");
+    expect(state?.stepRuns.draft).toMatchObject({ attempt: 1, status: "succeeded" });
+    expect(service.listOpenReviews()).toMatchObject([{ stepId: "review/draft", attempt: 1 }]);
+    yield* runtime.complete("task", "draft", 1);
+    expect(service.getTask("task")).toEqual(state);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
 
 it.effect("manual review DAGs gate joins and invalidate only dependent reviews on return", () =>
   Effect.gen(function* () {

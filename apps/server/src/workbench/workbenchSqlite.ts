@@ -1,8 +1,12 @@
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
+import { isSqlError } from "effect/sql/SqlError";
 
 export const isSqliteBusy = (cause: unknown) =>
   cause instanceof Error && "errcode" in cause && cause.errcode === 5;
+
+export const isSqliteContention = (cause: unknown) =>
+  isSqliteBusy(cause) || (isSqlError(cause) && cause.reason._tag === "LockTimeoutError");
 
 export const sqliteEffect = Effect.fn("workbenchSqlite.operation")(<Value>(action: () => Value) =>
   Effect.try({

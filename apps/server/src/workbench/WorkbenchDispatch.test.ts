@@ -1,20 +1,26 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import type {
+  WorkbenchSavedReceipt,
+  WorkbenchTaskMaterials,
+  WorkflowRun,
+} from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import { LockTimeoutError, SqlError } from "effect/sql/SqlError";
 import * as TestClock from "effect/testing/TestClock";
 import { ProjectRepository } from "@t3tools/workbench-core";
 import * as WorkbenchFiles from "./files/WorkbenchFiles.ts";
 import { layerTasks } from "./files/bootstrap.ts";
 import { resolveAttachmentPathById } from "../attachmentStore.ts";
-import type { WorkbenchTaskMaterials } from "@t3tools/contracts";
 
 import { layerKeyValues } from "../workflows/stepServices.ts";
 import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
@@ -134,7 +140,7 @@ const input = { role: "产品经理", requirements: "需求调研、产品规划
 const harness = Effect.fnUntraced(function* (
   capabilities: Layer.Layer<WorkbenchCapabilities> = everyCapabilityHolds,
   withFiles = false,
-  failDelivery?: (taskId: string) => boolean,
+  beforeFinalize?: (taskId: string) => Effect.Effect<void, WorkbenchFiles.WorkbenchFilesError>,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -172,7 +178,7 @@ const harness = Effect.fnUntraced(function* (
     Layer.provide(capabilities),
   );
   const dispatchFiles =
-    failDelivery === undefined
+    beforeFinalize === undefined
       ? files
       : Layer.effect(
           WorkbenchFiles.WorkbenchFiles,
@@ -180,14 +186,9 @@ const harness = Effect.fnUntraced(function* (
             WorkbenchFiles.WorkbenchFiles.of({
               ...service,
               finalize: (command) =>
-                failDelivery(command.taskId)
-                  ? Effect.fail(
-                      new WorkbenchFiles.WorkbenchFilesError({
-                        code: "unavailable",
-                        message: "Delivery storage is unavailable",
-                      }),
-                    )
-                  : service.finalize(command),
+                Effect.suspend(() => beforeFinalize(command.taskId)).pipe(
+                  Effect.andThen(service.finalize(command)),
+                ),
             }),
           ),
         ).pipe(Layer.provide(files));
@@ -215,11 +216,17 @@ const ended = (run: { readonly status: string }) =>
 it.effect("a broken formal delivery does not block recovery of unrelated completed tasks", () =>
   Effect.gen(function* () {
     let failedTask: string | undefined;
-    const { boot, store } = yield* harness(
-      everyCapabilityHolds,
-      true,
-      (taskId) => taskId === failedTask,
-    );
+    let failedAttempts = 0;
+    const { boot, store } = yield* harness(everyCapabilityHolds, true, (taskId) => {
+      if (taskId !== failedTask) return Effect.void;
+      failedAttempts++;
+      return Effect.fail(
+        new WorkbenchFiles.WorkbenchFilesError({
+          code: "unavailable",
+          message: "Delivery storage is unavailable",
+        }),
+      );
+    });
     yield* boot(
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
@@ -243,8 +250,9 @@ it.effect("a broken formal delivery does not block recovery of unrelated complet
           tasks.push(registered.task);
         }
         failedTask = tasks[0]!.taskId;
-        const recovery = yield* Effect.result(workbench.recover());
-        assert.equal(recovery._tag, "Success");
+        const recovery = yield* workbench.recover();
+        assert.deepEqual(recovery, { launched: 0, settled: 1 });
+        assert.equal(failedAttempts, 1);
         assert.equal((yield* store.get(tasks[0]!.taskId)).status, "launched");
         assert.isUndefined(yield* store.result(tasks[0]!.taskId));
         assert.equal((yield* store.get(tasks[1]!.taskId)).status, "completed");
@@ -256,6 +264,125 @@ it.effect("a broken formal delivery does not block recovery of unrelated complet
         assert.deepEqual(yield* store.result(tasks[1]!.taskId), healthy);
       }),
     );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("the dispatch watcher retries a busy result save and a busy task commit on the same run", () =>
+  Effect.gen(function* () {
+    const { store, directory } = yield* harness();
+    const path = yield* Path.Path;
+    const ended = yield* Deferred.make<WorkflowRun>();
+    const saveBlocked = yield* Deferred.make<void>();
+    const commitBlocked = yield* Deferred.make<WorkbenchSavedReceipt>();
+    const completed = yield* Deferred.make<WorkbenchSavedReceipt>();
+    const busy = new SqlError({ reason: new LockTimeoutError({ cause: new Error("SQLite busy") }) });
+    let blockSave = false;
+    let blockCommit = true;
+    let starts = 0;
+    let finalizations = 0;
+    const storeLayer = Layer.succeed(WorkbenchDispatchStore, store);
+    const files = WorkbenchFiles.layerAt({ storageRoot: path.join(directory, "files") }).pipe(
+      Layer.updateService(WorkbenchFiles.WorkbenchFileTasks, (tasks) => ({
+        ...tasks,
+        complete: (receipt) =>
+          Effect.suspend(() => {
+            if (!blockCommit) return tasks.complete(receipt);
+            blockCommit = false;
+            return Effect.die(busy);
+          }),
+      })),
+      Layer.provide(layerTasks),
+      Layer.provide(storeLayer),
+      Layer.provide(
+        Layer.mock(ProjectRepository.ProjectRepository)({
+          findById: () =>
+            Effect.suspend(() => {
+              if (!blockSave) return Effect.succeed({ id: "proj-1" } as never);
+              blockSave = false;
+              return Effect.fail(
+                new ProjectRepository.ProjectRepositoryError({ operation: "findById", cause: busy }),
+              );
+            }),
+        }),
+      ),
+    );
+    const observedFiles = Layer.effect(
+      WorkbenchFiles.WorkbenchFiles,
+      Effect.map(WorkbenchFiles.WorkbenchFiles, (service) => ({
+        ...service,
+        finalize: (command) =>
+          Effect.suspend(() => {
+            finalizations++;
+            return service.finalize(command);
+          }).pipe(
+            Effect.tapError((error) => {
+              assert.isTrue(error.retryable);
+              return Deferred.succeed(saveBlocked, undefined);
+            }),
+            Effect.tap((outcome) => {
+              assert.equal(outcome.receipt.state, "saved");
+              if (outcome.committed) return Deferred.succeed(completed, outcome.receipt);
+              assert.isTrue(outcome.retryable);
+              return Deferred.succeed(commitBlocked, outcome.receipt);
+            }),
+          ),
+      } satisfies WorkbenchFiles.WorkbenchFiles["Service"])),
+    ).pipe(Layer.provide(files));
+    const context = yield* Layer.build(
+      workbenchDispatchLayer.pipe(
+        Layer.provide(storeLayer),
+        Layer.provide(everyCapabilityHolds),
+        Layer.provide(observedFiles),
+        Layer.provide(
+          Layer.succeed(Workflows.Workflows, {
+            ...Workflows.off,
+            start: () => Effect.sync(() => {
+              starts++;
+              return { runId: "run" };
+            }),
+            waitFor: () => Deferred.await(ended),
+          }),
+        ),
+      ),
+    );
+    const dispatch = Context.get(context, WorkbenchDispatch);
+    const { task } = yield* dispatch.dispatch({
+      dispatchKey: "retry-delivery",
+      form: [],
+      input,
+      snapshot: snapshot(),
+      submittedBy: "owner",
+    });
+    blockSave = true;
+    yield* Deferred.succeed(ended, {
+      runId: "run",
+      workflow: task.executorName,
+      version: task.executorVersion,
+      title: "Result",
+      status: "completed",
+      detail: null,
+      result: { summary: "Report", text: "Generated output" },
+      pauses: 0,
+      retired: false,
+      resumesAt: null,
+      parentRunId: null,
+      parentStep: null,
+      startedAt: task.createdAt,
+      updatedAt: task.updatedAt,
+      endedAt: task.updatedAt,
+    });
+    yield* Deferred.await(saveBlocked);
+    assert.equal((yield* store.get(task.taskId)).status, "launched");
+    yield* TestClock.adjust("100 millis");
+    const saved = yield* Deferred.await(commitBlocked);
+    assert.equal((yield* store.get(task.taskId)).status, "launched");
+    assert.isUndefined(yield* store.result(task.taskId));
+    yield* TestClock.adjust("200 millis");
+    assert.deepEqual(yield* Deferred.await(completed), saved);
+    assert.equal((yield* store.get(task.taskId)).status, "completed");
+    assert.equal((yield* store.result(task.taskId))?.text, "Generated output");
+    assert.equal(starts, 1);
+    assert.equal(finalizations, 3);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
