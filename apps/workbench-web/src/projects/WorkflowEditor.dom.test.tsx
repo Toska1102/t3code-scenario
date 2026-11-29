@@ -24,11 +24,22 @@ it("opens the pinned workflow without editing, and guards navigation from an exp
         ...fixture.activity,
         workflows: [
           ...fixture.activity.workflows,
-          { id: "resume", version: "draft", name: draft.name, description: draft.description, state: "draft" },
+          {
+            id: "resume",
+            version: "draft",
+            name: draft.name,
+            description: draft.description,
+            state: "draft",
+          },
         ],
       });
     if (path.endsWith("/workflows/resume"))
-      return Response.json({ project, draft, teamGraph: fixture.graph, versions: [fixture.version] });
+      return Response.json({
+        project,
+        draft,
+        teamGraph: fixture.graph,
+        versions: [fixture.version],
+      });
     if (path.endsWith("/versions/1")) return Response.json(fixture.version);
     if (path.endsWith("/revisions") && init?.method === "POST") {
       revisions++;
@@ -42,8 +53,9 @@ it("opens the pinned workflow without editing, and guards navigation from an exp
     await using screen = await renderDom(<ProductApp />);
     const name = () => screen.container.querySelector<HTMLInputElement>(".wb-form-grid input");
     const editorButton = (label: string) =>
-      [...screen.container.querySelectorAll<HTMLButtonElement>(".wb-workflow-editor button")]
-        .find((button) => button.textContent === label);
+      [...screen.container.querySelectorAll<HTMLButtonElement>(".wb-workflow-editor button")].find(
+        (button) => button.textContent === label,
+      );
     await vi.waitFor(() => expect(name()?.readOnly).toBe(true));
     expect(revisions).toBe(0);
     expect(editorButton("保存草稿")).toBeUndefined();

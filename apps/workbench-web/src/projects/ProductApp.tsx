@@ -172,7 +172,9 @@ export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: Pro
         ) : contentRoute.page === "project" ? (
           <ProjectDetail
             projectId={contentRoute.projectId}
-            {...(contentRoute.workflowSelection ? { workflowSelection: contentRoute.workflowSelection } : {})}
+            {...(contentRoute.workflowSelection
+              ? { workflowSelection: contentRoute.workflowSelection }
+              : {})}
             mounts={mounts}
             onOrganization={organization}
             onSettings={() => {

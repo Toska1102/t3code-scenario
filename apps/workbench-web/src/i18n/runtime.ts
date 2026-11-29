@@ -19,7 +19,6 @@ export { DEFAULT_LOCALE, SUPPORTED_LOCALES };
 
 const catalogs: Readonly<Record<string, Readonly<Record<string, string>>>> = translations;
 
-
 export function translator(
   locale: string,
   upstream?: Readonly<Record<string, unknown>>,

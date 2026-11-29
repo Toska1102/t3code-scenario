@@ -60,7 +60,11 @@ export interface ProductMounts {
     materials: WorkflowMaterial[];
     submissionKey: string;
   }) => Promise<ProjectResult<WorkflowLink>>;
-  reviseWorkflow?: (projectId: string, workflow: WorkflowLink, translate: Translate) => Promise<void>;
+  reviseWorkflow?: (
+    projectId: string,
+    workflow: WorkflowLink,
+    translate: Translate,
+  ) => Promise<void>;
   renderAssistant?: (context: ProductMountContext) => ReactNode;
   renderNewWorkflow?: (context: ProductMountContext) => ReactNode;
   renderWorkflow?: (

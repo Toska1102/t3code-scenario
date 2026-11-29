@@ -149,16 +149,20 @@ function WorkflowEditorSession({
             ...origin,
           });
         },
-        onRevisionStarted: () => {
-          if (!active) return;
-          window.location.hash = routeHref({
-            page: "workflow",
-            projectId,
-            workflowId: workflow.id,
-            version: "draft",
-            ...origin,
-          });
-        },
+        ...(workflow.version === "draft"
+          ? {}
+          : {
+              onRevisionStarted: () => {
+                if (!active) return;
+                window.location.hash = routeHref({
+                  page: "workflow",
+                  projectId,
+                  workflowId: workflow.id,
+                  version: "draft",
+                  ...origin,
+                });
+              },
+            }),
         onContinueDispatch: (current, version) => {
           if (dispatching) return;
           dispatching = true;

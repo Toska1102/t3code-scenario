@@ -2,7 +2,6 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import {
   useCallback,
   useEffect,
-  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -21,6 +20,10 @@ import { useResource } from "./useResource";
 import { RootGoalComposer } from "./RootGoalComposer";
 
 import { WorkflowRuntimeSetup } from "./WorkflowRuntimeSetup";
+
+function focusWorkflow(node: HTMLElement | null) {
+  node?.focus();
+}
 
 export function ProjectDetail({
   projectId,
@@ -57,16 +60,13 @@ export function ProjectDetail({
   const [reviewsOnly, setReviewsOnly] = useState(false);
   const taskSection = useRef<HTMLElement>(null);
   const workflowSection = useRef<HTMLElement>(null);
-  const selectedWorkflow = useRef<HTMLElement>(null);
   const workflows = activity.resource.status === "ready" ? activity.resource.value.workflows : [];
-  const selected = workflowSelection && (
-    workflows.find((entry) =>
-      entry.id === workflowSelection.id && entry.version === workflowSelection.version,
-    ) ?? workflows.findLast((entry) => entry.id === workflowSelection.id)
-  );
-  useLayoutEffect(() => {
-    selectedWorkflow.current?.focus();
-  }, [selected, resource.status]);
+  const selected =
+    workflowSelection &&
+    (workflows.find(
+      (entry) => entry.id === workflowSelection.id && entry.version === workflowSelection.version,
+    ) ??
+      workflows.findLast((entry) => entry.id === workflowSelection.id));
   const [revision, setRevision] = useState<{ busy: boolean; error?: string }>({ busy: false });
   async function revise(workflow: WorkflowLink) {
     if (revision.busy || !mounts.reviseWorkflow) return;
@@ -85,9 +85,10 @@ export function ProjectDetail({
     } catch (cause) {
       setRevision({
         busy: false,
-        error: cause instanceof Error
-          ? cause.message
-          : t("无法开始修订，请重试。", "Could not start a revision. Try again."),
+        error:
+          cause instanceof Error
+            ? cause.message
+            : t("无法开始修订，请重试。", "Could not start a revision. Try again."),
       });
     }
   }
@@ -269,7 +270,11 @@ export function ProjectDetail({
             {activity.resource.status === "failed" && (
               <p className="product-muted">工作流列表不可用，可在项目任务区域重试。</p>
             )}
-            {revision.error && <p className="product-error" role="alert">{revision.error}</p>}
+            {revision.error && (
+              <p className="product-error" role="alert">
+                {revision.error}
+              </p>
+            )}
             {activity.resource.status === "ready" && (
               <div className="product-workflow-grid">
                 {activity.resource.value.workflows.map((workflow) => {
@@ -285,7 +290,7 @@ export function ProjectDetail({
                     <article
                       key={`${workflow.id}:${workflow.version}`}
                       className="product-card"
-                      ref={workflow === selected ? selectedWorkflow : undefined}
+                      ref={workflow === selected ? focusWorkflow : undefined}
                       tabIndex={workflow === selected ? -1 : undefined}
                       aria-current={workflow === selected ? "true" : undefined}
                     >

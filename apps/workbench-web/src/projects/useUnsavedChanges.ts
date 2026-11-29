@@ -8,15 +8,25 @@ export function guardUnsavedChanges(isDirty: () => boolean, message: () => strin
   }
   function beforeLink(event: MouseEvent) {
     if (
-      !isDirty() || event.defaultPrevented || event.button !== 0 || event.metaKey ||
-      event.ctrlKey || event.shiftKey || event.altKey
-    ) return;
+      !isDirty() ||
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    )
+      return;
     const anchor =
       event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
     if (
-      !anchor || (anchor.target && anchor.target !== "_self") || anchor.hasAttribute("download") ||
-      anchor.href === currentUrl || anchor.href.split("#")[0] !== currentUrl.split("#")[0]
-    ) return;
+      !anchor ||
+      (anchor.target && anchor.target !== "_self") ||
+      anchor.hasAttribute("download") ||
+      anchor.href === currentUrl ||
+      anchor.href.split("#")[0] !== currentUrl.split("#")[0]
+    )
+      return;
     if (!window.confirm(message())) {
       event.preventDefault();
       return;
@@ -48,6 +58,10 @@ export function guardUnsavedChanges(isDirty: () => boolean, message: () => strin
 
 export function useUnsavedChanges(dirty: boolean) {
   useEffect(() => {
-    if (dirty) return guardUnsavedChanges(() => true, () => "项目尚未保存，确定放弃修改？");
+    if (dirty)
+      return guardUnsavedChanges(
+        () => true,
+        () => "项目尚未保存，确定放弃修改？",
+      );
   }, [dirty]);
 }

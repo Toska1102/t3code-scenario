@@ -304,7 +304,11 @@ describe("workflow editor controller", () => {
           return {
             ok: false,
             problems: [
-              { code: "generator.output.invalid", target: { kind: "workflow" }, message: "生成失败" },
+              {
+                code: "generator.output.invalid",
+                target: { kind: "workflow" },
+                message: "生成失败",
+              },
             ],
           };
         },
@@ -399,7 +403,9 @@ describe("workflow editor controller", () => {
     );
     await controller.removeInputField("role");
     expect(messages[0]).toContain("影响步骤");
-    expect(controller.getState().draft.inputFields.map((field) => field.key)).toEqual(["duplicate"]);
+    expect(controller.getState().draft.inputFields.map((field) => field.key)).toEqual([
+      "duplicate",
+    ]);
     expect(controller.getState().draft.steps[0]!.config.inputRefs).toEqual([]);
   });
 
