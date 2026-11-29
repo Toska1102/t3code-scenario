@@ -134,14 +134,14 @@ export async function createNativeFixtures() {
         label: "岗位",
         kind: "shortText",
         required: true,
-        description: "填写本次审核的岗位",
+        description: "例如：产品经理",
       },
       {
         key: "requirements",
         label: "岗位要求",
         kind: "longText",
         required: true,
-        description: "填写能力要求和筛选标准",
+        description: "例如：按需求调研、产品规划、跨团队协作三个方向评估。",
       },
       {
         key: "resumes",

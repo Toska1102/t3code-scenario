@@ -606,12 +606,6 @@ export function TaskDetailPage({
                       </button>
                     </div>
                   ) : null}
-                  {reviewSlot || resultsSlot ? (
-                    <div className="task-output-grid grid gap-3 py-3">
-                      {reviewSlot}
-                      {resultsSlot}
-                    </div>
-                  ) : null}
                   <ConversationPanel
                     rootConversation={showRoot ? rootConversation : undefined}
                     readOnly={readOnly}
@@ -716,6 +710,12 @@ export function TaskDetailPage({
                       )
                     }
                   />
+                  {reviewSlot || resultsSlot ? (
+                    <div className="task-output-grid grid gap-3 py-3">
+                      {reviewSlot}
+                      {resultsSlot}
+                    </div>
+                  ) : null}
                 </div>
               </div>
             </div>
