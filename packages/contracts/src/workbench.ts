@@ -39,7 +39,7 @@ export class DispatchFormDefinition extends Schema.Class<DispatchFormDefinition>
   fields: Schema.Array(DispatchFormField),
 }) {}
 
-/** What the person dispatching filled in, by field id. File fields carry the file name for now. */
+/** What the person dispatching filled in, by field id. File fields carry uploaded material ids. */
 export const DispatchInput = Schema.Record(Schema.String, Schema.String);
 export type DispatchInput = typeof DispatchInput.Type;
 
@@ -99,6 +99,8 @@ export class WorkbenchTask extends Schema.Class<WorkbenchTask>("WorkbenchTask")(
   executorVersion: Schema.Number,
   input: DispatchInput,
   snapshot: ExecutionSnapshot,
+  materialIds: Schema.optional(Schema.Array(Schema.String).check(Schema.isMaxLength(20))),
+  submittedBy: Schema.optional(Schema.String),
   status: Schema.Literals(["registered", "launched", "completed", "failed"]),
   /** The T3 run once the outbox launched it; a registered task has none yet. */
   runId: Schema.optional(Schema.String),
@@ -126,6 +128,8 @@ export class LaunchIntent extends Schema.Class<LaunchIntent>("LaunchIntent")({
   executorVersion: Schema.Number,
   input: DispatchInput,
   snapshot: ExecutionSnapshot,
+  materialIds: Schema.optional(Schema.Array(Schema.String).check(Schema.isMaxLength(20))),
+  submittedBy: Schema.optional(Schema.String),
 }) {}
 
 /** How a finished run settles its task, as the executor's own outcome states it. */
@@ -178,6 +182,7 @@ export class WorkbenchDispatchCommand extends Schema.Class<WorkbenchDispatchComm
   form: Schema.Array(DispatchFormField),
   input: DispatchInput,
   snapshot: ExecutionSnapshot,
+  materialIds: Schema.optional(Schema.Array(Schema.String).check(Schema.isMaxLength(20))),
 }) {}
 
 /** What a dispatch (or a retry of one) resolves to: the task, and the run once launched. */

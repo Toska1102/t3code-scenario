@@ -7,7 +7,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { Activity, DurableDeferred } from "effect/workflow";
-import type { WorkflowAgentLimits } from "@t3tools/contracts";
+import type { WorkflowAgentLimits, WorkbenchTaskMaterials } from "@t3tools/contracts";
 
 import { checkOptions } from "./options.ts";
 import { stepReferences } from "./runReferences.ts";
@@ -43,6 +43,7 @@ const CORRECTIONS = 2;
 export interface AgentOptions<A, I> extends AgentLaunch {
   readonly brief: string;
   readonly limits?: WorkflowAgentLimits;
+  readonly materials?: WorkbenchTaskMaterials;
   /** The new thread's title. `<workflow>: <step>` by default. */
   readonly title?: string;
   readonly returns?: Schema.Codec<A, I>;
@@ -71,6 +72,7 @@ type Attempt<A> =
   | { readonly outcome: "failed"; readonly reason: string; readonly thread?: AgentThread };
 
 const AGENT_OPTIONS = [
+  "materials",
   "brief",
   "limits",
   "returns",
@@ -254,6 +256,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
         thread: thread?.threadId,
         issue: options.issue,
         limits: options.limits,
+        materials: options.materials,
       })
       .pipe(
         Effect.provideContext(touches),

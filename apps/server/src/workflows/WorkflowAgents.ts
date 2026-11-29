@@ -4,6 +4,7 @@ import type {
   ProviderInteractionMode,
   RuntimeMode,
   WorkflowAgentLimits,
+  WorkbenchTaskMaterials,
 } from "@t3tools/contracts";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
@@ -110,6 +111,7 @@ export class WorkflowAgents extends Context.Service<
       /** How a new thread starts. Refused with `thread`, which keeps how it started. */
       readonly launch?: AgentLaunch | undefined;
       readonly limits?: WorkflowAgentLimits | undefined;
+      readonly materials?: WorkbenchTaskMaterials | undefined;
     }) => Effect.Effect<AgentTurn, WorkflowAgentError>;
     /**
      * Wait for the turn to end and return what it produced. With `quiet`, a turn that ended

@@ -100,13 +100,16 @@ export function createWorkbenchMaterialStore(input: {
 
   function allMaterials(actor: WorkbenchMaterialActor): WorkbenchMaterial[] {
     requireAdmin(actor);
-    return database.open().prepare("SELECT payload FROM materials WHERE active = 1 AND ready = 1 AND owner_id = ?")
-      .all(actor.kind === "workbench-admin" ? actor.userId : "").map((row) => JSON.parse(String(row.payload)) as WorkbenchMaterial);
+    return database
+      .open()
+      .prepare("SELECT payload FROM materials WHERE active = 1 AND ready = 1 AND owner_id = ?")
+      .all(actor.kind === "workbench-admin" ? actor.userId : "")
+      .map((row) => JSON.parse(String(row.payload)) as WorkbenchMaterial);
   }
 
   function requireAdmin(actor: WorkbenchMaterialActor): void {
     // First workbench version: every authenticated user is an admin (spec §1 通用交互约定).
-    if (actor.kind !== "workbench-admin") {
+    if (actor.kind !== "workbench-admin" || !actor.userId.trim()) {
       throw new WorkbenchMaterialAccessError("未授权：需要工作台管理员身份。");
     }
   }
@@ -128,15 +131,27 @@ export function createWorkbenchMaterialStore(input: {
     return filePath;
   }
 
-  function lookupAuthorized(scope: WorkbenchMaterialScope, materialId: string, actor: WorkbenchMaterialActor, taskId?: string): WorkbenchMaterial {
+  function lookupAuthorized(
+    scope: WorkbenchMaterialScope,
+    materialId: string,
+    actor: WorkbenchMaterialActor,
+    taskId?: string,
+  ): WorkbenchMaterial {
     requireAdmin(actor);
     if (!MATERIAL_ID_PATTERN.test(materialId)) {
       throw new WorkbenchMaterialAccessError("非法的材料标识。");
     }
-    const row = database.open().prepare(`SELECT payload FROM materials WHERE id = ? AND owner_id = ? AND ready = 1
+    const row = database
+      .open()
+      .prepare(`SELECT payload FROM materials WHERE id = ? AND owner_id = ? AND ready = 1
       AND (active = 1 OR EXISTS (SELECT 1 FROM material_pins WHERE material_id = materials.id AND task_id = ? AND project_id = ?))`)
-      .get(materialId, actor.kind === "workbench-admin" ? actor.userId : "", taskId ?? "", scope.projectId);
-    const material = row ? JSON.parse(String(row.payload)) as WorkbenchMaterial : undefined;
+      .get(
+        materialId,
+        actor.kind === "workbench-admin" ? actor.userId : "",
+        taskId ?? "",
+        scope.projectId,
+      );
+    const material = row ? (JSON.parse(String(row.payload)) as WorkbenchMaterial) : undefined;
     if (!material || material.scope.projectId !== scope.projectId) {
       throw new WorkbenchMaterialAccessError("材料不存在或不在当前范围内。");
     }
@@ -170,10 +185,19 @@ export function createWorkbenchMaterialStore(input: {
       } catch {
         throw new WorkbenchMaterialValidationError("文件内容或 MIME 类型不合法。");
       }
-      if (input.uploadId !== undefined && !/^[A-Za-z0-9_-]{1,128}$/.test(input.uploadId)) throw new WorkbenchMaterialValidationError("非法的上传标识。");
-      const key = input.uploadId === undefined ? undefined : NodeCrypto.createHash("sha256").update(JSON.stringify([input.scope, input.actor, input.uploadId])).digest("hex");
+      if (input.uploadId !== undefined && !/^[A-Za-z0-9_-]{1,128}$/.test(input.uploadId))
+        throw new WorkbenchMaterialValidationError("非法的上传标识。");
+      const key =
+        input.uploadId === undefined
+          ? undefined
+          : NodeCrypto.createHash("sha256")
+              .update(JSON.stringify([input.scope, input.actor, input.uploadId]))
+              .digest("hex");
       const candidate: WorkbenchMaterial = {
-        materialId: key === undefined ? idGenerator() : `wbmat-${key.slice(0,8)}-${key.slice(8,12)}-${key.slice(12,16)}-${key.slice(16,20)}-${key.slice(20,32)}`,
+        materialId:
+          key === undefined
+            ? idGenerator()
+            : `wbmat-${key.slice(0, 8)}-${key.slice(8, 12)}-${key.slice(12, 16)}-${key.slice(16, 20)}-${key.slice(20, 32)}`,
         scope: input.scope,
         name,
         mimeType,
@@ -183,26 +207,57 @@ export function createWorkbenchMaterialStore(input: {
       };
       const absolutePath = materialPath(candidate);
       const material = database.transaction((connection) => {
-        const existing = connection.prepare("SELECT * FROM materials WHERE id = ?").get(candidate.materialId);
+        const existing = connection
+          .prepare("SELECT * FROM materials WHERE id = ?")
+          .get(candidate.materialId);
         if (existing) {
           const known = JSON.parse(String(existing.payload)) as WorkbenchMaterial;
-          if (existing.active !== 1 || existing.owner_id !== (input.actor.kind === "workbench-admin" ? input.actor.userId : "") || known.scope.projectId !== input.scope.projectId || known.digest !== candidate.digest || known.name !== candidate.name || known.mimeType !== candidate.mimeType) throw new WorkbenchMaterialAccessError("上传标识冲突。");
+          if (
+            existing.active !== 1 ||
+            existing.owner_id !==
+              (input.actor.kind === "workbench-admin" ? input.actor.userId : "") ||
+            known.scope.projectId !== input.scope.projectId ||
+            known.digest !== candidate.digest ||
+            known.name !== candidate.name ||
+            known.mimeType !== candidate.mimeType
+          )
+            throw new WorkbenchMaterialAccessError("上传标识冲突。");
           return known;
         }
         if (input.previousMaterialId) {
           lookupAuthorized(input.scope, input.previousMaterialId, input.actor);
-          connection.prepare("INSERT INTO material_replacements VALUES (?, ?)").run(input.previousMaterialId, candidate.materialId);
+          connection
+            .prepare("INSERT INTO material_replacements VALUES (?, ?)")
+            .run(input.previousMaterialId, candidate.materialId);
         }
-        const count = connection.prepare(`SELECT count(*) AS count FROM materials WHERE project_id = ? AND active = 1 AND id NOT IN (SELECT previous_id FROM material_replacements)`).get(input.scope.projectId);
-        if (Number(count?.count) >= limits.maxMaterialsPerScope) throw new WorkbenchMaterialValidationError("材料数量已达上限。");
-        connection.prepare("INSERT INTO materials VALUES (?, ?, ?, 1, 0, ?)").run(candidate.materialId, input.scope.projectId, input.actor.kind === "workbench-admin" ? input.actor.userId : "", JSON.stringify(candidate));
+        const count = connection
+          .prepare(
+            `SELECT count(*) AS count FROM materials WHERE project_id = ? AND active = 1 AND id NOT IN (SELECT previous_id FROM material_replacements)`,
+          )
+          .get(input.scope.projectId);
+        if (Number(count?.count) >= limits.maxMaterialsPerScope)
+          throw new WorkbenchMaterialValidationError("材料数量已达上限。");
+        connection
+          .prepare("INSERT INTO materials VALUES (?, ?, ?, 1, 0, ?)")
+          .run(
+            candidate.materialId,
+            input.scope.projectId,
+            input.actor.kind === "workbench-admin" ? input.actor.userId : "",
+            JSON.stringify(candidate),
+          );
         return candidate;
       });
       writeImmutable(absolutePath, input.file.bytes);
       database.transaction((connection) => {
         connection.prepare("UPDATE materials SET ready = 1 WHERE id = ?").run(material.materialId);
-        connection.prepare("UPDATE materials SET active = 0 WHERE id IN (SELECT previous_id FROM material_replacements WHERE material_id = ?)").run(material.materialId);
-        connection.prepare("DELETE FROM material_replacements WHERE material_id = ?").run(material.materialId);
+        connection
+          .prepare(
+            "UPDATE materials SET active = 0 WHERE id IN (SELECT previous_id FROM material_replacements WHERE material_id = ?)",
+          )
+          .run(material.materialId);
+        connection
+          .prepare("DELETE FROM material_replacements WHERE material_id = ?")
+          .run(material.materialId);
       });
       return { ...material, absolutePath };
     },
@@ -212,9 +267,7 @@ export function createWorkbenchMaterialStore(input: {
       actor: WorkbenchMaterialActor,
     ): ReadonlyArray<WorkbenchMaterial> {
       requireAdmin(actor);
-      return allMaterials(actor).filter(
-        (material) => material.scope.projectId === scope.projectId,
-      );
+      return allMaterials(actor).filter((material) => material.scope.projectId === scope.projectId);
     },
 
     read(input: {
@@ -245,7 +298,10 @@ export function createWorkbenchMaterialStore(input: {
     }): void {
       requireAdmin(input.actor);
       const material = lookupAuthorized(input.scope, input.materialId, input.actor);
-      database.open().prepare("UPDATE materials SET active = 0 WHERE id = ?").run(material.materialId);
+      database
+        .open()
+        .prepare("UPDATE materials SET active = 0 WHERE id = ?")
+        .run(material.materialId);
     },
 
     /**
@@ -262,27 +318,49 @@ export function createWorkbenchMaterialStore(input: {
       const previous = lookupAuthorized(input.scope, input.previousMaterialId, input.actor);
       lookupAuthorized(input.scope, input.stagedMaterialId, input.actor);
       if (input.previousMaterialId === input.stagedMaterialId) return;
-      database.open().prepare("UPDATE materials SET active = 0 WHERE id = ?").run(previous.materialId);
+      database
+        .open()
+        .prepare("UPDATE materials SET active = 0 WHERE id = ?")
+        .run(previous.materialId);
     },
 
-    pin(input: { readonly scope: WorkbenchMaterialScope; readonly actor: WorkbenchMaterialActor; readonly taskId: string; readonly materialIds: readonly string[] }): void {
+    pin(input: {
+      readonly scope: WorkbenchMaterialScope;
+      readonly actor: WorkbenchMaterialActor;
+      readonly taskId: string;
+      readonly materialIds: readonly string[];
+    }): void {
       requireAdmin(input.actor);
-      if (!/^[A-Za-z0-9_-]{1,128}$/.test(input.taskId)) throw new WorkbenchMaterialValidationError("非法的任务标识。");
+      if (!/^[A-Za-z0-9_-]{1,128}$/.test(input.taskId))
+        throw new WorkbenchMaterialValidationError("非法的任务标识。");
       database.transaction((connection) => {
         for (const materialId of input.materialIds) {
           lookupAuthorized(input.scope, materialId, input.actor, input.taskId);
-          connection.prepare("INSERT OR IGNORE INTO material_pins VALUES (?, ?, ?)").run(input.scope.projectId, input.taskId, materialId);
+          connection
+            .prepare("INSERT OR IGNORE INTO material_pins VALUES (?, ?, ?)")
+            .run(input.scope.projectId, input.taskId, materialId);
         }
       });
     },
 
-    readForTask(input: { readonly scope: WorkbenchMaterialScope; readonly actor: WorkbenchMaterialActor; readonly taskId: string; readonly materialId: string }): WorkbenchMaterialRead {
-      const pinned = database.open().prepare("SELECT 1 FROM material_pins WHERE project_id = ? AND task_id = ? AND material_id = ?").get(input.scope.projectId, input.taskId, input.materialId);
+    readForTask(input: {
+      readonly scope: WorkbenchMaterialScope;
+      readonly actor: WorkbenchMaterialActor;
+      readonly taskId: string;
+      readonly materialId: string;
+    }): WorkbenchMaterialRead {
+      const pinned = database
+        .open()
+        .prepare(
+          "SELECT 1 FROM material_pins WHERE project_id = ? AND task_id = ? AND material_id = ?",
+        )
+        .get(input.scope.projectId, input.taskId, input.materialId);
       if (!pinned) throw new WorkbenchMaterialAccessError("材料不在当前任务内。");
       const material = lookupAuthorized(input.scope, input.materialId, input.actor, input.taskId);
       const absolutePath = materialPath(material);
       const bytes = new Uint8Array(NodeFS.readFileSync(absolutePath));
-      if (NodeCrypto.createHash("sha256").update(bytes).digest("hex") !== material.digest) throw new WorkbenchMaterialAccessError("工件摘要不一致。");
+      if (NodeCrypto.createHash("sha256").update(bytes).digest("hex") !== material.digest)
+        throw new WorkbenchMaterialAccessError("工件摘要不一致。");
       return { ...material, absolutePath, bytes };
     },
 
@@ -292,8 +370,12 @@ export function createWorkbenchMaterialStore(input: {
       readonly actor: WorkbenchMaterialActor;
       readonly materialId: string;
       readonly threadId: string;
+      readonly taskId?: string;
     }): ChatFileAttachment {
-      const read = this.read(input);
+      const read =
+        input.taskId === undefined
+          ? this.read(input)
+          : this.readForTask({ ...input, taskId: input.taskId });
       const threadSegment = toSafeThreadAttachmentSegment(input.threadId);
       if (!threadSegment) {
         throw new WorkbenchMaterialValidationError("非法的线程标识。");

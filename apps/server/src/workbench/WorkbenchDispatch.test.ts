@@ -10,6 +10,11 @@ import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as TestClock from "effect/testing/TestClock";
+import { ProjectRepository } from "@t3tools/workbench-core";
+import * as WorkbenchFiles from "./files/WorkbenchFiles.ts";
+import { layerTasks } from "./files/bootstrap.ts";
+import { resolveAttachmentPathById } from "../attachmentStore.ts";
+import type { WorkbenchTaskMaterials } from "@t3tools/contracts";
 
 import { layerKeyValues } from "../workflows/stepServices.ts";
 import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
@@ -42,10 +47,14 @@ import {
 /** An agent seam that finishes every turn at once, saying back the prompt it was given. */
 const immediateAgents = () => {
   const prompts = new Map<string, string>();
+  const materials = new Map<string, WorkbenchTaskMaterials>();
   const service = WorkflowAgents.of({
     start: (input) =>
       Effect.map(
-        Effect.sync(() => prompts.set(input.key, input.prompt)),
+        Effect.sync(() => {
+          prompts.set(input.key, input.prompt);
+          if (input.materials !== undefined) materials.set(input.key, input.materials);
+        }),
         () => ({
           threadId: `thread/${input.key}`,
           turnId: input.key,
@@ -58,7 +67,7 @@ const immediateAgents = () => {
     },
     interrupt: () => Effect.succeed("ended" as const),
   });
-  return { service, prompts };
+  return { service, prompts, materials };
 };
 
 // The executor never touches the forge; the engine only needs the service to exist.
@@ -114,6 +123,7 @@ const input = { role: "产品经理", requirements: "需求调研、产品规划
 /** The engine, the store and the dispatch service over one SQLite file, as a server would be. */
 const harness = Effect.fnUntraced(function* (
   capabilities: Layer.Layer<WorkbenchCapabilities> = everyCapabilityHolds,
+  withFiles = false,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -137,10 +147,20 @@ const harness = Effect.fnUntraced(function* (
   const store = yield* Effect.map(Layer.build(storeLayer), (context) =>
     Context.get(context, WorkbenchDispatchStore),
   );
-  const dispatch = workbenchDispatchLayer.pipe(
+  const files = WorkbenchFiles.layerAt({ storageRoot: path.join(directory, "files") }).pipe(
+    Layer.provide(layerTasks),
+    Layer.provide(Layer.succeed(WorkbenchDispatchStore, store)),
+    Layer.provide(
+      Layer.mock(ProjectRepository.ProjectRepository)({
+        findById: () => Effect.succeed({ id: "proj-1" } as never),
+      }),
+    ),
+  );
+  const dispatchBase = workbenchDispatchLayer.pipe(
     Layer.provide(Layer.succeed(WorkbenchDispatchStore, store)),
     Layer.provide(capabilities),
   );
+  const dispatch = withFiles ? dispatchBase.pipe(Layer.provideMerge(files)) : dispatchBase;
   // One database file, so a second engine built from it is the server after a restart.
   const engine = WorkflowEngine.layer([workbenchExecutor]).pipe(
     Layer.provide(Layer.succeed(WorkflowAgents, agents.service)),
@@ -155,11 +175,92 @@ const harness = Effect.fnUntraced(function* (
       Effect.scoped(Effect.provide(use, all)),
       Effect.forever(TestClock.adjust("1 second")),
     );
-  return { agents, boot, store };
+  return { agents, boot, store, files, directory };
 });
 
 const ended = (run: { readonly status: string }) =>
   run.status !== "running" && run.status !== "waiting";
+
+it.effect(
+  "authenticated dispatch pins real materials, hands off bytes and verifies delivery before completing",
+  () =>
+    Effect.gen(function* () {
+      const { boot, store, files, agents, directory } = yield* harness(everyCapabilityHolds, true);
+      const fileSystem = yield* FileSystem.FileSystem;
+      yield* boot(
+        Effect.gen(function* () {
+          const fileService = yield* WorkbenchFiles.WorkbenchFiles;
+          const workbench = yield* WorkbenchDispatch;
+          const workflows = yield* Workflows.Workflows;
+          const actor = { kind: "workbench-admin", userId: "owner" } as const;
+          const material = yield* fileService.stage({
+            scope: { kind: "project", projectId: "proj-1" },
+            actor,
+            file: {
+              name: "resume.txt",
+              mimeType: "text/plain",
+              bytes: new TextEncoder().encode("real applicant bytes"),
+            },
+          });
+          const dispatched = yield* workbench.dispatch({
+            dispatchKey: "durable-input",
+            form: resumeForm.fields,
+            input: { ...input, resume: material.materialId },
+            snapshot: snapshot(),
+            submittedBy: actor.userId,
+            materialIds: [material.materialId],
+          });
+          yield* fileService.remove({
+            projectId: "proj-1",
+            actor,
+            materialId: material.materialId,
+          });
+          const attachments = yield* fileService.handoff({
+            projectId: "proj-1",
+            taskId: dispatched.task.taskId,
+            actor,
+            materialIds: [material.materialId],
+            threadId: "thread-durable",
+          });
+          const attachmentPath = resolveAttachmentPathById({
+            attachmentsDir: `${directory}/files/attachments`,
+            attachmentId: attachments[0]!.id,
+          });
+          assert.isNotNull(attachmentPath);
+          assert.equal(yield* fileSystem.readFileString(attachmentPath!), "real applicant bytes");
+          const endedRun = yield* workflows.waitFor(dispatched.runId!, ended);
+          assert.equal(endedRun.status, "completed");
+          yield* workbench.recover();
+          assert.equal((yield* store.get(dispatched.task.taskId)).status, "completed");
+          const result = yield* fileService.result({
+            projectId: "proj-1",
+            taskId: dispatched.task.taskId,
+            actor,
+          });
+          assert.equal(result.receipt?.state, "saved");
+          assert.isTrue(
+            [...agents.materials.values()].every(
+              (binding) =>
+                binding.materialIds[0] === material.materialId &&
+                binding.ownerId === "owner" &&
+                binding.taskId === dispatched.task.taskId,
+            ),
+          );
+          assert.isAbove(agents.materials.size, 0);
+          const refused = yield* Effect.result(
+            fileService.handoff({
+              projectId: "proj-1",
+              taskId: dispatched.task.taskId,
+              actor: { kind: "workbench-admin", userId: "other" },
+              materialIds: [material.materialId],
+              threadId: "thread-other",
+            }),
+          );
+          assert.isTrue(Result.isFailure(refused));
+        }).pipe(Effect.provide(files)),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
 
 it.effect("a dispatch key is one task and one run, pinned to the exact versions it recorded", () =>
   Effect.gen(function* () {

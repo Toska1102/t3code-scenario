@@ -60,6 +60,7 @@ import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as WorkflowRuntime from "../workflows/WorkflowRuntime.ts";
 import * as WorkflowAgentThreads from "../workflows/WorkflowAgentThreads.ts";
+import * as WorkbenchFiles from "../workbench/files/bootstrap.ts";
 import * as WorkbenchGoals from "../workbench/WorkbenchGoals.ts";
 import * as GoalProject from "../workbench/goalProjectLocation.ts";
 import * as GoalStore from "../workbench/WorkbenchGoalStore.ts";
@@ -323,6 +324,7 @@ const layerThreadLaunchProvided = ThreadLaunchService.layer.pipe(
   ),
 );
 const layerWorkflowsProvided = WorkflowRuntime.layer.pipe(
+  Layer.provide(WorkbenchFiles.layerService),
   Layer.provide(
     Layer.mergeAll(
       layerThreadLaunchProvided,
@@ -336,7 +338,7 @@ const layerWorkflowsProvided = WorkflowRuntime.layer.pipe(
 const layerWorkbenchGoalsProvided = WorkbenchGoals.layer.pipe(
   Layer.provide(GoalProject.layer.pipe(Layer.provide(layerProjectService))),
   Layer.provide(GoalStore.layerDatabase),
-  Layer.provide(WorkflowAgentThreads.layer),
+  Layer.provide(WorkflowAgentThreads.layer.pipe(Layer.provide(WorkbenchFiles.layerService))),
   Layer.provide(
     Layer.mergeAll(
       layerThreadLaunchProvided,

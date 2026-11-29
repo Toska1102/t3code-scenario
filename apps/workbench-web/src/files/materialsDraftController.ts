@@ -5,7 +5,6 @@ import {
   type WorkbenchMaterialLimits,
 } from "@t3tools/shared/workbenchMaterialsShared";
 
-
 export type MaterialsDraftItem = {
   readonly localId: string;
   readonly file: File;
@@ -13,6 +12,7 @@ export type MaterialsDraftItem = {
   readonly status: "ready" | "uploading" | "uploaded" | "error";
   readonly error?: string | undefined;
   readonly materialId?: string | undefined;
+  readonly previousMaterialId?: string | undefined;
   /** Set when this item replaces an earlier uploaded one; the old material drops on success. */
   readonly replaces?: string | undefined;
 };
@@ -31,7 +31,8 @@ export type ReplaceWorkbenchMaterial = (input: {
   readonly stagedMaterialId: string;
 }) => void;
 
-let localIdCounter = 0;
+const newLocalId = () =>
+  `wblocal-${Array.from(crypto.getRandomValues(new Uint32Array(4)), (value) => value.toString(16).padStart(8, "0")).join("")}`;
 
 export function createMaterialsDraftController(input?: {
   readonly limits?: Partial<WorkbenchMaterialLimits>;
@@ -44,11 +45,14 @@ export function createMaterialsDraftController(input?: {
   };
   let items: MaterialsDraftItem[] = [];
   let lastError: string | undefined;
+  let snapshot: MaterialsDraftState = { items, draftRetained: true };
   const listeners = new Set<() => void>();
+  let uploadPending: Promise<void> | undefined;
 
   function setState(next: { items: MaterialsDraftItem[]; lastError?: string | undefined }): void {
     items = next.items;
     lastError = next.lastError;
+    snapshot = { items, draftRetained: true, lastError };
     for (const listener of listeners) listener();
   }
 
@@ -81,15 +85,14 @@ export function createMaterialsDraftController(input?: {
     },
 
     getState(): MaterialsDraftState {
-      return { items, draftRetained: true, lastError };
+      return snapshot;
     },
 
     addFiles(files: ReadonlyArray<File>): void {
       const staged: MaterialsDraftItem[] = files.map((file) => {
         const error = validateFile(file);
-        localIdCounter += 1;
         return {
-          localId: `wblocal-${localIdCounter}`,
+          localId: newLocalId(),
           file,
           name: file.name.trim(),
           status: (error ? "error" : "ready") as MaterialsDraftItem["status"],
@@ -108,6 +111,30 @@ export function createMaterialsDraftController(input?: {
       setState({ items: items.filter((item) => item.localId !== localId) });
     },
 
+    async removeUploaded(
+      localId: string,
+      remove: (materialId: string) => void | Promise<void>,
+    ): Promise<void> {
+      const item = items.find((candidate) => candidate.localId === localId);
+      if (!item || item.status === "uploading") return;
+      try {
+        if (item.materialId) await remove(item.materialId);
+        setState({ items: items.filter((candidate) => candidate.localId !== localId) });
+      } catch (cause) {
+        setState({ items, lastError: cause instanceof Error ? cause.message : String(cause) });
+      }
+    },
+
+    retry(localId: string): void {
+      setState({
+        items: items.map((item) =>
+          item.localId === localId && item.status === "error" && !validateFile(item.file)
+            ? { ...item, status: "ready", error: undefined }
+            : item,
+        ),
+      });
+    },
+
     replace(localId: string, file: File): void {
       const previous = items.find((item) => item.localId === localId);
       if (!previous) return;
@@ -117,14 +144,14 @@ export function createMaterialsDraftController(input?: {
         setState({ items, lastError: error });
         return;
       }
-      localIdCounter += 1;
       const replacement: MaterialsDraftItem = {
-        localId: `wblocal-${localIdCounter}`,
+        localId: newLocalId(),
         file,
         name: file.name.trim(),
         status: "ready",
         // Only drop the old material once this replacement uploads successfully.
         replaces: previous.status === "uploaded" ? previous.localId : undefined,
+        previousMaterialId: previous.materialId,
       };
       setState({ items: [...items, replacement] });
     },
@@ -133,48 +160,59 @@ export function createMaterialsDraftController(input?: {
      * Upload every ready item. A failed item keeps its original File and error; siblings
      * are untouched. Replacements retire the previous material only after success.
      */
-    async upload(uploadItem: MaterialsDraftUpload): Promise<void> {
-      let error: string | undefined = lastError;
-      for (const item of items) {
-        if (item.status !== "ready") continue;
-        setState({
-          items: items.map((candidate) =>
-            candidate.localId === item.localId
-              ? ({ ...candidate, status: "uploading" } as MaterialsDraftItem)
-              : candidate,
-          ),
-        });
-        try {
-          const { materialId } = await uploadItem(item);
-          let next: MaterialsDraftItem[] = items.map((candidate) =>
-            candidate.localId === item.localId
-              ? { ...candidate, status: "uploaded" as const, materialId, error: undefined }
-              : candidate,
-          );
-          if (item.replaces) {
-            const previous = next.find((candidate) => candidate.localId === item.replaces);
-            if (previous?.materialId && input?.replaceMaterial) {
-              input.replaceMaterial({
-                previousMaterialId: previous.materialId,
-                stagedMaterialId: materialId,
+    upload(uploadItem: MaterialsDraftUpload): Promise<void> {
+      if (uploadPending) return uploadPending;
+      uploadPending = Promise.resolve()
+        .then(async () => {
+          let error: string | undefined = lastError;
+          for (
+            let item = items.find((candidate) => candidate.status === "ready");
+            item !== undefined;
+            item = items.find((candidate) => candidate.status === "ready")
+          ) {
+            setState({
+              items: items.map((candidate) =>
+                candidate.localId === item.localId
+                  ? ({ ...candidate, status: "uploading" } as MaterialsDraftItem)
+                  : candidate,
+              ),
+            });
+            try {
+              const { materialId } = await uploadItem(item);
+              let next: MaterialsDraftItem[] = items.map((candidate) =>
+                candidate.localId === item.localId
+                  ? { ...candidate, status: "uploaded" as const, materialId, error: undefined }
+                  : candidate,
+              );
+              if (item.replaces) {
+                const previous = next.find((candidate) => candidate.localId === item.replaces);
+                if (previous?.materialId && input?.replaceMaterial) {
+                  input.replaceMaterial({
+                    previousMaterialId: previous.materialId,
+                    stagedMaterialId: materialId,
+                  });
+                }
+                next = next.filter((candidate) => candidate.localId !== item.replaces);
+              }
+              setState({ items: next });
+            } catch (cause) {
+              error = cause instanceof Error ? cause.message : String(cause);
+              setState({
+                // The in-memory draft and the original File are kept on failure.
+                items: items.map((candidate) =>
+                  candidate.localId === item.localId
+                    ? ({ ...candidate, status: "error", error } as MaterialsDraftItem)
+                    : candidate,
+                ),
+                lastError: error,
               });
             }
-            next = next.filter((candidate) => candidate.localId !== item.replaces);
           }
-          setState({ items: next });
-        } catch (cause) {
-          error = cause instanceof Error ? cause.message : String(cause);
-          setState({
-            // The in-memory draft and the original File are kept on failure.
-            items: items.map((candidate) =>
-              candidate.localId === item.localId
-                ? ({ ...candidate, status: "error", error } as MaterialsDraftItem)
-                : candidate,
-            ),
-            lastError: error,
-          });
-        }
-      }
+        })
+        .finally(() => {
+          uploadPending = undefined;
+        });
+      return uploadPending;
     },
   };
 }

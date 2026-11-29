@@ -23,7 +23,8 @@ function openService() {
 
 function saveInput() {
   return {
-    projectId: "proj-1", taskId: "task-025",
+    projectId: "proj-1",
+    taskId: "task-025",
     attemptId: "attempt-1",
     actor: ADMIN,
     summary: "经复核的候选人建议",
@@ -33,43 +34,159 @@ function saveInput() {
 }
 
 describe("WorkbenchDeliveryService.saveFormalResult", () => {
+  it("does not commit when the sink acknowledges without persisting the artifact", () => {
+    const { root, service: initial } = openService();
+    initial.close();
+    const service = createWorkbenchDeliveryService({
+      storageRoot: root,
+      sink: {
+        writeOnce: () => {},
+        readOrFail: (path) => NodeFS.readFileSync(path, "utf8"),
+      },
+    });
+    let commits = 0;
+    try {
+      const outcome = service.saveFormalResult({
+        ...saveInput(),
+        commit: () => {
+          commits += 1;
+        },
+      });
+      expect(outcome.receipt.state).toBe("pending-delivery");
+      expect(outcome.committed).toBe(false);
+      expect(commits).toBe(0);
+    } finally {
+      service.close();
+      NodeFS.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a saved reference after its artifact bytes change", () => {
+    const { root, service } = openService();
+    try {
+      const { receipt } = service.saveFormalResult(saveInput());
+      NodeFS.writeFileSync(artifactPath0(root), "tampered");
+      expect(service.canMarkCompleted(receipt)).toBe(false);
+      expect(() =>
+        service.readFormalResult({ projectId: "proj-1", taskId: "task-025", actor: ADMIN }),
+      ).toThrow(WorkbenchDeliveryReadError);
+      let commits = 0;
+      expect(() =>
+        service.saveFormalResult({
+          ...saveInput(),
+          commit: () => {
+            commits += 1;
+          },
+        }),
+      ).toThrow();
+      expect(commits).toBe(0);
+    } finally {
+      service.close();
+      NodeFS.rmSync(root, { recursive: true, force: true });
+    }
+  });
   it("never downgrades a concurrently saved receipt or accepts a forged completion", () => {
     const { root, service } = openService();
-    const losing = createWorkbenchDeliveryService({ storageRoot: root, sink: {
-      writeOnce: () => { service.saveFormalResult(saveInput()); throw new Error("late failure"); },
-      readOrFail: () => { throw new Error("read failed"); },
-    } });
+    const losing = createWorkbenchDeliveryService({
+      storageRoot: root,
+      sink: {
+        writeOnce: () => {
+          service.saveFormalResult(saveInput());
+          throw new Error("late failure");
+        },
+        readOrFail: () => {
+          throw new Error("read failed");
+        },
+      },
+    });
     const outcome = losing.saveFormalResult(saveInput());
     expect(outcome.receipt.state).toBe("saved");
-    expect(losing.getReceipt("task-025", ADMIN, "proj-1")).toEqual(service.getReceipt("task-025", ADMIN, "proj-1"));
+    expect(losing.getReceipt("task-025", ADMIN, "proj-1")).toEqual(
+      service.getReceipt("task-025", ADMIN, "proj-1"),
+    );
     expect(service.canMarkCompleted({ ...outcome.receipt, summary: "forged" })).toBe(false);
-    losing.close(); service.close(); NodeFS.rmSync(root, { recursive: true, force: true });
+    losing.close();
+    service.close();
+    NodeFS.rmSync(root, { recursive: true, force: true });
   });
   it("pins real output references and never trusts supplied file metadata or another owner", () => {
     const { root, service } = openService();
     const materials = createWorkbenchMaterialStore({ storageRoot: root });
-    const file = materials.stage({ scope: { kind: "project", projectId: "proj-1" }, actor: ADMIN, file: { name: "result.txt", mimeType: "text/plain", bytes: new TextEncoder().encode("approved output") } });
-    const saved = service.saveFormalResult({ ...saveInput(), files: [{ ...file, name: "forged.exe" }] });
-    expect(saved.receipt.files[0]).toMatchObject({ projectId: "proj-1", taskId: "task-025", name: "result.txt", digest: file.digest });
-    materials.remove({ scope: { kind: "project", projectId: "proj-1" }, actor: ADMIN, materialId: file.materialId });
-    expect(materials.readForTask({ scope: { kind: "project", projectId: "proj-1" }, actor: ADMIN, taskId: "task-025", materialId: file.materialId }).bytes).toEqual(new TextEncoder().encode("approved output"));
-    expect(() => service.saveFormalResult({ ...saveInput(), actor: { kind: "workbench-admin", userId: "user-2" } })).toThrow();
-    expect(service.getReceipt("task-025", { kind: "workbench-admin", userId: "user-2" }, "proj-1")).toBeUndefined();
+    const file = materials.stage({
+      scope: { kind: "project", projectId: "proj-1" },
+      actor: ADMIN,
+      file: {
+        name: "result.txt",
+        mimeType: "text/plain",
+        bytes: new TextEncoder().encode("approved output"),
+      },
+    });
+    const saved = service.saveFormalResult({
+      ...saveInput(),
+      files: [{ ...file, name: "forged.exe" }],
+    });
+    expect(saved.receipt.files[0]).toMatchObject({
+      projectId: "proj-1",
+      taskId: "task-025",
+      name: "result.txt",
+      digest: file.digest,
+    });
+    materials.remove({
+      scope: { kind: "project", projectId: "proj-1" },
+      actor: ADMIN,
+      materialId: file.materialId,
+    });
+    expect(
+      materials.readForTask({
+        scope: { kind: "project", projectId: "proj-1" },
+        actor: ADMIN,
+        taskId: "task-025",
+        materialId: file.materialId,
+      }).bytes,
+    ).toEqual(new TextEncoder().encode("approved output"));
+    expect(() =>
+      service.saveFormalResult({
+        ...saveInput(),
+        actor: { kind: "workbench-admin", userId: "user-2" },
+      }),
+    ).toThrow();
+    expect(
+      service.getReceipt("task-025", { kind: "workbench-admin", userId: "user-2" }, "proj-1"),
+    ).toBeUndefined();
   });
   it("recovers a crash after publishing bytes and rejects a changed retry before committing", () => {
     const { root } = openService();
-    const crashed = createWorkbenchDeliveryService({ storageRoot: root, sink: {
-      writeOnce: (path, content) => { NodeFS.writeFileSync(path, content, { flag: "wx" }); throw new Error("lost acknowledgement"); },
-      readOrFail: (path) => NodeFS.readFileSync(path, "utf8"),
-    } });
+    const crashed = createWorkbenchDeliveryService({
+      storageRoot: root,
+      sink: {
+        writeOnce: (path, content) => {
+          NodeFS.writeFileSync(path, content, { flag: "wx" });
+          throw new Error("lost acknowledgement");
+        },
+        readOrFail: (path) => NodeFS.readFileSync(path, "utf8"),
+      },
+    });
     crashed.saveFormalResult(saveInput());
     crashed.close();
     const reopened = createWorkbenchDeliveryService({ storageRoot: root });
     let commits = 0;
-    const retried = reopened.saveFormalResult({ ...saveInput(), commit: () => { commits += 1; } });
+    const retried = reopened.saveFormalResult({
+      ...saveInput(),
+      commit: () => {
+        commits += 1;
+      },
+    });
     expect(retried.receipt.state).toBe("saved");
     expect(commits).toBe(1);
-    expect(() => reopened.saveFormalResult({ ...saveInput(), text: "different", commit: () => { commits += 1; } })).toThrow();
+    expect(() =>
+      reopened.saveFormalResult({
+        ...saveInput(),
+        text: "different",
+        commit: () => {
+          commits += 1;
+        },
+      }),
+    ).toThrow();
     expect(commits).toBe(1);
   });
   it("reopens a saved receipt and retries the commit without rewriting the immutable artifact", () => {
@@ -78,9 +195,21 @@ describe("WorkbenchDeliveryService.saveFormalResult", () => {
     const reopened = createWorkbenchDeliveryService({ storageRoot: root });
     expect(reopened.getReceipt("task-025", ADMIN, "proj-1")).toEqual(first.receipt);
     let commits = 0;
-    expect(reopened.saveFormalResult({ ...saveInput(), commit: () => { commits += 1; } }).committed).toBe(true);
+    expect(
+      reopened.saveFormalResult({
+        ...saveInput(),
+        commit: () => {
+          commits += 1;
+        },
+      }).committed,
+    ).toBe(true);
     expect(commits).toBe(1);
-    expect(JSON.parse(reopened.readFormalResult({ projectId: "proj-1", taskId: "task-025", actor: ADMIN }).artifactJson).text).toContain("候选人 A");
+    expect(
+      JSON.parse(
+        reopened.readFormalResult({ projectId: "proj-1", taskId: "task-025", actor: ADMIN })
+          .artifactJson,
+      ).text,
+    ).toContain("候选人 A");
   });
   it("persists the formal artifact once and returns a saved receipt", () => {
     const { root, service } = openService();
@@ -192,7 +321,11 @@ describe("WorkbenchDeliveryService.readFormalResult", () => {
   it("returns the receipt and artifact for authorized admins", () => {
     const { service } = openService();
     service.saveFormalResult(saveInput());
-    const read = service.readFormalResult({ projectId: "proj-1", taskId: "task-025", actor: ADMIN });
+    const read = service.readFormalResult({
+      projectId: "proj-1",
+      taskId: "task-025",
+      actor: ADMIN,
+    });
     expect(read.receipt.state).toBe("saved");
     expect((JSON.parse(read.artifactJson) as { summary: string }).summary).toBe(
       "经复核的候选人建议",
@@ -202,9 +335,9 @@ describe("WorkbenchDeliveryService.readFormalResult", () => {
   it("rejects unauthenticated actors", () => {
     const { service } = openService();
     service.saveFormalResult(saveInput());
-    expect(() => service.readFormalResult({ projectId: "proj-1", taskId: "task-025", actor: OUTSIDER })).toThrow(
-      WorkbenchDeliveryAccessError,
-    );
+    expect(() =>
+      service.readFormalResult({ projectId: "proj-1", taskId: "task-025", actor: OUTSIDER }),
+    ).toThrow(WorkbenchDeliveryAccessError);
   });
 
   it("a read failure only affects display: the saved receipt and completion stay intact", () => {
@@ -222,16 +355,17 @@ describe("WorkbenchDeliveryService.readFormalResult", () => {
     });
     const { receipt } = service.saveFormalResult(saveInput());
     failing = true;
-    expect(() => service.readFormalResult({ projectId: "proj-1", taskId: "task-025", actor: ADMIN })).toThrow(
-      WorkbenchDeliveryReadError,
-    );
-    // Completion ownership (ticket 05) reads the receipt: still saved, still completable.
+    expect(() =>
+      service.readFormalResult({ projectId: "proj-1", taskId: "task-025", actor: ADMIN }),
+    ).toThrow(WorkbenchDeliveryReadError);
     expect(service.getReceipt("task-025", ADMIN, "proj-1")?.state).toBe("saved");
-    expect(service.canMarkCompleted(receipt)).toBe(true);
+    expect(service.canMarkCompleted(receipt)).toBe(false);
     failing = false;
-    expect(service.readFormalResult({ projectId: "proj-1", taskId: "task-025", actor: ADMIN }).receipt.savedAt).toBe(
-      receipt.savedAt,
-    );
+    expect(service.canMarkCompleted(receipt)).toBe(true);
+    expect(
+      service.readFormalResult({ projectId: "proj-1", taskId: "task-025", actor: ADMIN }).receipt
+        .savedAt,
+    ).toBe(receipt.savedAt);
   });
 
   it("only lists store-generated delivery ids", () => {

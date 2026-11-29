@@ -46,6 +46,8 @@ export class WorkbenchDispatchStore extends Context.Service<
       readonly workflowVersionId: string;
       readonly input: DispatchInput;
       readonly snapshot: ExecutionSnapshot;
+      readonly materialIds?: readonly string[];
+      readonly submittedBy?: string;
     }) => Effect.Effect<{ readonly task: WorkbenchTask; readonly created: boolean }>;
     /** The task a dispatch key registered, when one did. */
     readonly byKey: (dispatchKey: string) => Effect.Effect<WorkbenchTask | undefined>;
@@ -125,6 +127,8 @@ export const layer = Layer.effect(
               executorVersion: EXECUTOR_VERSION,
               input: dispatch.input,
               snapshot: dispatch.snapshot,
+              ...(dispatch.materialIds === undefined ? {} : { materialIds: dispatch.materialIds }),
+              ...(dispatch.submittedBy === undefined ? {} : { submittedBy: dispatch.submittedBy }),
               status: "registered",
               createdAt: at,
               updatedAt: at,
@@ -141,6 +145,12 @@ export const layer = Layer.effect(
                   executorVersion: task.executorVersion,
                   input: dispatch.input,
                   snapshot: dispatch.snapshot,
+                  ...(dispatch.materialIds === undefined
+                    ? {}
+                    : { materialIds: dispatch.materialIds }),
+                  ...(dispatch.submittedBy === undefined
+                    ? {}
+                    : { submittedBy: dispatch.submittedBy }),
                 }),
               ),
             );

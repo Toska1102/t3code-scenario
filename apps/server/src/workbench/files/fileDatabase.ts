@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
@@ -18,7 +19,8 @@ export function writeImmutable(filePath: string, bytes: Uint8Array): void {
       NodeFS.linkSync(temporary, filePath);
     } catch (error) {
       if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
-      if (!NodeFS.readFileSync(filePath).equals(Buffer.from(bytes))) throw new Error("Immutable file conflict.");
+      if (!NodeFS.readFileSync(filePath).equals(Buffer.from(bytes)))
+        throw new Error("Immutable file conflict.");
     }
     const directory = NodeFS.openSync(NodePath.dirname(filePath), "r");
     try {

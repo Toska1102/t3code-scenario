@@ -1,5 +1,3 @@
-import { T, useGT, Var } from "gt-react";
-
 import { deriveResultPanelState, type ResultPanelInput } from "./resultPanel.ts";
 
 /**
@@ -14,15 +12,12 @@ export function ResultPanel(props: {
   readonly onRetrySave?: (deliveryId: string, summary: string) => void;
   readonly onRetryRead?: () => void;
 }) {
-  const gt = useGT();
   const state = deriveResultPanelState(props.input);
 
   if (state.kind === "in-progress") {
     return (
-      <section aria-label={gt("结果")} className="flex flex-col gap-2">
-        <p className="text-muted-foreground text-xs">
-          <T>运行中：尚未取得正式结果。</T>
-        </p>
+      <section aria-label="结果" className="flex flex-col gap-2">
+        <p className="text-muted-foreground text-xs">运行中：尚未取得正式结果。</p>
         {state.stageOutputs.length > 0 ? (
           <ul className="flex flex-col gap-1 text-xs">
             {state.stageOutputs.map((output) => (
@@ -36,9 +31,9 @@ export function ResultPanel(props: {
 
   if (state.kind === "saving-result") {
     return (
-      <section aria-label={gt("结果")}>
+      <section aria-label="结果">
         <p role="status" aria-live="polite" className="text-muted-foreground text-xs">
-          <T>正在保存结果…</T>
+          正在保存结果…
         </p>
       </section>
     );
@@ -46,26 +41,23 @@ export function ResultPanel(props: {
 
   if (state.kind === "pending-delivery") {
     return (
-      <section aria-label={gt("结果")} className="flex flex-col gap-2">
+      <section aria-label="结果" className="flex flex-col gap-2">
         <p role="alert" className="text-destructive text-xs">
-          <T>
-            结果保存失败：<Var>{state.failureReason}</Var>{" "}
-            任务保持待处理，已完成的执行与评审已保留。
-          </T>
+          结果保存失败：{state.failureReason} 任务保持待处理，已完成的执行与评审已保留。
         </p>
         <button
           type="button"
           className="text-foreground/75 text-xs hover:text-foreground"
           onClick={() => props.onRetrySave?.(state.retry.deliveryId, state.retry.summary)}
         >
-          <T>重试保存结果</T>
+          重试保存结果
         </button>
       </section>
     );
   }
 
   return (
-    <section aria-label={gt("结果")} className="flex flex-col gap-2">
+    <section aria-label="结果" className="flex flex-col gap-2">
       <p aria-live="polite" className="text-muted-foreground text-xs">
         {state.statusLabel}
       </p>
@@ -85,14 +77,14 @@ export function ResultPanel(props: {
                 className="text-muted-foreground hover:text-foreground"
                 onClick={() => props.onOpenFile?.(file.materialId)}
               >
-                <T>打开</T>
+                打开
               </button>
               <button
                 type="button"
                 className="text-muted-foreground hover:text-foreground"
                 onClick={() => props.onDownloadFile?.(file.materialId)}
               >
-                <T>下载</T>
+                下载
               </button>
             </li>
           ))}
@@ -101,9 +93,7 @@ export function ResultPanel(props: {
       {state.readError ? (
         <div className="flex flex-col gap-2">
           <p role="alert" className="text-destructive text-xs">
-            <T>
-              读取结果失败：<Var>{state.readError}</Var> 已完成状态保持不变。
-            </T>
+            读取结果失败：{state.readError} 已完成状态保持不变。
           </p>
           {state.retryRead ? (
             <button
@@ -111,7 +101,7 @@ export function ResultPanel(props: {
               className="text-foreground/75 text-xs hover:text-foreground"
               onClick={() => props.onRetryRead?.()}
             >
-              <T>重试读取</T>
+              重试读取
             </button>
           ) : null}
         </div>

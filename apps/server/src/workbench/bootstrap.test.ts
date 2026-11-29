@@ -21,6 +21,7 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as AuthHttp from "../auth/http.ts";
 import * as Workbench from "./bootstrap.ts";
+import * as WorkbenchFiles from "./files/bootstrap.ts";
 
 const DEV_TOKEN = "workbench-api-test-dev-token";
 class AuthTestApi extends HttpApi.make("environment").add(EnvironmentHttpApi.groups.auth) {}
@@ -52,9 +53,16 @@ const layerRoutes = Layer.mergeAll(
     Layer.provide(AuthHttp.layerAuthenticatedAuth),
   ),
   Workbench.layer,
+  WorkbenchFiles.layer,
 ).pipe(
   Layer.provideMerge(layerEnvironmentAuth),
   Layer.provide(SqlitePersistence.layerMemory),
+  HttpRouter.provideRequest(
+    Layer.mergeAll(NodeCrypto.layer, ServerSecretStore.layer).pipe(
+      Layer.provide(layerConfig),
+      Layer.provide(NodeServices.layer),
+    ),
+  ),
   Layer.provide(layerConfig),
   Layer.provide(HttpPlatform.layer.pipe(Layer.provideMerge(Etag.layerWeak))),
   Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -69,6 +77,7 @@ interface Input {
   readonly method: string;
   readonly path: string;
   readonly body?: unknown;
+  readonly file?: { readonly name: string; readonly content: string };
 }
 
 /** Each caller is one signed-in identity, or none, talking to the workbench API. */
@@ -83,16 +92,24 @@ interface Callers {
 
 const send =
   (handler: (request: Request) => Promise<Response>, cookie?: string) =>
-  ({ method, path, body }: Input): Effect.Effect<Reply> =>
+  ({ method, path, body, file }: Input): Effect.Effect<Reply> =>
     Effect.promise(async () => {
       const response = await handler(
         new Request(`http://127.0.0.1${path}`, {
           method,
           headers: {
             ...(body === undefined ? {} : { "content-type": "application/json" }),
+            ...(file === undefined
+              ? {}
+              : {
+                  "content-type": "text/plain",
+                  "x-workbench-filename": encodeURIComponent(file.name),
+                  "idempotency-key": "normal-route-upload",
+                }),
             ...(cookie ? { cookie } : {}),
           },
           ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          ...(file === undefined ? {} : { body: file.content }),
         }),
       );
       return {
@@ -308,6 +325,40 @@ it.effect(
       const summary = yield* callers.admin({ method: "GET", path: "/api/workbench/summary" });
       expect(summary.body).toEqual({ teams: 0, projects: 2, tasks: 6 });
     }, activityFixture),
+);
+
+it.effect("normal authenticated routes share the project store and persist real file bytes", () =>
+  withCallers(function* (callers) {
+    const project = yield* callers.admin({
+      method: "POST",
+      path: "/api/workbench/projects",
+      body: { requestId: "files-project", name: "文件项目" },
+    });
+    expect(project.status).toBe(201);
+    const projectId = (project.body as { id: string }).id;
+    const path = `/api/workbench/projects/${projectId}/materials`;
+    expect((yield* callers.anonymous({ method: "GET", path })).status).toBe(401);
+    expect((yield* callers.reader({ method: "GET", path })).status).toBe(403);
+    const uploaded = yield* callers.admin({
+      method: "POST",
+      path,
+      file: { name: "说明.txt", content: "normal route actual bytes" },
+    });
+    expect(uploaded.status).toBe(201);
+    const materialId = (uploaded.body as { material: { materialId: string } }).material.materialId;
+    const downloaded = yield* callers.admin({
+      method: "GET",
+      path: `${path}/${materialId}/download`,
+    });
+    expect(downloaded.status).toBe(200);
+    expect(downloaded.body).toBe("normal route actual bytes");
+    expect(
+      (yield* callers.admin({
+        method: "GET",
+        path: `/api/workbench/projects/missing/materials/${materialId}/download`,
+      })).status,
+    ).toBe(404);
+  }),
 );
 
 it.effect("an admin creates projects with a trimmed name and edits them in place", () =>

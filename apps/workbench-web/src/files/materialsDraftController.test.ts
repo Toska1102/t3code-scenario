@@ -20,12 +20,33 @@ function items(
 }
 
 describe("materialsDraftController", () => {
+  it("serializes overlapping uploads and keeps a material when server removal fails", async () => {
+    const controller = createMaterialsDraftController();
+    controller.addFiles([textFile("notes.txt")]);
+    let uploads = 0;
+    const upload = async () => {
+      uploads += 1;
+      return { materialId: "wbmat-once" };
+    };
+    await Promise.all([controller.upload(upload), controller.upload(upload)]);
+    expect(uploads).toBe(1);
+    const localId = items(controller)[0]!.localId;
+    await controller.removeUploaded(localId, async () => {
+      throw new Error("offline");
+    });
+    expect(items(controller)[0]?.materialId).toBe("wbmat-once");
+    expect(controller.getState().lastError).toBe("offline");
+    await controller.removeUploaded(localId, async () => {});
+    expect(items(controller)).toHaveLength(0);
+  });
   it("keeps a stable snapshot and retries failed uploads with the same id", async () => {
     const controller = createMaterialsDraftController();
     expect(controller.getState()).toBe(controller.getState());
     controller.addFiles([textFile("notes.txt")]);
     const first = items(controller)[0]!;
-    await controller.upload(async () => { throw new Error("offline"); });
+    await controller.upload(async () => {
+      throw new Error("offline");
+    });
     controller.retry(first.localId);
     await controller.upload(async (item) => {
       expect(item.localId).toBe(first.localId);

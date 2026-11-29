@@ -12,6 +12,14 @@ export const WorkbenchMaterialReference = Schema.Struct({
 });
 export type WorkbenchMaterialReference = typeof WorkbenchMaterialReference.Type;
 
+export const WorkbenchTaskMaterials = Schema.Struct({
+  projectId: WorkbenchFileId,
+  taskId: WorkbenchFileId,
+  ownerId: Schema.String,
+  materialIds: Schema.Array(Schema.String).check(Schema.isMaxLength(20)),
+});
+export type WorkbenchTaskMaterials = typeof WorkbenchTaskMaterials.Type;
+
 export const WorkbenchOutputReference = Schema.Struct({
   projectId: WorkbenchFileId,
   taskId: WorkbenchFileId,
@@ -41,7 +49,11 @@ export function workbenchFilesPath(projectId: string): string {
   return `/api/workbench/projects/${encodeURIComponent(projectId)}`;
 }
 
-export function workbenchMaterialPath(projectId: string, materialId: string, taskId?: string): string {
+export function workbenchMaterialPath(
+  projectId: string,
+  materialId: string,
+  taskId?: string,
+): string {
   const base = workbenchFilesPath(projectId);
   return `${base}${taskId === undefined ? "" : `/tasks/${encodeURIComponent(taskId)}`}/materials/${encodeURIComponent(materialId)}`;
 }

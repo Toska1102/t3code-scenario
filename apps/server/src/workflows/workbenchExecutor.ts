@@ -5,6 +5,7 @@
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { WorkbenchTaskMaterials } from "@t3tools/contracts";
 
 import { agent, ask } from "./workflowAgent.ts";
 import { stop, workflow } from "./workflow.ts";
@@ -21,6 +22,7 @@ import {
 export class ExecutorPayload extends Schema.Class<ExecutorPayload>("ExecutorPayload")({
   snapshot: ExecutionSnapshot,
   input: DispatchInput,
+  materials: Schema.optional(WorkbenchTaskMaterials),
 }) {}
 
 /** Fill a step brief's `{fieldId}` placeholders from the dispatch input. */
@@ -61,10 +63,16 @@ export const layersOf = (
 };
 
 /** One step of the task: an agent job in its own thread, once per run. */
-const runStep = (step: SnapshotStep, values: DispatchInput, projectId: string) =>
+const runStep = (
+  step: SnapshotStep,
+  values: DispatchInput,
+  projectId: string,
+  materials?: WorkbenchTaskMaterials,
+) =>
   agent(`step/${step.id}`, {
     brief: fillBrief(step.brief, values),
     project: projectId,
+    ...(materials === undefined ? {} : { materials }),
     model: { instanceId: step.agentInstanceId, model: step.model },
     returns: Schema.String,
   });
@@ -96,8 +104,9 @@ export const workbenchExecutor = workflow(
             const out = outputs.get(up);
             if (out !== undefined) values[up] = out;
           }
-          return Effect.tap(runStep(stepOfLayer, values, snapshot.projectId), ({ value }) =>
-            Effect.sync(() => outputs.set(stepOfLayer.id, value)),
+          return Effect.tap(
+            runStep(stepOfLayer, values, snapshot.projectId, payload.materials),
+            ({ value }) => Effect.sync(() => outputs.set(stepOfLayer.id, value)),
           );
         },
         // Steps of one layer are upstream-ready branches; they run side by side (story 34).

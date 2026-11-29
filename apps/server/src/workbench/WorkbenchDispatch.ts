@@ -25,6 +25,7 @@ import {
   WorkbenchTaskNotFound,
 } from "./WorkbenchSchema.ts";
 import { ExecutorPayload, layersOf } from "../workflows/workbenchExecutor.ts";
+import * as WorkbenchFiles from "./files/WorkbenchFiles.ts";
 
 // The run's result is already a JSON object; this is the executor outcome shape inside it.
 const decodeOutcome = Schema.decodeUnknownOption(ExecutorOutcome);
@@ -172,6 +173,8 @@ export class WorkbenchDispatch extends Context.Service<
       readonly form: ReadonlyArray<DispatchFormField>;
       readonly input: DispatchInput;
       readonly snapshot: ExecutionSnapshot;
+      readonly materialIds?: readonly string[];
+      readonly submittedBy?: string;
     }) => Effect.Effect<
       {
         readonly task: WorkbenchTask;
@@ -186,7 +189,7 @@ export class WorkbenchDispatch extends Context.Service<
      */
     readonly recover: () => Effect.Effect<
       { readonly launched: number; readonly settled: number },
-      WorkbenchTaskNotFound | Workflows.WorkflowError
+      WorkbenchTaskNotFound | Workflows.WorkflowError | WorkbenchDispatchError
     >;
   }
 >()("t3/workbench/WorkbenchDispatch") {}
@@ -207,23 +210,54 @@ export const layer = Layer.effect(
     const store = yield* WorkbenchDispatchStore;
     const capabilities = yield* WorkbenchCapabilities;
     const workflows = yield* Workflows.Workflows;
+    const files = yield* Effect.serviceOption(WorkbenchFiles.WorkbenchFiles);
     // The layer's own scope: settlement watchers outlive the dispatch call that forked them,
     // and end only when the server (or a test harness) lets the layer go.
     const watchScope = yield* Effect.scope;
 
     /** Start the executor for an intent, then record the run. Same key is the same run. */
-    const launch = (intent: {
+    const launch = Effect.fn("WorkbenchDispatch.launch")(function* (intent: {
       readonly dispatchKey: string;
       readonly executorName: string;
       readonly executorVersion: number;
       readonly input: DispatchInput;
       readonly snapshot: ExecutionSnapshot;
-    }) =>
-      Effect.flatMap(
+      readonly taskId: string;
+      readonly materialIds?: readonly string[] | undefined;
+      readonly submittedBy?: string | undefined;
+    }) {
+      if (intent.submittedBy !== undefined && Option.isSome(files)) {
+        yield* files.value
+          .capture({
+            projectId: intent.snapshot.projectId,
+            taskId: intent.taskId,
+            actor: { kind: "workbench-admin", userId: intent.submittedBy },
+            materialIds: intent.materialIds ?? [],
+          })
+          .pipe(Effect.mapError((error) => new WorkbenchDispatchError({ problem: error.message })));
+      } else if ((intent.materialIds?.length ?? 0) > 0) {
+        return yield* new WorkbenchDispatchError({
+          problem: "Authenticated workbench file storage is required for attachments.",
+        });
+      }
+      return yield* Effect.flatMap(
         workflows.start(
           intent.executorName,
           // The executor reads validated data only: the pinned snapshot and the form's values.
-          new ExecutorPayload({ snapshot: intent.snapshot, input: intent.input }),
+          new ExecutorPayload({
+            snapshot: intent.snapshot,
+            input: intent.input,
+            ...(intent.submittedBy === undefined
+              ? {}
+              : {
+                  materials: {
+                    projectId: intent.snapshot.projectId,
+                    taskId: intent.taskId,
+                    ownerId: intent.submittedBy,
+                    materialIds: intent.materialIds ?? [],
+                  },
+                }),
+          }),
           {
             // The dispatch key is the run's idempotency key: retry is one run, never a second.
             idempotencyKey: intent.dispatchKey,
@@ -232,6 +266,7 @@ export const layer = Layer.effect(
         ),
         (started) => store.markLaunched(intent.dispatchKey, started.runId),
       );
+    });
 
     const settlementOf = (
       status: WorkflowRunStatus,
@@ -246,10 +281,37 @@ export const layer = Layer.effect(
     };
 
     /** Watch a launched run and settle its task from how it ends. */
+    const settleTask = Effect.fn("WorkbenchDispatch.settleTask")(function* (
+      taskId: string,
+      runId: string,
+      settlement: RunSettlement,
+    ) {
+      const task = yield* store.get(taskId);
+      if (
+        settlement.kind === "completed" &&
+        task.submittedBy !== undefined &&
+        Option.isSome(files)
+      ) {
+        yield* files.value
+          .finalize({
+            projectId: task.projectId,
+            taskId,
+            attemptId: runId,
+            actor: { kind: "workbench-admin", userId: task.submittedBy },
+            summary: settlement.result.summary,
+            text: settlement.result.text,
+            files: [],
+          })
+          .pipe(Effect.mapError((error) => new WorkbenchDispatchError({ problem: error.message })));
+        return;
+      }
+      yield* store.settle(taskId, settlement);
+    });
     const settleFromRun = (taskId: string, runId: string) =>
       Effect.flatMap(
         workflows.waitFor(runId, (run) => settles(run.status)),
-        (ended) => store.settle(taskId, settlementOf(ended.status, ended.result, ended.detail)),
+        (ended) =>
+          settleTask(taskId, runId, settlementOf(ended.status, ended.result, ended.detail)),
       );
 
     return WorkbenchDispatch.of({
@@ -258,6 +320,10 @@ export const layer = Layer.effect(
         // however the organization changed since: the gates run for new tasks only (A05, D08).
         const known = yield* store.byKey(command.dispatchKey);
         if (known !== undefined) {
+          if (known.submittedBy !== command.submittedBy)
+            return yield* new WorkbenchDispatchError({
+              problem: "The dispatch key belongs to another owner.",
+            });
           if (known.runId !== undefined) return { task: known, created: false, runId: known.runId };
           // A committed but unlaunched dispatch starts the payload it recorded, not this call's.
           const intent = yield* store.intent(command.dispatchKey);
@@ -268,6 +334,9 @@ export const layer = Layer.effect(
               executorVersion: known.executorVersion,
               input: known.input,
               snapshot: known.snapshot,
+              taskId: known.taskId,
+              materialIds: known.materialIds,
+              submittedBy: known.submittedBy,
             },
           );
           const relaunched = yield* store.byKey(command.dispatchKey);
@@ -286,12 +355,35 @@ export const layer = Layer.effect(
           capabilities,
         });
         if (refused !== undefined) return yield* refused;
+        if (
+          (command.materialIds?.length ?? 0) > 20 ||
+          ((command.materialIds?.length ?? 0) > 0 &&
+            (!command.submittedBy?.trim() || Option.isNone(files)))
+        )
+          return yield* new WorkbenchDispatchError({
+            problem: "Authenticated workbench file storage is required for attachments.",
+          });
+        if (Option.isSome(files)) {
+          for (const field of command.form) {
+            if (
+              field.kind === "file" &&
+              command.input[field.id] &&
+              !command.materialIds?.includes(command.input[field.id]!)
+            )
+              return yield* new DispatchRefused({
+                reason: "input",
+                problem: `"${field.label}" must reference an uploaded material.`,
+              });
+          }
+        }
         const { task, created } = yield* store.register({
           dispatchKey: command.dispatchKey,
           // The snapshot's version is the record's version: one source of truth.
           workflowVersionId: command.snapshot.workflowVersionId,
           input: command.input,
           snapshot: command.snapshot,
+          ...(command.materialIds === undefined ? {} : { materialIds: command.materialIds }),
+          ...(command.submittedBy === undefined ? {} : { submittedBy: command.submittedBy }),
         });
         const intent = yield* store.intent(task.dispatchKey);
         yield* launch(
@@ -301,6 +393,9 @@ export const layer = Layer.effect(
             executorVersion: task.executorVersion,
             input: command.input,
             snapshot: command.snapshot,
+            taskId: task.taskId,
+            materialIds: task.materialIds,
+            submittedBy: task.submittedBy,
           },
         );
         const launched = yield* store.byKey(task.dispatchKey);
@@ -336,7 +431,11 @@ export const layer = Layer.effect(
             });
             continue;
           }
-          yield* store.settle(task.taskId, settlementOf(run.status, run.result, run.detail));
+          yield* settleTask(
+            task.taskId,
+            task.runId,
+            settlementOf(run.status, run.result, run.detail),
+          );
           settled++;
         }
         return { launched: intents.length, settled };

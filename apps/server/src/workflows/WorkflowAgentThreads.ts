@@ -28,6 +28,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as WorkflowAgentLinks from "./WorkflowAgentLinks.ts";
+import * as WorkbenchFiles from "../workbench/files/WorkbenchFiles.ts";
 import * as WorkflowProviderChecks from "./WorkflowProviderChecks.ts";
 import {
   isProjectPath,
@@ -57,6 +58,7 @@ const make = Effect.gen(function* () {
   const checks = yield* WorkflowProviderChecks.make;
   const forge = yield* WorkflowForge;
   const threadIssues = yield* ThreadIssueService.ThreadIssueService;
+  const files = yield* Effect.serviceOption(WorkbenchFiles.WorkbenchFiles);
   // A tracker that is down must not cost the step its agent.
   const showIssue = (issue: IssueAddress | undefined, threadId: string) =>
     issue === undefined
@@ -145,11 +147,36 @@ const make = Effect.gen(function* () {
     start: Effect.fn("WorkflowAgentThreads.start")(function* (input) {
       const id = yield* idOf(input.key);
       const environment = elsewhere(input.environment);
+      if (
+        environment !== undefined &&
+        input.materials !== undefined &&
+        input.materials.materialIds.length > 0
+      )
+        return yield* new WorkflowAgentError({
+          reason:
+            "Workbench materials must be staged in the target environment before running remotely.",
+        });
       if (environment !== undefined) return yield* linked.start(input, environment, id, here);
       const commandId = CommandId.make(id);
       const messageId = MessageId.make(id);
       const outputSchema =
         input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema };
+      const attachmentsFor = Effect.fn("WorkflowAgentThreads.attachmentsFor")(function* (
+        threadId: string,
+      ) {
+        if (input.materials === undefined || input.materials.materialIds.length === 0) return [];
+        if (Option.isNone(files))
+          return yield* new WorkflowAgentError({
+            reason: "Workbench file storage is unavailable.",
+          });
+        return yield* files.value
+          .handoff({
+            ...input.materials,
+            threadId,
+            actor: { kind: "workbench-admin", userId: input.materials.ownerId },
+          })
+          .pipe(Effect.mapError(failed("Could not hand off workbench attachments")));
+      });
 
       if (input.thread !== undefined) {
         if (input.launch !== undefined) return yield* launchOnContinue;
@@ -169,7 +196,7 @@ const make = Effect.gen(function* () {
             threadId,
             messageId,
             text: input.prompt,
-            attachments: [],
+            attachments: yield* attachmentsFor(threadId),
             mode: "queue",
             ...outputSchema,
             createdBy: "system",
@@ -217,7 +244,12 @@ const make = Effect.gen(function* () {
           runtimeMode: input.launch?.runtimeMode ?? defaults.defaultRuntimeMode,
           interactionMode: input.launch?.interactionMode ?? "default",
           workspaceStrategy: input.launch?.workspace ?? { type: "root" },
-          initialMessage: { messageId, text: input.prompt, attachments: [], ...outputSchema },
+          initialMessage: {
+            messageId,
+            text: input.prompt,
+            attachments: yield* attachmentsFor(id),
+            ...outputSchema,
+          },
           createdBy: "system",
           creationSource: "server",
           workflowRun: { environmentId: here, ...input.origin },

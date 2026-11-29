@@ -1,7 +1,5 @@
 import { useId, useSyncExternalStore } from "react";
 
-import { T, useGT } from "gt-react";
-
 import {
   createMaterialsDraftController,
   type MaterialsDraftController,
@@ -15,17 +13,16 @@ const STATUS_CLASSES: Record<MaterialsDraftItem["status"], string> = {
   error: "text-destructive",
 };
 
-// gt() requires a literal string so the catalog scanner can key each label.
-function statusLabel(gt: (s: string) => string, status: MaterialsDraftItem["status"]): string {
+function statusLabel(status: MaterialsDraftItem["status"]): string {
   switch (status) {
     case "ready":
-      return gt("待上传");
+      return "待上传";
     case "uploading":
-      return gt("上传中");
+      return "上传中";
     case "uploaded":
-      return gt("已附上");
+      return "已附上";
     case "error":
-      return gt("失败");
+      return "失败";
   }
 }
 
@@ -33,19 +30,18 @@ export function MaterialsPanel(props: {
   readonly controller: MaterialsDraftController;
   readonly label?: string;
   readonly emptyText?: string;
-  readonly onRemoveUploaded?: (materialId: string) => void;
+  readonly onRemoveUploaded?: (materialId: string) => void | Promise<void>;
   readonly onUpload?: (item: MaterialsDraftItem) => Promise<{ materialId: string }>;
   readonly disabled?: boolean;
 }) {
-  const gt = useGT();
   const state = useSyncExternalStore(
     props.controller.subscribe.bind(props.controller),
     props.controller.getState.bind(props.controller),
   );
   const inputId = useId();
   const errorId = useId();
-  const label = props.label ?? gt("添加附件");
-  const emptyText = props.emptyText ?? gt("尚未选择文件");
+  const label = props.label ?? "添加附件";
+  const emptyText = props.emptyText ?? "尚未选择文件";
 
   return (
     <section aria-label={label} className="flex flex-col gap-2">
@@ -73,7 +69,7 @@ export function MaterialsPanel(props: {
           disabled={props.disabled}
           onClick={() => document.getElementById(inputId)?.click()}
         >
-          <T>选择文件</T>
+          选择文件
         </button>
       </div>
 
@@ -92,23 +88,36 @@ export function MaterialsPanel(props: {
               aria-describedby={item.error ? errorId : undefined}
             >
               <span className="min-w-0 truncate">{item.name}</span>
-              <span className={STATUS_CLASSES[item.status]}>{statusLabel(gt, item.status)}</span>
+              <span className={STATUS_CLASSES[item.status]}>{statusLabel(item.status)}</span>
+              {item.status === "error" && props.onUpload ? (
+                <button
+                  type="button"
+                  disabled={props.disabled}
+                  onClick={() => {
+                    props.controller.retry(item.localId);
+                    if (props.onUpload) void props.controller.upload(props.onUpload);
+                  }}
+                >
+                  重试上传
+                </button>
+              ) : null}
               <button
                 type="button"
                 className="text-muted-foreground hover:text-foreground"
-                disabled={props.disabled}
-                aria-label={gt("移除 {name}", { name: item.name })}
+                disabled={props.disabled || item.status === "uploading"}
+                aria-label={`移除 ${item.name}`}
                 onClick={() => {
-                  if (item.materialId && props.onRemoveUploaded) {
-                    props.onRemoveUploaded(item.materialId);
+                  if (props.onRemoveUploaded) {
+                    void props.controller.removeUploaded(item.localId, props.onRemoveUploaded);
+                    return;
                   }
                   props.controller.remove(item.localId);
                 }}
               >
-                <T>移除</T>
+                移除
               </button>
               <label className="sr-only" htmlFor={`${inputId}-replace-${item.localId}`}>
-                {gt("替换 {name}", { name: item.name })}
+                替换 {item.name}
               </label>
               <input
                 id={`${inputId}-replace-${item.localId}`}
@@ -127,13 +136,13 @@ export function MaterialsPanel(props: {
               <button
                 type="button"
                 className="text-muted-foreground hover:text-foreground"
-                disabled={props.disabled}
-                aria-label={gt("替换 {name}", { name: item.name })}
+                disabled={props.disabled || item.status === "uploading"}
+                aria-label={`替换 ${item.name}`}
                 onClick={() =>
                   document.getElementById(`${inputId}-replace-${item.localId}`)?.click()
                 }
               >
-                <T>替换</T>
+                替换
               </button>
             </li>
           ))}
