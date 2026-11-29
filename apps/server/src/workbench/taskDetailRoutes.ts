@@ -9,6 +9,7 @@ import * as GoalStepRoutes from "./goalStepRoutes.ts";
 import { layerDatabase } from "./WorkbenchGoalStore.ts";
 import * as GoalProject from "./goalProjectLocation.ts";
 import * as ManualRootRoutes from "./manualRootRoutes.ts";
+import * as AgentTrail from "./AgentTrailService.ts";
 
 export const layer = Layer.mergeAll(
   TaskDetailHttp.layer,
@@ -20,5 +21,5 @@ export const layer = Layer.mergeAll(
   ),
 ).pipe(
   Layer.provide(TaskDetail.layer.pipe(Layer.provide(WorkflowStore.layer))),
-  Layer.provide(TaskDetailThreads.layer),
+  Layer.provide(TaskDetailThreads.layer.pipe(Layer.provide(AgentTrail.layer))),
 );

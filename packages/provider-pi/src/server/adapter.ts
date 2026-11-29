@@ -1,4 +1,5 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import * as NodeUtil from "node:util";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
@@ -83,6 +84,8 @@ import { PI_FILE_CHANGE_TOOLS, PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtension
 import { PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
 
 export const PI_PROVIDER = ProviderDriverKind.make("pi");
+const encodeSessionMatch = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
+
 const PI_DRIVER_KIND = PI_PROVIDER;
 const DEFAULT_PI_SETTINGS = Schema.decodeSync(PiSettings)({});
 
@@ -451,6 +454,7 @@ interface PiPromptSend {
 interface PiThreadState {
   providerThread: OrchestrationV2ProviderThread;
   activeTurn: ActivePiTurn | null;
+  nativeSessionId: string | undefined;
   /** Files an extension moved this thread off (ctx.newSession); queued turns may still name them. */
   readonly supersededSessionFiles: Set<string>;
 }
@@ -2215,7 +2219,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       const adoptLiveSessionFile = (state: PiThreadState, stateData: unknown) => {
         const sessionFile = recordString(stateData, "sessionFile");
         const previousFile = state.providerThread.nativeThreadRef?.nativeId;
-        if (sessionFile === undefined || sessionFile === previousFile) return;
+        if (sessionFile === undefined) return;
+        state.nativeSessionId = recordString(stateData, "sessionId")?.trim() || undefined;
+        if (sessionFile === previousFile) return;
         if (previousFile != null) state.supersededSessionFiles.add(previousFile);
         state.supersededSessionFiles.delete(sessionFile);
         state.providerThread = {
@@ -3206,6 +3212,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           }
           stateData ??= yield* request({ type: "get_state" });
           if (discoveredModels === null) yield* discoverModels();
+          const nativeSessionId = recordString(stateData, "sessionId")?.trim() || undefined;
           contextWindow = rememberModelContextWindow(recordField(stateData, "model"));
           // Capture each baseline before applying selections so our own choices cannot become Pi defaults.
           if (baselineModel === null && appliedModel === null) {
@@ -3271,13 +3278,19 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           ) {
             // A wake arriving during the reads still owns this same-session binding.
             threadState.providerThread = providerThread;
+            threadState.nativeSessionId = nativeSessionId;
           } else {
             if (pendingWake !== null) {
               return yield* protocolError(
                 "Cannot switch Pi threads while native work is awaiting a turn",
               );
             }
-            threadState = { providerThread, activeTurn: null, supersededSessionFiles: new Set() };
+            threadState = {
+              providerThread,
+              activeTurn: null,
+              nativeSessionId,
+              supersededSessionFiles: new Set(),
+            };
           }
           const baselineEntries = yield* request({ type: "get_entries" }).pipe(
             Effect.orElseSucceed(() => undefined),
@@ -3552,6 +3565,15 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               nodeId: turnInput.rootNodeId,
               runAttemptId: turnInput.attemptId,
               nativeTurnRef: providerRef(syntheticNativeTurnId, "weak"),
+              ...(state.nativeSessionId === undefined || !state.providerThread.nativeThreadRef?.nativeId
+                ? {}
+                : {
+                    piSessionMatchKey: hashTelemetryId(encodeSessionMatch([
+                      turnInput.threadId,
+                      state.providerThread.nativeThreadRef.nativeId,
+                      state.nativeSessionId,
+                    ])),
+                  }),
               ...(state.providerThread.nativeThreadRef === null
                 ? {}
                 : { nativeThreadRef: state.providerThread.nativeThreadRef }),
@@ -4267,6 +4289,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                           "Pi rollback ownership changed during its fork",
                         );
                       lastNativeThreadId = forkSessionFile;
+                      state.nativeSessionId = recordString(forkState, "sessionId")?.trim() || undefined;
                       appliedModel = null;
                       appliedThinking = null;
                       appliedSessionName = null;

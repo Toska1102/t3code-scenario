@@ -85,38 +85,36 @@ const make = Effect.gen(function* () {
         const { goal, step, saved } = yield* readStep(projectId, taskId, stepId, expectedAttempt);
         const turn = saved?.activity.turn;
         const startedAt = turn?.startedAt;
-        const nativeActivity = threads.nativeActivity;
-        const native =
+        const readActivity = threads.activity;
+        const activity =
           turn?.threadId &&
           turn.turnId &&
           turn.environment === undefined &&
           goal.executionContext &&
-          nativeActivity
+          readActivity
             ? yield* projects.find(goal.projectId, goal.executionContext.project).pipe(
                 Effect.flatMap((nativeProjectId) =>
                   nativeProjectId
-                    ? nativeActivity({
+                    ? readActivity({
                         projectId: nativeProjectId,
                         threadId: turn.threadId,
                         turnId: turn.turnId,
                         environmentId: null,
                         stepId,
                       })
-                    : Effect.succeed([]),
+                    : Effect.undefined,
                 ),
-                Effect.orElseSucceed(() => []),
+                Effect.orElseSucceed(() => undefined),
               )
-            : [];
+            : undefined;
         return {
           stepId,
           attempt: step.attempt,
-          agentTrail: agentTrailAvailability(
-            !turn?.threadId || !turn.turnId
-              ? "unlinked"
-              : turn.environment !== undefined
-                ? "remote"
-                : "not_connected",
-          ),
+          agentTrail: activity?.external.status === "linked"
+            ? { available: true }
+            : agentTrailAvailability(
+                turn?.environment !== undefined ? "remote" : (activity?.external.status ?? "unlinked"),
+              ),
           activities: [
             ...(saved && turn?.threadId
               ? [
@@ -133,7 +131,8 @@ const make = Effect.gen(function* () {
                   },
                 ]
               : []),
-            ...native,
+            ...(activity?.native ?? []),
+            ...(activity?.external.activities ?? []),
           ],
         };
       },

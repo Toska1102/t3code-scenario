@@ -7,9 +7,9 @@ export function agentTrailAvailability(
     available: false,
     reasonCode,
     reason: {
-      unlinked: "AgentTrail 暂无可关联的步骤回合；任务与评审仍可查看。",
+      unlinked: "暂无可安全关联到此步骤的 AgentTrail 活动。",
       remote: "AgentTrail 无法读取远程环境的活动；任务与评审仍可查看。",
-      not_connected: "AgentTrail 外部活动源未接入；任务、T3 记录和评审仍可查看。",
+      not_connected: "无法读取该工作区的本机 AgentTrail 活动。任务、T3 记录和评审仍可查看。",
     }[reasonCode],
   };
 }

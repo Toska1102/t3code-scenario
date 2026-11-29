@@ -1356,6 +1356,8 @@ export const OrchestrationV2ProviderTurn = Schema.Struct({
   nativeTurnRef: Schema.NullOr(OrchestrationV2ProviderRef),
   /** The native session that held this turn, when a provider can move a thread between sessions. */
   nativeThreadRef: Schema.optional(OrchestrationV2ProviderRef),
+  /** Match key for Pi's reported session, scoped to the owning T3 thread and resume path. */
+  piSessionMatchKey: Schema.optionalKey(TrimmedNonEmptyString),
   ordinal: PositiveInt,
   status: Schema.Literals([
     "pending",

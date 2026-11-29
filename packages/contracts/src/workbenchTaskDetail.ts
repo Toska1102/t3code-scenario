@@ -123,7 +123,7 @@ export interface TaskDetailSnapshot {
   };
   readonly activities: ReadonlyArray<{
     readonly id: string;
-    readonly kind: "step" | "review" | "dispatch" | "conversation";
+    readonly kind: "step" | "review" | "dispatch" | "conversation" | "agenttrail";
     readonly title: string;
     readonly time: string;
     readonly actor: string;

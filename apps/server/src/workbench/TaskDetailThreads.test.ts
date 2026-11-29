@@ -7,6 +7,7 @@ import {
   OrchestrationV2Run,
   OrchestrationV2RunAttempt,
   OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2TurnItem,
   OrchestratorMcpThreadReadResult,
   ProjectId,
   ThreadId,
@@ -21,6 +22,7 @@ import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.test
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as TaskDetailThreads from "./TaskDetailThreads.ts";
+import { AgentTrail } from "./AgentTrailService.ts";
 
 const threadId = ThreadId.make("thread-draft");
 const projectId = ProjectId.make("project-a");
@@ -61,6 +63,8 @@ it.effect(
         nodeId: NodeId.make("node"),
         runAttemptId: "attempt-one",
         nativeTurnRef: { driver: "pi", nativeId: "private-native-id", strength: "strong" },
+        nativeThreadRef: { driver: "pi", nativeId: "/fixture/session.jsonl", strength: "strong" },
+        piSessionMatchKey: "fixture-match-key",
         ordinal: 1,
         status: "completed",
         startedAt: at,
@@ -90,40 +94,72 @@ it.effect(
         rootNodeId: "node",
         providerInstanceId: "pi",
         providerThreadId: "provider-thread",
-        providerTurnId: "turn-one",
+        providerTurnId: null,
         reason: "initial",
         status: "completed",
         startedAt: at,
         completedAt: at,
       });
+      const item = yield* Schema.decodeEffect(OrchestrationV2TurnItem)({
+        id: "provider-item/private-call-id",
+        threadId,
+        runId: run.id,
+        nodeId: null,
+        providerThreadId: providerThread.id,
+        providerTurnId: nativeTurn.id,
+        nativeItemRef: { driver: "pi", nativeId: "private-call-id", strength: "strong" },
+        parentItemId: null,
+        ordinal: 1,
+        status: "completed",
+        title: null,
+        startedAt: at,
+        completedAt: at,
+        updatedAt: at,
+        type: "command_execution",
+        input: "private-command",
+      });
+      let reads = 0;
+      let duplicate = false;
       const dependencies = Layer.mergeAll(
         Layer.mock(PeerMcpClient.PeerMcpClient)({}),
+        Layer.mock(AgentTrail)({
+          read: (input) =>
+            Effect.sync(() => {
+              reads += 1;
+              expect(input.projectId).toBe(projectId);
+              expect(input.calls.map((call) => call.callId)).toEqual(["private-call-id"]);
+              return { status: "unlinked" as const, activities: [] };
+            }),
+        }),
         Layer.mock(ThreadManagement.ThreadManagementService)({
           getProjectThreadRecords: () =>
-            Effect.succeed({
+            Effect.sync(() => ({
               ...idleThreadProjection(shell),
               runs: [run],
               attempts: [attempt],
               providerThreads: [providerThread],
-              providerTurns: [nativeTurn, { ...nativeTurn, id: nativeTurn.id, runAttemptId: null }],
-            }),
+              providerTurns: duplicate
+                ? [nativeTurn, { ...nativeTurn, runAttemptId: null }]
+                : [nativeTurn],
+              turnItems: [item, { ...item, runId: null }, { ...item, providerTurnId: null }],
+            })),
           streamDomainEvents: Stream.empty,
         }),
       );
       const read = (turnId: string, environmentId: string | null) =>
         Effect.flatMap(TaskDetailThreads.TaskDetailThreads, (threads) =>
-          threads.nativeActivity!({
-            ...target,
-            turnId,
-            environmentId,
-            stepId: "draft",
-          }),
+          threads.activity!({ ...target, turnId, environmentId, stepId: "draft" }),
         ).pipe(Effect.provide(TaskDetailThreads.layer.pipe(Layer.provide(dependencies))));
       const activities = yield* read("run-one", null);
-      expect(activities).toMatchObject([{ actor: "Pi", stepId: "draft" }]);
-      expect(JSON.stringify(activities)).not.toContain("private-native-id");
-      expect(yield* read("other-run", null)).toEqual([]);
-      expect(yield* read("run-one", "peer")).toEqual([]);
+      expect(activities.native).toMatchObject([{ actor: "Pi", stepId: "draft" }]);
+      expect(JSON.stringify(activities)).not.toMatch(
+        /private-native-id|private-call-id|private-command/,
+      );
+      expect((yield* read("other-run", null)).native).toEqual([]);
+      expect((yield* read("run-one", "peer")).native).toEqual([]);
+      duplicate = true;
+      expect((yield* read("run-one", null)).external.activities).toEqual([]);
+      expect(reads).toBe(1);
     }),
 );
 

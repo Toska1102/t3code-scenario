@@ -32,22 +32,34 @@ export function ActivityRail({
   const t = useCopy();
   const reasons = {
     unlinked: t(
-      "AgentTrail 暂无可关联的步骤回合；任务与评审仍可查看。",
-      "No step turn is linked to AgentTrail yet. Tasks and reviews remain available.",
+      "暂无可安全关联到此步骤的 AgentTrail 活动。",
+      "No AgentTrail activity could be linked to this step.",
     ),
     remote: t(
       "AgentTrail 无法读取远程环境的活动；任务与评审仍可查看。",
       "AgentTrail activity from remote environments is not available here. Tasks and reviews remain available.",
     ),
     not_connected: t(
-      "AgentTrail 外部活动源未接入；任务、T3 记录和评审仍可查看。",
-      "The external AgentTrail feed is not connected. Tasks, T3 records and reviews remain available.",
+      "无法读取该工作区的本机 AgentTrail 活动。任务、T3 记录和评审仍可查看。",
+      "Local AgentTrail activity for this workspace is unavailable. Tasks, T3 records and reviews remain available.",
     ),
   };
   const focusedActivities =
     focusedStepId !== null
       ? activities.filter((activity) => activity.stepId === focusedStepId)
       : activities;
+  const focusedUnlinked =
+    agentTrail.available &&
+    focusedStepId !== null &&
+    activities.some((activity) => activity.kind === "agenttrail") &&
+    !focusedActivities.some((activity) => activity.kind === "agenttrail");
+  const reason = focusedUnlinked
+    ? reasons.unlinked
+    : !agentTrail.available
+      ? ((agentTrail.reasonCode && reasons[agentTrail.reasonCode]) ??
+        agentTrail.reason ??
+        t("AgentTrail 暂不可用", "AgentTrail is unavailable"))
+      : undefined;
 
   return (
     <aside className="flex w-full shrink-0 flex-col border-t border-[#2A384B] bg-[#0D1524] xl:w-[300px] xl:border-t-0 xl:border-l">
@@ -65,13 +77,9 @@ export function ActivityRail({
           </button>
         ) : null}
       </div>
-      {!agentTrail.available ? (
+      {reason !== undefined ? (
         <div className="mx-5 mt-3 rounded-lg border border-amber-400/50 bg-amber-400/10 p-3 text-sm text-amber-200">
-          <p>
-            {(agentTrail.reasonCode && reasons[agentTrail.reasonCode]) ??
-              agentTrail.reason ??
-              t("AgentTrail 暂不可用", "AgentTrail is unavailable")}
-          </p>
+          <p>{reason}</p>
           <button
             type="button"
             onClick={onRetryAgentTrail}

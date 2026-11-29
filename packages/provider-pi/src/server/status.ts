@@ -19,6 +19,8 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -27,6 +29,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { buildPiRpcLaunch, resolvePiLaunchArgs } from "./mcpInjection.ts";
+import { checkPiAgentTrail } from "./agentTrailStatus.ts";
 import {
   makePiRpcConnection,
   PiRpcError,
@@ -79,7 +82,6 @@ const PI_DEFAULT_MODEL: ServerProviderModel = {
 };
 
 interface PiDiscovery extends PiDiscoveredCommands {
-  readonly agentTrail: ServerProvider["piAgentTrail"];
   readonly models: ReadonlyArray<ServerProviderModel>;
   readonly authenticated: boolean;
   /** Pi's active model when Pi lists no model of its provider, so it cannot start a turn. */
@@ -274,18 +276,6 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
   );
   const discoveredModels = yield* Effect.fromResult(parseDiscoveredModels(modelsData, stateData));
   const { slashCommands, skills } = parsePiDiscoveredCommands(commandsData);
-  const commands = recordField(commandsData, "commands");
-  const agentTrail = launchArgs.some((arg) => arg === "--no-extensions" || arg === "-ne")
-    ? ("extensions_disabled" as const)
-    : Array.isArray(commands)
-      ? commands.some(
-          (command) =>
-            recordString(command, "source") === "extension" &&
-            /^agent-?trail$/i.test(recordString(command, "name") ?? ""),
-        )
-        ? ("reported" as const)
-        : ("not_reported" as const)
-      : undefined;
   const textGenerationModelSlugs = yield* Fiber.join(textGenerationModelSlugsFiber);
   // Pi lists only models of providers it holds credentials for, including extension, virtual and
   // --api-key ones. Turns need only the provider's credentials, so uncatalogued model ids still run.
@@ -303,7 +293,6 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
           ),
     slashCommands: withPiBuiltinSlashCommands(slashCommands),
     skills,
-    agentTrail,
     authenticated: discoveredModels.length > 0,
     unavailableActiveModel:
       activeProvider !== undefined &&
@@ -452,7 +441,11 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
   environment: NodeJS.ProcessEnv = process.env,
   cwd?: string,
   compatibility: ProviderCompatibilityLookup = noCompatibilityPolicy,
-): Effect.fn.Return<ServerProviderDraft, never, ChildProcessSpawner.ChildProcessSpawner> {
+): Effect.fn.Return<
+  ServerProviderDraft,
+  never,
+  ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
+> {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
   const fallbackModels = piModelsFromSettings(piSettings.customModels);
 
@@ -590,6 +583,7 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
     });
   }
 
+  const piAgentTrail = yield* checkPiAgentTrail(probeEnvironment, resolvedLaunchArgs.args, cwd);
   const discoveryExit = yield* discoverPiViaRpc(
     piSettings,
     probeEnvironment,
@@ -609,36 +603,42 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
         ? { operation: failure.value.operation }
         : {}),
     });
-    return buildServerProvider({
-      presentation: PI_PRESENTATION,
-      enabled: piSettings.enabled,
-      checkedAt,
-      models: fallbackModels,
-      probe: {
-        installed: true,
-        version,
-        status: "ready",
-        auth: { status: "unknown" },
-        message:
-          "Pi is available, but T3 Code could not refresh its models and commands. The live session will retry startup.",
-      },
-    });
+    return {
+      ...buildServerProvider({
+        presentation: PI_PRESENTATION,
+        enabled: piSettings.enabled,
+        checkedAt,
+        models: fallbackModels,
+        probe: {
+          installed: true,
+          version,
+          status: "ready",
+          auth: { status: "unknown" },
+          message:
+            "Pi is available, but T3 Code could not refresh its models and commands. The live session will retry startup.",
+        },
+      }),
+      ...(piAgentTrail === undefined ? {} : { piAgentTrail }),
+    };
   }
   if (Option.isNone(discoveryExit.value)) {
-    return buildServerProvider({
-      presentation: PI_PRESENTATION,
-      enabled: piSettings.enabled,
-      checkedAt,
-      models: fallbackModels,
-      probe: {
-        installed: true,
-        version,
-        status: "ready",
-        auth: { status: "unknown" },
-        message:
-          "Pi is available, but model and command discovery needs interactive input. The live session will handle it.",
-      },
-    });
+    return {
+      ...buildServerProvider({
+        presentation: PI_PRESENTATION,
+        enabled: piSettings.enabled,
+        checkedAt,
+        models: fallbackModels,
+        probe: {
+          installed: true,
+          version,
+          status: "ready",
+          auth: { status: "unknown" },
+          message:
+            "Pi is available, but model and command discovery needs interactive input. The live session will handle it.",
+        },
+      }),
+      ...(piAgentTrail === undefined ? {} : { piAgentTrail }),
+    };
   }
 
   const discovery = discoveryExit.value.value;
@@ -671,7 +671,7 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
         ...(message === undefined ? {} : { message }),
       },
     }),
-    ...(discovery.agentTrail === undefined ? {} : { piAgentTrail: discovery.agentTrail }),
+    ...(piAgentTrail === undefined ? {} : { piAgentTrail }),
     ...(discovery.textGenerationUnavailable ? { supportsTextGeneration: false } : {}),
   };
 });

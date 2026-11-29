@@ -25,7 +25,7 @@ export interface TaskGraph {
   readonly edges: readonly StepEdge[];
 }
 
-export type ActivityKind = "step" | "review" | "dispatch" | "conversation";
+export type ActivityKind = import("@t3tools/contracts").TaskDetailSnapshot["activities"][number]["kind"];
 
 export interface ActivityItem {
   readonly id: string;

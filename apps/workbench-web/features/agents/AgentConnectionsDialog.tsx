@@ -629,20 +629,20 @@ function LaunchConfigCard({
                 "Pi 实例已停用；启用后可检查扩展。",
                 "Pi is disabled. Enable it to check the extension.",
               )
-            : instance.agentTrail === "reported"
+            : instance.agentTrail === "verified"
               ? t(
-                  "已保存的 Pi 连接报告了 AgentTrail 扩展。",
-                  "The saved Pi connection reports the AgentTrail extension.",
+                  "已在保存的 Pi 配置中验证 AgentTrail 扩展文件。",
+                  "Verified the official AgentTrail extension file for this Pi configuration.",
                 )
               : instance.agentTrail === "extensions_disabled"
                 ? t(
                     "已保存的 Pi 启动参数禁用了扩展。",
                     "Extensions are disabled in the saved Pi launch options.",
                   )
-                : instance.agentTrail === "not_reported"
+                : instance.agentTrail === "not_verified"
                   ? t(
-                      "Pi 未报告 AgentTrail 扩展；不代表未安装。",
-                      "Pi did not report the AgentTrail extension; it may still be installed.",
+                      "尚未验证此 Pi 配置中的 AgentTrail 扩展文件。",
+                      "The AgentTrail extension file could not be verified for this Pi configuration.",
                     )
                   : t(
                       "尚无法确认 Pi AgentTrail 扩展状态；请检查连接。",

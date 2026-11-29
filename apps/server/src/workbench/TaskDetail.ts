@@ -266,15 +266,18 @@ const make = Effect.gen(function* () {
           ]
         : [],
     );
-    const nativeActivity = threads.nativeActivity;
-    const native =
-      includeNativeActivity && nativeActivity
+    const readActivity = threads.activity;
+    const local = linked.filter((target) => target.environmentId === null);
+    const activityGroups =
+      includeNativeActivity && readActivity
         ? yield* Effect.forEach(
-            linked.filter((target) => target.environmentId === null).slice(-25),
-            (target) => nativeActivity(target).pipe(Effect.orElseSucceed(() => [])),
+            local.slice(-25),
+            (target) => readActivity(target).pipe(Effect.orElseSucceed(() => undefined)),
             { concurrency: 4 },
           )
         : [];
+    const externalLinked = activityGroups.some((group) => group?.external.status === "linked");
+    const externalDisconnected = activityGroups.some((group) => group?.external.status === "not_connected");
     const activities: TaskDetailSnapshot["activities"][number][] = attempts.map(
       ({ step, stepId }) => ({
         id: `${record.runId}/${step.name}/${step.attempts}/${step.status}`,
@@ -289,8 +292,9 @@ const make = Effect.gen(function* () {
       }),
     );
     const nativeIds = new Set<string>();
-    for (const group of native) {
-      for (const activity of group) {
+    for (const group of activityGroups) {
+      if (!group) continue;
+      for (const activity of [...group.native, ...group.external.activities]) {
         if (nativeIds.has(activity.id)) continue;
         nativeIds.add(activity.id);
         activities.push(activity);
@@ -319,13 +323,15 @@ const make = Effect.gen(function* () {
           (step.dependsOn ?? []).map((from) => ({ from, to: step.id })),
         ),
       },
-      agentTrail: agentTrailAvailability(
-        linked.length === 0
-          ? "unlinked"
-          : linked.every((target) => target.environmentId !== null)
-            ? "remote"
-            : "not_connected",
-      ),
+      agentTrail: externalLinked
+        ? { available: true }
+        : agentTrailAvailability(
+            linked.length > 0 && local.length === 0
+              ? "remote"
+              : externalDisconnected
+                ? "not_connected"
+                : "unlinked",
+          ),
       activities,
       conversations,
     };
