@@ -33,9 +33,9 @@ export class DispatchFormDefinition extends Schema.Class<DispatchFormDefinition>
 export const DispatchInput = Schema.Record(Schema.String, Schema.String);
 export type DispatchInput = typeof DispatchInput.Type;
 
-const ManualDispatchMaterialIds = Schema.Array(
-  Schema.String.check(Schema.isMinLength(1)),
-).check(Schema.isMaxLength(20));
+const ManualDispatchMaterialIds = Schema.Array(Schema.String.check(Schema.isMinLength(1))).check(
+  Schema.isMaxLength(20),
+);
 
 export const ManualDispatchRequest = Schema.Struct({
   requestId: Schema.String.check(

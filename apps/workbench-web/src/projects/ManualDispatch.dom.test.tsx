@@ -370,28 +370,68 @@ it("checks before leaving and retains unsubmitted inputs and selected files on r
 it("switches confirmed versions, revises after refusal, and dispatches retained input and explicitly selected material", async () => {
   using _dialog = installDialogMethods();
   const native = await createNativeFixtures();
-  const version = (versionNumber: number) => ({ ...native.version, workflowId: "resume", versionNumber });
+  const version = (versionNumber: number) => ({
+    ...native.version,
+    workflowId: "resume",
+    versionNumber,
+  });
   const position = { id: "position", label: "岗位", kind: "shortText", required: true };
   const resume = { id: "resume", label: "简历", kind: "file", required: false };
   let editorDraft = native.draft;
   const revised: WorkflowDraft = { ...editorDraft, status: "draft", baseVersionNumber: 2 };
   const posts: { version: number; payload: Record<string, unknown> }[] = [];
   const prefix = "/api/workbench/projects/recruiting";
-  window.history.replaceState({}, "", "/#/projects/recruiting/workflows/resume/versions/1/dispatch?fromVersion=1&fromTask=historical");
+  window.history.replaceState(
+    {},
+    "",
+    "/#/projects/recruiting/workflows/resume/versions/1/dispatch?fromVersion=1&fromTask=historical",
+  );
   using _transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const path = String(input);
-    if (path === prefix) return Response.json({ id: "recruiting", name: "招聘运营", teamId: null, workDirectory: null });
+    if (path === prefix)
+      return Response.json({
+        id: "recruiting",
+        name: "招聘运营",
+        teamId: null,
+        workDirectory: null,
+      });
     if (path.endsWith("/agents")) return Response.json(await native.agents.getSnapshot());
-    if (path.endsWith("/workflows/resume")) return Response.json({ project: { id: "recruiting", name: "招聘运营" }, draft: editorDraft, teamGraph: native.graph, versions: [version(1), version(2)] });
-    if (path.endsWith("/versions")) return Response.json([version(2), version(1), { ...version(4), workflowId: "foreign" }, { ...version(5), status: "draft" }]);
-    if (path.endsWith("/dispatch/source?taskId=historical")) return Response.json({ fields: { resume: "old-file" }, materials: [{ materialId: "old-file", name: "previous.txt" }] });
+    if (path.endsWith("/workflows/resume"))
+      return Response.json({
+        project: { id: "recruiting", name: "招聘运营" },
+        draft: editorDraft,
+        teamGraph: native.graph,
+        versions: [version(1), version(2)],
+      });
+    if (path.endsWith("/versions"))
+      return Response.json([
+        version(2),
+        version(1),
+        { ...version(4), workflowId: "foreign" },
+        { ...version(5), status: "draft" },
+      ]);
+    if (path.endsWith("/dispatch/source?taskId=historical"))
+      return Response.json({
+        fields: { resume: "old-file" },
+        materials: [{ materialId: "old-file", name: "previous.txt" }],
+      });
     if (path.endsWith("/form")) {
       const fields = [position, resume];
       if (path.includes("/1/")) fields.push({ ...position, id: "removed", label: "已移除" });
       if (path.includes("/3/")) fields.push({ ...position, id: "priority", label: "优先级" });
       return Response.json({ title: "简历审核", fields });
     }
-    if (path.endsWith("/activity")) return Response.json({ workflows: [], tasks: [1, 2].map((number) => ({ kind: "manual", id: `task-${number}`, title: `版本 ${number} 的任务`, statusLabel: "已完成", workflow: { id: "resume", version: String(number) } })) });
+    if (path.endsWith("/activity"))
+      return Response.json({
+        workflows: [],
+        tasks: [1, 2].map((number) => ({
+          kind: "manual",
+          id: `task-${number}`,
+          title: `版本 ${number} 的任务`,
+          statusLabel: "已完成",
+          workflow: { id: "resume", version: String(number) },
+        })),
+      });
     if (path.endsWith("/revisions")) {
       expect(JSON.parse(String(init?.body))).toMatchObject({ versionNumber: 2 });
       editorDraft = revised;
@@ -401,8 +441,13 @@ it("switches confirmed versions, revises after refusal, and dispatches retained 
     if (path.endsWith("/dispatch") && init?.method === "POST") {
       const version = Number(path.split("/").at(-2));
       posts.push({ version, payload: JSON.parse(String(init.body)) });
-      if (version === 2) return Response.json({ error: { code: "dispatch.revision.required", message: "缺少当前组织要求的必审" } }, { status: 422 });
-      if (posts.length === 2) return Response.json({ error: { message: "启动待确认" } }, { status: 503 });
+      if (version === 2)
+        return Response.json(
+          { error: { code: "dispatch.revision.required", message: "缺少当前组织要求的必审" } },
+          { status: 422 },
+        );
+      if (posts.length === 2)
+        return Response.json({ error: { message: "启动待确认" } }, { status: 503 });
       return Response.json({ taskId: "redispatched", runId: "run" });
     }
     if (path.endsWith("/tasks/redispatched")) return new Promise<Response>(() => {});
@@ -412,7 +457,8 @@ it("switches confirmed versions, revises after refusal, and dispatches retained 
   const modal = () => screen.container.querySelector("dialog.product-dispatch-modal")!;
   const field = (name: string) => modal()?.querySelector<HTMLInputElement>(`input[name="${name}"]`);
   const submit = () => act(() => modal().querySelector("form")!.requestSubmit());
-  const previous = () => modal()?.querySelector<HTMLInputElement>('section[aria-label="历史材料"] input');
+  const previous = () =>
+    modal()?.querySelector<HTMLInputElement>('section[aria-label="历史材料"] input');
   await vi.waitFor(() => expect(previous()).toBeTruthy());
   await vi.waitFor(() => expect(modal().textContent).toContain("版本 1 的任务"));
   expect(previous()?.checked).toBe(false);
@@ -436,10 +482,16 @@ it("switches confirmed versions, revises after refusal, and dispatches retained 
   await submit();
   await vi.waitFor(() => expect(modal().textContent).toContain("缺少当前组织要求的必审"));
   expect(field("position")?.value).toBe("工程师");
-  const revision = [...modal().querySelectorAll("button")].find((button) => button.textContent?.includes("修订 v2"));
+  const revision = [...modal().querySelectorAll("button")].find((button) =>
+    button.textContent?.includes("修订 v2"),
+  );
   await act(() => revision!.click());
-  await vi.waitFor(() => expect(screen.container.querySelector(".wb-workflow-editor")).not.toBeNull());
-  const continueDispatch = [...screen.container.querySelectorAll(".wb-workflow-editor button")].find((button) => button.textContent === "继续首次派发") as HTMLButtonElement;
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector(".wb-workflow-editor")).not.toBeNull(),
+  );
+  const continueDispatch = [
+    ...screen.container.querySelectorAll(".wb-workflow-editor button"),
+  ].find((button) => button.textContent === "继续首次派发") as HTMLButtonElement;
   expect(continueDispatch.disabled).toBe(false);
   await act(() => continueDispatch.click());
   await vi.waitFor(() => expect(modal().textContent).toContain("新增必填项：优先级"));
@@ -452,7 +504,10 @@ it("switches confirmed versions, revises after refusal, and dispatches retained 
   await vi.waitFor(() => expect(window.location.hash).toContain("/tasks/redispatched"));
   expect(posts.map((post) => post.version)).toEqual([2, 3, 3]);
   expect(posts[1]).toEqual(posts[2]);
-  expect(posts[1]?.payload).toMatchObject({ input: { position: "工程师", resume: "old-file", priority: "当天处理" }, reuse: { taskId: "historical", materialIds: ["old-file"] } });
+  expect(posts[1]?.payload).toMatchObject({
+    input: { position: "工程师", resume: "old-file", priority: "当天处理" },
+    reuse: { taskId: "historical", materialIds: ["old-file"] },
+  });
   expect(posts[1]?.payload.requestId).not.toBe(posts[0]?.payload.requestId);
 });
 

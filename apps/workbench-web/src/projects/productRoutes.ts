@@ -82,13 +82,26 @@ export function parseProductRoute(hash: string): ProductRoute {
         const params = new URLSearchParams(query);
         const fromVersion = params.get("fromVersion");
         const taskId = params.get("fromTask");
-        const dispatchOrigin = fromVersion && /^[1-9]\d*$/.test(fromVersion)
-          ? { dispatchOrigin: { version: fromVersion, ...(taskId ? { taskId } : {}) } }
-          : {};
+        const dispatchOrigin =
+          fromVersion && /^[1-9]\d*$/.test(fromVersion)
+            ? { dispatchOrigin: { version: fromVersion, ...(taskId ? { taskId } : {}) } }
+            : {};
         if (segments.length === 6)
-          return { page: "workflow", projectId, workflowId: segments[3], version: segments[5], ...dispatchOrigin };
+          return {
+            page: "workflow",
+            projectId,
+            workflowId: segments[3],
+            version: segments[5],
+            ...dispatchOrigin,
+          };
         if (segments.length === 7 && segments[6] === "dispatch")
-          return { page: "dispatch", projectId, workflowId: segments[3], version: segments[5], ...dispatchOrigin };
+          return {
+            page: "dispatch",
+            projectId,
+            workflowId: segments[3],
+            version: segments[5],
+            ...dispatchOrigin,
+          };
       }
     }
   } catch {

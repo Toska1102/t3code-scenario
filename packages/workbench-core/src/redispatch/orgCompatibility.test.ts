@@ -88,7 +88,9 @@ describe("classifyOrgChange", () => {
     const wrongReviewer = resumeReviewV1.steps.map((step) =>
       step.mandatoryReview ? { ...step, orgNodeId: "node-ta" } : step,
     );
-    expect(classifyOrgChange(hrOrg, current, snapshotWithSteps(wrongReviewer)).issues).toContainEqual({
+    expect(
+      classifyOrgChange(hrOrg, current, snapshotWithSteps(wrongReviewer)).issues,
+    ).toContainEqual({
       kind: "mandatory-review-uncovered",
       taskType: "*",
     });

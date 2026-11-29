@@ -786,51 +786,77 @@ it.live("refuses an incompatible current organization before creating a task or 
   ),
 );
 
-it.live("applies a live wildcard review rule and accepts a confirmed revision with review coverage", () =>
-  live(
-    Effect.gen(function* () {
-      const fixture = yield* harness();
-      const current = organization();
-      current.organization.nodes.push({
-        ...structuredClone(current.organization.nodes[0]!),
-        id: "human-reviewer",
-        name: "Human reviewer",
-        parentIds: ["root"],
-        assignee: { kind: "person", personId: "actual-admin" },
-      });
-      current.organization.nodes[0]!.reviewRules = [{ taskType: "*", reviewerNodeId: "human-reviewer", required: true }];
-      fixture.reviseOrganization(8, current);
-      const server = yield* fixture.boot({ blocked: true });
-      const requestId = "wildcard-review";
-      const refused = yield* server.request({ requestId, input });
-      expect(refused.status).toBe(422);
-      expect(yield* Effect.promise(() => refused.json())).toMatchObject({
-        error: { code: "dispatch.revision.required", stepId: "review" },
-      });
-      expect(yield* server.workflows.list()).toEqual([]);
-      const draft = yield* Effect.promise(() => fixture.author.startRevision("workflow", 1));
-      const execution = draft.steps[0]!;
-      draft.memberIds.push("human-reviewer");
-      draft.inputFields.push({ key: "priority", label: "Priority", kind: "shortText", required: true, description: "" });
-      draft.steps.push({
-        ...execution,
-        id: "human_review",
-        ownerId: "human-reviewer",
-        mode: "humanReview",
-        dependsOn: [execution.id],
-        config: { ...execution.config, inputRefs: [{ kind: "step", stepId: execution.id }], outputKey: "approval" },
-      });
-      expect(yield* Effect.promise(() => fixture.author.confirmDraft("workflow", draft.revision, draft))).toMatchObject({ ok: true, value: { versionNumber: 2 } });
-      const revised = fixture.base.replace("/1/dispatch", "/2/dispatch");
-      expect((yield* server.request({ requestId, input }, fixture.session.token, revised)).status).toBe(422);
-      const accepted = yield* server.request({ requestId, input: { ...input, priority: "urgent" } }, fixture.session.token, revised);
-      expect(accepted.status).toBe(200);
-      const result = receipt(yield* Effect.promise(() => accepted.json()));
-      expect((yield* server.store.get(result.taskId)).snapshot).toMatchObject({
-        workflowVersionId: "workflow/v2", organizationRevision: 8, review: { reviewerId: "actual-admin" },
-      });
-    }),
-  ),
+it.live(
+  "applies a live wildcard review rule and accepts a confirmed revision with review coverage",
+  () =>
+    live(
+      Effect.gen(function* () {
+        const fixture = yield* harness();
+        const current = organization();
+        current.organization.nodes.push({
+          ...structuredClone(current.organization.nodes[0]!),
+          id: "human-reviewer",
+          name: "Human reviewer",
+          parentIds: ["root"],
+          assignee: { kind: "person", personId: "actual-admin" },
+        });
+        current.organization.nodes[0]!.reviewRules = [
+          { taskType: "*", reviewerNodeId: "human-reviewer", required: true },
+        ];
+        fixture.reviseOrganization(8, current);
+        const server = yield* fixture.boot({ blocked: true });
+        const requestId = "wildcard-review";
+        const refused = yield* server.request({ requestId, input });
+        expect(refused.status).toBe(422);
+        expect(yield* Effect.promise(() => refused.json())).toMatchObject({
+          error: { code: "dispatch.revision.required", stepId: "review" },
+        });
+        expect(yield* server.workflows.list()).toEqual([]);
+        const draft = yield* Effect.promise(() => fixture.author.startRevision("workflow", 1));
+        const execution = draft.steps[0]!;
+        draft.memberIds.push("human-reviewer");
+        draft.inputFields.push({
+          key: "priority",
+          label: "Priority",
+          kind: "shortText",
+          required: true,
+          description: "",
+        });
+        draft.steps.push({
+          ...execution,
+          id: "human_review",
+          ownerId: "human-reviewer",
+          mode: "humanReview",
+          dependsOn: [execution.id],
+          config: {
+            ...execution.config,
+            inputRefs: [{ kind: "step", stepId: execution.id }],
+            outputKey: "approval",
+          },
+        });
+        expect(
+          yield* Effect.promise(() =>
+            fixture.author.confirmDraft("workflow", draft.revision, draft),
+          ),
+        ).toMatchObject({ ok: true, value: { versionNumber: 2 } });
+        const revised = fixture.base.replace("/1/dispatch", "/2/dispatch");
+        expect(
+          (yield* server.request({ requestId, input }, fixture.session.token, revised)).status,
+        ).toBe(422);
+        const accepted = yield* server.request(
+          { requestId, input: { ...input, priority: "urgent" } },
+          fixture.session.token,
+          revised,
+        );
+        expect(accepted.status).toBe(200);
+        const result = receipt(yield* Effect.promise(() => accepted.json()));
+        expect((yield* server.store.get(result.taskId)).snapshot).toMatchObject({
+          workflowVersionId: "workflow/v2",
+          organizationRevision: 8,
+          review: { reviewerId: "actual-admin" },
+        });
+      }),
+    ),
 );
 
 it.live.each([
@@ -1592,21 +1618,41 @@ it.live("checks real attachment project and subject ownership before recording d
       });
       expect((yield* server.source(result.taskId, fixture.settingsOnly.token)).status).toBe(403);
       const otherSource = yield* server.source(result.taskId, fixture.otherActor.token);
-      expect(yield* Effect.promise(() => otherSource.json())).toEqual({ fields: {}, materials: [] });
-      expect((yield* server.source(result.taskId, fixture.session.token, fixture.base.replace("/workflows/workflow/", "/workflows/foreign/"))).status).toBe(404);
+      expect(yield* Effect.promise(() => otherSource.json())).toEqual({
+        fields: {},
+        materials: [],
+      });
+      expect(
+        (yield* server.source(
+          result.taskId,
+          fixture.session.token,
+          fixture.base.replace("/workflows/workflow/", "/workflows/foreign/"),
+        )).status,
+      ).toBe(404);
       const fresh = yield* server.submit("fresh-history-dispatch");
       expect((yield* server.store.get(fresh.taskId)).materialIds ?? []).toEqual([]);
       const reuse = { taskId: result.taskId, materialIds: [own.materialId] };
       const command = { requestId: "reuse-history", input, reuse };
       expect((yield* server.request(command, fixture.otherActor.token)).status).toBe(422);
-      expect((yield* server.request({ ...command, reuse: { ...reuse, materialIds: [foreignProject.materialId] } })).status).toBe(422);
+      expect(
+        (yield* server.request({
+          ...command,
+          reuse: { ...reuse, materialIds: [foreignProject.materialId] },
+        })).status,
+      ).toBe(422);
       const selected = yield* server.request(command);
       expect(selected.status).toBe(200);
       const redispatched = receipt(yield* Effect.promise(() => selected.json()));
       expect(redispatched.taskId).not.toBe(result.taskId);
       expect((yield* server.store.get(redispatched.taskId)).materialIds).toEqual([own.materialId]);
-      yield* server.files.remove({ projectId: "project", actor: { kind: "workbench-admin", userId: "actual-admin" }, materialId: own.materialId });
-      expect((yield* server.request({ ...command, requestId: "revoked-history" })).status).toBe(422);
+      yield* server.files.remove({
+        projectId: "project",
+        actor: { kind: "workbench-admin", userId: "actual-admin" },
+        materialId: own.materialId,
+      });
+      expect((yield* server.request({ ...command, requestId: "revoked-history" })).status).toBe(
+        422,
+      );
       const retry = yield* server.request(command, fixture.anotherSession.token);
       expect(retry.status).toBe(200);
       expect(yield* Effect.promise(() => retry.json())).toEqual(redispatched);

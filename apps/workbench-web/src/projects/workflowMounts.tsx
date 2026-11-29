@@ -149,7 +149,14 @@ function WorkflowEditorSession({
                 projectId,
                 workflowId: current.id,
                 version: String(confirmed.versionNumber),
-                ...(originVersion ? { dispatchOrigin: { version: originVersion, ...(originTaskId ? { taskId: originTaskId } : {}) } } : {}),
+                ...(originVersion
+                  ? {
+                      dispatchOrigin: {
+                        version: originVersion,
+                        ...(originTaskId ? { taskId: originTaskId } : {}),
+                      },
+                    }
+                  : {}),
               });
           }
           void continueDispatch()

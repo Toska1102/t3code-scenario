@@ -16,10 +16,13 @@ export async function loadDispatchSource(
   signal: AbortSignal,
 ) {
   return readResponse<ManualDispatchSourceMaterials>(
-    await workbenchFetch(`${dispatchPath(projectId, workflowId, version)}/source?${new URLSearchParams({ taskId })}`, {
-      signal,
-      cache: "no-store",
-    }),
+    await workbenchFetch(
+      `${dispatchPath(projectId, workflowId, version)}/source?${new URLSearchParams({ taskId })}`,
+      {
+        signal,
+        cache: "no-store",
+      },
+    ),
   );
 }
 
@@ -33,17 +36,14 @@ export async function dispatchWorkflow(
   if (!/^[1-9]\d*$/.test(version) || !Number.isSafeInteger(Number(version)))
     throw new Error("请先确认工作流，再派发此版本。");
   const receipt = await readResponse<{ taskId: string; runId: string }>(
-    await workbenchFetch(
-      dispatchPath(projectId, workflowId, version),
-      {
-        method: "POST",
-        credentials: "same-origin",
-        cache: "no-store",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(input),
-        ...(signal ? { signal } : {}),
-      },
-    ),
+    await workbenchFetch(dispatchPath(projectId, workflowId, version), {
+      method: "POST",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+      ...(signal ? { signal } : {}),
+    }),
   );
   if (
     typeof receipt.taskId !== "string" ||

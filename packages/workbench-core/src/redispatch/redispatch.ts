@@ -23,8 +23,8 @@ export function planRedispatch(input: {
       : input.versions.find((version) => version.versionId === defaultVersionId)?.workflowId;
   const switchableVersions = confirmedWorkflowVersions(input.versions, workflowId);
   const selectedVersionId =
-    switchableVersions.find((version) => version.versionId === input.selectedVersionId)?.versionId ??
-    defaultVersionId;
+    switchableVersions.find((version) => version.versionId === input.selectedVersionId)
+      ?.versionId ?? defaultVersionId;
   return {
     defaultVersionId,
     selectedVersionId,
@@ -86,7 +86,8 @@ export function rematchFields(
   const matchingIds = new Set(matching.map((field) => field.id));
   const fields = target.fields.map((field) => ({
     ...field,
-    value: reusePreviousMaterials && matchingIds.has(field.id) ? (currentValues[field.id] ?? "") : "",
+    value:
+      reusePreviousMaterials && matchingIds.has(field.id) ? (currentValues[field.id] ?? "") : "",
   }));
   const missingRequired = fields.filter((field) => field.required && !field.value.trim());
   const newRequiredFieldIds = newRequired.map((field) => field.id);

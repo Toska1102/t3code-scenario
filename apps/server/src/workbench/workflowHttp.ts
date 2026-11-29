@@ -80,14 +80,15 @@ const handle = Effect.fn("workbench.workflows.http")(function* () {
       const version = Number(source[1]);
       if (!taskId || !isRevision(version)) return invalid();
       const dispatcher = yield* Effect.serviceOption(ManualDispatch.ManualDispatch);
-      if (Option.isNone(dispatcher))
-        return json({ error: { code: "dispatch.unavailable" } }, 503);
+      if (Option.isNone(dispatcher)) return json({ error: { code: "dispatch.unavailable" } }, 503);
       return yield* dispatcher.value
         .sourceMaterials({ projectId, workflowId, version, taskId }, session.subject)
         .pipe(
           Effect.map((materials) => json(materials)),
           Effect.catch((error) =>
-            Effect.succeed(json({ error: { code: error.code, message: error.message } }, error.status)),
+            Effect.succeed(
+              json({ error: { code: error.code, message: error.message } }, error.status),
+            ),
           ),
         );
     }

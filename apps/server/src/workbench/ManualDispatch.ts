@@ -138,9 +138,12 @@ const make = Effect.gen(function* () {
         message: "Workflows are disabled. Enable workflows before dispatching.",
       });
   });
-  const sourceTask = Effect.fn("ManualDispatch.sourceTask")(function* (
-    scope: { projectId: string; workflowId: string; taskId: string; version?: number },
-  ) {
+  const sourceTask = Effect.fn("ManualDispatch.sourceTask")(function* (scope: {
+    projectId: string;
+    workflowId: string;
+    taskId: string;
+    version?: number;
+  }) {
     const notFound = new ManualDispatchError({
       status: 404,
       code: "dispatch.source.notFound",
@@ -205,7 +208,9 @@ const make = Effect.gen(function* () {
       const ids = new Set(materials.map((material) => material.materialId));
       return {
         fields: Object.fromEntries(
-          Object.entries(task.input).filter(([field, value]) => fileFields.has(field) && ids.has(value)),
+          Object.entries(task.input).filter(
+            ([field, value]) => fileFields.has(field) && ids.has(value),
+          ),
         ),
         materials,
       };
