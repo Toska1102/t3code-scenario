@@ -5,6 +5,7 @@ import { defineProject, type TestProjectInlineConfiguration } from "vite-plus/te
 import "vite-plus/test/config";
 import { defineConfig } from "vite-plus";
 import { DEV_PROXIED_PATH_PREFIXES } from "@t3tools/shared/devProxy";
+import { rootGoalUploadCommands } from "./test/rootGoalUploadCommands";
 
 const unitTestProject = {
   extends: true,
@@ -46,6 +47,7 @@ const browserTestProject = {
       provider: playwright(),
       instances: [{ browser: "chromium" }],
       screenshotFailures: false,
+      commands: rootGoalUploadCommands,
     },
   },
 } satisfies TestProjectInlineConfiguration;

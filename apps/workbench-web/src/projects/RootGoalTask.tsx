@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import * as Effect from "effect/Effect";
 
 import { ProductModal } from "../product-shell/ProductModal";
+import { createWorkbenchFilesClient } from "../files/filesClient";
 import type { Project } from "./productClient";
 import { RootGoalComposer } from "./RootGoalComposer";
 import { RootGoalReview } from "./RootGoalReview";
@@ -16,6 +17,30 @@ import {
 import { rootGoalClient, type RootGoalSnapshot } from "./rootGoalClient";
 import { routeHref } from "./productRoutes";
 import "./rootGoal.css";
+
+function GoalMaterialLinks({
+  projectId,
+  taskId,
+  materialIds,
+}: {
+  projectId: string;
+  taskId: string;
+  materialIds: readonly string[] | undefined;
+}) {
+  if (!materialIds?.length) return null;
+  const files = createWorkbenchFilesClient(projectId, taskId);
+  return (
+    <ul aria-label="已提交附件">
+      {materialIds.map((materialId) => (
+        <li key={materialId}>
+          <a href={files.fileUrl(materialId, true)} download>
+            {materialId}
+          </a>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 export function RootGoalTask({ project, taskId }: { project: Project; taskId: string }) {
   const [snapshot, setSnapshot] = useState<RootGoalSnapshot>();
@@ -128,6 +153,11 @@ export function RootGoalTask({ project, taskId }: { project: Project; taskId: st
                           {entry.role === "user" ? "用户" : "根节点"} · {entry.actorId}
                         </p>
                         <p className="root-goal-copy">{entry.text}</p>
+                        <GoalMaterialLinks
+                          projectId={project.id}
+                          taskId={taskId}
+                          materialIds={entry.materialIds}
+                        />
                       </li>
                     ))}
                   </ol>
@@ -135,6 +165,13 @@ export function RootGoalTask({ project, taskId }: { project: Project; taskId: st
                   <RootGoalContent value={snapshot.message} />
                 ) : (
                   <p>根节点尚未回复。可以补充材料，或刷新查看进展。</p>
+                )}
+                {!snapshot.conversation?.some((entry) => entry.materialIds?.length) && (
+                  <GoalMaterialLinks
+                    projectId={project.id}
+                    taskId={taskId}
+                    materialIds={snapshot.materialIds}
+                  />
                 )}
                 {snapshot.conversation?.length &&
                 snapshot.message !== snapshot.conversation.at(-1)?.text ? (

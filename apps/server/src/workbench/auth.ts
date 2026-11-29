@@ -1,5 +1,6 @@
 import { WorkbenchActor } from "@t3tools/workbench-adapters";
-import { AuthSettingsWriteScope } from "@t3tools/contracts";
+import { AuthSettingsWriteScope, type AuthEnvironmentScope } from "@t3tools/contracts";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
@@ -12,6 +13,11 @@ import {
   failEnvironmentInternal,
   failEnvironmentScopeRequired,
 } from "../auth/http.ts";
+
+export class WorkbenchAdminScopes extends Context.Service<
+  WorkbenchAdminScopes,
+  readonly AuthEnvironmentScope[]
+>()("t3/workbench/auth/WorkbenchAdminScopes") {}
 
 const authenticateAdmin = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
@@ -30,7 +36,10 @@ const authenticateAdmin = Effect.gen(function* () {
   if (!session.scopes.includes(AuthSettingsWriteScope)) {
     return yield* failEnvironmentScopeRequired(AuthSettingsWriteScope);
   }
-  return WorkbenchActor.WorkbenchActor.of({ subject: session.subject });
+  return {
+    actor: WorkbenchActor.WorkbenchActor.of({ subject: session.subject }),
+    scopes: session.scopes,
+  };
 });
 
 /**
@@ -42,12 +51,15 @@ export const layerAuthenticatedAdmin = Layer.unwrap(
   Effect.gen(function* () {
     const auth = yield* EnvironmentAuth.EnvironmentAuth;
     return HttpRouter.middleware<{
-      provides: WorkbenchActor.WorkbenchActor;
+      provides: WorkbenchActor.WorkbenchActor | WorkbenchAdminScopes;
     }>()((httpEffect) =>
       authenticateAdmin.pipe(
         Effect.provideService(EnvironmentAuth.EnvironmentAuth, auth),
-        Effect.flatMap((actor) =>
-          Effect.provideService(httpEffect, WorkbenchActor.WorkbenchActor, actor),
+        Effect.flatMap(({ actor, scopes }) =>
+          httpEffect.pipe(
+            Effect.provideService(WorkbenchActor.WorkbenchActor, actor),
+            Effect.provideService(WorkbenchAdminScopes, scopes),
+          ),
         ),
         Effect.catchTags({
           EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,

@@ -15,6 +15,11 @@ import { WorkbenchGoals, layer } from "./WorkbenchGoals.ts";
 import { ProjectId } from "@t3tools/contracts";
 import { GoalProject } from "./goalProjectLocation.ts";
 import { GoalDatabase } from "./WorkbenchGoalStore.ts";
+import * as Files from "./files/WorkbenchFiles.ts";
+import { layerTasks } from "./files/bootstrap.ts";
+import { WorkbenchDispatchStore } from "./WorkbenchDispatchStore.ts";
+import { WorkbenchTaskNotFound } from "./WorkbenchSchema.ts";
+import { ProjectRepository } from "@t3tools/workbench-core";
 import { createWorkbenchReviewSqliteStore } from "../../../../packages/workbench-adapters/src/sqlite/workbenchReviewSqliteStore.ts";
 import { createWorkbenchReviewService } from "../../../../packages/workbench-core/src/tasks/workbenchReviewService.ts";
 
@@ -102,25 +107,236 @@ const scriptedAgents = (
 const withGoals = <Value, Error>(
   db: NodeSqlite.DatabaseSync,
   agents: WorkflowAgents["Service"],
-  test: Effect.Effect<Value, Error, WorkbenchGoals | Scope.Scope>,
+  test: Effect.Effect<Value, Error, WorkbenchGoals | Files.WorkbenchFiles | Scope.Scope>,
+  storageRoot?: string,
 ) =>
   Effect.scoped(
-    test.pipe(
-      Effect.provide(
-        layer.pipe(
-          Layer.provide(
-            Layer.succeed(GoalProject, {
-              resolve: () => Effect.succeed(ProjectId.make("t3-project-1")),
-            }),
-          ),
-          Layer.provide(Layer.succeed(GoalDatabase, { database: db })),
-          Layer.provide(Layer.succeed(WorkflowAgents, agents)),
-          Layer.provide(providers),
-          Layer.provide(NodeServices.layer),
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = storageRoot ?? (yield* fs.makeTempDirectoryScoped());
+      const fileLayer = Files.layerAt({ storageRoot: root }).pipe(
+        Layer.provide(layerTasks),
+        Layer.provide(Layer.succeed(GoalDatabase, { database: db })),
+        Layer.provide(
+          Layer.mock(WorkbenchDispatchStore)({
+            get: (taskId) => Effect.fail(new WorkbenchTaskNotFound({ taskId })),
+          }),
         ),
-      ),
-    ),
+        Layer.provide(
+          Layer.mock(ProjectRepository.ProjectRepository)({
+            findById: (projectId) => Effect.succeed({ id: projectId } as never),
+          }),
+        ),
+      );
+      return yield* test.pipe(
+        Effect.provide(
+          layer.pipe(
+            Layer.provideMerge(fileLayer),
+            Layer.provide(
+              Layer.succeed(GoalProject, {
+                resolve: () => Effect.succeed(ProjectId.make("t3-project-1")),
+              }),
+            ),
+            Layer.provide(Layer.succeed(GoalDatabase, { database: db })),
+            Layer.provide(Layer.succeed(WorkflowAgents, agents)),
+            Layer.provide(providers),
+            Layer.provide(NodeServices.layer),
+          ),
+        ),
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+it.effect("pins goal and clarification files immutably across retries and restart", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped();
+    const filename = path.join(root, "goals.sqlite");
+    const db = database(filename);
+    const actor = { kind: "workbench-admin", userId: "admin" } as const;
+    const agents = scriptedAgents((input) =>
+      Effect.succeed(
+        input.origin.step === "plan"
+          ? { message: "Please attach the budget", needsInput: true, steps: [] }
+          : "evidence",
+      ),
+    );
+    const saved = yield* withGoals(
+      db,
+      agents.service,
+      Effect.gen(function* () {
+        const files = yield* Files.WorkbenchFiles;
+        const goals = yield* WorkbenchGoals;
+        const material = yield* files.stage({
+          scope: { kind: "project", projectId: "project-1" },
+          actor,
+          file: {
+            name: "brief.txt",
+            mimeType: "text/plain",
+            bytes: new TextEncoder().encode("original brief bytes"),
+          },
+        });
+        const input = {
+          goal: "Use the attached brief",
+          requestId: "files",
+          materialIds: [material.materialId],
+        };
+        const created = yield* goals.submit("project-1", "admin", input);
+        yield* goals.awaitIdle(created.taskId);
+        expect(agents.calls[0]?.materials?.materialIds).toEqual([material.materialId]);
+        yield* files.remove({ projectId: "project-1", actor, materialId: material.materialId });
+        expect(yield* goals.submit("project-1", "admin", input)).toEqual(created);
+        expect(yield* goals.submit("project-1", "other", input).pipe(Effect.flip)).toMatchObject({
+          status: 409,
+        });
+        expect(
+          yield* goals
+            .submit("project-1", "admin", { ...input, materialIds: [] })
+            .pipe(Effect.flip),
+        ).toMatchObject({ status: 409 });
+        return { ...created, materialId: material.materialId, input };
+      }),
+      root,
+    );
+    db.close();
+    const reopened = new DatabaseSync(filename);
+    yield* withGoals(
+      reopened,
+      agents.service,
+      Effect.gen(function* () {
+        const files = yield* Files.WorkbenchFiles;
+        const goals = yield* WorkbenchGoals;
+        expect(yield* goals.submit("project-1", "admin", saved.input)).toEqual({
+          taskId: saved.taskId,
+        });
+        const original = yield* files.read({
+          projectId: "project-1",
+          taskId: saved.taskId,
+          actor,
+          materialId: saved.materialId,
+        });
+        expect(new TextDecoder().decode(original.bytes)).toBe("original brief bytes");
+        const budget = yield* files.stage({
+          scope: { kind: "project", projectId: "project-1" },
+          actor,
+          file: {
+            name: "budget.txt",
+            mimeType: "text/plain",
+            bytes: new TextEncoder().encode("budget is 42"),
+          },
+        });
+        const answer = {
+          text: "Budget attached",
+          requestId: "budget",
+          materialIds: [budget.materialId],
+        };
+        yield* goals.message("project-1", saved.taskId, "admin", answer);
+        yield* goals.awaitIdle(saved.taskId);
+        yield* files.remove({ projectId: "project-1", actor, materialId: budget.materialId });
+        yield* goals.message("project-1", saved.taskId, "admin", answer);
+        yield* goals.awaitIdle(saved.taskId);
+        expect(agents.calls.at(-1)?.materials?.materialIds).toEqual([
+          saved.materialId,
+          budget.materialId,
+        ]);
+        expect(
+          yield* goals
+            .message("project-1", saved.taskId, "admin", { ...answer, materialIds: [] })
+            .pipe(Effect.flip),
+        ).toMatchObject({ status: 409 });
+        expect(
+          yield* goals.message("other-project", saved.taskId, "admin", answer).pipe(Effect.flip),
+        ).toMatchObject({ status: 404 });
+        expect((yield* goals.get("project-1", saved.taskId)).conversation?.at(-2)).toMatchObject({
+          materialIds: [budget.materialId],
+        });
+      }),
+      root,
+    ).pipe(Effect.ensuring(Effect.sync(() => reopened.close())));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("rejects foreign, missing, and excessive file receipts before recording agent work", () =>
+  Effect.gen(function* () {
+    const db = database();
+    const agents = scriptedAgents(() =>
+      Effect.succeed({ message: "More detail?", needsInput: true, steps: [] }),
+    );
+    yield* withGoals(
+      db,
+      agents.service,
+      Effect.gen(function* () {
+        const files = yield* Files.WorkbenchFiles;
+        const goals = yield* WorkbenchGoals;
+        const upload = (projectId: string, userId: string) =>
+          files.stage({
+            scope: { kind: "project", projectId },
+            actor: { kind: "workbench-admin", userId },
+            file: {
+              name: "private.txt",
+              mimeType: "text/plain",
+              bytes: new TextEncoder().encode("private bytes"),
+            },
+          });
+        const foreignProject = yield* upload("project-2", "admin");
+        const foreignActor = yield* upload("project-1", "other");
+        for (const materialId of [
+          foreignProject.materialId,
+          foreignActor.materialId,
+          "wbmat-00000000-0000-0000-0000-000000000000",
+        ]) {
+          expect(
+            yield* goals
+              .submit("project-1", "admin", {
+                goal: "Do not disclose private files",
+                requestId: "invalid-files",
+                materialIds: [materialId],
+              })
+              .pipe(Effect.flip),
+          ).toMatchObject({ status: 404 });
+        }
+        const own = yield* upload("project-1", "admin");
+        expect(
+          yield* goals
+            .submit("project-1", "admin", {
+              goal: "Too many",
+              requestId: "invalid-files",
+              materialIds: Array.from({ length: 21 }, () => own.materialId),
+            })
+            .pipe(Effect.flip),
+        ).toMatchObject({ status: 422 });
+        expect(agents.calls).toEqual([]);
+        const { taskId } = yield* goals.submit("project-1", "admin", {
+          goal: "Use my file",
+          requestId: "invalid-files",
+          materialIds: [own.materialId],
+        });
+        yield* goals.awaitIdle(taskId);
+        const snapshot = yield* goals.get("project-1", taskId);
+        expect(
+          yield* goals
+            .message("project-1", taskId, "admin", {
+              text: "Read another project's file",
+              requestId: "foreign",
+              materialIds: [foreignProject.materialId],
+            })
+            .pipe(Effect.flip),
+        ).toMatchObject({ status: 404 });
+        expect(
+          yield* goals
+            .message("project-1", taskId, "other", {
+              text: "Borrow this task",
+              requestId: "other",
+              materialIds: [foreignActor.materialId],
+            })
+            .pipe(Effect.flip),
+        ).toMatchObject({ status: 404 });
+        expect(yield* goals.get("project-1", taskId)).toEqual(snapshot);
+      }),
+    ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+  }),
+);
 
 it.live(
   "allows a T3 writer on the same event loop to release the database before recording a goal",
@@ -239,6 +455,7 @@ it.effect(
         const filename = path.join(folder, "statev2.sqlite");
         let db = database(filename);
         let taskId = "";
+        let materialId = "";
         let interrupted = true;
         const startedDraft = Deferred.makeUnsafe<void>();
         const agents = scriptedAgents((input) =>
@@ -261,12 +478,26 @@ it.effect(
           agents.service,
           Effect.gen(function* () {
             const goals = yield* WorkbenchGoals;
+            const files = yield* Files.WorkbenchFiles;
+            const actor = { kind: "workbench-admin", userId: "admin" } as const;
+            materialId = (yield* files.stage({
+              scope: { kind: "project", projectId: "project-1" },
+              actor,
+              file: {
+                name: "recovery.txt",
+                mimeType: "text/plain",
+                bytes: new TextEncoder().encode("durable attachment evidence"),
+              },
+            })).materialId;
             taskId = (yield* goals.submit("project-1", "admin", {
               goal: "Recovery report",
               requestId: "restart",
+              materialIds: [materialId],
             })).taskId;
             yield* Deferred.await(startedDraft);
+            yield* files.remove({ projectId: "project-1", actor, materialId });
           }),
+          folder,
         );
         db.close();
         db = new NodeSqlite.DatabaseSync(filename);
@@ -285,12 +516,25 @@ it.effect(
             expect(agents.calls.filter((item) => item.origin.step === "research")).toHaveLength(1);
             expect(agents.calls.filter((item) => item.origin.step === "draft")).toHaveLength(1);
             expect(
+              agents.calls.every((item) => item.materials?.materialIds[0] === materialId),
+            ).toBe(true);
+            const files = yield* Files.WorkbenchFiles;
+            const recovered = yield* files.read({
+              projectId: "project-1",
+              taskId,
+              actor: { kind: "workbench-admin", userId: "admin" },
+              materialId,
+            });
+            expect(new TextDecoder().decode(recovered.bytes)).toBe("durable attachment evidence");
+            expect(
               yield* goals.submit("project-1", "admin", {
                 goal: "Recovery report",
                 requestId: "restart",
+                materialIds: [materialId],
               }),
             ).toEqual({ taskId });
           }),
+          folder,
         ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
@@ -540,89 +784,80 @@ it.effect(
         yield* Effect.addFinalizer(() => Effect.sync(() => db.close()));
         const calls: Array<Parameters<WorkflowAgents["Service"]["start"]>[0]> = [];
         const inputs = new Map<string, Parameters<WorkflowAgents["Service"]["start"]>[0]>();
-        const agents = Layer.succeed(
-          WorkflowAgents,
-          WorkflowAgents.of({
-            start: (input) =>
-              Effect.sync(() => {
-                calls.push(input);
-                inputs.set(input.key, input);
-                return {
-                  threadId: input.thread ?? `thread-${input.origin.step}`,
-                  turnId: input.key,
-                };
-              }),
-            result: (turn) =>
-              Effect.sync(() => {
-                const input = inputs.get(turn.turnId)!;
-                const output =
-                  input.origin.step === "plan"
-                    ? {
-                        message: "I will research and draft.",
-                        needsInput: false,
-                        steps: [
-                          {
-                            id: "research",
-                            nodeId: "research",
-                            input: "Find facts",
-                            dependsOn: [],
-                            expectedOutput: "Facts",
-                            taskType: "research",
-                          },
-                        ],
-                      }
-                    : input.origin.step === "synthesis"
-                      ? "Team conclusion for the original goal."
-                      : "Verified research facts.";
-                return {
-                  ending: "completed" as const,
-                  detail: "",
-                  reply: typeof output === "string" ? output : "Plan",
-                  output,
-                };
-              }),
-            interrupt: () => Effect.succeed("ended" as const),
+        const agents = WorkflowAgents.of({
+          start: (input) =>
+            Effect.sync(() => {
+              calls.push(input);
+              inputs.set(input.key, input);
+              return {
+                threadId: input.thread ?? `thread-${input.origin.step}`,
+                turnId: input.key,
+              };
+            }),
+          result: (turn) =>
+            Effect.sync(() => {
+              const input = inputs.get(turn.turnId)!;
+              const output =
+                input.origin.step === "plan"
+                  ? {
+                      message: "I will research and draft.",
+                      needsInput: false,
+                      steps: [
+                        {
+                          id: "research",
+                          nodeId: "research",
+                          input: "Find facts",
+                          dependsOn: [],
+                          expectedOutput: "Facts",
+                          taskType: "research",
+                        },
+                      ],
+                    }
+                  : input.origin.step === "synthesis"
+                    ? "Team conclusion for the original goal."
+                    : "Verified research facts.";
+              return {
+                ending: "completed" as const,
+                detail: "",
+                reply: typeof output === "string" ? output : "Plan",
+                output,
+              };
+            }),
+          interrupt: () => Effect.succeed("ended" as const),
+        });
+        yield* withGoals(
+          db,
+          agents,
+          Effect.gen(function* () {
+            const service = yield* WorkbenchGoals;
+            const first = yield* service.submit("project-1", "admin", {
+              goal: "Prepare a hiring recommendation",
+              requestId: "request-1",
+            });
+            const second = yield* service.submit("project-1", "admin", {
+              goal: "Prepare a hiring recommendation",
+              requestId: "request-1",
+            });
+            expect(second).toEqual(first);
+            yield* service.awaitIdle(first.taskId);
+            const task = yield* service.get("project-1", first.taskId);
+            expect(task).toMatchObject({
+              status: "completed",
+              goal: "Prepare a hiring recommendation",
+              result: { text: "Team conclusion for the original goal." },
+            });
+            expect(task.steps).toMatchObject([{ id: "research", status: "succeeded", attempt: 1 }]);
+            expect(calls.map((call) => call.origin.step)).toEqual([
+              "plan",
+              "research",
+              "synthesis",
+            ]);
+            expect(calls[2]?.thread).toBe("thread-plan");
+            expect(calls[2]?.prompt).toContain("Verified research facts.");
+            expect(
+              calls.every((call) => call.project === "t3-project-1" || call.thread !== undefined),
+            ).toBe(true);
           }),
-        );
-        yield* Effect.gen(function* () {
-          const service = yield* WorkbenchGoals;
-          const first = yield* service.submit("project-1", "admin", {
-            goal: "Prepare a hiring recommendation",
-            requestId: "request-1",
-          });
-          const second = yield* service.submit("project-1", "admin", {
-            goal: "Prepare a hiring recommendation",
-            requestId: "request-1",
-          });
-          expect(second).toEqual(first);
-          yield* service.awaitIdle(first.taskId);
-          const task = yield* service.get("project-1", first.taskId);
-          expect(task).toMatchObject({
-            status: "completed",
-            goal: "Prepare a hiring recommendation",
-            result: { text: "Team conclusion for the original goal." },
-          });
-          expect(task.steps).toMatchObject([{ id: "research", status: "succeeded", attempt: 1 }]);
-          expect(calls.map((call) => call.origin.step)).toEqual(["plan", "research", "synthesis"]);
-          expect(calls[2]?.thread).toBe("thread-plan");
-          expect(calls[2]?.prompt).toContain("Verified research facts.");
-          expect(
-            calls.every((call) => call.project === "t3-project-1" || call.thread !== undefined),
-          ).toBe(true);
-        }).pipe(
-          Effect.provide(
-            layer.pipe(
-              Layer.provide(
-                Layer.succeed(GoalProject, {
-                  resolve: () => Effect.succeed(ProjectId.make("t3-project-1")),
-                }),
-              ),
-              Layer.provide(Layer.succeed(GoalDatabase, { database: db })),
-              Layer.provide(agents),
-              Layer.provide(providers),
-              Layer.provide(NodeServices.layer),
-            ),
-          ),
         );
       }),
     ),

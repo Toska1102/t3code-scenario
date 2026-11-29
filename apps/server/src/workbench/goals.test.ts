@@ -1,5 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as WorkbenchFiles from "./files/bootstrap.ts";
 import { EnvironmentHttpApi, ProjectId } from "@t3tools/contracts";
 import { vi } from "vite-plus/test";
 import { expect, it } from "@effect/vitest";
@@ -168,6 +169,7 @@ const withServer = <Value>(
     ]),
   });
   const goalLayer = Goals.layer.pipe(
+    Layer.provide(WorkbenchFiles.layerService),
     Layer.provide(
       Layer.succeed(GoalProject, {
         resolve: () => Effect.succeed(ProjectId.make("native-project")),
@@ -258,6 +260,30 @@ it.effect("mounts the goal API behind real T3 browser authentication and admin s
         await send(handler, "POST", `${path}/unknown/messages`, reader, {
           text: "Hello",
           requestId: "1",
+        })
+      ).status,
+    ).toBe(403);
+    expect(calls).toEqual([]);
+  }),
+);
+
+it.effect("requires file and operation scopes before handing goal attachments to an agent", () =>
+  withServer(async (handler, calls) => {
+    const admin = await signIn(handler);
+    const paired = await send(handler, "POST", "/api/auth/pairing-token", admin, {
+      scopes: ["settings:write", "orchestration:read"],
+    });
+    expect(paired.status).toBe(200);
+    const restricted = await signIn(
+      handler,
+      ((await paired.json()) as { credential: string }).credential,
+    );
+    expect(
+      (
+        await send(handler, "POST", path, restricted, {
+          goal: "Read attached files",
+          requestId: "restricted-files",
+          materialIds: ["wbmat-00000000-0000-0000-0000-000000000000"],
         })
       ).status,
     ).toBe(403);

@@ -3,8 +3,12 @@ import * as Schema from "effect/Schema";
 const text = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(100_000));
 const requestId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200));
 
-export const SubmitWorkbenchGoal = Schema.Struct({ goal: text, requestId });
-export const SendWorkbenchGoalMessage = Schema.Struct({ text, requestId });
+export const WorkbenchGoalMaterialIds = Schema.Array(
+  Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128)),
+).check(Schema.isMaxLength(20));
+const materialIds = Schema.optional(WorkbenchGoalMaterialIds);
+export const SubmitWorkbenchGoal = Schema.Struct({ goal: text, requestId, materialIds });
+export const SendWorkbenchGoalMessage = Schema.Struct({ text, requestId, materialIds });
 export const WorkbenchGoalPlan = Schema.Struct({
   message: text,
   needsInput: Schema.Boolean,
@@ -26,12 +30,14 @@ export const WorkbenchGoalMessage = Schema.Struct({
   role: Schema.Literals(["user", "assistant"]),
   text: Schema.String,
   actorId: Schema.String,
+  materialIds,
 });
 export type WorkbenchGoalMessage = typeof WorkbenchGoalMessage.Type;
 
 export const WorkbenchGoalSnapshot = Schema.Struct({
   taskId: Schema.String,
   goal: Schema.String,
+  materialIds,
   status: Schema.Literals([
     "queued",
     "planning",

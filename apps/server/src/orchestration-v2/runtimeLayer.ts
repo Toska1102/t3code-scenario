@@ -347,6 +347,7 @@ const layerWorkflowsProvided = WorkflowRuntime.layer.pipe(
   Layer.provide(PeerMcpClient.layer.pipe(Layer.provideMerge(PeerLinks.layer))),
 );
 const layerWorkbenchGoalsProvided = WorkbenchGoals.layer.pipe(
+  Layer.provide(WorkbenchFiles.layerService),
   Layer.provide(GoalProject.layer.pipe(Layer.provide(layerProjectService))),
   Layer.provide(GoalStore.layerDatabase),
   Layer.provide(WorkflowAgentThreads.layer.pipe(Layer.provide(WorkbenchFiles.layerService))),

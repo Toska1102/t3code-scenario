@@ -1,8 +1,11 @@
+import * as NodeSqlite from "node:sqlite";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { DEFAULT_SERVER_SETTINGS, EnvironmentId } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, EnvironmentId, type ChatAttachment } from "@t3tools/contracts";
 import { ProjectRepository } from "@t3tools/workbench-core";
+import { SqliteWorkbenchStore } from "@t3tools/workbench-adapters";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -17,7 +20,12 @@ import { PeerMcpClient } from "../peer/PeerMcpClient.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import WorkflowsMigration from "../persistence/Migrations/110_Workflows.ts";
+import * as DispatchStore from "../workbench/WorkbenchDispatchStore.ts";
+import { GoalDatabase, openGoalStore } from "../workbench/WorkbenchGoalStore.ts";
 import * as Files from "../workbench/files/WorkbenchFiles.ts";
+import { layerTasks } from "../workbench/files/bootstrap.ts";
+import { layerKeyValues } from "./stepServices.ts";
 import { WorkflowAgents } from "./WorkflowAgents.ts";
 import * as WorkflowAgentThreads from "./WorkflowAgentThreads.ts";
 import { unavailable, WorkflowForge } from "./WorkflowForge.ts";
@@ -68,7 +76,7 @@ it.effect(
             materialIds: [material.materialId],
           });
         yield* files.remove({ projectId: "project", actor, materialId: material.materialId });
-        const received: (readonly { readonly id: string }[])[] = [];
+        const received: (readonly ChatAttachment[])[] = [];
         const threads = WorkflowAgentThreads.layer.pipe(
           Layer.provide(
             Layer.mergeAll(
@@ -102,7 +110,9 @@ it.effect(
                   }),
               }),
               Layer.mock(ThreadIssueService)({}),
-              Layer.mock(ProjectService)({ getById: () => Effect.succeedSome({} as never) }),
+              Layer.mock(ProjectService)({
+                getById: () => Effect.succeedSome({} as never),
+              }),
               Layer.mock(ServerSettingsService)({
                 getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
               }),
@@ -150,5 +160,218 @@ it.effect(
           assert.equal(yield* fs.readFileString(attachmentPath!), "provider receives these bytes");
         }
       }).pipe(Effect.provide(fileLayer));
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "root goal, leaf and clarification turns receive immutable pinned bytes after reopening file storage",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "wb-goal-thread-files-" });
+      const filename = `${root}/state.sqlite`;
+      const database = NodeSqliteClient.layer({ filename });
+      yield* WorkflowsMigration.pipe(Effect.provide(database));
+      const goalDatabase = yield* Effect.acquireRelease(
+        Effect.sync(() => new NodeSqlite.DatabaseSync(filename)),
+        (connection) => Effect.sync(() => connection.close()),
+      );
+      const infrastructure = Layer.mergeAll(
+        SqliteWorkbenchStore.layer,
+        DispatchStore.layer.pipe(Layer.provide(layerKeyValues)),
+        Layer.succeed(GoalDatabase, { database: goalDatabase }),
+      ).pipe(Layer.provide(database), Layer.provide(NodeCrypto.layer));
+      yield* Effect.gen(function* () {
+        const projects = yield* ProjectRepository.ProjectRepository;
+        yield* projects.insert(
+          {
+            id: "goal-project",
+            teamId: null,
+            name: "Hiring",
+            workDirectory: null,
+            createdAt: "2026-11-29T00:00:00.000Z",
+            updatedAt: "2026-11-29T00:00:00.000Z",
+            createdBy: "owner",
+            updatedBy: "owner",
+          },
+          "goal-project-request",
+        );
+        const goal = openGoalStore(goalDatabase).create("goal-project", "owner", {
+          goal: "Review applicants",
+          requestId: "root-goal-request",
+        });
+        const fileLayer = Files.layerAt({ storageRoot: `${root}/files` }).pipe(
+          Layer.provide(layerTasks),
+        );
+        const actor = { kind: "workbench-admin", userId: "owner" } as const;
+        const received: Array<{
+          readonly kind: "launch" | "continue";
+          readonly threadId: string;
+          readonly text: string;
+          readonly attachments: readonly ChatAttachment[];
+        }> = [];
+        const threadLayer = WorkflowAgentThreads.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.mock(ProviderRegistry)({}),
+              Layer.mock(ServerEnvironment)({
+                getEnvironmentId: Effect.succeed(EnvironmentId.make("local")),
+              }),
+              Layer.mock(ThreadManagementService)({
+                getThreadShell: () =>
+                  Effect.succeed({ projectId: "runtime-project", deletedAt: null } as never),
+                sendToThread: (request) =>
+                  Effect.sync(() => {
+                    received.push({ kind: "continue", ...request });
+                    return { run: { id: request.messageId } } as never;
+                  }),
+              }),
+              Layer.mock(ThreadLaunchService)({
+                launch: (request) =>
+                  Effect.sync(() => {
+                    assert(request.threadId !== undefined);
+                    assert(request.initialMessage !== undefined);
+                    received.push({
+                      kind: "launch",
+                      threadId: request.threadId,
+                      ...request.initialMessage,
+                    });
+                    return {
+                      threadId: request.threadId,
+                      projection: {
+                        runs: [
+                          {
+                            id: request.initialMessage.messageId,
+                            userMessageId: request.initialMessage.messageId,
+                          },
+                        ],
+                      },
+                    } as never;
+                  }),
+              }),
+              Layer.mock(ThreadIssueService)({}),
+              Layer.mock(ProjectService)({
+                getById: () => Effect.succeedSome({} as never),
+              }),
+              Layer.mock(ServerSettingsService)({
+                getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+              }),
+              Layer.mock(PeerLinks)({}),
+              Layer.mock(PeerMcpClient)({}),
+              Layer.succeed(WorkflowForge, unavailable),
+              NodeCrypto.layer,
+            ),
+          ),
+        );
+        const start = (step: string, materialIds: readonly string[], thread?: string) =>
+          Effect.flatMap(WorkflowAgents, (agents) =>
+            agents.start({
+              key: `workbench-goal/${goal.taskId}/${step}/0`,
+              origin: { runId: goal.taskId, workflow: "workbench-goal", step },
+              title: step,
+              prompt: step,
+              outputSchema: undefined,
+              model: thread === undefined ? { instanceId: "provider", model: "test" } : undefined,
+              project: thread === undefined ? "runtime-project" : undefined,
+              thread,
+              environment: undefined,
+              materials: {
+                projectId: goal.projectId,
+                taskId: goal.taskId,
+                ownerId: goal.actor,
+                materialIds,
+              },
+            }),
+          );
+        const initial = yield* Effect.gen(function* () {
+          const files = yield* Files.WorkbenchFiles;
+          const material = yield* files.stage({
+            scope: { kind: "project", projectId: goal.projectId },
+            actor,
+            file: {
+              name: "applicants.txt",
+              mimeType: "text/plain",
+              bytes: new TextEncoder().encode("Original applicant evidence"),
+            },
+          });
+          yield* files.capture({
+            projectId: goal.projectId,
+            taskId: goal.taskId,
+            actor,
+            materialIds: [material.materialId],
+          });
+          yield* files.remove({
+            projectId: goal.projectId,
+            actor,
+            materialId: material.materialId,
+          });
+          const turns = yield* Effect.gen(function* () {
+            const rootTurn = yield* start("plan", [material.materialId]);
+            const leafTurn = yield* start("research", [material.materialId]);
+            assert.notEqual(rootTurn.threadId, leafTurn.threadId);
+            return rootTurn;
+          }).pipe(Effect.provide(threadLayer));
+          return { materialId: material.materialId, rootThread: turns.threadId };
+        }).pipe(Effect.provide(fileLayer), Effect.scoped);
+        yield* Effect.gen(function* () {
+          const files = yield* Files.WorkbenchFiles;
+          assert.deepEqual(yield* files.list({ projectId: goal.projectId, actor }), []);
+          yield* start("synthesize", [initial.materialId], initial.rootThread);
+          const clarification = yield* files.stage({
+            scope: { kind: "project", projectId: goal.projectId },
+            actor,
+            file: {
+              name: "applicants.txt",
+              mimeType: "text/plain",
+              bytes: new TextEncoder().encode("Clarification: only interview finalists"),
+            },
+          });
+          const materialIds = [initial.materialId, clarification.materialId];
+          yield* files.capture({
+            projectId: goal.projectId,
+            taskId: goal.taskId,
+            actor,
+            materialIds,
+          });
+          yield* files.remove({
+            projectId: goal.projectId,
+            actor,
+            materialId: clarification.materialId,
+          });
+          yield* start("clarification", materialIds, initial.rootThread);
+          yield* start("research-after-clarification", materialIds);
+        }).pipe(Effect.provide(threadLayer.pipe(Layer.provideMerge(fileLayer))), Effect.scoped);
+        assert.deepEqual(
+          received.map(({ kind, text }) => [kind, text]),
+          [
+            ["launch", "plan"],
+            ["launch", "research"],
+            ["continue", "synthesize"],
+            ["continue", "clarification"],
+            ["launch", "research-after-clarification"],
+          ],
+        );
+        assert.equal(received[2]!.threadId, initial.rootThread);
+        assert.equal(received[3]!.threadId, initial.rootThread);
+        assert.equal(received[2]!.attachments[0]!.id, received[0]!.attachments[0]!.id);
+        assert.notEqual(received[1]!.attachments[0]!.id, received[0]!.attachments[0]!.id);
+        for (const [index, request] of received.entries()) {
+          const expected =
+            index < 3
+              ? ["Original applicant evidence"]
+              : ["Original applicant evidence", "Clarification: only interview finalists"];
+          assert.lengthOf(request.attachments, expected.length);
+          for (const [attachmentIndex, attachment] of request.attachments.entries()) {
+            assert.equal(attachment.type, "file");
+            assert.equal(attachment.name, "applicants.txt");
+            const attachmentPath = resolveAttachmentPathById({
+              attachmentsDir: `${root}/files/attachments`,
+              attachmentId: attachment.id,
+            });
+            assert.isNotNull(attachmentPath);
+            assert.equal(yield* fs.readFileString(attachmentPath!), expected[attachmentIndex]);
+          }
+        }
+      }).pipe(Effect.provide(infrastructure));
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

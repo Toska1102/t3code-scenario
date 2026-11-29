@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 import type {
   WorkbenchGoalMessage,
   WorkbenchGoalSnapshot,
+  SubmitWorkbenchGoal,
 } from "../../../../packages/contracts/src/workbenchGoals.ts";
 import { OrganizationDraft } from "@t3tools/contracts/workbenchOrganization";
 import { layerSchema } from "../../../../packages/workbench-adapters/src/sqlite/schema.ts";
@@ -56,7 +57,13 @@ export interface GoalState extends Omit<Mutable<WorkbenchGoalSnapshot>, "steps">
   rootThread?: string;
   executionContext?: GoalContext;
   planSaved: boolean;
-  messages: Array<{ requestId: string; text: string; handled: boolean; actorId?: string }>;
+  messages: Array<{
+    requestId: string;
+    text: string;
+    handled: boolean;
+    actorId?: string;
+    materialIds?: readonly string[];
+  }>;
 }
 
 export function recordGoalMessage(state: GoalState, entry: WorkbenchGoalMessage) {
@@ -72,6 +79,7 @@ export interface GoalActivity {
   output?: Schema.Json;
   failed?: boolean;
   attempt: number;
+  materialIds?: readonly string[];
 }
 
 export const goalKey = (value: unknown) => hashTelemetryId(JSON.stringify(value));
@@ -172,7 +180,13 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
   return {
     get,
     context,
-    create(projectId: string, actor: string, input: { goal: string; requestId: string }) {
+    byRequest(projectId: string, requestId: string) {
+      const row = database
+        .prepare("SELECT task_id FROM workbench_goals WHERE project_id = ? AND request_id = ?")
+        .get(projectId, requestId) as { task_id: string } | undefined;
+      return row ? get(row.task_id) : undefined;
+    },
+    create(projectId: string, actor: string, input: typeof SubmitWorkbenchGoal.Type) {
       return transaction(() => {
         const existing = database
           .prepare(
@@ -180,13 +194,20 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
           )
           .get(projectId, input.requestId) as { task_id: string; goal: string } | undefined;
         if (existing) {
-          if (existing.goal !== input.goal)
+          const task = get(existing.task_id);
+          if (
+            existing.goal !== input.goal ||
+            task.actor !== actor ||
+            JSON.stringify(
+              task.conversation?.find((entry) => entry.id === "goal")?.materialIds ?? [],
+            ) !== JSON.stringify(input.materialIds ?? [])
+          )
             throw new GoalError({
               status: 409,
               code: "idempotency_conflict",
               message: "This requestId already belongs to a different goal.",
             });
-          return get(existing.task_id);
+          return task;
         }
         const project = database
           .prepare("SELECT id FROM workbench_projects WHERE id = ?")
@@ -202,6 +223,7 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
           projectId,
           actor,
           goal: input.goal,
+          ...(input.materialIds?.length ? { materialIds: input.materialIds } : {}),
           status: "queued",
           message: "Goal accepted.",
           result: null,
@@ -210,7 +232,15 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
           revision: 0,
           planSaved: false,
           messages: [],
-          conversation: [{ id: "goal", role: "user", text: input.goal, actorId: actor }],
+          conversation: [
+            {
+              id: "goal",
+              role: "user",
+              text: input.goal,
+              actorId: actor,
+              ...(input.materialIds?.length ? { materialIds: input.materialIds } : {}),
+            },
+          ],
         };
         database
           .prepare("INSERT INTO workbench_goals VALUES (?, ?, ?, ?, ?)")

@@ -9,6 +9,7 @@ export interface RootGoalSnapshot {
   message: unknown;
   result: unknown;
   steps: Record<string, unknown>[];
+  materialIds?: readonly string[];
   replyPending?: boolean;
   conversation?: readonly WorkbenchGoalMessage[];
 }
@@ -37,7 +38,11 @@ async function post(path: string, body: object, signal: AbortSignal) {
 }
 
 export const rootGoalClient = {
-  async create(projectId: string, input: { goal: string; requestId: string }, signal: AbortSignal) {
+  async create(
+    projectId: string,
+    input: { goal: string; requestId: string; materialIds?: readonly string[] },
+    signal: AbortSignal,
+  ) {
     const result = await readResponse<unknown>(await post(projectPath(projectId), input, signal));
     if (!isRecord(result) || typeof result.taskId !== "string" || !result.taskId.trim())
       throw new Error("提交回执缺少任务编号。请重试以找回同一任务。");
@@ -69,6 +74,10 @@ export const rootGoalClient = {
       message: result.message,
       result: result.result,
       steps: result.steps,
+      ...(Array.isArray(result.materialIds) &&
+      result.materialIds.every((id) => typeof id === "string")
+        ? { materialIds: result.materialIds as string[] }
+        : {}),
       ...(result.replyPending === true && { replyPending: true }),
       ...(Array.isArray(result.conversation) &&
       result.conversation.every(
@@ -77,7 +86,10 @@ export const rootGoalClient = {
           typeof entry.id === "string" &&
           (entry.role === "user" || entry.role === "assistant") &&
           typeof entry.text === "string" &&
-          typeof entry.actorId === "string",
+          typeof entry.actorId === "string" &&
+          (entry.materialIds === undefined ||
+            (Array.isArray(entry.materialIds) &&
+              entry.materialIds.every((id) => typeof id === "string"))),
       )
         ? { conversation: result.conversation as WorkbenchGoalMessage[] }
         : {}),
@@ -86,7 +98,7 @@ export const rootGoalClient = {
   async message(
     projectId: string,
     taskId: string,
-    input: { text: string; requestId: string },
+    input: { text: string; requestId: string; materialIds?: readonly string[] },
     signal: AbortSignal,
   ) {
     const response = await post(`${taskPath(projectId, taskId)}/messages`, input, signal);

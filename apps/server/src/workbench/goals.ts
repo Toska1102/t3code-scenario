@@ -1,4 +1,10 @@
 import { WorkbenchActor } from "@t3tools/workbench-adapters";
+import {
+  AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
+  AuthOrchestrationReadScope,
+  AuthOrchestrationOperateScope,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -12,7 +18,8 @@ import {
   SubmitWorkbenchGoal,
 } from "../../../../packages/contracts/src/workbenchGoals.ts";
 import * as ServerHttp from "../http.ts";
-import { layerAuthenticatedAdmin } from "./auth.ts";
+import { layerAuthenticatedAdmin, WorkbenchAdminScopes } from "./auth.ts";
+import { failEnvironmentScopeRequired } from "../auth/http.ts";
 import { GoalError } from "./WorkbenchGoalStore.ts";
 import { WorkbenchGoals } from "./WorkbenchGoals.ts";
 
@@ -20,6 +27,19 @@ const json = (body: unknown, status = 200) =>
   HttpServerResponse.jsonUnsafe(body, { status, headers: { "cache-control": "no-store" } });
 const respond = (error: GoalError) =>
   json({ error: { code: error.code, message: error.message } }, error.status);
+const authorizeMaterials = Effect.fn("WorkbenchGoalsHttp.authorizeMaterials")(function* (
+  materialIds: readonly string[] | undefined,
+) {
+  if (!materialIds?.length) return;
+  const scopes = yield* WorkbenchAdminScopes;
+  for (const required of [
+    AuthFilesystemReadScope,
+    AuthFilesystemWriteScope,
+    AuthOrchestrationReadScope,
+    AuthOrchestrationOperateScope,
+  ])
+    if (!scopes.includes(required)) return yield* failEnvironmentScopeRequired(required);
+});
 const body = Effect.fn("WorkbenchGoalsHttp.body")(function* <Value, Encoded>(
   schema: Schema.Codec<Value, Encoded>,
 ) {
@@ -51,6 +71,7 @@ const submit = Effect.gen(function* () {
   const { subject } = yield* WorkbenchActor.WorkbenchActor;
   const { projectId } = yield* HttpRouter.params;
   const input = yield* body(SubmitWorkbenchGoal);
+  yield* authorizeMaterials(input.materialIds);
   return json(yield* (yield* WorkbenchGoals).submit(projectId!, subject, input));
 }).pipe(Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }));
 const get = Effect.gen(function* () {
@@ -69,6 +90,7 @@ const message = Effect.gen(function* () {
   const { subject } = yield* WorkbenchActor.WorkbenchActor;
   const { projectId, taskId } = yield* HttpRouter.params;
   const input = yield* body(SendWorkbenchGoalMessage);
+  yield* authorizeMaterials(input.materialIds);
   return json(yield* (yield* WorkbenchGoals).message(projectId!, taskId!, subject, input));
 }).pipe(Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }));
 

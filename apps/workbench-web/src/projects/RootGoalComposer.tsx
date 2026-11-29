@@ -1,7 +1,13 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import { useWorkbenchIdentity } from "../WorkbenchSession";
+import { createWorkbenchFilesClient } from "../files/filesClient";
+import { MaterialsPanel } from "../files/MaterialsPanel";
+import {
+  createMaterialsDraftController,
+  type MaterialsDraftItem,
+} from "../files/materialsDraftController";
 import type { Project } from "./productClient";
 import { routeHref } from "./productRoutes";
 import { rootGoalClient } from "./rootGoalClient";
@@ -9,7 +15,8 @@ import { rootGoalClient } from "./rootGoalClient";
 interface Draft {
   text: string;
   materials: string;
-  pending?: { text: string; requestId: string };
+  selected?: { name: string; materialId: string }[];
+  pending?: { text: string; requestId: string; materialIds?: readonly string[] } | undefined;
   receipt?: string;
 }
 
@@ -25,6 +32,16 @@ function readDraft(key: string): Draft {
       typeof value.materials === "string"
     ) {
       const pending = "pending" in value ? value.pending : null;
+      const selected =
+        "selected" in value && Array.isArray(value.selected)
+          ? value.selected.filter(
+              (item): item is { name: string; materialId: string } =>
+                item !== null &&
+                typeof item === "object" &&
+                typeof item.name === "string" &&
+                typeof item.materialId === "string",
+            )
+          : [];
       const receipt =
         "receipt" in value && typeof value.receipt === "string" && value.receipt
           ? { receipt: value.receipt }
@@ -40,10 +57,19 @@ function readDraft(key: string): Draft {
         return {
           text: value.text,
           materials: value.materials,
-          pending: { text: pending.text, requestId: pending.requestId },
+          selected,
+          pending: {
+            text: pending.text,
+            requestId: pending.requestId,
+            ...("materialIds" in pending &&
+            Array.isArray(pending.materialIds) &&
+            pending.materialIds.every((id) => typeof id === "string")
+              ? { materialIds: pending.materialIds as string[] }
+              : {}),
+          },
           ...receipt,
         };
-      return { text: value.text, materials: value.materials, ...receipt };
+      return { text: value.text, materials: value.materials, selected, ...receipt };
     }
   } catch {}
   return { text: "", materials: "" };
@@ -92,21 +118,75 @@ function ScopedRootComposer({
   const [materialsOpen, setMaterialsOpen] = useState(() =>
     Boolean(readDraft(storageKey).materials),
   );
+  const currentDraft = useRef(draft);
+  const [materialsController] = useState(createMaterialsDraftController);
+  const materialsState = useSyncExternalStore(
+    materialsController.subscribe,
+    materialsController.getState,
+  );
+  const [filesClient] = useState(() => createWorkbenchFilesClient(project.id));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [sent, setSent] = useState(false);
   const request = useRef<AbortController | null>(null);
-  useEffect(() => () => request.current?.abort(), []);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      request.current?.abort();
+    };
+  }, []);
   function update(next: Draft) {
+    currentDraft.current = next;
     storeDraft(storageKey, next);
     setDraft(next);
     setSent(false);
   }
+  async function upload(item: MaterialsDraftItem) {
+    const selected = currentDraft.current.selected ?? [];
+    if (
+      selected.length >= materialsController.limits.maxMaterialsPerScope &&
+      !item.previousMaterialId
+    )
+      throw new Error("每次最多附上 20 个文件，请移除文件后重试。");
+    const { previousMaterialId, ...uploadItem } = item;
+    const material = await filesClient.upload({
+      ...uploadItem,
+      ...(previousMaterialId ? { previousMaterialId } : {}),
+    });
+    if (mounted.current) {
+      const latest = currentDraft.current;
+      update({
+        ...latest,
+        selected: [
+          ...(latest.selected ?? []).filter(
+            (receipt) => receipt.materialId !== item.previousMaterialId,
+          ),
+          { name: item.name, materialId: material.materialId },
+        ],
+      });
+    }
+    return material;
+  }
+  function removeMaterial(materialId: string) {
+    const latest = currentDraft.current;
+    update({
+      ...latest,
+      selected: (latest.selected ?? []).filter((item) => item.materialId !== materialId),
+    });
+  }
+  const unsettledMaterials = materialsState.items.some((item) => item.status !== "uploaded");
+  const tooManyMaterials =
+    (draft.selected?.length ?? 0) > materialsController.limits.maxMaterialsPerScope;
+  const filesDisabled = busy || Boolean(draft.pending) || (!taskId && !project.teamId);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (
       (request.current && !request.current.signal.aborted) ||
       !draft.text.trim() ||
+      unsettledMaterials ||
+      tooManyMaterials ||
       (!taskId && !project.teamId)
     )
       return;
@@ -114,7 +194,12 @@ function ScopedRootComposer({
       taskId || !draft.materials.trim()
         ? draft.text.trim()
         : `${draft.text.trim()}\n\n补充材料\n${draft.materials.trim()}`;
-    const pending = draft.pending ?? { text, requestId: SecureRandom.uuidV4Unsafe() };
+    const materialIds = draft.selected?.map((item) => item.materialId);
+    const pending = draft.pending ?? {
+      text,
+      requestId: SecureRandom.uuidV4Unsafe(),
+      ...(materialIds?.length ? { materialIds } : {}),
+    };
     update({ ...draft, pending });
     const controller = new AbortController();
     request.current = controller;
@@ -122,23 +207,26 @@ function ScopedRootComposer({
     setError(undefined);
     try {
       if (taskId) {
-        await rootGoalClient.message(
-          project.id,
-          taskId,
-          { text: pending.text, requestId: pending.requestId },
-          controller.signal,
-        );
+        await rootGoalClient.message(project.id, taskId, { ...pending }, controller.signal);
         if (controller.signal.aborted) return;
+        for (const item of materialsController.getState().items)
+          materialsController.remove(item.localId);
         update({ text: "", materials: "" });
         setSent(true);
         onSent?.();
       } else {
         const created = await rootGoalClient.create(
           project.id,
-          { goal: pending.text, requestId: pending.requestId },
+          {
+            goal: pending.text,
+            requestId: pending.requestId,
+            ...(pending.materialIds ? { materialIds: pending.materialIds } : {}),
+          },
           controller.signal,
         );
         if (controller.signal.aborted) return;
+        for (const item of materialsController.getState().items)
+          materialsController.remove(item.localId);
         update({ text: "", materials: "", receipt: created });
         window.location.hash = routeHref({
           page: "goal-task",
@@ -154,7 +242,7 @@ function ScopedRootComposer({
         "status" in cause &&
         (cause.status === 400 || cause.status === 422)
       )
-        update({ text: draft.text, materials: draft.materials });
+        update({ ...draft, pending: undefined });
       setError(cause instanceof Error ? cause.message : "发送失败，请重试。");
     } finally {
       if (!controller.signal.aborted) {
@@ -185,6 +273,34 @@ function ScopedRootComposer({
           查看最近提交的任务 · {draft.receipt}
         </a>
       )}
+      <MaterialsPanel
+        controller={materialsController}
+        label="目标附件"
+        emptyText="可上传文件给根节点，也可继续粘贴补充材料。"
+        onUpload={upload}
+        onRemoveUploaded={removeMaterial}
+        disabled={filesDisabled}
+      />
+      {(draft.selected ?? [])
+        .filter(
+          (receipt) => !materialsState.items.some((item) => item.materialId === receipt.materialId),
+        )
+        .map((receipt) => (
+          <div key={receipt.materialId} className="product-title-row">
+            <span>{receipt.name}</span>
+            <span>已附上</span>
+            <button
+              type="button"
+              className="product-button"
+              aria-label={`移除 ${receipt.name}`}
+              disabled={filesDisabled}
+              onClick={() => removeMaterial(receipt.materialId)}
+            >
+              移除
+            </button>
+          </div>
+        ))}
+      {tooManyMaterials && <p role="alert">每次最多附上 20 个文件，请移除文件后重试。</p>}
       {!taskId && !project.teamId && (
         <p role="status">请先在项目设置选择团队，再向团队根节点提交目标。</p>
       )}
@@ -242,7 +358,13 @@ function ScopedRootComposer({
         <button
           className="product-button product-primary"
           type="submit"
-          disabled={busy || !draft.text.trim() || (!taskId && !project.teamId)}
+          disabled={
+            busy ||
+            unsettledMaterials ||
+            tooManyMaterials ||
+            !draft.text.trim() ||
+            (!taskId && !project.teamId)
+          }
         >
           {busy ? "发送中…" : draft.pending ? "重试原提交" : taskId ? "发送给根节点" : "交给根节点"}
         </button>

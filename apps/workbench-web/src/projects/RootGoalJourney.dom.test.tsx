@@ -73,9 +73,21 @@ it("handles exact open root reviews and reloads only persisted root-user convers
         message: "等待评审",
         result: null,
         conversation: [
-          { id: "goal", role: "user", text: "原始目标", actorId: "original-author" },
+          {
+            id: "goal",
+            role: "user",
+            text: "原始目标",
+            actorId: "original-author",
+            materialIds: ["wbmat-original"],
+          },
           { id: "question", role: "assistant", text: "请补充地区", actorId: "root" },
-          { id: "answer", role: "user", text: "上海", actorId: "answer-author" },
+          {
+            id: "answer",
+            role: "user",
+            text: "上海",
+            actorId: "answer-author",
+            materialIds: ["wbmat-answer"],
+          },
         ],
         steps: [{ id: "evidence", status: "succeeded", output: "Internal leaf output" }],
       });
@@ -153,6 +165,11 @@ it("handles exact open root reviews and reloads only persisted root-user convers
   expect(transcript.textContent).toContain("original-author");
   expect(transcript.textContent).toContain("answer-author");
   expect(transcript.textContent).not.toContain("Internal leaf output");
+  const downloads = [...transcript.querySelectorAll<HTMLAnchorElement>("a[download]")];
+  expect(downloads.map((link) => link.getAttribute("href"))).toEqual([
+    "/api/workbench/projects/project-a/tasks/review-goal/materials/wbmat-original/download",
+    "/api/workbench/projects/project-a/tasks/review-goal/materials/wbmat-answer/download",
+  ]);
   await vi.waitFor(() =>
     expect(screen.container.querySelector('[aria-label="评审历史"]')?.textContent).toContain(
       "actual-admin",

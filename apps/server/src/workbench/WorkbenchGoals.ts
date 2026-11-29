@@ -8,6 +8,9 @@ import * as Scope from "effect/Scope";
 import {
   WorkbenchGoalPlan,
   WorkbenchGoalSnapshot,
+  WorkbenchGoalMaterialIds,
+  type SubmitWorkbenchGoal,
+  type SendWorkbenchGoalMessage,
 } from "../../../../packages/contracts/src/workbenchGoals.ts";
 import {
   validateOrganization,
@@ -24,6 +27,7 @@ import { layersOf } from "../workflows/workbenchExecutor.ts";
 import { checkDispatch } from "./WorkbenchDispatch.ts";
 import { ExecutionSnapshot, SnapshotStep } from "./WorkbenchSchema.ts";
 import { GoalProject } from "./goalProjectLocation.ts";
+import { WorkbenchFiles, type WorkbenchFilesError } from "./files/WorkbenchFiles.ts";
 import {
   GoalDatabase,
   GoalError,
@@ -39,7 +43,7 @@ export class WorkbenchGoals extends Context.Service<
     readonly submit: (
       projectId: string,
       actor: string,
-      input: { goal: string; requestId: string },
+      input: typeof SubmitWorkbenchGoal.Type,
     ) => Effect.Effect<{ taskId: string }, GoalError>;
     readonly get: (
       projectId: string,
@@ -49,7 +53,7 @@ export class WorkbenchGoals extends Context.Service<
       projectId: string,
       taskId: string,
       actor: string,
-      input: { text: string; requestId: string },
+      input: typeof SendWorkbenchGoalMessage.Type,
     ) => Effect.Effect<{ taskId: string }, GoalError>;
     readonly wakePending: Effect.Effect<void>;
     readonly awaitIdle: (taskId: string) => Effect.Effect<void>;
@@ -78,6 +82,7 @@ const make = Effect.gen(function* () {
   const review = createWorkbenchReviewService({ store: reviewStore });
   const workspaces = yield* GoalProject;
   const agents = yield* WorkflowAgents;
+  const files = yield* WorkbenchFiles;
   const providers = yield* ProviderRegistry;
   const checks = yield* WorkflowProviderChecks.make;
   const scope = yield* Scope.Scope;
@@ -95,6 +100,45 @@ const make = Effect.gen(function* () {
     );
   const change = (taskId: string, action: (state: GoalState) => void) =>
     io(() => store.mutate(taskId, action));
+  const fileFailure = (cause: WorkbenchFilesError) =>
+    new GoalError({
+      status:
+        cause.code === "not_found"
+          ? 404
+          : cause.code === "invalid"
+            ? 422
+            : cause.code === "conflict"
+              ? 409
+              : 503,
+      code: `materials_${cause.code}`,
+      message: cause.message,
+      cause,
+    });
+  const validateMaterials = Effect.fn("WorkbenchGoals.validateMaterials")(function* (
+    projectId: string,
+    actor: string,
+    materialIds: readonly string[],
+  ) {
+    if (!Schema.is(WorkbenchGoalMaterialIds)(materialIds))
+      return yield* invalid("Attach at most 20 valid file receipts to a goal.");
+    yield* Effect.forEach(
+      materialIds,
+      (materialId) =>
+        files
+          .read({ projectId, actor: { kind: "workbench-admin", userId: actor }, materialId })
+          .pipe(Effect.mapError(fileFailure)),
+      { discard: true },
+    );
+  });
+  const capture = (task: GoalState) =>
+    files
+      .capture({
+        projectId: task.projectId,
+        taskId: task.taskId,
+        actor: { kind: "workbench-admin", userId: task.actor },
+        materialIds: task.materialIds ?? [],
+      })
+      .pipe(Effect.mapError(fileFailure));
 
   const binding = Effect.fn("WorkbenchGoals.binding")(function* (node: OrgNode | undefined) {
     if (!node || node.assignee?.kind !== "agent" || !node.models[0]?.trim()) {
@@ -158,6 +202,10 @@ const make = Effect.gen(function* () {
     if (activity.failed) activity = { attempt: activity.attempt + 1 };
     let turn = activity.turn;
     if (!turn) {
+      if (activity.materialIds === undefined) {
+        activity = { ...activity, materialIds: task.materialIds ?? [] };
+        yield* io(() => store.saveActivity(taskId, activityKey, activity));
+      }
       const thread = root ? task.rootThread : undefined;
       const project =
         thread === undefined
@@ -186,6 +234,12 @@ const make = Effect.gen(function* () {
           project,
           environment: undefined,
           thread,
+          materials: {
+            projectId: task.projectId,
+            taskId,
+            ownerId: task.actor,
+            materialIds: activity.materialIds ?? [],
+          },
         })
         .pipe(
           Effect.mapError(
@@ -237,6 +291,7 @@ const make = Effect.gen(function* () {
 
   const execute = Effect.fn("WorkbenchGoals.execute")(function* (taskId: string) {
     let task = yield* io(() => store.get(taskId));
+    yield* capture(task);
     const context = task.executionContext ?? (yield* io(() => store.context(task.projectId)));
     if (validateOrganization(context.organization).length > 0)
       return yield* invalid(
@@ -597,13 +652,16 @@ const make = Effect.gen(function* () {
     submit: Effect.fn("WorkbenchGoals.submit")(function* (projectId, actor, input) {
       if (!input.goal.trim() || !input.requestId.trim())
         return yield* invalid("A nonblank goal and requestId are required.");
+      const existing = yield* io(() => store.byRequest(projectId, input.requestId));
+      if (!existing) yield* validateMaterials(projectId, actor, input.materialIds ?? []);
       const task = yield* io(() => store.create(projectId, actor, input));
+      yield* capture(task);
       if (task.status !== "completed" && task.status !== "waiting_input") yield* wake(task.taskId);
       return { taskId: task.taskId };
     }),
     get: Effect.fn("WorkbenchGoals.get")(function* (projectId, taskId) {
       const task = yield* scopedTask(projectId, taskId);
-      const { taskId: id, goal, status, message, result, steps, conversation } = task;
+      const { taskId: id, goal, status, message, result, steps, conversation, materialIds } = task;
       return {
         taskId: id,
         goal,
@@ -611,20 +669,42 @@ const make = Effect.gen(function* () {
         message,
         result,
         steps,
+        ...(materialIds && { materialIds }),
         ...(conversation && { conversation }),
         ...(active.has(taskId) &&
           task.messages.some((entry) => !entry.handled) && { replyPending: true }),
       };
     }),
     message: Effect.fn("WorkbenchGoals.message")(function* (projectId, taskId, actor, input) {
-      yield* scopedTask(projectId, taskId);
+      const task = yield* scopedTask(projectId, taskId);
       if (!input.text.trim() || !input.requestId.trim())
         return yield* invalid("A nonblank message and requestId are required.");
-      yield* change(taskId, (state) => {
+      if (task.actor !== actor && input.materialIds?.length)
+        return yield* new GoalError({
+          status: 404,
+          code: "not_found",
+          message: "The goal was not found for this actor.",
+        });
+      const previous = task.messages.find((item) => item.requestId === input.requestId);
+      if (!previous) {
+        const materialIds = [
+          ...new Set([...(task.materialIds ?? []), ...(input.materialIds ?? [])]),
+        ];
+        if (!Schema.is(WorkbenchGoalMaterialIds)(materialIds))
+          return yield* invalid("Attach at most 20 files to a goal conversation.");
+        yield* validateMaterials(
+          projectId,
+          actor,
+          (input.materialIds ?? []).filter((id) => !task.materialIds?.includes(id)),
+        );
+      }
+      const saved = yield* change(taskId, (state) => {
         const existing = state.messages.find((item) => item.requestId === input.requestId);
         if (
           existing &&
           (existing.text !== input.text ||
+            JSON.stringify(existing.materialIds ?? []) !==
+              JSON.stringify(input.materialIds ?? []) ||
             (existing.actorId !== undefined && existing.actorId !== actor))
         )
           throw new GoalError({
@@ -633,15 +713,29 @@ const make = Effect.gen(function* () {
             message: "This requestId already belongs to a different message.",
           });
         if (!existing) {
-          state.messages.push({ ...input, handled: false, actorId: actor });
+          const materialIds = [
+            ...new Set([...(state.materialIds ?? []), ...(input.materialIds ?? [])]),
+          ];
+          if (!Schema.is(WorkbenchGoalMaterialIds)(materialIds))
+            throw invalid("Attach at most 20 files to a goal conversation.");
+          if (materialIds.length) state.materialIds = materialIds;
+          state.messages.push({
+            text: input.text,
+            requestId: input.requestId,
+            materialIds: input.materialIds ?? [],
+            handled: false,
+            actorId: actor,
+          });
           recordGoalMessage(state, {
             id: `user/${input.requestId}`,
             role: "user",
             text: input.text,
             actorId: actor,
+            ...(input.materialIds?.length ? { materialIds: input.materialIds } : {}),
           });
         }
       });
+      yield* capture(saved);
       yield* wake(taskId);
       return { taskId };
     }),
