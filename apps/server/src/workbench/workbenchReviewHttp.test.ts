@@ -158,6 +158,10 @@ it.effect(
         (yield* send("/api/workbench/reviews/decide", cookie, { ...input, attempt: -1 })).status,
       ).toBe(400);
       expect(yield* Effect.promise(() => queue.json())).toEqual({ reviews: [] });
+      const actorSnapshot = yield* send("/api/workbench/tasks/task-025/review", cookie);
+      const { currentUserId } = (yield* Effect.promise(() => actorSnapshot.json())) as {
+        currentUserId: string;
+      };
       writer.exec("BEGIN IMMEDIATE");
       const pending = yield* Effect.forkScoped(
         send("/api/workbench/reviews/decide", cookie, input),
@@ -168,7 +172,7 @@ it.effect(
       expect(result.status).toBe(200);
       const body = yield* Effect.promise(() => result.json());
       expect(body).toMatchObject({
-        review: { assignedReviewerId: "reviewer", decidedByActorId: "reusable-dev-token" },
+        review: { assignedReviewerId: "reviewer", decidedByActorId: currentUserId },
       });
       const retry = yield* send("/api/workbench/reviews/decide", cookie, input);
       expect(retry.status).toBe(200);
@@ -184,5 +188,47 @@ it.effect(
       expect(yield* Effect.promise(() => snapshot.json())).toMatchObject({
         task: { stepRuns: { review: { status: "approved" } } },
       });
+      const operators: { cookie: string; id: string; taskId: string }[] = [];
+      for (const taskId of ["operator-one-task", "operator-two-task"]) {
+        const link = yield* send("/api/auth/pairing-token", cookie, {
+          label: "Review operator",
+        });
+        expect(link.status).toBe(200);
+        const login = yield* send(
+          "/api/auth/browser-session", undefined, yield* Effect.promise(() => link.json()),
+        );
+        expect(login.status).toBe(200);
+        const operatorCookie = login.headers.getSetCookie()[0]!.split(";", 1)[0]!;
+        const operatorSnapshot = yield* send("/api/workbench/tasks/task-025/review", operatorCookie);
+        const { currentUserId: id } = (yield* Effect.promise(() => operatorSnapshot.json())) as {
+          currentUserId: string;
+        };
+        expect(id).not.toBe("one-time-token");
+        operators.push({ cookie: operatorCookie, id, taskId });
+        service.createTask({
+          taskId,
+          steps: [
+            { stepId: "draft", dependsOn: [], executor: "Codex" },
+            { stepId: "review", dependsOn: ["draft"], executor: "HR", reviewerId: id },
+          ],
+        });
+        service.completeStep({ taskId, stepId: "draft" });
+      }
+      expect(new Set(operators.map((operator) => operator.id)).size).toBe(2);
+      for (const operator of operators) {
+        const ownQueue = yield* send("/api/workbench/reviews?reviewerId=one-time-token", operator.cookie);
+        expect(yield* Effect.promise(() => ownQueue.json())).toMatchObject({
+          reviews: [{ taskId: operator.taskId, assignedReviewerId: operator.id }],
+        });
+        const deputy = operators.find((other) => other !== operator)!;
+        const decided = yield* send("/api/workbench/reviews/decide", deputy.cookie, {
+          taskId: operator.taskId, stepId: "review", attempt: 1, decision: "approve",
+          requestId: "same-request-id", actorId: operator.id,
+        });
+        expect(decided.status).toBe(200);
+        expect(yield* Effect.promise(() => decided.json())).toMatchObject({
+          review: { assignedReviewerId: operator.id, decidedByActorId: deputy.id },
+        });
+      }
     }).pipe(Effect.provide(NodeServices.layer)),
 );

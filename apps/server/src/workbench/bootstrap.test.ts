@@ -231,6 +231,12 @@ it.effect(
 const activityFixture = Layer.effectDiscard(
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    const auth = yield* EnvironmentAuth.EnvironmentAuth;
+    const session = yield* auth.authenticateHttpRequest({
+      cookies: {},
+      headers: { authorization: `Bearer ${DEV_TOKEN}` },
+    } as Parameters<typeof auth.authenticateHttpRequest>[0]);
+    const reviewerId = yield* auth.workbenchReviewerId(session);
     for (const id of ["activity-a", "activity-b"]) {
       yield* sql`INSERT INTO workbench_projects(id,request_id,name,created_at,updated_at,created_by,updated_by)
       VALUES (${id}, ${id}, ${id}, '2026-11-29', '2026-11-29', 'fixture', 'fixture')`;
@@ -266,16 +272,22 @@ const activityFixture = Layer.effectDiscard(
       yield* sql`INSERT INTO workflow_store VALUES(${"workbench/task-by-key/" + id},${value},'2026-11-29')`;
     }
     for (const [taskId, stepId, status, assignedReviewerId] of [
-      ["manual-old", "review-1", "open", "reusable-dev-token"],
-      ["manual-old", "review-2", "open", "reusable-dev-token"],
+      ["manual-old", "review-1", "open", reviewerId],
+      ["manual-old", "review-2", "open", reviewerId],
       ["manual-new", "review-3", "open", "someone-else"],
-      ["goal-a", "review-4", "invalidated", "reusable-dev-token"],
-      ["goal-b", "review-5", "open", "reusable-dev-token"],
+      ["goal-a", "review-4", "invalidated", reviewerId],
+      ["goal-b", "review-5", "open", reviewerId],
     ]) {
       yield* sql`INSERT INTO workbench_reviews VALUES(${taskId},${stepId},1,${JSON.stringify({ status, assignedReviewerId })})`;
     }
   }).pipe(Effect.orDie),
-).pipe(Layer.provide(layerSchema), Layer.provide(SqlitePersistence.layerMemory), Layer.orDie);
+).pipe(
+  Layer.provide(layerEnvironmentAuth),
+  Layer.provide(layerSchema),
+  Layer.provide(SqlitePersistence.layerMemory),
+  Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.orDie,
+);
 
 it.effect(
   "activity merges durable goals and manual tasks, pins exact project versions and ignores forged review actors",

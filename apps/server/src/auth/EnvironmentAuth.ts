@@ -528,6 +528,9 @@ export class EnvironmentAuth extends Context.Service<
   {
     readonly getDescriptor: () => Effect.Effect<ServerAuthDescriptor>;
     readonly requestReplayScope: (session: AuthenticatedSession) => Effect.Effect<string>;
+    readonly workbenchReviewerId: (
+      session: Pick<AuthenticatedSession, "subject" | "sessionId">,
+    ) => Effect.Effect<string>;
     readonly getSessionState: (
       request: HttpServerRequest.HttpServerRequest,
     ) => Effect.Effect<AuthSessionState, ServerAuthInternalError>;
@@ -859,6 +862,13 @@ export const make = Effect.gen(function* () {
   );
   const requestReplayScope: EnvironmentAuth["Service"]["requestReplayScope"] = (session) =>
     replaySigner.sign(JSON.stringify(requestReplayIdentity(session)));
+  const workbenchReviewerId: EnvironmentAuth["Service"]["workbenchReviewerId"] =
+    Effect.fnUntraced(function* (session) {
+      const identity = requestReplayIdentity(session);
+      if (identity[0] === "subject") return identity[1];
+      const signature = yield* replaySigner.sign(JSON.stringify(["workbench-reviewer", ...identity]));
+      return `reviewer-session:${signature}`;
+    });
 
   const authenticateToken = (
     token: string,
@@ -1804,6 +1814,7 @@ export const make = Effect.gen(function* () {
     }),
     getSessionState,
     requestReplayScope,
+    workbenchReviewerId,
     createBrowserSession,
     exchangeBootstrapCredentialForAccessToken,
     renewAccessToken,

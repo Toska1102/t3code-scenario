@@ -43,7 +43,7 @@ const authenticateAdmin = Effect.gen(function* () {
     return yield* failEnvironmentScopeRequired(AuthOrchestrationReadScope);
   if (request.method === "POST" && !session.scopes.includes(AuthOrchestrationOperateScope))
     return yield* failEnvironmentScopeRequired(AuthOrchestrationOperateScope);
-  return session.subject;
+  return yield* auth.workbenchReviewerId(session);
 });
 
 const respond = Effect.fn("WorkbenchReviewHttp.respond")(

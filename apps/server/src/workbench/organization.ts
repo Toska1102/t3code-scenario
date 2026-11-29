@@ -41,11 +41,13 @@ const get = Effect.gen(function* () {
 }).pipe(Effect.catchTags({ OrganizationRequestError: respond }));
 
 const people = Effect.gen(function* () {
-  const { subject } = yield* WorkbenchActor.WorkbenchActor;
+  const actor = yield* WorkbenchActor.WorkbenchActor;
+  const { subject } = actor;
+  const reviewerId = actor.reviewerId ?? subject;
   const { teamId } = yield* HttpRouter.params;
   const service = yield* OrganizationService.OrganizationService;
   const stored = yield* service.load(teamId!, subject);
-  const ids = new Set([subject]);
+  const ids = new Set([reviewerId]);
   const scopes = yield* WorkbenchAdminScopes;
   if (scopes.includes(AuthAccessReadScope)) {
     const auth = yield* EnvironmentAuth.EnvironmentAuth;
@@ -68,13 +70,13 @@ const people = Effect.gen(function* () {
           (scope) => session.scopes.includes(scope),
         )
       )
-        ids.add(session.subject);
+        ids.add(yield* auth.workbenchReviewerId(session));
     }
   }
   for (const { assignee } of stored.organization.nodes) {
     if (assignee?.kind === "person") ids.add(assignee.personId);
   }
-  return json({ people: [...ids].map((id) => ({ id, name: id === subject ? "我" : id })) });
+  return json({ people: [...ids].map((id) => ({ id, name: id === reviewerId ? "我" : id })) });
 }).pipe(Effect.catchTags({ OrganizationRequestError: respond }));
 
 const put = Effect.gen(function* () {

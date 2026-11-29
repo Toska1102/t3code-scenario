@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   authScopeResponse,
   AuthAdministrativeClientScopes,
+  AuthSessionId,
   connectDeviceVerificationCode,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
@@ -82,6 +83,32 @@ const requestMetadata = {
 it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
   "EnvironmentAuth.layer",
   (it) => {
+    it.effect("keeps reviewer identities private and scoped to actual sessions for shared issuance labels", () =>
+      Effect.gen(function* () {
+        const auth = yield* EnvironmentAuth.EnvironmentAuth;
+        const first = AuthSessionId.make("private-session-one");
+        const second = AuthSessionId.make("private-session-two");
+        for (const subject of [
+          "browser", "cli", "cli-issued-session", "desktop-bootstrap",
+          "administrative-bootstrap", "one-time-token", "cloud-connect",
+          "reusable-dev-token", "reusable-dev-token-child", "mcp-client", "", "  ",
+          "mcp-approval:private-client",
+        ]) {
+          const identity = yield* auth.workbenchReviewerId({ subject, sessionId: first });
+          expect(identity).not.toBe(subject);
+          expect(identity).not.toContain(first);
+          expect(identity).not.toContain("private-client");
+          expect(yield* auth.workbenchReviewerId({ subject, sessionId: first })).toBe(identity);
+          expect(yield* auth.workbenchReviewerId({ subject, sessionId: second })).not.toBe(identity);
+        }
+        for (const sessionId of [first, second]) {
+          expect(yield* auth.workbenchReviewerId({ subject: "assigned-operator", sessionId })).toBe(
+            "assigned-operator",
+          );
+        }
+      }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
     it.effect("uses the reusable dev cookie without overriding a normal scoped cookie", () =>
       Effect.gen(function* () {
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
@@ -457,7 +484,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
 
         const paired = yield* pair(key.thumbprint);
         expect(paired.expires_in).toBe(60 * 60);
-        const { sessionId } = yield* sessions.verify(paired.access_token);
+        const pairedSession = yield* sessions.verify(paired.access_token);
+        const { sessionId } = pairedSession;
+        const reviewerId = yield* serverAuth.workbenchReviewerId(pairedSession);
         const pairedAt = (yield* DateTime.now).epochMilliseconds;
         // Listed for the whole renewal window, so an idle device can still be revoked.
         expect(yield* sessionExpiry(sessionId)).toBe(pairedAt + 30 * 24 * 60 * 60 * 1000);
@@ -480,6 +509,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         expect(renewed.scope).toBe("orchestration:read");
         const verified = yield* sessions.verify(renewed.access_token);
         expect(verified.sessionId).toBe(sessionId);
+        expect(yield* serverAuth.workbenchReviewerId(verified)).toBe(reviewerId);
         expect(yield* sessionExpiry(sessionId)).toBe(pairedAt + 50 * 24 * 60 * 60 * 1000);
 
         const refused = (token: string, thumbprint: string) =>

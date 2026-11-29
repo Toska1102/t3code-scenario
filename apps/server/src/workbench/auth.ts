@@ -44,7 +44,10 @@ const authenticateAdmin = Effect.fn("WorkbenchAuth.authenticateAdmin")(function*
     if (!session.scopes.includes(scope)) return yield* failEnvironmentScopeRequired(scope);
   }
   return {
-    actor: WorkbenchActor.WorkbenchActor.of({ subject: session.subject }),
+    actor: WorkbenchActor.WorkbenchActor.of({
+      subject: session.subject,
+      reviewerId: yield* serverAuth.workbenchReviewerId(session),
+    }),
     scopes: session.scopes,
   };
 });

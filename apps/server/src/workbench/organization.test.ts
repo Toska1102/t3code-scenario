@@ -202,26 +202,42 @@ it.effect("offers the authenticated actor as a review assignee for an existing t
     const db = new NodeSqlite.DatabaseSync(databasePath(), { readOnly: true });
     try {
       const session = db.prepare("SELECT subject FROM auth_sessions LIMIT 1").get();
-      expect(await reply.json()).toEqual({ people: [{ id: session?.subject, name: "我" }] });
-      const pairing = await send(handler, "POST", "/api/auth/pairing-token", admin, {
-        scopes: ["settings:write", "orchestration:read", "orchestration:operate"],
-      });
-      const paired = await signIn(
-        handler,
-        ((await pairing.json()) as { credential: string }).credential,
-      );
-      const directory = (await (await send(handler, "GET", url, paired)).json()) as {
-        people: { id: string; name: string }[];
-      };
-      expect(directory.people).toHaveLength(1);
-      const pairedSubject = directory.people[0]!.id;
-      expect(pairedSubject).not.toBe(session?.subject);
+      const self = (await reply.json()) as { people: { id: string; name: string }[] };
+      const adminId = self.people[0]!.id;
+      expect(self).toEqual({ people: [{ id: adminId, name: "我" }] });
+      expect(adminId).not.toBe(session?.subject);
+      const pairedIds: string[] = [];
+      for (const operator of [1, 2]) {
+        const pairing = await send(handler, "POST", "/api/auth/pairing-token", admin, {
+          label: "Review operator",
+          scopes: ["settings:write", "orchestration:read", "orchestration:operate"],
+        });
+        expect(pairing.status).toBe(200);
+        const paired = await signIn(
+          handler,
+          ((await pairing.json()) as { credential: string }).credential,
+        );
+        const directory = (await (await send(handler, "GET", url, paired)).json()) as {
+          people: { id: string; name: string }[];
+        };
+        expect(directory.people).toHaveLength(1);
+        const id = directory.people[0]!.id;
+        expect(directory).toEqual({ people: [{ id, name: "我" }] });
+        expect(id).not.toBe("one-time-token");
+        expect(pairedIds).toHaveLength(operator - 1);
+        pairedIds.push(id);
+      }
+      expect(new Set([adminId, ...pairedIds]).size).toBe(3);
       expect(await (await send(handler, "GET", url, admin)).json()).toEqual({
-        people: [
-          { id: session?.subject, name: "我" },
-          { id: pairedSubject, name: pairedSubject },
-        ],
+        people: expect.arrayContaining([
+          { id: adminId, name: "我" },
+          ...pairedIds.map((id) => ({ id, name: id })),
+        ]),
       });
+      const publicDirectory = JSON.stringify(await (await send(handler, "GET", url, admin)).json());
+      for (const row of db.prepare("SELECT session_id FROM auth_sessions").all()) {
+        expect(publicDirectory).not.toContain(String(row.session_id));
+      }
     } finally {
       db.close();
     }

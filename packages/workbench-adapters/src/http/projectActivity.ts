@@ -8,9 +8,12 @@ import { failure, internal, json } from "./respond.ts";
 const load = Effect.gen(function* () {
   const { id } = yield* HttpRouter.params;
   if (!id) return failure(400, { code: "invalid_request", message: "Project ID is required." });
-  const { subject } = yield* WorkbenchActor;
+  const { subject, reviewerId } = yield* WorkbenchActor;
   const projects = yield* Projects.Projects;
-  return json(WorkbenchProjectActivity.ProjectActivity, yield* projects.loadActivity(id, subject));
+  return json(
+    WorkbenchProjectActivity.ProjectActivity,
+    yield* projects.loadActivity(id, reviewerId ?? subject),
+  );
 }).pipe(
   Effect.catchTags({
     ProjectNotFoundError: (error) =>
