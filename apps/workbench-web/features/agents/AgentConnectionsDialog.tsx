@@ -10,6 +10,7 @@ import {
   SECRET_MASK,
   type AgentDeviceSummary,
   type AgentEnvVar,
+  type AgentLaunchConfig,
   type ConnectionCheckResult,
   type AgentInstanceView,
 } from "../../../../packages/workbench-core/src/agents/domain/AgentAvailability.ts";
@@ -183,6 +184,7 @@ export function AgentConnectionsDialog({
     (instance) => instance.instanceId === vm.selectedInstanceId,
   );
   if (!selected) return null;
+  const draft = vm.draftFor(selected.instanceId);
 
   return (
     <>
@@ -243,10 +245,16 @@ export function AgentConnectionsDialog({
                   }}
                 />
                 <div className="agent-connections-cards" data-provider={selected.provider}>
-                  <LaunchConfigCard vm={vm} instance={selected} rerender={rerender} />
+                  <LaunchConfigCard
+                    vm={vm}
+                    instance={selected}
+                    launch={draft.launch}
+                    rerender={rerender}
+                  />
                   <EnvVarsCard
                     vm={vm}
                     instance={selected}
+                    envVars={draft.envVars}
                     rerender={rerender}
                     secretVisible={secretVisible}
                     setSecretVisible={setSecretVisible}
@@ -645,15 +653,16 @@ function AgentDetailHeader({
 function LaunchConfigCard({
   vm,
   instance,
+  launch,
   rerender,
 }: {
   vm: AgentConnectionsViewModel;
   instance: AgentInstanceView;
+  launch: AgentLaunchConfig;
   rerender: () => void;
 }) {
   const t = useCopy();
   const defaults = PROVIDER_LAUNCH_DEFAULTS[instance.provider];
-  const launch = vm.draftFor(instance.instanceId).launch;
   const field = (
     label: string,
     key: keyof typeof launch,
@@ -742,18 +751,19 @@ function LaunchConfigCard({
 function EnvVarsCard({
   vm,
   instance,
+  envVars,
   rerender,
   secretVisible,
   setSecretVisible,
 }: {
   vm: AgentConnectionsViewModel;
   instance: AgentInstanceView;
+  envVars: AgentEnvVar[];
   rerender: () => void;
   secretVisible: Record<string, boolean>;
   setSecretVisible: (next: Record<string, boolean>) => void;
 }) {
   const t = useCopy();
-  const envVars = vm.draftFor(instance.instanceId).envVars;
   const setEnvVars = (next: AgentEnvVar[]) => {
     vm.editEnvVars(instance.instanceId, next);
     rerender();

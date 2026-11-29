@@ -11,6 +11,98 @@ import { fillInput, renderDom } from "../../test/renderDom";
 import { ProductApp } from "./ProductApp";
 
 describe("native Agent dialog controls", () => {
+  it("keeps controlled drafts per instance when switching between providers and instances without saving or checking", async () => {
+    using _dialogMethods = installDialogMethods();
+    const instances = boardInstances();
+    instances.push({
+      ...instances[1]!,
+      instanceId: "codex-secondary",
+      displayName: "Codex secondary",
+      isDefault: false,
+    });
+    const store = inMemoryStore(instances);
+    const gateway = new AgentConnections({ store, probe: fakeProbe() });
+    const baseline = structuredClone(store.current());
+    using save = vi.spyOn(gateway, "saveInstance");
+    using check = vi.spyOn(gateway, "checkConnection");
+    using load = vi.spyOn(gateway, "getSnapshot");
+    const onClose = vi.fn();
+    await using screen = await renderDom(
+      <AgentConnectionsDialog
+        gateway={gateway}
+        loadImpact={async () => ({ nodes: [], workflows: [] })}
+        initialSummary={await gateway.getSnapshot()}
+        open
+        onClose={onClose}
+      />,
+    );
+    const dialog = screen.container.querySelector("dialog")!;
+    const selectedButtons = () => [
+      ...dialog.querySelectorAll<HTMLButtonElement>(".agent-summary-item"),
+    ];
+    const executable = () => dialog.querySelector<HTMLInputElement>('[aria-label="可执行文件"]')!;
+    const options = () => dialog.querySelector<HTMLInputElement>('[aria-label="启动参数"]')!;
+    const button = (name: string) =>
+      [...dialog.querySelectorAll<HTMLButtonElement>("button")].find(
+        (entry) => entry.textContent?.trim() === name,
+      )!;
+    const select = async (index: number) => {
+      await act(() => selectedButtons()[index]!.click());
+      expect(selectedButtons()[index]!.getAttribute("aria-current")).toBe("true");
+      expect(dialog.querySelector(".agent-detail-header")?.textContent).toContain(
+        instances[index]!.displayName,
+      );
+      expect(screen.container.querySelector("dialog")).toBe(dialog);
+    };
+    for (const [index] of instances.entries()) {
+      await select(index);
+      const input = executable();
+      await fillInput(input, `draft-executable-${index}`);
+      await fillInput(options(), `--draft-options-${index}`);
+      expect(executable()).toBe(input);
+      expect(executable().value).toBe(`draft-executable-${index}`);
+      expect(options().value).toBe(`--draft-options-${index}`);
+      expect(button("保存").disabled).toBe(false);
+    }
+    for (const index of [3, 2, 1, 0, 1, 2, 3]) {
+      await select(index);
+      expect(executable().value).toBe(`draft-executable-${index}`);
+      expect(options().value).toBe(`--draft-options-${index}`);
+    }
+    await act(() => button("＋ 添加").click());
+    const variableName = () => dialog.querySelector<HTMLInputElement>('[aria-label="变量名"]')!;
+    const variableValue = () => dialog.querySelector<HTMLInputElement>('[aria-label="变量值"]')!;
+    await fillInput(variableName(), "DRAFT_TOKEN");
+    await fillInput(variableValue(), "synthetic-draft");
+    await act(() =>
+      dialog.querySelector<HTMLButtonElement>('[role="switch"][aria-label="密钥"]')!.click(),
+    );
+    expect(variableName().value).toBe("DRAFT_TOKEN");
+    expect(variableValue().value).toBe("synthetic-draft");
+    expect(variableValue().type).toBe("password");
+    await select(1);
+    expect(dialog.querySelector('[aria-label="变量名"]')).toBeNull();
+    await select(3);
+    expect(variableName().value).toBe("DRAFT_TOKEN");
+    expect(variableValue().value).toBe("synthetic-draft");
+    expect(variableValue().type).toBe("password");
+    await act(() => dialog.querySelector<HTMLButtonElement>('[aria-label="删除变量"]')!.click());
+    expect(dialog.querySelector('[aria-label="变量名"]')).toBeNull();
+    for (const index of [3, 2, 1, 0]) {
+      await select(index);
+      expect(executable().value).toBe(`draft-executable-${index}`);
+      await act(() => button("放弃修改").click());
+      expect(executable().value).toBe("");
+      expect(options().value).toBe("");
+      expect(button("保存").disabled).toBe(true);
+    }
+    expect(onClose).not.toHaveBeenCalled();
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(save).not.toHaveBeenCalled();
+    expect(check).not.toHaveBeenCalled();
+    expect(store.current()).toEqual(baseline);
+  });
+
   it("keeps launch edits, provider selection, save and discard functional with the pane footer", async () => {
     using _dialogMethods = installDialogMethods();
     const instances = boardInstances();
