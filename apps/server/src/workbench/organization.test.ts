@@ -233,7 +233,7 @@ it.effect(
           lastConfirmedVersionNumber: null,
           lastConfirmedRevision: null,
         };
-        await store.createDraft(draft);
+        await store.createDraft(draft, undefined);
         await store.appendVersion({
           ...draft,
           workflowId: draft.id,

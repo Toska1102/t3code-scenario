@@ -1164,10 +1164,9 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
               const references = workflowReferences?.filter((workflow) =>
                 workflow.nodeIds.some((id) => affected.includes(id)),
               );
-              const workflows = references?.length ?? affected.reduce(
-                  (sum, id) => sum + (workflowUsageByNode[id] ?? 0),
-                  0,
-                );
+              const workflows =
+                references?.length ??
+                affected.reduce((sum, id) => sum + (workflowUsageByNode[id] ?? 0), 0);
               return workflows > 0 ? (
                 <div style={{ color: COLORS.muted, fontSize: 15, margin: "0 0 12px" }}>
                   <p>影响 {workflows} 个任务工作流，修订流程后方可继续派发。</p>

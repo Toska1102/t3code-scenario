@@ -15,8 +15,12 @@ import { ProductApp } from "./ProductApp";
 
 it("shows real referenced workflows from the project screens before disabling or deleting, and allows cancellation", async () => {
   Object.assign(HTMLDialogElement.prototype, {
-    showModal(this: HTMLDialogElement) { this.open = true; },
-    close(this: HTMLDialogElement) { this.open = false; },
+    showModal(this: HTMLDialogElement) {
+      this.open = true;
+    },
+    close(this: HTMLDialogElement) {
+      this.open = false;
+    },
   });
   const db = new NodeSqlite.DatabaseSync(":memory:");
   const team = { id: "team-a", name: "招聘团队", description: "招聘" };
@@ -68,7 +72,7 @@ it("shows real referenced workflows from the project screens before disabling or
     lastConfirmedRevision: null,
     lastConfirmedVersionNumber: null,
   };
-  await workflows.createDraft(draft);
+  await workflows.createDraft(draft, undefined);
   await workflows.appendVersion({
     ...draft,
     workflowId: draft.id,
@@ -167,7 +171,7 @@ it("shows real referenced workflows from the project screens before disabling or
         const instance = (await agents.getSnapshot()).instances[0]!;
         expect(label === "启用" ? instance.enabled : instance.models[0]!.enabled).toBe(true);
       };
-      await click(getByRole(screen.container, "switch", { name: label, exact: true }));
+      await click(getByRole(screen.container, "switch", { name: label }));
       await vi.waitFor(() =>
         expect(getByRole(screen.container, "dialog", { name: "停用影响" }).textContent).toContain(
           "候选人审核",
@@ -179,7 +183,7 @@ it("shows real referenced workflows from the project screens before disabling or
       await unchanged();
       await click(within(preview).getByRole("button", { name: "取消" }));
       await unchanged();
-      await click(getByRole(screen.container, "switch", { name: label, exact: true }));
+      await click(getByRole(screen.container, "switch", { name: label }));
       await vi.waitFor(() =>
         expect(getByRole(screen.container, "dialog", { name: "停用影响" })).toBeTruthy(),
       );
@@ -187,22 +191,18 @@ it("shows real referenced workflows from the project screens before disabling or
       await click(within(preview).getByRole("button", { name: "确认停用" }));
       await vi.waitFor(() =>
         expect(
-          getByRole(screen.container, "switch", { name: label, exact: true }).getAttribute(
-            "aria-checked",
-          ),
+          getByRole(screen.container, "switch", { name: label }).getAttribute("aria-checked"),
         ).toBe("false"),
       );
-      await click(getByRole(screen.container, "switch", { name: label, exact: true }));
+      await click(getByRole(screen.container, "switch", { name: label }));
       await vi.waitFor(() =>
         expect(
-          getByRole(screen.container, "switch", { name: label, exact: true }).getAttribute(
-            "aria-checked",
-          ),
+          getByRole(screen.container, "switch", { name: label }).getAttribute("aria-checked"),
         ).toBe("true"),
       );
     }
     impactUnavailable = true;
-    await click(getByRole(screen.container, "switch", { name: "启用", exact: true }));
+    await click(getByRole(screen.container, "switch", { name: "启用" }));
     await vi.waitFor(() => expect(getByRole(screen.container, "alert")).toBeTruthy());
     expect((await agents.getSnapshot()).instances[0]!.enabled).toBe(true);
     await click(
@@ -210,19 +210,19 @@ it("shows real referenced workflows from the project screens before disabling or
         name: "关闭",
       }),
     );
-    await click(getByRole(screen.container, "button", { name: "组织架构", exact: true }));
+    await click(getByRole(screen.container, "button", { name: "组织架构" }));
     await vi.waitFor(() =>
       expect(screen.container.querySelector('[data-node-id="recruit"]')).not.toBeNull(),
     );
     await click(screen.container.querySelector<HTMLElement>('[data-node-id="recruit"]')!);
-    await click(getByRole(screen.container, "button", { name: "删除", exact: true }));
+    await click(getByRole(screen.container, "button", { name: "删除" }));
     let deletion = getByRole(screen.container, "alertdialog");
     expect(deletion.textContent).toContain("影响 1 个任务工作流");
     expect(deletion.textContent).toContain("候选人审核");
     expect((await repository.load(team.id))!.organization.nodes).toHaveLength(3);
     await click(within(deletion).getByRole("button", { name: "取消" }));
     expect(screen.container.querySelector('[data-node-id="recruit"]')).not.toBeNull();
-    await click(getByRole(screen.container, "button", { name: "删除", exact: true }));
+    await click(getByRole(screen.container, "button", { name: "删除" }));
     deletion = getByRole(screen.container, "alertdialog");
     await click(within(deletion).getByRole("button", { name: "确认删除" }));
     await click(getByRole(screen.container, "button", { name: "保存团队" }));

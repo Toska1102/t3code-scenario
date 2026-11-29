@@ -90,7 +90,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       );
       yield* fs.chmod(executable, 0o755);
       const instanceId = ProviderInstanceId.make("pi-work");
-      const snapshot = Schema.decodeSync(ServerProvider)({
+      const snapshot = yield* Schema.decodeEffect(ServerProvider)({
         instanceId,
         driver: "pi",
         enabled: true,
@@ -130,7 +130,8 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
         yield* Effect.gen(function* () {
           const settings = yield* ServerSettings.ServerSettingsService;
           const saved = (yield* settings.getSettings).providerInstances[instanceId]!;
-          expect(saved.config?.homePath ?? "").toBe(directory);
+          const config = yield* Schema.decodeEffect(PiSettings)(saved.config ?? {});
+          expect(config.homePath).toBe(directory);
           const service = connections(settings, snapshot);
           const reloaded = yield* Effect.promise(() => service.getSnapshot());
           expect(reloaded.instances[0]!.launch.configDir ?? "").toBe(directory);
@@ -139,8 +140,10 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
             displayName: undefined,
             accentColor: undefined,
             enabled: true,
-            environment: saved.environment,
-            config: Schema.decodeSync(PiSettings)(saved.config ?? {}),
+            environment: (saved.environment ?? []).flatMap((variable) =>
+              typeof variable.value === "string" ? [{ ...variable, value: variable.value }] : [],
+            ),
+            config,
           });
           const discovered = yield* instance.snapshotForCwd!(stateDir);
           expect(discovered.skills.map((skill) => skill.name)).toContain(

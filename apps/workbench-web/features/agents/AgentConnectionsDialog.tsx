@@ -32,7 +32,12 @@ export interface AgentConnectionsDialogProps {
  * selected instance's launch config, environment variables and models on the
  * right. One dialog, three selection states.
  */
-export function AgentConnectionsDialog({ gateway, loadImpact, open, onClose }: AgentConnectionsDialogProps) {
+export function AgentConnectionsDialog({
+  gateway,
+  loadImpact,
+  open,
+  onClose,
+}: AgentConnectionsDialogProps) {
   const [vm] = useState(() => createAgentConnectionsViewModel({ gateway }));
   const [, render] = useState(0);
   const [checking, setChecking] = useState(false);
@@ -96,11 +101,14 @@ export function AgentConnectionsDialog({ gateway, loadImpact, open, onClose }: A
   function setEnabled(instance: AgentInstanceView, enabled: boolean, modelId?: string) {
     return run(async () => {
       if (!enabled) {
-        const impact = await loadImpact({ instanceId: instance.instanceId, modelId });
+        const target = {
+          instanceId: instance.instanceId,
+          ...(modelId === undefined ? {} : { modelId }),
+        };
+        const impact = await loadImpact(target);
         if (impact.nodes.length > 0 || impact.workflows.length > 0) {
           setDisablePreview({
-            instanceId: instance.instanceId,
-            modelId,
+            ...target,
             label: modelId ?? instance.displayName,
             impact,
           });
