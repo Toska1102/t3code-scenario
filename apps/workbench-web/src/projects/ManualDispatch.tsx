@@ -48,13 +48,24 @@ type DispatchFormDefinition = Awaited<
   ReturnType<ReturnType<typeof createWorkflowHttpClient>["getDispatchForm"]>
 >;
 
+type RetainedDispatchInput = {
+  field: DispatchFormDefinition["fields"][number];
+  value: string | undefined;
+  materials: ReturnType<typeof createMaterialsDraftController> | undefined;
+  configured: readonly string[] | undefined;
+};
+
+function dispatchFieldKey(field: DispatchFormDefinition["fields"][number]) {
+  return JSON.stringify([field.id, field.kind]);
+}
+
 type DispatchDraft = {
   storageKey: string;
   fields: DispatchFormDefinition["fields"];
   values: Record<string, string>;
   materials: Map<string, ReturnType<typeof createMaterialsDraftController>>;
   reusedIds: readonly string[];
-  droppedMaterials: ReadonlyArray<ReturnType<typeof createMaterialsDraftController>>;
+  unmatchedInputs: readonly RetainedDispatchInput[];
   newRequired: ReadonlySet<string>;
   configured?: Readonly<Record<string, readonly string[]>>;
   configuredEdited?: boolean;
@@ -93,7 +104,11 @@ function canLeave(key: string, t: Translate) {
     (draft.reusedIds.length ||
       draft.configuredEdited ||
       Object.values(draft.values).some(Boolean) ||
-      [...draft.materials.values()].some((controller) => controller.getState().items.length));
+      [...draft.materials.values()].some((controller) => controller.getState().items.length) ||
+      draft.unmatchedInputs.some(
+        (input) =>
+          input.value || input.materials?.getState().items.length || input.configured?.length,
+      ));
   return (
     !dirty ||
     window.confirm(
@@ -371,13 +386,34 @@ function DispatchForm({
   const incompatibleIds = new Set([...historicalIds].filter((id) => !compatibleIds.has(id)));
   const [draft] = useState<DispatchDraft>(() => {
     const previous = drafts.get(draftKey);
+    const retainedInputs = new Map(
+      previous?.unmatchedInputs.map((input) => [dispatchFieldKey(input.field), input]),
+    );
+    for (const field of previous?.fields ?? []) {
+      retainedInputs.set(dispatchFieldKey(field), {
+        field,
+        value: previous?.values[field.id],
+        materials: previous?.materials.get(field.id),
+        configured: previous?.configured?.[field.id],
+      });
+    }
+    const matchingInputs = new Map(
+      form.fields.flatMap((field) => {
+        const retained = retainedInputs.get(dispatchFieldKey(field));
+        return retained ? [[field.id, retained] as const] : [];
+      }),
+    );
     const { matching, newRequired } = matchDispatchFields(
       form.fields,
-      previous?.fields ?? form.fields,
+      previous ? [...matchingInputs.values()].map((input) => input.field) : form.fields,
     );
     const pending = replayed;
-    const values = pending?.input ?? previous?.values ?? {};
-    const matchingIds = new Set(matching.map((field) => field.id));
+    const values = Object.fromEntries(
+      form.fields.flatMap((field) => {
+        const value = pending ? pending.input[field.id] : matchingInputs.get(field.id)?.value;
+        return value === undefined ? [] : [[field.id, value]];
+      }),
+    );
     const matchingFiles = matching.filter((field) => field.kind === "file");
     const eligible = preview?.materials.map(({ materialId }) => materialId) ?? [];
     const canAutoAssign = form.fields.filter((field) => field.kind === "file").length === 1;
@@ -396,7 +432,7 @@ function DispatchForm({
       form.fields
         .filter((field) => field.kind === "file")
         .map((field) => {
-          const prior = matchingIds.has(field.id) ? previous?.materials.get(field.id) : undefined;
+          const prior = matchingInputs.get(field.id)?.materials;
           const current = prior && !isProtected(prior) ? prior : undefined;
           const staged = restored?.uploads[field.id];
           const primary = values[field.id];
@@ -420,24 +456,22 @@ function DispatchForm({
     const next = {
       storageKey,
       fields: form.fields,
-      values: Object.fromEntries(Object.entries(values).filter(([id]) => matchingIds.has(id))),
+      values,
       materials,
       reusedIds: pending
         ? (pending.reuse?.materialIds ?? [])
         : (previous?.reusedIds ?? []).filter((id) => !incompatibleIds.has(id)),
-      droppedMaterials: [
-        ...(previous?.droppedMaterials ?? []),
-        ...[...(previous?.materials ?? [])]
-          .filter(([id, controller]) => !matchingIds.has(id) && !isProtected(controller))
-          .map(([, controller]) => controller),
-      ],
+      unmatchedInputs: [...retainedInputs.values()].filter(
+        (input) =>
+          !form.fields.some((field) => dispatchFieldKey(field) === dispatchFieldKey(input.field)),
+      ),
       ...(preview && {
         configuredEdited: previous?.configuredEdited ?? false,
         configured: Object.fromEntries(
           matchingFiles.map((field) => {
             const selected =
               restored?.configured?.[field.id] ??
-              previous?.configured?.[field.id] ??
+              matchingInputs.get(field.id)?.configured ??
               (savedInput
                 ? canAutoAssign
                   ? (savedInput.materialIds ?? [])
@@ -461,14 +495,6 @@ function DispatchForm({
   });
   const materials = draft.materials;
   const [locked, setLocked] = useState(Boolean(replayed));
-  useEffect(() => {
-    if (locked || draft.droppedMaterials.length === 0) return;
-    const activeDraft = drafts.get(draftKey);
-    if (activeDraft?.droppedMaterials === draft.droppedMaterials) {
-      drafts.set(draftKey, { ...activeDraft, droppedMaterials: [] });
-      for (const dropped of draft.droppedMaterials) void dropped.releaseUploaded(files.remove);
-    }
-  }, [draft.droppedMaterials, draftKey, files, locked]);
   const first = !!preview;
   const loadActivity = useCallback(
     (signal: AbortSignal) =>
@@ -572,7 +598,9 @@ function DispatchForm({
           [...materials.values()].map((controller) => controller.upload(files.upload)),
         );
         if (controller.signal.aborted) return;
-        const input = { ...values };
+        const input = Object.fromEntries(
+          Object.entries(values).filter(([id]) => form.fields.some((field) => field.id === id)),
+        );
         const materialIds = new Set<string>();
         const fieldMaterialIds = new Map<string, readonly string[]>();
         const uploads = new Map<string, StagedMaterial[]>();
@@ -949,6 +977,35 @@ function DispatchForm({
             ),
           )}
         </fieldset>
+        {draft.unmatchedInputs.some(
+          (input) =>
+            input.value || input.materials?.getState().items.length || input.configured?.length,
+        ) && (
+          <details className="product-dispatch-tasks">
+            <summary>{t("未匹配的原输入", "Unmatched original inputs")}</summary>
+            <p className="product-muted">
+              {t(
+                "这些输入仅保留供回看，不会派发到当前版本。切回匹配的版本可恢复。",
+                "These inputs are kept for review and are not sent to this version. Switch back to a matching version to restore them.",
+              )}
+            </p>
+            {draft.unmatchedInputs.map((input) => (
+              <section key={dispatchFieldKey(input.field)}>
+                <h3>{input.field.label}</h3>
+                {input.value && <p className="whitespace-pre-wrap">{input.value}</p>}
+                {input.materials && (
+                  <MaterialsPanel controller={input.materials} label={input.field.label} disabled />
+                )}
+                {input.configured?.map((materialId) => (
+                  <p key={materialId}>
+                    {preview?.materials.find((material) => material.materialId === materialId)
+                      ?.name ?? materialId}
+                  </p>
+                ))}
+              </section>
+            ))}
+          </details>
+        )}
         {!first && (
           <section className="product-dispatch-tasks" aria-label={existingTasksLabel}>
             <h3>{existingTasksLabel}</h3>

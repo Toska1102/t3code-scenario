@@ -672,7 +672,144 @@ it("switches confirmed versions, revises after refusal, and dispatches retained 
   expect(posts[1]?.payload.requestId).not.toBe(posts[0]?.payload.requestId);
 });
 
-it("replays an uncertain upload submission and releases every staged file from a dropped field after refusal", async () => {
+it.each([false, true])(
+  "retains unmatched inputs for review and restoration without dispatching them (uploaded: %s)",
+  async (uploaded) => {
+    using _dialog = installDialogMethods();
+    const native = await createNativeFixtures();
+    const workflowId = `retained-inputs-${uploaded}`;
+    window.history.replaceState(
+      {},
+      "",
+      `/#/projects/project-a/workflows/${workflowId}/versions/1/dispatch`,
+    );
+    const uploads = Promise.withResolvers<void>();
+    if (uploaded) uploads.resolve();
+    const released: string[] = [];
+    const posts: Record<string, unknown>[] = [];
+    const uploadNames: string[] = [];
+    using _transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const path = String(input);
+      if (path.endsWith("/projects/project-a"))
+        return Response.json({ id: "project-a", name: "招聘", teamId: null, workDirectory: null });
+      if (path.endsWith("/versions"))
+        return Response.json(
+          [1, 2].map((versionNumber) => ({ ...native.version, workflowId, versionNumber })),
+        );
+      if (path.endsWith("/form")) {
+        const fields = [
+          { id: "keep", label: "保留", kind: "shortText", required: true },
+          { id: "changed", label: "类型变化", kind: "shortText", required: false },
+          { id: "resume", label: "简历", kind: "file", required: false },
+        ];
+        if (path.includes("/1/")) {
+          fields.push(
+            { id: "removed", label: "旧文本", kind: "shortText", required: false },
+            { id: "files", label: "旧附件", kind: "file", required: false },
+          );
+        } else {
+          fields[1]!.kind = "longText";
+          fields[2]!.kind = "shortText";
+          fields.push(
+            { id: "removed", label: "新附件", kind: "file", required: false },
+            { id: "added", label: "新增必填", kind: "shortText", required: true },
+          );
+        }
+        return Response.json({ title: "材料", fields });
+      }
+      if (path.endsWith("/activity")) return Response.json({ tasks: [], workflows: [] });
+      if (path.endsWith("/materials") && init?.method === "POST") {
+        const name = (init.body as File).name;
+        uploadNames.push(name);
+        await uploads.promise;
+        return Response.json({ material: { materialId: `wbmat-${name}`, name } });
+      }
+      if (init?.method === "DELETE") {
+        released.push(path);
+        return new Response(null, { status: 204 });
+      }
+      if (path.endsWith("/dispatch") && init?.method === "POST") {
+        posts.push(JSON.parse(String(init.body)));
+        return Response.json({ error: { message: "测试拒绝，保留草稿" } }, { status: 422 });
+      }
+      throw new Error(`Unexpected request ${path}`);
+    });
+    await using screen = await renderDom(<ProductApp />);
+    const field = (name: string) =>
+      screen.container.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[name="${name}"]`);
+    const switchVersion = async (version: string) => {
+      await act(() => {
+        const select = screen.container.querySelector("select")!;
+        select.value = version;
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await vi.waitFor(() =>
+        expect(field("changed")?.tagName).toBe(version === "1" ? "INPUT" : "TEXTAREA"),
+      );
+    };
+    await vi.waitFor(() => expect(field("keep")).not.toBeNull());
+    await fillInput(field("keep")!, "shared input");
+    await fillInput(field("changed")!, "original short text");
+    await fillInput(field("removed")!, "removed text");
+    await act(() => {
+      for (const [label, names] of [
+        ["简历", ["resume.txt"]],
+        ["旧附件", ["first.txt", "second.txt"]],
+      ] as const) {
+        const input = screen.container.querySelector<HTMLInputElement>(
+          `input[type="file"][aria-label="${label}"]`,
+        )!;
+        Object.defineProperty(input, "files", {
+          configurable: true,
+          value: names.map((name) => new File([name], name, { type: "text/plain" })),
+        });
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    });
+    if (uploaded) await vi.waitFor(() => expect(uploadNames).toHaveLength(3));
+    await switchVersion("2");
+    expect(field("keep")?.value).toBe("shared input");
+    expect(field("changed")?.value).toBe("");
+    expect(field("resume")?.value).toBe("");
+    expect(field("removed")).toBeNull();
+    const retained = screen.container.querySelector("details")!;
+    expect(retained?.textContent).toContain("removed text");
+    expect(retained.textContent).toContain("original short text");
+    for (const name of ["resume.txt", "first.txt", "second.txt"])
+      expect(retained.textContent).toContain(name);
+    expect(screen.container.textContent).toContain("新增必填项：新增必填");
+    expect(released).toEqual([]);
+    await fillInput(field("changed")!, "new long text");
+    await fillInput(field("resume")!, "new text, not a file");
+    await fillInput(field("added")!, "new requirement");
+    await switchVersion("1");
+    expect(field("removed")?.value).toBe("removed text");
+    expect(field("changed")?.value).toBe("original short text");
+    const activeInputs = screen.container.querySelector("fieldset")!;
+    for (const name of ["resume.txt", "first.txt", "second.txt"])
+      expect(activeInputs.textContent).toContain(name);
+    await switchVersion("2");
+    expect(field("changed")?.value).toBe("new long text");
+    expect(field("resume")?.value).toBe("new text, not a file");
+    await act(() => screen.container.querySelector("form")!.requestSubmit());
+    await vi.waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toEqual({
+      requestId: expect.any(String),
+      input: {
+        keep: "shared input",
+        changed: "new long text",
+        resume: "new text, not a file",
+        removed: "",
+        added: "new requirement",
+      },
+    });
+    await act(() => uploads.resolve());
+    await vi.waitFor(() => expect(uploadNames).toHaveLength(3));
+    expect(released).toEqual([]);
+  },
+);
+
+it("replays an uncertain upload submission and retains dropped files after refusal", async () => {
   using _dialog = installDialogMethods();
   const native = await createNativeFixtures();
   const base = "#/projects/project-a/workflows/multi-file/versions/1/dispatch";
@@ -757,8 +894,12 @@ it("replays an uncertain upload submission and releases every staged file from a
     select.dispatchEvent(new Event("change", { bubbles: true }));
   });
   await vi.waitFor(() =>
-    expect([...released].sort()).toEqual(["wbmat-drop-one.txt", "wbmat-drop-two.txt"]),
+    expect(
+      screen.container.querySelectorAll('input[type="file"][multiple]:not(:disabled)'),
+    ).toHaveLength(1),
   );
+  expect(released).toEqual([]);
+  expect(screen.container.querySelector("details")?.textContent).toContain("drop-two.txt");
   expect(screen.container.textContent).toContain("keep-two.txt");
   const remove = screen.container.querySelector<HTMLButtonElement>(
     'button[aria-label="移除 keep-one.txt"]',

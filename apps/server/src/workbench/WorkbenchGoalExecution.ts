@@ -985,6 +985,14 @@ const make = Effect.gen(function* () {
         if (!state.runIntents?.[key] || (state.runIds?.[key] && state.runIds[key] !== runId))
           throw invalid("The registered goal run identity changed.");
         (state.runIds ??= {})[key] = runId;
+        if (state.result) {
+          const message = pendingFollowup(state, key);
+          if (message) {
+            message.handled = true;
+            state.message = cancelled().message;
+          }
+          return;
+        }
         if (state.execution) state.execution = { ...state.execution, runId };
         state.status = "cancelled";
         state.message = cancelled().message;

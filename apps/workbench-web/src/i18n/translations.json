@@ -1,5 +1,7 @@
 {
   "de": {
+    "Unmatched original inputs": "Nicht zugeordnete ursprüngliche Eingaben",
+    "These inputs are kept for review and are not sent to this version. Switch back to a matching version to restore them.": "Diese Eingaben bleiben zur Prüfung erhalten und werden nicht an diese Version gesendet. Wechsle zu einer passenden Version zurück, um sie wiederherzustellen.",
     ", ": ", ",
     "AgentTrail activity from remote environments is not available here. Tasks and reviews remain available.": "AgentTrail-Aktivitäten aus Remote-Umgebungen sind hier nicht verfügbar. Aufgaben und Prüfungen bleiben zugänglich.",
     "AgentTrail is unavailable": "AgentTrail ist nicht verfügbar",
@@ -672,6 +674,8 @@
     "{step} requires human review. Link its assignee to a person.": "{step} erfordert eine manuelle Prüfung. Verknüpfen Sie die zuständige Rolle mit einer Person."
   },
   "es": {
+    "Unmatched original inputs": "Entradas originales sin correspondencia",
+    "These inputs are kept for review and are not sent to this version. Switch back to a matching version to restore them.": "Estas entradas se conservan para revisarlas y no se envían a esta versión. Vuelve a una versión compatible para restaurarlas.",
     ", ": ", ",
     "AgentTrail activity from remote environments is not available here. Tasks and reviews remain available.": "Aquí no se puede consultar la actividad de AgentTrail de entornos remotos. Las tareas y las revisiones siguen disponibles.",
     "AgentTrail is unavailable": "AgentTrail no está disponible",
@@ -1344,6 +1348,8 @@
     "{step} requires human review. Link its assignee to a person.": "{step} requiere revisión humana. Vincula a una persona con el rol responsable."
   },
   "fr": {
+    "Unmatched original inputs": "Saisies d’origine sans correspondance",
+    "These inputs are kept for review and are not sent to this version. Switch back to a matching version to restore them.": "Ces saisies sont conservées pour consultation et ne sont pas envoyées à cette version. Revenez à une version compatible pour les restaurer.",
     ", ": ", ",
     "AgentTrail activity from remote environments is not available here. Tasks and reviews remain available.": "L’activité AgentTrail des environnements distants n’est pas accessible ici. Les tâches et les validations restent disponibles.",
     "AgentTrail is unavailable": "AgentTrail n’est pas disponible",
@@ -2016,6 +2022,8 @@
     "{step} requires human review. Link its assignee to a person.": "{step} exige une revue humaine. Associez une personne au rôle chargé de cette étape."
   },
   "ja": {
+    "Unmatched original inputs": "一致しない元の入力",
+    "These inputs are kept for review and are not sent to this version. Switch back to a matching version to restore them.": "これらの入力は確認用に保持され、このバージョンには送信されません。対応するバージョンに戻すと復元できます。",
     ", ": "、",
     "AgentTrail activity from remote environments is not available here. Tasks and reviews remain available.": "リモート環境の AgentTrail アクティビティはここでは確認できません。タスクとレビューは引き続き閲覧できます。",
     "AgentTrail is unavailable": "AgentTrail を利用できません",
@@ -2688,6 +2696,8 @@
     "{step} requires human review. Link its assignee to a person.": "「{step}」には人によるレビューが必要です。担当に人を紐付けてください。"
   },
   "ko": {
+    "Unmatched original inputs": "일치하지 않는 기존 입력",
+    "These inputs are kept for review and are not sent to this version. Switch back to a matching version to restore them.": "이 입력은 검토용으로 보관되며 현재 버전으로 전송되지 않습니다. 일치하는 버전으로 돌아가면 복원됩니다.",
     ", ": ", ",
     "AgentTrail activity from remote environments is not available here. Tasks and reviews remain available.": "원격 환경의 AgentTrail 활동은 여기서 볼 수 없습니다. 작업과 검토는 계속 볼 수 있습니다.",
     "AgentTrail is unavailable": "AgentTrail을 사용할 수 없음",
@@ -3360,6 +3370,8 @@
     "{step} requires human review. Link its assignee to a person.": "{step}에는 사람의 검토가 필요합니다. 담당 역할에 사람을 연결하세요."
   },
   "pt-BR": {
+    "Unmatched original inputs": "Entradas originais sem correspondência",
+    "These inputs are kept for review and are not sent to this version. Switch back to a matching version to restore them.": "Estas entradas são mantidas para revisão e não são enviadas para esta versão. Volte a uma versão compatível para restaurá-las.",
     ", ": ", ",
     "AgentTrail activity from remote environments is not available here. Tasks and reviews remain available.": "A atividade do AgentTrail em ambientes remotos não está disponível aqui. As tarefas e revisões continuam disponíveis.",
     "AgentTrail is unavailable": "AgentTrail indisponível",
@@ -4032,6 +4044,8 @@
     "{step} requires human review. Link its assignee to a person.": "{step} exige revisão humana. Vincule uma pessoa ao papel responsável."
   },
   "ru": {
+    "Unmatched original inputs": "Исходные данные без соответствия",
+    "These inputs are kept for review and are not sent to this version. Switch back to a matching version to restore them.": "Эти данные сохранены для просмотра и не отправляются в эту версию. Вернитесь к совместимой версии, чтобы восстановить их.",
     ", ": ", ",
     "AgentTrail activity from remote environments is not available here. Tasks and reviews remain available.": "Действия AgentTrail из удалённых сред здесь недоступны. Задачи и проверки по-прежнему доступны.",
     "AgentTrail is unavailable": "AgentTrail недоступен",
@@ -4704,6 +4718,8 @@
     "{step} requires human review. Link its assignee to a person.": "Шаг «{step}» должен проверить человек. Привяжите человека к роли исполнителя."
   },
   "sv": {
+    "Unmatched original inputs": "Ursprungliga indata utan matchning",
+    "These inputs are kept for review and are not sent to this version. Switch back to a matching version to restore them.": "Dessa indata sparas för granskning och skickas inte till den här versionen. Byt tillbaka till en matchande version för att återställa dem.",
     ", ": ", ",
     "AgentTrail activity from remote environments is not available here. Tasks and reviews remain available.": "AgentTrail-aktivitet från fjärrmiljöer kan inte visas här. Uppgifter och granskningar är fortfarande tillgängliga.",
     "AgentTrail is unavailable": "AgentTrail är inte tillgängligt",

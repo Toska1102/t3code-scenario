@@ -2134,6 +2134,122 @@ it.live.each(["failed turn", "unreadable turn"] as const)(
     ).pipe(Effect.provide(NodeServices.layer)),
 );
 
+it.effect("cancels only the follow-up and preserves the completed goal across restart", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped();
+    const filename = path.join(directory, "workbench.sqlite");
+    const ready = yield* Deferred.make<string>();
+    const stopped = yield* Deferred.make<void>();
+    let blockFollowup = true;
+    const interrupted: Array<Parameters<WorkflowAgents["Service"]["interrupt"]>[0]> = [];
+    const agents = scriptedAgents((input) =>
+      Effect.gen(function* () {
+        if (input.origin.step === "plan")
+          return { message: "Draft", needsInput: false, steps: [plannedStep("draft")] };
+        if (input.origin.step === "message" && blockFollowup) {
+          yield* Deferred.succeed(ready, input.origin.runId);
+          yield* Deferred.await(stopped);
+          return null;
+        }
+        return `${input.origin.step} output`;
+      }),
+    );
+    const service = WorkflowAgents.of({
+      ...agents.service,
+      interrupt: (target) =>
+        Effect.gen(function* () {
+          interrupted.push(target);
+          yield* Deferred.succeed(stopped, undefined);
+          return "stopped" as const;
+        }),
+    });
+    const db = database(filename);
+    const saved = yield* withGoals(
+      db,
+      service,
+      Effect.gen(function* () {
+        const goals = yield* WorkbenchGoals;
+        const workflows = yield* Workflows.Workflows;
+        const { taskId } = yield* goals.submit("project-1", "admin", {
+          requestId: "cancel-followup-goal",
+          goal: "Write a report",
+        });
+        yield* goals.awaitIdle(taskId);
+        const completed = yield* goals.get("project-1", taskId);
+        expect(completed.status).toBe("completed");
+        expect(completed.result).toMatchObject({ text: "synthesis output" });
+        yield* goals.message("project-1", taskId, "admin", {
+          requestId: "cancelled-followup",
+          text: "Explain the conclusion",
+        });
+        const runId = yield* Deferred.await(ready);
+        expect(runId).not.toBe(completed.execution?.runId);
+        yield* goals.message("project-1", taskId, "admin", {
+          requestId: "queued-followup",
+          text: "Summarize the report",
+        });
+        yield* workflows.cancel(runId);
+        yield* goals.awaitIdle(taskId);
+        expect(interrupted).toHaveLength(1);
+        expect(yield* workflows.get(runId)).toMatchObject({ run: { status: "cancelled" } });
+        expect(yield* goals.get("project-1", taskId)).toMatchObject({
+          status: "completed",
+          result: completed.result,
+          steps: completed.steps,
+          replyPending: true,
+        });
+        expect(openGoalStore(db).get(taskId).messages).toMatchObject([
+          { requestId: "cancelled-followup", handled: true },
+          { requestId: "queued-followup", handled: false },
+        ]);
+        return { taskId, completed, runId };
+      }).pipe(Effect.ensuring(Deferred.succeed(stopped, undefined))),
+      directory,
+    ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+    blockFollowup = false;
+    const reopened = new NodeSqlite.DatabaseSync(filename);
+    yield* withGoals(
+      reopened,
+      service,
+      Effect.gen(function* () {
+        const goals = yield* WorkbenchGoals;
+        const workflows = yield* Workflows.Workflows;
+        yield* goals.awaitIdle(saved.taskId);
+        expect(yield* goals.get("project-1", saved.taskId)).toMatchObject({
+          status: "completed",
+          result: saved.completed.result,
+          steps: saved.completed.steps,
+        });
+        yield* goals.message("project-1", saved.taskId, "admin", {
+          requestId: "later-followup",
+          text: "Explain the next steps",
+        });
+        yield* goals.awaitIdle(saved.taskId);
+        const recovered = yield* goals.get("project-1", saved.taskId);
+        expect(recovered.status).toBe("completed");
+        expect(recovered.result).toEqual(saved.completed.result);
+        expect(recovered.replyPending).toBeUndefined();
+        expect(recovered.conversation?.filter((entry) => entry.id.startsWith("reply/"))).toEqual([
+          expect.objectContaining({ id: "reply/queued-followup", text: "message output" }),
+          expect.objectContaining({ id: "reply/later-followup", text: "message output" }),
+        ]);
+        expect(agents.calls.map((input) => input.origin.step)).toEqual([
+          "plan",
+          "draft",
+          "synthesis",
+          "message",
+          "message",
+          "message",
+        ]);
+        expect(yield* workflows.get(saved.runId)).toMatchObject({ run: { status: "cancelled" } });
+      }),
+      directory,
+    ).pipe(Effect.ensuring(Effect.sync(() => reopened.close())));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect("reuses the saved follow-up output when committing the reply fails", () =>
   Effect.gen(function* () {
     const db = yield* Effect.acquireRelease(
