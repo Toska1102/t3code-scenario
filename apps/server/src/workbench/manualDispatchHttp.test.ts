@@ -1563,19 +1563,11 @@ it.live("does not let a raw runtime approval replace an open durable business re
           run.detail === "review/final" || (run.status !== "running" && run.status !== "waiting"),
       );
       expect(waiting.status).toBe("waiting");
-      yield* server.workflows.answer(
-        result.runId,
-        "review/final",
-        { choice: "approve" },
-        { label: "actual-admin" },
-      );
-      const ended = yield* server.workflows.waitFor(
-        result.runId,
-        (run) => run.status !== "running" && run.status !== "waiting",
-      );
-      expect(ended.status).not.toBe("completed");
-      yield* server.dispatch.recover();
-      expect((yield* server.store.get(result.taskId)).status).not.toBe("completed");
+      const raw = yield* server.workflows
+        .answer(result.runId, "review/final", { choice: "approve" }, { label: "actual-admin" })
+        .pipe(Effect.result);
+      expect(raw._tag).toBe("Failure");
+      expect((yield* server.workflows.get(result.runId)).run.status).toBe("waiting");
       expect(yield* server.store.result(result.taskId)).toBeUndefined();
       expect(fixture.readReview(result.taskId)?.reviews).toEqual([
         expect.objectContaining({ attempt: 1, status: "open", assignedReviewerId: "actual-admin" }),

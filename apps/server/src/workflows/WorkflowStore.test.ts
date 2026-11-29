@@ -497,7 +497,11 @@ it.effect("tells the milestone hub of each run and question transition once", ()
       yield* store.waitSignalled("r1", "approve", { expired: false, value: false });
       yield* store.waitSignalled("r1", "checks", { expired: false, value: null });
       yield* ask("later", {});
-      yield* store.waitSignalled("r1", "later", { expired: true, value: null });
+      yield* store.waitReopened("r1", "later", "new-token");
+      const expired = { expired: true, value: null };
+      assert.isFalse(yield* store.waitSignalled("r1", "later", expired, "stale", "token-later"));
+      assert.isFalse(yield* store.signalSeen("stale"));
+      assert.isTrue(yield* store.waitSignalled("r1", "later", expired, "current", "new-token"));
       yield* ask("last", { title: "Anything else?" });
       yield* store.runPaused("r1", "agent failed");
       yield* store.runPaused("r1", "agent failed again");

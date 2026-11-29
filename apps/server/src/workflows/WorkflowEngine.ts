@@ -43,6 +43,7 @@ import {
   engineTag,
   engineWorkflow,
   layerDefinition,
+  isBusinessReview,
   text,
   wakeOf,
   type Woke,
@@ -1004,6 +1005,53 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     new WorkflowInputError({
       problem: `${name} waits for a place in a pool, and only the pool lets it in.`,
     });
+  const reviewAnswerFor = Effect.fn("WorkflowEngine.reviewAnswerFor")(function* (
+    runId: string,
+    request: Schema.Json,
+  ) {
+    if (!isBusinessReview(request)) return;
+    const run = yield* store.run(runId);
+    return run === undefined ? undefined : definitionByTag.get(run.engine_tag)?.reviewAnswer;
+  });
+  const reviewRequired = () =>
+    new WorkflowInputError({
+      problem: "Use the Workbench review panel to record a decision for this output attempt.",
+    });
+  const claimQuestion = Effect.fn("WorkflowEngine.claimQuestion")(function* (
+    wait: WorkflowStore.WaitRow,
+    value: Schema.Json,
+    sender: WorkflowStore.SignalSender,
+    signalId?: string,
+  ) {
+    const answer = yield* answerOf(wait, value, sender);
+    const woke = answer ?? { expired: false, value };
+    const checked = yield* checkOutput(
+      WorkflowStore.jsonValue(wait.schema_json) as Record<string, Schema.Json>,
+      WorkflowStore.jsonText(woke.value),
+    );
+    if (Result.isFailure(checked))
+      return yield* new WorkflowInputError({
+        problem: `The value does not fit what ${wait.name} waits for. ${rejectionText(checked.failure)}`,
+      });
+    const taken = yield* store.waitSignalled(wait.run_id, wait.name, woke, signalId, wait.token);
+    if (taken) yield* wake(wait, woke);
+    return taken;
+  });
+  const resolveReview = Effect.fn("WorkflowEngine.resolveReview")(function* (
+    wait: WorkflowStore.WaitRow,
+  ) {
+    if (wait.request_json === null) return false;
+    const request = WorkflowStore.jsonValue(wait.request_json);
+    const lookup = yield* reviewAnswerFor(wait.run_id, request);
+    if (lookup === undefined) return false;
+    const decision = yield* lookup(request);
+    if (decision === undefined) return yield* reviewRequired();
+    yield* claimQuestion(wait, decision.value, {
+      answeredBy: decision.answeredBy,
+      answeredAt: decision.answeredAt ?? DateTime.formatIso(yield* DateTime.now),
+    });
+    return true;
+  });
   /** With `grant`, the pool letting a queued step in; nothing else wakes one. */
   const signalWait = Effect.fn("WorkflowEngine.signalWait")(function* (
     address: Parameters<Workflows["Service"]["signal"]>[0],
@@ -1011,6 +1059,17 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     options: Parameters<Workflows["Service"]["signal"]>[2],
     grant = false,
   ): Effect.fn.Return<"delivered" | "buffered", WorkflowInputError> {
+    // Business decisions are durable in their own store and do not use sender-supplied receipts.
+    if ("wait" in address && address.wait.startsWith("review/")) {
+      const target = yield* store.run(address.runId);
+      if (
+        target !== undefined &&
+        definitionByTag.get(target.engine_tag)?.reviewAnswer !== undefined
+      ) {
+        const wait = yield* store.waitAt(address);
+        if (wait !== undefined && (yield* resolveReview(wait))) return "delivered" as const;
+      }
+    }
     // A sender's retry of a signal that already woke a wait is not a second signal.
     if (yield* store.signalSeen(options.id)) return "delivered" as const;
     const valueJson = WorkflowStore.jsonText(value);
@@ -1032,21 +1091,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       if (!grant && (yield* store.queuesForPlace(wait.run_id, wait.name))) {
         return yield* notForQueue(wait.name);
       }
-      const answered = yield* answerOf(wait, value, sender);
-      const schema = WorkflowStore.jsonValue(wait.schema_json) as Record<string, Schema.Json>;
-      const checked = yield* checkOutput(
-        schema,
-        answered === undefined ? valueJson : WorkflowStore.jsonText(answered.value),
-      );
-      if (Result.isFailure(checked)) {
-        return yield* new WorkflowInputError({
-          problem: `The value does not fit what ${wait.name} waits for. ${rejectionText(checked.failure)}`,
-        });
-      }
-      if (yield* store.waitSignalled(wait.run_id, wait.name, answered ?? woke, options.id)) {
-        yield* wake(wait, answered ?? woke);
-        return "delivered" as const;
-      }
+      if (yield* resolveReview(wait)) return "delivered" as const;
+      if (yield* claimQuestion(wait, value, sender, options.id)) return "delivered" as const;
       // Refused for its id: the same signal, sent again at once, woke a wait.
       if (yield* store.signalSeen(options.id)) return "delivered" as const;
     }
@@ -1068,6 +1114,15 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       if (yield* store.queuesForPlace(late.run_id, late.name)) {
         yield* store.mailDelete(options.id);
         return yield* notForQueue(late.name);
+      }
+      if (
+        late.request_json !== null &&
+        (yield* reviewAnswerFor(late.run_id, WorkflowStore.jsonValue(late.request_json))) !==
+          undefined
+      ) {
+        yield* store.mailDelete(options.id);
+        yield* resolveReview(late);
+        return "delivered" as const;
       }
       const schema = WorkflowStore.jsonValue(late.schema_json) as Record<string, Schema.Json>;
       // Kept for a wait it fits; this one, the oldest on the channel, is not it.
@@ -1099,13 +1154,18 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       const wait = yield* store.waitAt({ runId, wait: name });
       // Answered already, or never asked: kept, it would answer whatever asks there next.
       if (wait === undefined || wait.request_json === null) return;
-      // Named by this asking of the question, so every answer to it is one signal.
-      yield* signal({ runId, wait: name }, value, {
-        id: `answer:${wait.token}`,
-        ...(answeredBy === undefined
-          ? {}
-          : { answeredBy: answeredBy.label, answeredBySession: answeredBy.sessionId }),
-      });
+      if (yield* store.queuesForPlace(runId, name)) return yield* notForQueue(name);
+      if (yield* resolveReview(wait)) return;
+      yield* claimQuestion(
+        wait,
+        value,
+        {
+          answeredBy: answeredBy?.label,
+          answeredBySession: answeredBy?.sessionId,
+          answeredAt: DateTime.formatIso(yield* DateTime.now),
+        },
+        `answer:${wait.token}`,
+      );
     },
   );
   const withdraw: Workflows["Service"]["withdraw"] = Effect.fn("Workflows.withdraw")(
@@ -1114,12 +1174,15 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       const wait = yield* store.waitAt({ runId, wait: name });
       // Only a question: a plain wait is something a run sleeps on, not something it asked.
       if (wait === undefined || wait.request_json === null) return "not_open" as const;
+      if ((yield* reviewAnswerFor(runId, WorkflowStore.jsonValue(wait.request_json))) !== undefined)
+        return yield* reviewRequired();
       const woke = {
         expired: true,
         value: null,
         withdrawn: { by: options.by, reason: options.reason ?? null },
       };
-      if (!(yield* store.waitSignalled(runId, name, woke))) return "not_open" as const;
+      if (!(yield* store.waitSignalled(runId, name, woke, undefined, wait.token)))
+        return "not_open" as const;
       yield* wake(wait, woke);
       return "withdrawn" as const;
     },
@@ -1131,6 +1194,12 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     const valueJson = WorkflowStore.jsonText(value);
     let woken = 0;
     for (const wait of yield* store.waitsOn(address.channel, address.workflow)) {
+      if (
+        wait.request_json !== null &&
+        (yield* reviewAnswerFor(wait.run_id, WorkflowStore.jsonValue(wait.request_json))) !==
+          undefined
+      )
+        continue;
       const schema = WorkflowStore.jsonValue(wait.schema_json) as Record<string, Schema.Json>;
       // A wait this value does not fit was not waiting for it; the others are still woken.
       if (Result.isFailure(yield* checkOutput(schema, valueJson))) continue;

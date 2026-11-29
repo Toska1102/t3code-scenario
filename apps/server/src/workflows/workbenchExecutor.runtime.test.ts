@@ -6,6 +6,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -614,14 +615,23 @@ it.effect(
 );
 
 it.effect(
-  "review-only business approval delivers reviewed input and its actual decision actor",
+  "a review-only decision recorded before its runtime question opens delivers reviewed input",
   () =>
     Effect.gen(function* () {
+      const checked = yield* Deferred.make<void>();
+      const open = yield* Deferred.make<void>();
       const reviews = RuntimeReviews.make(
         createWorkbenchReviewService({ store: createWorkbenchReviewMemoryStore() }),
         Effect.succeed([]),
       );
-      const { starts, boot } = yield* setup(false, true, undefined, reviews);
+      const { starts, boot } = yield* setup(false, true, undefined, {
+        ...reviews,
+        ensure: (...args) =>
+          reviews.ensure(...args).pipe(
+            Effect.tap(() => Deferred.succeed(checked, undefined)),
+            Effect.tap(() => Deferred.await(open)),
+          ),
+      });
       yield* boot(
         Effect.gen(function* () {
           const workflows = yield* Workflows.Workflows;
@@ -651,7 +661,7 @@ it.effect(
             }),
             { idempotencyKey: "review-only" },
           );
-          yield* waitForQuestions(workflows, ["review/intake"]);
+          yield* Deferred.await(checked);
           assert.equal(starts.length, 0);
           yield* Effect.sync(() =>
             reviews.service.decideReview(
@@ -659,12 +669,12 @@ it.effect(
               { actorId: "actual-deputy" },
             ),
           );
-          yield* workflows.answer(
-            started.runId,
-            "review/intake",
+          yield* workflows.signal(
+            { runId: started.runId, wait: "review/intake" },
             { choice: "approve" },
-            { label: "forged-label" },
+            { id: "early-decision", answeredBy: "forged-label" },
           );
+          yield* Deferred.succeed(open, undefined);
           const ended = yield* workflows.waitFor(started.runId, (run) => run.endedAt !== null);
           assert.equal(ended.status, "completed");
           assert.include(JSON.stringify(ended.result), "Approve this submitted report");
@@ -966,7 +976,26 @@ it.effect(
         createWorkbenchReviewService({ store: createWorkbenchReviewMemoryStore() }),
         Effect.succeed([]),
       );
-      const { starts, boot, store } = yield* setup(true, true, undefined, reviews);
+      const finishDraft = yield* Deferred.make<void>();
+      const { starts, boot, store } = yield* setup(
+        true,
+        true,
+        undefined,
+        reviews,
+        undefined,
+        undefined,
+        {
+          result: () =>
+            Deferred.await(finishDraft).pipe(
+              Effect.as({
+                ending: "completed" as const,
+                detail: "",
+                reply: "Draft",
+                output: "Draft",
+              }),
+            ),
+        },
+      );
       const pinned = snapshot({
         review: new SnapshotReview({
           title: "Review",
@@ -999,16 +1028,41 @@ it.effect(
             }),
             { idempotencyKey: task.dispatchKey },
           );
-          yield* workflows.waitFor(started.runId, (run) => run.detail === "review/draft");
-          yield* workflows.answer(
+          const answer = { choice: "approve" };
+          yield* workflows.signal({ runId: started.runId, wait: "review/draft" }, answer, {
+            id: "early-fixture-signal",
+          });
+          yield* Deferred.succeed(finishDraft, undefined);
+          yield* workflows.waitFor(
             started.runId,
-            "review/draft",
-            { choice: "approve" },
-            { label: "forged" },
+            (run) => run.detail === "review/draft" || run.endedAt !== null,
           );
+          const attempted = yield* Effect.all(
+            [
+              Effect.result(
+                workflows.answer(started.runId, "review/draft", answer, { label: "person" }),
+              ),
+              Effect.result(
+                workflows.signal({ runId: started.runId, wait: "review/draft" }, answer, {
+                  id: "fixture-signal",
+                }),
+              ),
+              Effect.result(workflows.withdraw(started.runId, "review/draft", { by: "person" })),
+            ],
+            { concurrency: "unbounded" },
+          );
+          for (const result of attempted) assert.equal(result._tag, "Failure");
+          assert.equal((yield* workflows.get(started.runId)).run.status, "waiting");
+          assert.isTrue(
+            (yield* workflows.questions).some((question) => question.runId === started.runId),
+          );
+          reviews.service.decideReview(
+            { taskId: task.taskId, stepId: "review/draft", attempt: 1, decision: "approve" },
+            { actorId: "person" },
+          );
+          yield* workflows.answer(started.runId, "review/draft", answer);
           const ended = yield* workflows.waitFor(started.runId, (run) => run.endedAt !== null);
-          assert.equal(ended.status, "stopped");
-          assert.isNull(ended.result);
+          assert.equal(ended.status, "completed");
           assert.equal(starts.length, 1);
         }),
       );
@@ -1070,11 +1124,20 @@ it.effect(
               { actorId: "deputy" },
             ),
           );
-          yield* workflows.answer(
-            started.runId,
-            "review/draft",
-            { choice: "approve" },
-            { label: "forged" },
+          yield* Effect.all(
+            [
+              workflows.answer(
+                started.runId,
+                "review/draft",
+                { choice: "approve" },
+                { label: "forged" },
+              ),
+              workflows.answer(started.runId, "review/draft", {
+                choice: "return:draft",
+                reason: "Durable reason",
+              }),
+            ],
+            { concurrency: "unbounded" },
           );
           const reworked = yield* workflows.waitFor(
             started.runId,
@@ -1086,6 +1149,11 @@ it.effect(
           assert.equal(reworked.status, "waiting");
           assert.equal(starts.length, 2);
           assert.include(starts[1]!.prompt, "Durable reason");
+          const first = (yield* workflows.get(started.runId)).steps.find(
+            (entry) => entry.name === "review/draft",
+          );
+          assert.include(JSON.stringify(first?.result), '"answeredBy":"deputy"');
+          assert.include(JSON.stringify(first?.result), '"choice":"return:draft"');
           return started.runId;
         }),
       );
@@ -1101,6 +1169,12 @@ it.effect(
           );
           assert.equal(restored.status, "waiting");
           assert.equal(starts.length, 2);
+          yield* workflows.answer(runId, "review/draft", { choice: "approve" });
+          const outdated = yield* workflows
+            .answer(runId, "review/draft/attempt/2", { choice: "approve" })
+            .pipe(Effect.result);
+          assert.equal(outdated._tag, "Failure");
+          assert.equal((yield* workflows.get(runId)).run.detail, "review/draft/attempt/2");
           yield* Effect.sync(() =>
             reviews.service.decideReview(
               { taskId: task.taskId, stepId: "review/draft", attempt: 2, decision: "approve" },

@@ -61,17 +61,43 @@ const make = Effect.gen(function* () {
     const idle = Deferred.makeUnsafe<void>();
     active.set(taskId, idle);
     const drive = Effect.gen(function* () {
+      type Intent = NonNullable<Effect.Success<ReturnType<typeof execution.prepareRun>>>;
+      const start = (intent: Intent) =>
+        workflows
+          .start(intent.name, intent.payload, {
+            idempotencyKey: intent.payload.key,
+            version: intent.version,
+          })
+          .pipe(
+            Effect.tap(({ runId }) => execution.attachRun(taskId, intent.payload.key, runId)),
+            Effect.flatMap(({ runId }) => workflows.get(runId)),
+            Effect.map(({ run }) => run),
+          );
       do {
         dirty.delete(taskId);
-        const state = yield* execution.state(taskId);
-        if (state.status === "cancelled") return;
-        if (state.result && !state.messages.some((message) => !message.handled)) return;
-        const intent = yield* execution.prepareRun(taskId);
-        const { runId } = yield* workflows.start(intent.name, intent.payload, {
-          idempotencyKey: intent.payload.key,
-          version: intent.version,
-        });
-        yield* execution.attachRun(taskId, intent.payload.key, runId);
+        if ((yield* execution.state(taskId)).status === "cancelled") return;
+        let intent = yield* execution.prepareRun(taskId);
+        if (!intent) continue;
+        const previous =
+          !intent.followup || intent.runId === undefined
+            ? undefined
+            : (yield* workflows.get(intent.runId)).run;
+        if (previous?.status === "cancelled")
+          return yield* execution.cancel(taskId, intent.payload.key, previous.runId);
+        if (intent.followup && previous && previous.endedAt !== null) {
+          intent = yield* execution.prepareRun(taskId, {
+            key: intent.payload.key,
+            runId: previous.runId,
+          });
+          if (!intent) continue;
+        }
+        const current = previous?.retired ? previous : yield* start(intent);
+        const { runId } = current;
+        if (current.retired)
+          return yield* execution.fail(
+            taskId,
+            "The exact pinned executor is no longer registered. Restore that version before resuming.",
+          );
         const wait = workflows.waitFor(
           runId,
           (run) => run.status === "waiting" || run.status === "paused" || run.endedAt !== null,
@@ -81,7 +107,8 @@ const make = Effect.gen(function* () {
         if (settled.status === "paused" && !settled.retired) {
           yield* workflows.resume(runId);
           settled = yield* wait;
-        } else if (settled.endedAt === null && !settled.retired) {
+        }
+        if (settled.status === "waiting") {
           const question = (yield* workflows.questions).find(
             (entry) => entry.runId === runId && entry.name.startsWith("goal-control/"),
           );
@@ -92,7 +119,7 @@ const make = Effect.gen(function* () {
                 runId,
                 question.name,
                 { choice: "continue" },
-                { label: state.actor },
+                { label: intent.payload.ownerId },
               );
               settled = yield* workflows.waitFor(
                 runId,
@@ -111,6 +138,10 @@ const make = Effect.gen(function* () {
             taskId,
             "The exact pinned executor is no longer registered. Restore that version before resuming.",
           );
+        if (settled.endedAt !== null) {
+          const next = yield* execution.prepareRun(taskId);
+          if (next?.followup && next.payload.key !== intent.payload.key) dirty.add(taskId);
+        }
       } while (dirty.has(taskId));
     }).pipe(
       Effect.catch((error) => execution.fail(taskId, error.message).pipe(Effect.ignore)),

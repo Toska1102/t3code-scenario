@@ -165,6 +165,12 @@ it.effect("manual review DAGs gate joins and invalidate only dependent reviews o
       attempt: 1,
       status: "approved",
     });
+    expect(yield* runtime.approvalsCurrent("dag-task", [{ stepId: "editorial", attempt: 1 }])).toBe(
+      false,
+    );
+    expect(yield* runtime.approvalsCurrent("dag-task", [{ stepId: "legal", attempt: 1 }])).toBe(
+      true,
+    );
     expect(service.getTask("dag-task")?.stepRuns.publish).toMatchObject({
       attempt: 2,
       status: "pending",

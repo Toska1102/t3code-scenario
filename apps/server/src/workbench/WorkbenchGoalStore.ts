@@ -70,6 +70,7 @@ export interface GoalState extends Omit<Mutable<WorkbenchGoalSnapshot>, "steps">
     requestId: string;
     text: string;
     handled: boolean;
+    followupAttempt?: number;
     actorId?: string;
     materialIds?: readonly string[];
     allowMaterials?: boolean;
@@ -82,6 +83,17 @@ export function recordGoalMessage(state: GoalState, entry: WorkbenchGoalMessage)
   ];
   if (!conversation.some((message) => message.id === entry.id))
     state.conversation = [...conversation, entry];
+}
+
+export const followupKey = (taskId: string, requestId: string, attempt = 1) =>
+  `workbench-goal/${taskId}/message/${goalKey(requestId)}${attempt === 1 ? "" : `/retry/${attempt}`}`;
+
+export function pendingFollowup(state: GoalState, key: string) {
+  return state.messages.find(
+    (message) =>
+      !message.handled &&
+      key === followupKey(state.taskId, message.requestId, message.followupAttempt),
+  );
 }
 
 export interface GoalActivity {
@@ -386,10 +398,23 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
         : undefined;
     },
     saveActivity,
-    started(taskId: string, key: string, state: GoalActivity, rootThread?: string) {
-      transaction(() => {
-        saveActivity(taskId, key, state);
-        if (rootThread !== undefined) write({ ...get(taskId), rootThread });
+    persistActivity(
+      taskId: string,
+      key: string,
+      activity: GoalActivity,
+      rootThread?: string,
+      runKey?: string,
+    ) {
+      if (rootThread === undefined && runKey === undefined) {
+        saveActivity(taskId, key, activity);
+        return true;
+      }
+      return transaction(() => {
+        const state = get(taskId);
+        if (runKey !== undefined && !pendingFollowup(state, runKey)) return false;
+        saveActivity(taskId, key, activity);
+        if (rootThread !== undefined) write({ ...state, rootThread });
+        return true;
       });
     },
     complete(taskId: string, text: string, actorId: string) {

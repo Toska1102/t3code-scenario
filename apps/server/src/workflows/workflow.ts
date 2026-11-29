@@ -61,6 +61,7 @@ export class RunContext extends Context.Service<
   {
     readonly runId: string;
     readonly workflow: string;
+    readonly reviewAnswer?: WorkflowDefinition["reviewAnswer"];
     readonly store: WorkflowStore.WorkflowStore["Service"];
     /** Names used so far in this pass over the body: two steps with one name would share a result. */
     readonly names: Set<string>;
@@ -480,6 +481,10 @@ interface WaitOptions<A, I> {
   readonly pool?: { readonly name: string; readonly size: number } | undefined;
 }
 
+export const isBusinessReview = Schema.is(
+  Schema.Struct({ kind: Schema.Literal("review"), data: Schema.Struct({ taskId: Schema.String }) }),
+);
+
 /**
  * A signal's value as a question's wait receives it: with who sent it and when, as the server saw
  * them. What the value itself says of those is the sender's word and is dropped. Undefined for a
@@ -524,6 +529,7 @@ const waitClaimed = Effect.fnUntraced(function* <A, I>(
   options: WaitOptions<A, I>,
 ): Effect.fn.Return<Option.Option<A>, StepFailed, InRun> {
   const here: WorkflowStore.SignalAddress = { runId: run.runId, wait: name };
+  const reviewAnswer = isBusinessReview(options.request) ? run.reviewAnswer : undefined;
   const schema = jsonSchemaOf(options.returns);
   const question = {
     request: options.request !== undefined,
@@ -542,6 +548,21 @@ const waitClaimed = Effect.fnUntraced(function* <A, I>(
     wake: ReturnType<typeof wakeOf>,
     token: DurableDeferred.Token,
   ) {
+    if (reviewAnswer !== undefined) {
+      const decision = yield* reviewAnswer(options.request!);
+      if (decision === undefined) return;
+      const value =
+        answerStamped(question, decision.value, {
+          answeredBy: decision.answeredBy,
+          answeredAt: decision.answeredAt ?? DateTime.formatIso(yield* DateTime.now),
+        }) ?? decision.value;
+      if (Result.isFailure(yield* fits(value))) return;
+      const woke = { expired: false, value };
+      if (yield* run.store.waitSignalled(run.runId, name, woke, undefined, token)) {
+        yield* DurableDeferred.succeed(wake, { token, value: woke });
+      }
+      return;
+    }
     const passed = new Set<string>();
     while (true) {
       const early = yield* run.store.mailNext(addresses, passed);
@@ -603,7 +624,6 @@ const waitClaimed = Effect.fnUntraced(function* <A, I>(
         "waiting",
         options.pool === undefined ? name : `queue ${options.pool.name}`,
       );
-      // Only the pool lets a queued step in, so no signal kept for its name is delivered.
       if (options.pool === undefined) yield* deliverEarly(first, firstToken);
     }),
   });
@@ -842,6 +862,17 @@ export interface WorkflowDefinition<P = never, A = unknown> {
   readonly triggers: ReadonlyArray<ScheduleTrigger | WebhookTrigger | OpenedTrigger>;
   /** The kinds of question it asks, each with the label a list shows, in the order to show them. */
   readonly asks: AskKinds;
+  /** Server-owned review questions take their answer from the business review store. */
+  readonly reviewAnswer?:
+    | ((request: Schema.Json) => Effect.Effect<
+        | {
+            readonly value: Schema.Json;
+            readonly answeredBy?: string | undefined;
+            readonly answeredAt?: string | undefined;
+          }
+        | undefined
+      >)
+    | undefined;
   /** How many of its runs may go on at once; undefined for no limit. */
   readonly concurrency: number | undefined;
   /** Fails with the reason as text: by here nothing reads the error but a person. */
@@ -1121,6 +1152,7 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
           RunContext.of({
             runId,
             workflow: definition.name,
+            reviewAnswer: definition.reviewAnswer,
             store,
             names: new Set(),
             forStep: (name) => forStep(store, keyValues, link, forge, runId, name),

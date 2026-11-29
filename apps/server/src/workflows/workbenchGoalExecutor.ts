@@ -33,7 +33,7 @@ export const makeWorkbenchGoalExecutor = (execution: GoalExecution["Service"]) =
             execution
               .authorize(payload, run.id)
               .pipe(
-                Effect.andThen(execution.advance(payload.taskId, cycle)),
+                Effect.andThen(execution.advance(payload, cycle)),
                 Effect.provideContext(context),
               ),
           );

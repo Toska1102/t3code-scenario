@@ -350,8 +350,8 @@ const runStep = (
 export const makeWorkbenchExecutor = (
   authorize?: AuthorizeStart,
   reviews?: WorkbenchRuntimeReviews["Service"],
-) =>
-  workflow(
+) => {
+  const definition = workflow(
     EXECUTOR_NAME,
     {
       version: EXECUTOR_VERSION,
@@ -456,46 +456,40 @@ export const makeWorkbenchExecutor = (
           .filter((entry) => ancestors.has(entry.id))
           .map((entry) => entry.id);
         const output = mergeOutputs(node.dependsOn);
-        const prior =
-          businessReview === undefined
-            ? Option.none()
-            : yield* businessReview.service.decision(businessReview.taskId, key, attempt);
-        const verdict = Option.isSome(prior)
-          ? Option.some({ choice: "durable" })
-          : yield* ask(attemptName("review", key, attempt), {
-              title: review.title,
-              kind: "review",
-              data: {
-                stepId: review.stepId,
-                reviewId: node.id,
-                attempt,
-                input,
-                output: output.text,
-                files: output.files.map((file) => ({
-                  materialId: file.materialId,
-                  name: file.name ?? file.materialId,
-                })),
-                returnTargets,
-                ...(payload.materials === undefined ? {} : { taskId: payload.materials.taskId }),
-                ...(review.reviewerId === undefined ? {} : { reviewerId: review.reviewerId }),
-                ...(review.ownerNodeId === undefined ? {} : { ownerNodeId: review.ownerNodeId }),
-              },
-              choices: [
-                { value: "approve", description: "通过该产出" },
-                ...(returnTargets.length === 0
-                  ? []
-                  : [{ value: "return", description: "退回该产出", requireReason: true }]),
-                ...returnTargets.map((id) => ({ value: `return:${id}`, requireReason: true })),
-                ...(businessReview === undefined ? [] : [{ value: "rework" }]),
-              ],
-            });
+        const verdict = yield* ask(attemptName("review", key, attempt), {
+          title: review.title,
+          kind: "review",
+          data: {
+            stepId: review.stepId,
+            reviewId: node.id,
+            attempt,
+            input,
+            output: output.text,
+            files: output.files.map((file) => ({
+              materialId: file.materialId,
+              name: file.name ?? file.materialId,
+            })),
+            returnTargets,
+            ...(payload.materials === undefined ? {} : { taskId: payload.materials.taskId }),
+            ...(review.reviewerId === undefined ? {} : { reviewerId: review.reviewerId }),
+            ...(review.ownerNodeId === undefined ? {} : { ownerNodeId: review.ownerNodeId }),
+          },
+          choices: [
+            { value: "approve", description: "通过该产出" },
+            ...(returnTargets.length === 0
+              ? []
+              : [{ value: "return", description: "退回该产出", requireReason: true }]),
+            ...returnTargets.map((id) => ({ value: `return:${id}`, requireReason: true })),
+            ...(businessReview === undefined ? [] : [{ value: "rework" }]),
+          ],
+        });
         if (Option.isNone(verdict)) return yield* stop("The review timed out without a verdict.");
         let decision: { choice: string; reason?: string } = verdict.value;
         let approval = `Review ${node.id} approved (attempt ${attempt}).`;
         if (businessReview !== undefined) {
           const durable = yield* businessReview.service.decision(
             businessReview.taskId,
-            key,
+            node.id,
             attempt,
           );
           if (Option.isNone(durable))
@@ -634,6 +628,13 @@ export const makeWorkbenchExecutor = (
           attempts.set(id, (attempts.get(id) ?? 1) + 1);
         }
       }
+      if (businessReview !== undefined && reviewsOf(snapshot).length > 0) {
+        const approvals = nodes.flatMap((node) =>
+          node.kind === "review" ? [{ stepId: node.id, attempt: attempts.get(node.id) ?? 1 }] : [],
+        );
+        if (!(yield* businessReview.service.approvalsCurrent(businessReview.taskId, approvals)))
+          return yield* stop("Required review no longer applies to the current outputs.");
+      }
       const sinkIds = nodes
         .filter((node) => !nodes.some((other) => other.dependsOn.includes(node.id)))
         .map((node) => node.id);
@@ -653,5 +654,7 @@ export const makeWorkbenchExecutor = (
       });
     }),
   );
+  return { ...definition, reviewAnswer: reviews?.reviewAnswer };
+};
 
 export const workbenchExecutor = makeWorkbenchExecutor();

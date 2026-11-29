@@ -14,7 +14,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
+import { WorkflowAgentError, WorkflowAgents } from "../workflows/WorkflowAgents.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { WorkbenchGoals, layer } from "./WorkbenchGoals.ts";
 import * as GoalExecution from "./WorkbenchGoalExecution.ts";
@@ -33,7 +33,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as T3AgentDeltaFile from "./t3AgentDeltaFile.ts";
 import { GoalProject } from "./goalProjectLocation.ts";
-import { openGoalStore, GoalDatabase, type GoalState } from "./WorkbenchGoalStore.ts";
+import { followupKey, openGoalStore, GoalDatabase, type GoalState } from "./WorkbenchGoalStore.ts";
 import * as Files from "./files/WorkbenchFiles.ts";
 import { layerTasks } from "./files/bootstrap.ts";
 import { WorkbenchDispatchStore } from "./WorkbenchDispatchStore.ts";
@@ -1452,7 +1452,8 @@ it.effect(
             requestId: "budget-answer",
           });
           yield* goals.awaitIdle(taskId);
-          expect(yield* goals.get("project-1", taskId)).toMatchObject({
+          const final = yield* goals.get("project-1", taskId);
+          expect(final, final.message ?? undefined).toMatchObject({
             status: "completed",
             steps: [
               { id: "research", attempt: 1 },
@@ -1986,6 +1987,223 @@ it.live(
     ).pipe(Effect.provide(NodeServices.layer)),
 );
 
+it.live.each(["failed turn", "unreadable turn"] as const)(
+  "recovers a completed goal follow-up after a %s and an interrupted restart",
+  (failure) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const folder = yield* fs.makeTempDirectoryScoped();
+        const filename = path.join(folder, "state.sqlite");
+        const db = yield* Effect.acquireRelease(
+          Effect.sync(() => database(filename)),
+          (connection) => Effect.sync(() => connection.close()),
+        );
+        const resumed = yield* Deferred.make<void>();
+        const replying = yield* Deferred.make<void>();
+        const releaseReply = yield* Deferred.make<void>();
+        let phase: "fail" | "interrupt" | "recover" = "fail";
+        const scripted = scriptedAgents((input) =>
+          Effect.succeed(
+            input.origin.step === "plan"
+              ? { message: "Draft", needsInput: false, steps: [plannedStep("draft")] }
+              : `${input.origin.step} output`,
+          ),
+        );
+        const reads: string[] = [];
+        const agents = WorkflowAgents.of({
+          ...scripted.service,
+          result: (turn) =>
+            Effect.gen(function* () {
+              if (!turn.turnId.includes("/message/")) return yield* scripted.service.result(turn);
+              reads.push(turn.turnId);
+              if (phase === "fail") {
+                if (failure === "unreadable turn")
+                  return yield* new WorkflowAgentError({ reason: "Fixture result unavailable" });
+                return { ending: "failed" as const, detail: "", reply: "" };
+              }
+              if (phase === "interrupt") {
+                yield* Deferred.succeed(resumed, undefined);
+                return yield* Effect.never;
+              }
+              const request = scripted.calls.find((call) => call.key === turn.turnId);
+              const firstReply = request?.prompt.endsWith("Explain the conclusion");
+              if (firstReply) {
+                yield* Deferred.succeed(replying, undefined);
+                yield* Deferred.await(releaseReply);
+              }
+              return {
+                ending: "completed" as const,
+                detail: "",
+                reply: firstReply ? "Follow-up one" : "Follow-up two",
+              };
+            }),
+        });
+        const first = { requestId: "first", text: "Explain the conclusion" };
+        const second = { requestId: "second", text: "Summarize it" };
+        const { taskId, formal } = yield* withGoals(
+          db,
+          agents,
+          Effect.gen(function* () {
+            const goals = yield* WorkbenchGoals;
+            const { taskId } = yield* goals.submit("project-1", "admin", {
+              requestId: "formal-goal",
+              goal: "Write a report",
+            });
+            yield* goals.awaitIdle(taskId);
+            const formal = yield* goals.get("project-1", taskId);
+            expect(formal.result?.text).toBe("synthesis output");
+            yield* goals.message("project-1", taskId, "admin", first);
+            yield* goals.awaitIdle(taskId);
+            expect(yield* goals.get("project-1", taskId)).toMatchObject({
+              status: "completed",
+              result: formal.result,
+              replyPending: true,
+            });
+            return { taskId, formal };
+          }),
+          folder,
+        );
+        phase = "interrupt";
+        yield* withGoals(
+          db,
+          agents,
+          Effect.gen(function* () {
+            const goals = yield* WorkbenchGoals;
+            yield* Effect.raceFirst(
+              Deferred.await(resumed),
+              goals.awaitIdle(taskId).pipe(
+                Effect.andThen(Deferred.isDone(resumed)),
+                Effect.tap((started) => Effect.sync(() => expect(started).toBe(true))),
+              ),
+            );
+            yield* goals.message("project-1", taskId, "admin", first);
+          }),
+          folder,
+        );
+        phase = "recover";
+        yield* withGoals(
+          db,
+          agents,
+          Effect.gen(function* () {
+            const goals = yield* WorkbenchGoals;
+            yield* Effect.raceFirst(
+              Deferred.await(replying),
+              goals.awaitIdle(taskId).pipe(
+                Effect.andThen(Deferred.isDone(replying)),
+                Effect.tap((started) => Effect.sync(() => expect(started).toBe(true))),
+              ),
+            );
+            yield* Effect.all(
+              [
+                goals.message("project-1", taskId, "admin", first),
+                goals.message("project-1", taskId, "admin", second),
+              ],
+              { concurrency: "unbounded" },
+            );
+            yield* Deferred.succeed(releaseReply, undefined);
+            yield* goals.awaitIdle(taskId);
+            const recovered = yield* goals.get("project-1", taskId);
+            expect(recovered.status).toBe("completed");
+            expect(recovered.result).toEqual(formal.result);
+            expect(recovered.steps).toEqual(formal.steps);
+            expect(recovered.replyPending).toBeUndefined();
+            expect(recovered.conversation?.slice(formal.conversation?.length)).toEqual([
+              expect.objectContaining({ id: "user/first" }),
+              expect.objectContaining({ id: "user/second" }),
+              expect.objectContaining({ id: "reply/first", text: "Follow-up one" }),
+              expect.objectContaining({ id: "reply/second", text: "Follow-up two" }),
+            ]);
+            yield* goals.message("project-1", taskId, "admin", first);
+            yield* goals.wakePending;
+            yield* goals.awaitIdle(taskId);
+            expect(yield* goals.get("project-1", taskId)).toEqual(recovered);
+          }),
+          folder,
+        );
+        expect(reads).toHaveLength(4);
+        expect(reads[1]).toBe(reads[2]);
+        expect(reads[2]).not.toBe(reads[3]);
+        if (failure === "failed turn") expect(reads[0]).not.toBe(reads[1]);
+        else expect(reads[0]).toBe(reads[1]);
+        expect(scripted.calls.filter((input) => input.origin.step === "message")).toHaveLength(
+          failure === "failed turn" ? 3 : 2,
+        );
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("reuses the saved follow-up output when committing the reply fails", () =>
+  Effect.gen(function* () {
+    const db = yield* Effect.acquireRelease(
+      Effect.sync(() => database()),
+      (connection) => Effect.sync(() => connection.close()),
+    );
+    const agents = scriptedAgents((request) =>
+      Effect.succeed(
+        request.origin.step === "plan"
+          ? { message: "Draft", needsInput: false, steps: [plannedStep("draft")] }
+          : `${request.origin.step} output`,
+      ),
+    );
+    yield* withGoals(
+      db,
+      agents.service,
+      Effect.gen(function* () {
+        const goals = yield* WorkbenchGoals;
+        const { taskId } = yield* goals.submit("project-1", "admin", {
+          requestId: "reply-save-goal",
+          goal: "Write a report",
+        });
+        yield* goals.awaitIdle(taskId);
+        const formal = (yield* goals.get("project-1", taskId)).result;
+        db.exec(`CREATE TEMP TRIGGER refuse_reply BEFORE UPDATE ON workbench_goals
+        WHEN instr(NEW.snapshot, 'reply/followup') > 0
+        BEGIN SELECT RAISE(ABORT, 'fixture reply write failure'); END`);
+        const followup = { requestId: "followup", text: "Explain the conclusion" };
+        yield* goals.message("project-1", taskId, "admin", followup);
+        yield* goals.awaitIdle(taskId);
+        expect(yield* goals.get("project-1", taskId)).toMatchObject({
+          result: formal,
+          replyPending: true,
+        });
+        db.exec("DROP TRIGGER refuse_reply");
+        const oldKey = followupKey(taskId, followup.requestId);
+        const store = openGoalStore(db);
+        const oldRunId = store.get(taskId).runIds?.[oldKey];
+        expect(oldRunId).toBeDefined();
+        yield* goals.message("project-1", taskId, "admin", followup);
+        yield* goals.awaitIdle(taskId);
+        const recovered = yield* goals.get("project-1", taskId);
+        expect(recovered.execution?.runId).not.toBe(oldRunId);
+        expect(recovered.result).toEqual(formal);
+        expect(recovered.replyPending).toBeUndefined();
+        expect(recovered.conversation?.filter((entry) => entry.id === "reply/followup")).toEqual([
+          expect.objectContaining({ text: "message output" }),
+        ]);
+        expect(agents.calls.filter((request) => request.origin.step === "message")).toHaveLength(1);
+        const activity = db
+          .prepare(
+            "SELECT activity_key AS key FROM workbench_goal_activities WHERE task_id = ? AND activity_key LIKE 'message/%'",
+          )
+          .get(taskId) as { key: string };
+        const cached = store.activity(taskId, activity.key);
+        expect(
+          store.persistActivity(
+            taskId,
+            activity.key,
+            { ...cached, output: "Outdated" },
+            undefined,
+            oldKey,
+          ),
+        ).toBe(false);
+        expect(store.activity(taskId, activity.key)).toEqual(cached);
+      }),
+    );
+  }).pipe(Effect.scoped),
+);
+
 it.effect(
   "asks for missing input in the root thread and idempotently delivers the user's answer there",
   () =>
@@ -2121,6 +2339,22 @@ it.effect.each([false, true])(
             store: createWorkbenchReviewSqliteStore(db),
           });
           const entry = reviews.listOpenReviews({ reviewerId: "review-owner" })[0]!;
+          const workflows = yield* Workflows.Workflows;
+          const control = (yield* workflows.questions).find((question) =>
+            question.name.startsWith("goal-control/"),
+          )!;
+          yield* workflows.answer(control.runId, control.name, { choice: "continue" });
+          const held = yield* workflows.waitFor(
+            control.runId,
+            (run) =>
+              (run.status === "waiting" && run.detail !== control.name) || run.endedAt !== null,
+          );
+          expect(held.status).toBe("waiting");
+          expect(yield* goals.get("project-1", taskId)).toMatchObject({
+            status: "waiting_review",
+            result: null,
+          });
+          expect(agents.calls.some((call) => call.origin.step === "synthesis")).toBe(false);
           reviews.decideReview(
             {
               ...entry,
