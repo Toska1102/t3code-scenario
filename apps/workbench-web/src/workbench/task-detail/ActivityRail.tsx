@@ -59,7 +59,7 @@ export function ActivityRail({
           </button>
         </div>
       ) : null}
-      <ol className="mt-2 flex-1 overflow-auto px-5 pb-5">
+      <ol className="m-0 mt-2 flex-1 list-none overflow-auto px-5 pb-5">
         {focusedActivities.length === 0 ? (
           <li className="pt-2 text-xs text-[#9AA8BC]">该步骤暂无活动</li>
         ) : null}

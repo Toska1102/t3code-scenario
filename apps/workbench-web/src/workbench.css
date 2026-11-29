@@ -1,0 +1,12 @@
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+@source "./";
+
+@theme {
+  --color-foreground: #f3f4f7;
+  --color-muted-foreground: #9aa8bc;
+  --color-destructive: #f87171;
+  --color-success: #6ee7b7;
+  --color-warning: #fcd34d;
+}

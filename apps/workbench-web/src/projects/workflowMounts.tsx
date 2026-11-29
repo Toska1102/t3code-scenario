@@ -140,7 +140,7 @@ function WorkflowEditorSession({
           async function continueDispatch() {
             const confirmed =
               version ??
-              (await client.confirmDraft(current).then((result) => {
+              (await operations.confirmDraft(current).then((result) => {
                 if (!result.ok)
                   throw new Error(result.problems.map((problem) => problem.message).join("\n"));
                 return result.value;

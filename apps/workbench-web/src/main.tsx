@@ -4,6 +4,7 @@ import { ProductApp } from "./projects/ProductApp";
 
 import { getInitialSession, WorkbenchSession } from "./WorkbenchSession";
 import "./session.css";
+import "./workbench.css";
 
 const root = createRoot(document.getElementById("root")!);
 void getInitialSession().then((initial) => {

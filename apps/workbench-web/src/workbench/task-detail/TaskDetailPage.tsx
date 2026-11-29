@@ -344,7 +344,7 @@ export function TaskDetailPage({
                 + 描述要做的事
               </button>
             </div>
-            <ul className="mt-3 space-y-2 overflow-auto">
+            <ul className="m-0 mt-3 list-none space-y-2 overflow-auto p-0">
               {tasks.map((summary) => {
                 const task = runtimes.get(summary.taskId)?.snapshot ?? summary;
                 const selected = task.taskId === selectedTaskId;

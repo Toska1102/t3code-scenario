@@ -122,3 +122,35 @@ it("uploads required file bytes once and dispatches durable material IDs instead
     materialIds: ["wbmat-durable"],
   });
 });
+
+it("recovers the same uncertain dispatch after leaving and reopening the pinned form", async () => {
+  window.history.replaceState({}, "", "/#/projects/project-a/workflows/hiring/versions/3/dispatch");
+  const submissions: unknown[] = [];
+  using _transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (path.endsWith("/projects/project-a")) return Response.json({ id: "project-a", name: "招聘", teamId: null, workDirectory: null });
+    if (path.endsWith("/versions/3/form")) return Response.json({ title: "审核简历", description: "", fields: [{ id: "role", label: "招聘岗位", kind: "shortText", required: true, help: "" }] });
+    if (path.endsWith("/activity")) return Response.json({ tasks: [], workflows: [] });
+    if (path.endsWith("/versions/3/dispatch") && init?.method === "POST") {
+      submissions.push(JSON.parse(String(init.body)));
+      if (submissions.length === 1) throw new TypeError("Dispatch connection lost");
+      return Response.json({ taskId: "recovered", runId: "run-recovered" });
+    }
+    if (path.endsWith("/tasks/recovered")) return new Promise<Response>(() => {});
+    throw new Error(`Unexpected request ${path}`);
+  });
+  {
+    await using screen = await renderDom(<ProductApp />);
+    await vi.waitFor(() => expect(screen.container.querySelector('input[name="role"]')).not.toBeNull());
+    await fillInput(screen.container.querySelector<HTMLInputElement>('input[name="role"]')!, "开发岗位");
+    await act(() => screen.container.querySelector("form")!.requestSubmit());
+    await vi.waitFor(() => expect(screen.container.textContent).toContain("Dispatch connection lost"));
+  }
+  await using screen = await renderDom(<ProductApp />);
+  await vi.waitFor(() => expect(screen.container.querySelector<HTMLInputElement>('input[name="role"]')?.value).toBe("开发岗位"));
+  expect(screen.container.querySelector('input[name="role"]')?.matches(":disabled")).toBe(true);
+  await act(() => screen.container.querySelector("form")!.requestSubmit());
+  await vi.waitFor(() => expect(submissions).toHaveLength(2));
+  expect(submissions[1]).toEqual(submissions[0]);
+  await vi.waitFor(() => expect(window.location.hash).toBe("#/projects/project-a/tasks/recovered"));
+});

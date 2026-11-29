@@ -184,7 +184,7 @@ export function createTaskDetailClient(
       events,
       conversations: {
         listMessages,
-        sendMessage: async () => {
+        sendMessage: async (_scope: ConversationScope, _text: string) => {
           throw new Error("内部任务会话只读。");
         },
       },

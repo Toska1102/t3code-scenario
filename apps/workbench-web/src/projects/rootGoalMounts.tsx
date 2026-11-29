@@ -19,5 +19,4 @@ export const rootGoalMounts: ProductMounts = {
     </main>
   ),
   renderGoalTask,
-  renderTask: renderGoalTask,
 };
