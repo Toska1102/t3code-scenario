@@ -121,7 +121,9 @@ export const guardWorkbenchAgents = (
     ...service,
     start: Effect.fn("workbenchExecutor.checkStep")(function* (input) {
       if (input.origin.workflow === EXECUTOR_NAME) {
-        const stepId = /^step\/([A-Za-z][A-Za-z0-9_-]*)(?:\/attempt\/[1-9]\d*)?$/.exec(input.origin.step)?.[1];
+        const stepId = /^step\/([A-Za-z][A-Za-z0-9_-]*)(?:\/attempt\/[1-9]\d*)?$/.exec(
+          input.origin.step,
+        )?.[1];
         if (input.model === undefined || stepId === undefined)
           return yield* new WorkflowAgentError({
             reason: "A workbench step must pin its provider instance and model.",
@@ -210,8 +212,6 @@ const nodesOf = (snapshot: ExecutionSnapshot): ReadonlyArray<ExecutorNode> => [
     review,
   })),
 ];
-
-export const snapshotLayers = (snapshot: ExecutionSnapshot) => layersOf(nodesOf(snapshot));
 
 const ancestorsOf = (id: string, nodes: ReadonlyArray<ExecutorNode>) => {
   const ancestors = new Set<string>();

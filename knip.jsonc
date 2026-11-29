@@ -64,6 +64,8 @@
         "scripts/update-test-shard-weights.ts",
         "scripts/verify-background-live.ts",
         "src/provider/testFixtures/*.mjs",
+        // The desktop transport integration test loads its server fixture by URL.
+        "src/workbench/files/desktopTransport.testUtils.ts",
         // graphqlgen reads its config.
         "graphql.config.ts",
         // Mounted into layerMakeRoutes by the workbench integration ticket.

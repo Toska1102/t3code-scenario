@@ -298,7 +298,7 @@ try {
     }
     NodeAssert.ok(
       !["failed", "waiting_review", "waiting_input"].includes(task.status),
-      `Goal stopped in ${task.status}`,
+      `Goal stopped in ${task.status} (${task.steps.map((step) => step.status).join(",") || "before leaf dispatch"}): ${String(task.message ?? "").match(/(?:did not return the required output|returned no output|could not be read|branch (?:failed|interrupted|cancelled)|unavailable provider or model|no executable leaf work|invalid subtask identifier|not bound to a leaf role|mixed a question with executable work|organization changed after planning)/i)?.[0] ?? "unclassified"}`,
     );
     await NodeTimersPromises.setTimeout(1500);
   } while (Date.now() < deadline);
