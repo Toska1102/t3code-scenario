@@ -1,7 +1,11 @@
 import { HttpRouter, HttpServer } from "effect/http";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  AuthProvidersManageScope,
+  AuthSettingsWriteScope,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { createT3AgentConnections } from "./t3AgentConnections.ts";
 import { createAgentConnectionRoutes } from "../../../../packages/workbench-adapters/src/http/agents/AgentConnectionRoutes.ts";
@@ -25,7 +29,11 @@ const fakeEnvironmentAuth = (scopes: string[] | null) =>
   } as unknown as EnvironmentAuth.EnvironmentAuth["Service"]);
 
 const handler = (
-  scopes: string[] | null = [AuthOrchestrationOperateScope, AuthSettingsWriteScope],
+  scopes: string[] | null = [
+    AuthOrchestrationOperateScope,
+    AuthProvidersManageScope,
+    AuthSettingsWriteScope,
+  ],
   store = inMemoryStore(),
 ) =>
   HttpRouter.toWebHandler(
@@ -126,6 +134,10 @@ describe("agent connections HTTP mount", () => {
       ["POST", "/api/workbench/agents/pi-local/models", { modelId: "custom" }],
       ["PATCH", "/api/workbench/agents/pi-local/models/custom", { favorite: true }],
     ] as const) {
+      expect(await call(method, path, body, [AuthSettingsWriteScope])).toMatchObject({
+        status: 403,
+        body: { requiredPermission: AuthProvidersManageScope },
+      });
       expect(await call(method, path, body, scopes)).toMatchObject({
         status: 403,
         body: { requiredPermission: AuthSettingsWriteScope },

@@ -175,7 +175,7 @@ export const layer = Layer.unwrap(
       ],
       { prefix: "/api/workbench/projects/:projectId" },
     ).pipe(
-      Layer.provide(auth.layerAuthenticatedAdmin),
+      Layer.provide(auth.layerAuthenticatedTaskReader),
       Layer.provide(ServerHttp.layerApiBodyLimit),
     ),
   ),

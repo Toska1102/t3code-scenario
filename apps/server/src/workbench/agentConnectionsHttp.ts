@@ -4,7 +4,11 @@ import {
   HttpServerResponse,
   HttpServerRespondable,
 } from "effect/http";
-import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  AuthProvidersManageScope,
+  AuthSettingsWriteScope,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -38,6 +42,9 @@ const authenticateRawRoute = Effect.fn("AgentConnections.authenticateRawRoute")(
     request.method === "GET" ? AuthOrchestrationOperateScope : AuthSettingsWriteScope;
   if (!session.scopes.includes(requiredScope)) {
     return yield* failEnvironmentScopeRequired(requiredScope);
+  }
+  if (request.method !== "GET" && !session.scopes.includes(AuthProvidersManageScope)) {
+    return yield* failEnvironmentScopeRequired(AuthProvidersManageScope);
   }
 });
 

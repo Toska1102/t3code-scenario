@@ -19,7 +19,7 @@ import {
 } from "../../../../packages/contracts/src/workbenchGoals.ts";
 import * as ServerHttp from "../http.ts";
 import {
-  layerAuthenticatedAdmin,
+  layerAuthenticatedTaskReader,
   layerAuthenticatedExecutionAdmin,
   WorkbenchAdminScopes,
 } from "./auth.ts";
@@ -109,6 +109,6 @@ export const layer = Layer.mergeAll(
     HttpRouter.route("POST", "/api/workbench/projects/:projectId/goals/:taskId/messages", message),
   ]).pipe(Layer.provide(layerAuthenticatedExecutionAdmin)),
   HttpRouter.add("GET", "/api/workbench/projects/:projectId/goals/:taskId", get).pipe(
-    Layer.provide(layerAuthenticatedAdmin),
+    Layer.provide(layerAuthenticatedTaskReader),
   ),
 );

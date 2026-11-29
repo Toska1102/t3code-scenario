@@ -1,6 +1,7 @@
 import { WorkbenchActor } from "@t3tools/workbench-adapters";
 import {
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   AuthSettingsWriteScope,
   type AuthEnvironmentScope,
 } from "@t3tools/contracts";
@@ -77,4 +78,9 @@ export const layerAuthenticatedAdmin = layerAuthenticated([AuthSettingsWriteScop
 export const layerAuthenticatedExecutionAdmin = layerAuthenticated([
   AuthSettingsWriteScope,
   AuthOrchestrationOperateScope,
+]);
+
+export const layerAuthenticatedTaskReader = layerAuthenticated([
+  AuthSettingsWriteScope,
+  AuthOrchestrationReadScope,
 ]);

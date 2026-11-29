@@ -1,3 +1,4 @@
+import { workbenchFileOwnerId } from "./files/fileOwner.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -131,7 +132,7 @@ const authorizeMessageMaterials = (
 ) => {
   const effective = [...(task.materialIds ?? []), ...materialIds];
   authorizeMaterials(effective, allowMaterials);
-  if (effective.length && task.actor !== actor)
+  if (effective.length && workbenchFileOwnerId(task.actor) !== workbenchFileOwnerId(actor))
     throw new GoalError({
       status: 404,
       code: "not_found",
@@ -334,7 +335,7 @@ const make = Effect.gen(function* () {
           title: `${stage}: ${task.goal.slice(0, 100)}`,
           prompt,
           outputSchema: jsonSchemaOf(returns, true),
-          model: root && task.rootThread ? undefined : model,
+          model,
           project,
           environment: undefined,
           thread,
@@ -422,12 +423,19 @@ const make = Effect.gen(function* () {
     if (
       task.materialIds?.length &&
       task.messages.some(
-        (entry) => !entry.handled && (!entry.allowMaterials || entry.actorId !== task.actor),
+        (entry) =>
+          !entry.handled &&
+          (!entry.allowMaterials ||
+            workbenchFileOwnerId(entry.actorId ?? "") !== workbenchFileOwnerId(task.actor)),
       )
     ) {
       task = yield* change(taskId, (state) => {
         for (const entry of state.messages)
-          if (!entry.handled && (!entry.allowMaterials || entry.actorId !== state.actor))
+          if (
+            !entry.handled &&
+            (!entry.allowMaterials ||
+              workbenchFileOwnerId(entry.actorId ?? "") !== workbenchFileOwnerId(state.actor))
+          )
             rejectMessage(state, entry.requestId);
       });
     }
@@ -554,7 +562,11 @@ const make = Effect.gen(function* () {
       if (plan === undefined) {
         yield* change(taskId, (state) => {
           for (const entry of state.messages) {
-            if (!entry.handled && (!entry.allowMaterials || entry.actorId !== state.actor))
+            if (
+              !entry.handled &&
+              (!entry.allowMaterials ||
+                workbenchFileOwnerId(entry.actorId ?? "") !== workbenchFileOwnerId(state.actor))
+            )
               rejectMessage(state, entry.requestId);
           }
           state.status = "waiting_input";

@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { afterAll, beforeAll, expect, it } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
@@ -7,9 +7,18 @@ import { RootGoalComposer } from "./RootGoalComposer";
 import { RootGoalTask } from "./RootGoalTask";
 import { parseProductRoute } from "./productRoutes";
 
+let fixture: Awaited<ReturnType<typeof rootGoalUploadBrowser>>;
+
+beforeAll(async () => {
+  fixture = await rootGoalUploadBrowser();
+});
+
+afterAll(async () => {
+  await fixture?.[Symbol.asyncDispose]();
+});
+
 it("delivers browser-selected file bytes through real goal HTTP, file storage and agent threads", async () => {
   sessionStorage.clear();
-  await using fixture = await rootGoalUploadBrowser();
   const originalBytes = "预算：100000\n原始证据，不能只传文件名。\n";
   const clarificationBytes = "补充：预算包含税费。\n";
   let taskId: string;
@@ -69,4 +78,4 @@ it("delivers browser-selected file bytes through real goal HTTP, file storage an
   }
   window.history.replaceState({}, "", "/");
   sessionStorage.clear();
-}, 60_000);
+});

@@ -114,7 +114,11 @@ it.effect(
               }),
               Layer.mock(ThreadManagementService)({
                 getThreadShell: () =>
-                  Effect.succeed({ projectId: "runtime-project", deletedAt: null } as never),
+                  Effect.succeed({
+                    projectId: "runtime-project",
+                    deletedAt: null,
+                    modelSelection: { instanceId: "provider", model: "test" },
+                  } as never),
                 sendToThread: (request) =>
                   Effect.sync(() => {
                     received.push(request.attachments ?? []);
@@ -170,6 +174,12 @@ it.effect(
                 materialIds: [material.materialId],
               },
             };
+            if (input.thread !== undefined) {
+              const mismatch = yield* agents
+                .start({ ...input, model: { instanceId: "provider", model: "replacement" } })
+                .pipe(Effect.flip);
+              assert.include(mismatch.reason, "different provider or model");
+            }
             yield* agents.start(input);
             const remote = yield* agents
               .start({ ...input, environment: "remote" })

@@ -9,8 +9,10 @@ import * as auth from "./auth.ts";
 const { SqliteWorkbenchStore, WorkbenchHttp } = WorkbenchAdapters;
 
 /** The workbench inside the T3 server: SQLite storage, use cases, and HTTP routes. */
-export const layer = WorkbenchHttp.layer.pipe(
-  Layer.provide(auth.layerAuthenticatedAdmin),
+export const layer = Layer.mergeAll(
+  WorkbenchHttp.layer.pipe(Layer.provide(auth.layerAuthenticatedAdmin)),
+  WorkbenchHttp.activityLayer.pipe(Layer.provide(auth.layerAuthenticatedTaskReader)),
+).pipe(
   HttpRouter.provideRequest(
     Layer.mergeAll(Teams.layer, Projects.layer).pipe(Layer.provide(SqliteWorkbenchStore.layer)),
   ),

@@ -239,6 +239,8 @@ if (values["audit-only"]) {
               url.pathname === "/api/workbench/configuration-impact"
             )
               return send({ nodes: [{ id: "recruit", name: "招聘" }], workflows: [] });
+            if (url.pathname === "/api/workbench/workflow-runtime")
+              return send({ workflowsEnabled: true });
             if (url.pathname === "/api/workbench/teams/hr/organization/people")
               return send({ people: [{ id: "hr-lead", name: "HR 总管" }] });
             if (url.pathname === "/api/workbench/projects/recruiting/activity")

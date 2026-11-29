@@ -699,7 +699,7 @@ it.effect("never reads a linked native thread owned by a different project", () 
   ),
 );
 
-it.effect("requires execution scope for goal mutations without restricting goal reads", () =>
+it.effect("requires execution scope for goal mutations and read scope for goal contents", () =>
   withServer((handler, calls, awaitIdle) =>
     Effect.gen(function* () {
       const { admin, settingsOnly, taskId } = yield* Effect.promise(async () => {
@@ -727,7 +727,8 @@ it.effect("requires execution scope for goal mutations without restricting goal 
       });
       yield* awaitIdle(taskId);
       const { snapshot, starts } = yield* Effect.promise(async () => {
-        const before = await send(handler, "GET", `${path}/${taskId}`, settingsOnly);
+        expect((await send(handler, "GET", `${path}/${taskId}`, settingsOnly)).status).toBe(403);
+        const before = await send(handler, "GET", `${path}/${taskId}`, admin);
         expect(before.status).toBe(200);
         const snapshot = await before.json();
         const starts = [...calls];

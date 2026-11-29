@@ -29,13 +29,6 @@ async function freePort() {
 
 const manualWorkspace = NodePath.join(state, "project-workspace");
 if (process.argv.includes("--manual-dispatch")) await NodeFSP.mkdir(manualWorkspace);
-if (process.argv.includes("--manual-dispatch") || process.argv.includes("--root-goal")) {
-  await NodeFSP.mkdir(NodePath.join(state, "userdata"), { recursive: true });
-  await NodeFSP.writeFile(
-    NodePath.join(state, "userdata", "settings.json"),
-    JSON.stringify({ workflowsEnabled: true }),
-  );
-}
 const apiPort = await freePort();
 const apiOrigin = `http://${ip}:${apiPort}`;
 let backend;

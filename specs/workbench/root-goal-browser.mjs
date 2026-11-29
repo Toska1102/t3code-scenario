@@ -40,6 +40,18 @@ try {
   });
   NodeAssert.equal(projectReply.status(), 201);
   const project = await projectReply.json();
+  NodeAssert.equal(
+    (await (await api.get(`${base}/workflow-runtime`)).json()).workflowsEnabled,
+    false,
+  );
+  await page.goto(`${origin}/#/projects/${project.id}`);
+  await page.getByRole("button", { name: "启用工作流执行" }).click();
+  await page.getByRole("region", { name: "工作流执行设置" }).waitFor({ state: "detached" });
+  NodeAssert.equal(
+    (await (await api.get(`${base}/workflow-runtime`)).json()).workflowsEnabled,
+    true,
+  );
+  console.log("PASS fresh installation enabled durable workflows from project UI");
   const provider = process.env.WORKBENCH_TEST_PROVIDER;
   let selected;
   for (let i = 0; i < 60 && !selected; i++) {

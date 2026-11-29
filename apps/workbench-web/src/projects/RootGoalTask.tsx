@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import * as Effect from "effect/Effect";
 
+import { workbenchFetch } from "../http";
 import { ProductModal } from "../product-shell/ProductModal";
 import { createWorkbenchFilesClient } from "../files/filesClient";
 import type { Project } from "./productClient";
@@ -28,17 +29,38 @@ function GoalMaterialLinks({
   taskId: string;
   materialIds: readonly string[] | undefined;
 }) {
+  const [downloadError, setDownloadError] = useState("");
   if (!materialIds?.length) return null;
   const files = createWorkbenchFilesClient(projectId, taskId);
+  async function download(materialId: string) {
+    setDownloadError("");
+    try {
+      const response = await workbenchFetch(files.fileUrl(materialId, true));
+      if (!response.ok) throw new Error(`文件下载失败 (${response.status})`);
+      const encoded = response.headers
+        .get("content-disposition")
+        ?.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
+      const name = encoded ? decodeURIComponent(encoded) : materialId;
+      const url = URL.createObjectURL(await response.blob());
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = name;
+      anchor.click();
+      void Effect.runPromise(Effect.sleep("1 second")).then(() => URL.revokeObjectURL(url));
+    } catch (cause) {
+      setDownloadError(cause instanceof Error ? cause.message : "文件下载失败，请重试。");
+    }
+  }
   return (
     <ul aria-label="已提交附件">
       {materialIds.map((materialId) => (
         <li key={materialId}>
-          <a href={files.fileUrl(materialId, true)} download>
+          <button type="button" onClick={() => void download(materialId)}>
             {materialId}
-          </a>
+          </button>
         </li>
       ))}
+      {downloadError && <li role="alert">{downloadError}</li>}
     </ul>
   );
 }

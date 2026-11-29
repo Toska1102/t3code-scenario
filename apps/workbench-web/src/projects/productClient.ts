@@ -53,6 +53,10 @@ export function createProductClient(transport: typeof fetch = workbenchFetch) {
     );
   }
   return {
+    workflowRuntime: (signal: AbortSignal) =>
+      request<{ workflowsEnabled: boolean }>("/workflow-runtime", { signal }),
+    enableWorkflowRuntime: () =>
+      request<{ workflowsEnabled: boolean }>("/workflow-runtime/enable", { method: "POST" }),
     teams: (signal?: AbortSignal) =>
       request<{ teams: Team[] }>("/teams", { signal: signal ?? null }),
     projects: (scope: { teamId?: string; unassigned?: boolean } = {}, signal?: AbortSignal) => {

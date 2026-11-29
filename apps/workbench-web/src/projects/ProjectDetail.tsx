@@ -8,6 +8,8 @@ import { routeHref } from "./productRoutes";
 import { useResource } from "./useResource";
 import { RootGoalComposer } from "./RootGoalComposer";
 
+import { WorkflowRuntimeSetup } from "./WorkflowRuntimeSetup";
+
 export function ProjectDetail({
   projectId,
   mounts,
@@ -76,6 +78,7 @@ export function ProjectDetail({
               </button>
             </div>
           </div>
+          <WorkflowRuntimeSetup />
           <div className="product-counts">
             {activity.resource.status === "ready" ? (
               <>

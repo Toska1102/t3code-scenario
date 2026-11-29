@@ -189,6 +189,16 @@ const make = Effect.gen(function* () {
             reason: `Thread ${input.thread} no longer exists, so it cannot be continued.`,
           });
         }
+        if (
+          input.model &&
+          (shell.modelSelection.instanceId !== input.model.instanceId ||
+            shell.modelSelection.model !== input.model.model)
+        ) {
+          return yield* new WorkflowAgentError({
+            reason:
+              "The existing thread uses a different provider or model than the current binding.",
+          });
+        }
         const sent = yield* threads
           .sendToThread({
             projectId: shell.projectId,

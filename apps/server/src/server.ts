@@ -254,6 +254,7 @@ import * as WorkbenchReview from "./workbench/reviewRoutes.ts";
 import * as WorkbenchWorkflows from "./workbench/workflowBootstrap.ts";
 import * as WorkbenchFiles from "./workbench/files/bootstrap.ts";
 import * as WorkbenchTaskDetail from "./workbench/taskDetailRoutes.ts";
+import * as WorkbenchRuntimeSettings from "./workbench/workflowRuntimeSettings.ts";
 import * as WorkbenchGoals from "./workbench/goals.ts";
 import * as NetService from "@t3tools/shared/Net";
 import * as RelayClient from "@t3tools/shared/relayClient";
@@ -928,6 +929,7 @@ const layerMakeRoutes = Layer.mergeAll(
     WorkbenchFiles.layer.pipe(Layer.provide(SqlitePersistence.layerConfig)),
     WorkbenchWorkflows.layer.pipe(Layer.provide(SqlitePersistence.layerConfig)),
     WorkbenchGoals.layer,
+    WorkbenchRuntimeSettings.layer,
     ServerHttp.layerOtlpTracesProxyRoute,
     ServerHttp.layerDesktopReadinessProofRoute,
     ServerHttp.layerAssetRoute,
