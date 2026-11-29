@@ -70,7 +70,6 @@ export class WorkbenchGoals extends Context.Service<
   }
 >()("t3/workbench/WorkbenchGoals") {}
 
-const isMaterialIds = Schema.is(WorkbenchGoalMaterialIds);
 const isGoalError = Schema.is(GoalError);
 const storageFailure = (cause: unknown) =>
   isGoalError(cause)

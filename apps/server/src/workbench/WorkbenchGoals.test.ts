@@ -579,7 +579,7 @@ it.effect(
         root,
       );
       db.close();
-      const reopened = new DatabaseSync(filename);
+      const reopened = new NodeSqlite.DatabaseSync(filename);
       yield* withGoals(
         reopened,
         agents.service,
