@@ -217,6 +217,36 @@ export async function verifyManualDispatch({
     NodeAssert.ok(JSON.stringify(result.receipt).includes(marker));
     await page.reload();
     NodeAssert.deepEqual((await (await request.get(resultUrl)).json()).receipt, result.receipt);
+    if (index === 0) {
+      const rootUrl = `${base}/projects/${projectId}/tasks/${receipt.taskId}/root-conversation`;
+      const replyMarker = `root-${NodeCrypto.randomUUID()}`;
+      const openRoot = () => page.getByLabel("切换会话").selectOption({ label: "根节点会话" });
+      await openRoot();
+      await page
+        .getByRole("textbox", { name: "发给根节点" })
+        .fill(`Reply with exactly ${replyMarker}`);
+      const posted = page.waitForResponse(
+        (response) =>
+          response.url() === `${rootUrl}/messages` && response.request().method() === "POST",
+      );
+      await page.getByRole("button", { name: "发送给根节点" }).click();
+      NodeAssert.equal((await posted).status(), 202);
+      const reply = page
+        .getByRole("list", { name: "根节点与用户对话历史" })
+        .getByText(replyMarker, { exact: true });
+      await reply.waitFor({ timeout: 240_000 });
+      await page.reload();
+      await openRoot();
+      await reply.waitFor();
+      const transcript = await (await request.get(rootUrl)).json();
+      NodeAssert.equal(
+        transcript.conversation.filter(
+          (message) => message.role === "assistant" && message.text === replyMarker,
+        ).length,
+        1,
+      );
+      console.log("PASS manual task root follow-up persisted one real reply across reload");
+    }
     savedResults.push({ url: resultUrl, receipt: result.receipt });
   }
   NodeAssert.equal(taskIds.size, 2);
