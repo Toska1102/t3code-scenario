@@ -52,10 +52,6 @@ export class ManualDispatch extends Context.Service<
   }
 >()("t3/workbench/ManualDispatch") {}
 
-const isWorkflowScopeError = Schema.is(WorkflowScopeError);
-const isWorkflowDispatchUnsupported = Schema.is(WorkflowDispatchUnsupported);
-const isManualDispatchRequest = Schema.is(ManualDispatchRequest);
-
 const invalid = (message: string, stepId?: string, cause?: unknown) =>
   new ManualDispatchError({
     status: 422,
