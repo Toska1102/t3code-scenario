@@ -1075,7 +1075,7 @@ it.effect(
         };
         await vi.waitFor(async () => expect((await read()).status).toBe("waiting_input"));
         const pairing = await send(handler, "POST", "/api/auth/pairing-token", admin, {
-          scopes: ["settings:write", "orchestration:operate"],
+          scopes: ["settings:write", "orchestration:operate", "orchestration:read"],
         });
         expect(pairing.status).toBe(200);
         const respondent = await signIn(
@@ -1107,6 +1107,7 @@ it.effect(
           `/api/workbench/tasks/${taskId}/review`,
           respondent,
         );
+        expect(respondentReview.status).toBe(200);
         const respondentActor = ((await respondentReview.json()) as { currentUserId: string })
           .currentUserId;
         expect(saved.conversation[2]?.actorId).toBe(respondentActor);
