@@ -1,5 +1,8 @@
 .workbench-task-detail {
-  font: 17.5px/1.5 Inter, system-ui, sans-serif;
+  font:
+    17.5px/1.5 Inter,
+    system-ui,
+    sans-serif;
 }
 .task-sidebar {
   background: #101927;

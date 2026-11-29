@@ -285,41 +285,47 @@ export function TaskDetailPage({
   );
 
   return (
-    <div className="workbench-task-detail flex h-full min-h-0 flex-col bg-[#0A0F1A] text-[#F3F4F7]" role="region" aria-label={readOnly ? "任务详情（内部会话只读）" : "任务详情"}>
-      {showNavigation && <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#2A384B] bg-[#101927] px-4 py-4 sm:px-6">
-        <div className="flex items-center gap-2 text-sm">
-          <span className="flex h-8 w-8 items-center justify-center rounded-full border border-cyan-300/40 font-semibold text-cyan-300">
-            A
-          </span>
-          <span className="font-semibold">{projectName}</span>
-          <span className="text-[#9AA8BC]">/</span>
-          <span className="text-[#9AA8BC]">具体任务</span>
-        </div>
-        <div className="flex items-center gap-3">
-          {onOpenProjectSettings && (
-            <button type="button" onClick={onOpenProjectSettings}>
-              项目设置
+    <div
+      className="workbench-task-detail flex h-full min-h-0 flex-col bg-[#0A0F1A] text-[#F3F4F7]"
+      role="region"
+      aria-label={readOnly ? "任务详情（内部会话只读）" : "任务详情"}
+    >
+      {showNavigation && (
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#2A384B] bg-[#101927] px-4 py-4 sm:px-6">
+          <div className="flex items-center gap-2 text-sm">
+            <span className="flex h-8 w-8 items-center justify-center rounded-full border border-cyan-300/40 font-semibold text-cyan-300">
+              A
+            </span>
+            <span className="font-semibold">{projectName}</span>
+            <span className="text-[#9AA8BC]">/</span>
+            <span className="text-[#9AA8BC]">具体任务</span>
+          </div>
+          <div className="flex items-center gap-3">
+            {onOpenProjectSettings && (
+              <button type="button" onClick={onOpenProjectSettings}>
+                项目设置
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onBackToProject}
+              className="rounded-lg border border-[#2A384B] bg-[#0A0F1A] px-4 py-2.5 text-sm hover:bg-[#16233A]"
+            >
+              返回项目详情
             </button>
-          )}
-          <button
-            type="button"
-            onClick={onBackToProject}
-            className="rounded-lg border border-[#2A384B] bg-[#0A0F1A] px-4 py-2.5 text-sm hover:bg-[#16233A]"
-          >
-            返回项目详情
-          </button>
-          <button
-            type="button"
-            onClick={onOpenAgentConnections}
-            className="rounded-lg border border-[#2A384B] bg-[#0A0F1A] px-4 py-2.5 text-sm hover:bg-[#16233A]"
-          >
-            Agent 连接
-            {agentAvailability ? (
-              <span className="ml-2 text-[#9AA8BC]">{agentAvailability}</span>
-            ) : null}
-          </button>
-        </div>
-      </header>}
+            <button
+              type="button"
+              onClick={onOpenAgentConnections}
+              className="rounded-lg border border-[#2A384B] bg-[#0A0F1A] px-4 py-2.5 text-sm hover:bg-[#16233A]"
+            >
+              Agent 连接
+              {agentAvailability ? (
+                <span className="ml-2 text-[#9AA8BC]">{agentAvailability}</span>
+              ) : null}
+            </button>
+          </div>
+        </header>
+      )}
       <div className="flex min-h-0 flex-1">
         <aside className="task-sidebar hidden w-[361px] shrink-0 flex-col border-r border-[#2A384B] bg-[#101A29] lg:flex">
           <section className="border-b border-[#2A384B] p-5">
@@ -355,7 +361,15 @@ export function TaskDetailPage({
                 </dd>
               </div>
             </dl>
-            {!showNavigation && onOpenProjectSettings && <button type="button" className="task-project-settings" onClick={onOpenProjectSettings}>项目设置</button>}
+            {!showNavigation && onOpenProjectSettings && (
+              <button
+                type="button"
+                className="task-project-settings"
+                onClick={onOpenProjectSettings}
+              >
+                项目设置
+              </button>
+            )}
           </section>
           <section className="flex min-h-0 flex-1 flex-col p-5">
             <div className="flex items-center justify-between">
@@ -492,24 +506,24 @@ export function TaskDetailPage({
               <div className="flex min-h-0 flex-1 flex-col">
                 <div className="task-conversation-column flex min-w-0 flex-1 flex-col">
                   <div className="task-progress-panel">
-                  <div className="task-step-canvas">
-                  <p className="pb-2 text-xs text-[#9AA8BC]">本次任务步骤</p>
-                  <StepGraph
-                    graph={snapshot.graph}
-                    selectedStepId={selectedStepId}
-                    onSelectStep={(stepId) => focusStep(selectedTaskId, stepId)}
-                  />
-                  </div>
-                  <ActivityRail
-                    feedTitle={`${shortTaskId(snapshot.title)} 运行活动`}
-                    activities={snapshot.activities}
-                    agentTrail={snapshot.agentTrail}
-                    stepIds={stepIds}
-                    focusedStepId={selectedStepId}
-                    onJumpToStep={(stepId) => focusStep(selectedTaskId, stepId)}
-                    onClearStepFocus={() => focusStep(selectedTaskId, null)}
-                    onRetryAgentTrail={() => setSnapshotAttempt((attempt) => attempt + 1)}
-                  />
+                    <div className="task-step-canvas">
+                      <p className="pb-2 text-xs text-[#9AA8BC]">本次任务步骤</p>
+                      <StepGraph
+                        graph={snapshot.graph}
+                        selectedStepId={selectedStepId}
+                        onSelectStep={(stepId) => focusStep(selectedTaskId, stepId)}
+                      />
+                    </div>
+                    <ActivityRail
+                      feedTitle={`${shortTaskId(snapshot.title)} 运行活动`}
+                      activities={snapshot.activities}
+                      agentTrail={snapshot.agentTrail}
+                      stepIds={stepIds}
+                      focusedStepId={selectedStepId}
+                      onJumpToStep={(stepId) => focusStep(selectedTaskId, stepId)}
+                      onClearStepFocus={() => focusStep(selectedTaskId, null)}
+                      onRetryAgentTrail={() => setSnapshotAttempt((attempt) => attempt + 1)}
+                    />
                   </div>
                   {selectedStepId ? (
                     <div className="flex items-center gap-3 pt-3">

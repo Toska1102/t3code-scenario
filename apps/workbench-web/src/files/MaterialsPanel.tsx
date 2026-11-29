@@ -45,15 +45,15 @@ export function MaterialsPanel(props: {
 
   return (
     <section aria-label={`${label}列表`} className="flex flex-col gap-2">
-      <div className="flex items-center gap-2">
-        <label className="sr-only" htmlFor={inputId}>
+      <div className="relative flex items-center gap-2">
+        <label className="sr-only start-0 top-0" htmlFor={inputId}>
           {label}
         </label>
         <input
           id={inputId}
           type="file"
           multiple
-          className="sr-only"
+          className="sr-only start-0 top-0"
           disabled={props.disabled}
           onChange={(event) => {
             const files = [...(event.target.files ?? [])];
@@ -84,7 +84,7 @@ export function MaterialsPanel(props: {
           {state.items.map((item) => (
             <li
               key={item.localId}
-              className="flex min-w-0 items-center gap-2 text-xs"
+              className="relative flex min-w-0 items-center gap-2 text-xs"
               aria-describedby={item.error ? errorId : undefined}
             >
               <span className="min-w-0 truncate">{item.name}</span>
@@ -116,13 +116,16 @@ export function MaterialsPanel(props: {
               >
                 移除
               </button>
-              <label className="sr-only" htmlFor={`${inputId}-replace-${item.localId}`}>
+              <label
+                className="sr-only start-0 top-0"
+                htmlFor={`${inputId}-replace-${item.localId}`}
+              >
                 替换 {item.name}
               </label>
               <input
                 id={`${inputId}-replace-${item.localId}`}
                 type="file"
-                className="sr-only"
+                className="sr-only start-0 top-0"
                 disabled={props.disabled}
                 onChange={(event) => {
                   const file = event.target.files?.[0];

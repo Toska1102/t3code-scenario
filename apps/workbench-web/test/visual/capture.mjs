@@ -299,7 +299,7 @@ if (values["audit-only"]) {
               }
             }
             if (
-              url.pathname === "/api/workbench/projects/recruiting/files/materials" &&
+              url.pathname === "/api/workbench/projects/recruiting/materials" &&
               request.method === "POST"
             ) {
               let bytes = 0;
@@ -708,7 +708,7 @@ if (values["audit-only"]) {
         const attempts = [];
         const uploads = [];
         await page.route(
-          "**/api/workbench/projects/recruiting/files/materials",
+          "**/api/workbench/projects/recruiting/materials",
           async (request) => {
             uploads.push(request.request().postDataBuffer());
             await request.continue();
