@@ -557,7 +557,7 @@ const make = Effect.gen(function* () {
         `plan/${task.round}`,
         "plan",
         root,
-        `Act as the team's root planner. Use the original goal and role responsibilities to delegate only to bound leaf roles. Return steps with id, nodeId, input, dependsOn, expectedOutput, taskType. If essential information is missing, set needsInput=true, steps=[] and ask a specific question in message. Never request internal thread ids.\nRoot instructions: ${root.prompt}\nOriginal goal: ${task.goal}\nOrganization: ${jsonText(context.organization)}\nUser answers: ${jsonText(incoming.map((item) => item.text))}`,
+        `Act as the team's root planner. Use the original goal and role responsibilities to delegate only to leaf roles whose assignee kind is agent. Human reviewers are scheduled by the runtime from mandatory rules. Return steps with id, nodeId, input, dependsOn, expectedOutput, taskType. If essential information is missing, set needsInput=true, steps=[] and ask a specific question in message. Never request internal thread ids.\nRoot instructions: ${root.prompt}\nOriginal goal: ${task.goal}\nOrganization: ${jsonText(context.organization)}\nUser answers: ${jsonText(incoming.map((item) => item.text))}`,
         WorkbenchGoalPlan,
         true,
         incoming,

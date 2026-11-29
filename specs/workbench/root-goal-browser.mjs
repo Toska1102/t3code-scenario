@@ -105,6 +105,10 @@ try {
       ? String(NodeCrypto.randomInt(10_000_000, 100_000_000))
       : null;
   const marker = { recruiting: NodeCrypto.randomUUID(), payroll: NodeCrypto.randomUUID() };
+  const reviewGoal = process.env.WORKBENCH_TEST_GOAL_REVIEW === "1";
+  const delegation = reviewGoal
+    ? "Recruiting recommends hiring channels first. Payroll must estimate the budget for those specific channels, so its step must depend on the recruiting step."
+    : "Delegate one independent step to recruiting and one to payroll.";
   const nodes = ["root", "recruiting", "payroll"].map((id) => ({
     id,
     name: id,
@@ -121,8 +125,8 @@ try {
         ? (clarify
             ? "The planned hire count is essential. If the user has not specified a hire count, set needsInput=true and ask exactly 'How many hires?' with no steps. Once the user provides a number, set needsInput=false and plan both branches. "
             : "") +
-          "Delegate exactly one independent step to each leaf. Synthesize both replies, preserving each evidence identifier. Use no tools."
-        : `Give one short recommendation and include this evidence identifier verbatim: ${marker[id]}. ${attachmentCode ? "Read the attached image and include its eight-digit number verbatim in your answer." : "Use no tools."}`,
+          `${delegation} Synthesize both replies, preserving each evidence identifier. Submit each requested structured result with t3_submit_output.`
+        : `Give one short recommendation and include this evidence identifier verbatim: ${marker[id]}. ${attachmentCode ? "Read the attached image and include its eight-digit number verbatim in your answer." : "Submit the requested structured result with t3_submit_output."}`,
   }));
   const goalUrl = `${base}/projects/${project.id}/goals`;
   if (recoveryPath) {
@@ -168,7 +172,7 @@ try {
     }
   }
   let reviewerId;
-  if (process.env.WORKBENCH_TEST_MANUAL_REVIEW === "1") {
+  if (reviewGoal || process.env.WORKBENCH_TEST_MANUAL_REVIEW === "1") {
     const response = await api.get(`${orgUrl}/people`);
     NodeAssert.ok(response.ok());
     reviewerId = (await response.json()).people.find((person) => person.name === "我")?.id;
@@ -177,10 +181,22 @@ try {
       ...nodes[1],
       id: "reviewer",
       name: "人工评审",
+      responsibility:
+        "Human budget reviewer. The runtime schedules required reviews separately from Agent subtasks.",
       assignee: { kind: "person", personId: reviewerId },
       models: [],
       prompt: "",
     });
+  }
+  if (reviewGoal) {
+    nodes
+      .find((node) => node.id === "payroll")
+      .reviewRules.push({
+        id: "budget-check",
+        taskType: "*",
+        reviewerNodeId: "reviewer",
+        required: true,
+      });
   }
   const saved = await api.put(orgUrl, {
     data: {
@@ -231,7 +247,9 @@ try {
   await page
     .getByRole("textbox", { name: "目标", exact: true })
     .fill(
-      "制定虚构公司下季度招聘方案。请 recruiting 给出招聘渠道建议，payroll 独立给出薪酬预算建议，根节点汇总两项建议并保留各自的证据编号。",
+      reviewGoal
+        ? "制定虚构公司下季度招聘方案。请 recruiting 先建议招聘渠道，payroll 根据这些渠道估算预算，人工核对后由根节点汇总并保留两项证据编号。"
+        : "制定虚构公司下季度招聘方案。请 recruiting 给出招聘渠道建议，payroll 独立给出薪酬预算建议，根节点汇总两项建议并保留各自的证据编号。",
     );
   if (attachmentCode) {
     const png = await page.evaluate((code) => {
@@ -279,10 +297,36 @@ try {
   let task;
   let retained;
   let failedAttempt;
+  let approvedPayrollAttempt;
   const deadline = Date.now() + 600_000;
   do {
     task = await (await api.get(taskUrl)).json();
     if (task.status === "completed") break;
+    if (reviewGoal && task.status === "waiting_review") {
+      NodeAssert.equal(task.result, null);
+      if (!approvedPayrollAttempt) {
+        const payroll = task.steps.find((step) => step.nodeId === "payroll");
+        const reviewUrl = `${base}/tasks/${taskId}/review`;
+        const state = await (await api.get(reviewUrl)).json();
+        const open = state.task.reviews.filter((record) => record.status === "open");
+        NodeAssert.equal(open.length, 1);
+        NodeAssert.equal(open[0].assignedReviewerId, reviewerId);
+        const deciding = page.waitForResponse(
+          (reply) =>
+            reply.url() === `${base}/reviews/decide` && reply.request().method() === "POST",
+        );
+        await page.getByRole("button", { name: "通过", exact: true }).click();
+        NodeAssert.equal((await deciding).status(), 200);
+        const decided = (await (await api.get(reviewUrl)).json()).task.reviews.find(
+          (record) => record.status === "approved" && record.stepId === open[0].stepId,
+        );
+        NodeAssert.equal(decided.decidedByActorId, reviewerId);
+        NodeAssert.equal(decided.attempt, open[0].attempt);
+        approvedPayrollAttempt = payroll.attempt;
+      }
+      await NodeTimersPromises.setTimeout(500);
+      continue;
+    }
     if (clarify && !clarificationSent && task.status === "waiting_input") {
       NodeAssert.equal(task.steps.length, 0);
       NodeAssert.equal(task.result, null);
@@ -333,7 +377,15 @@ try {
       NodeAssert.equal(task.result, null);
       retained = task.steps.find((step) => step.nodeId === "recruiting");
       const failed = task.steps.find((step) => step.nodeId === "payroll");
-      NodeAssert.equal(retained?.status, "succeeded");
+      NodeAssert.equal(
+        retained?.status,
+        "succeeded",
+        `Recruiting has no retained output. Subtask states: ${task.steps.map((step) => `${step.nodeId}=${step.status}`).join(", ")}. ${String(
+          task.message,
+        )
+          .replace(/(?:[\w-]{28,}|\/Users\/\S+)/g, "[redacted]")
+          .slice(0, 240)}`,
+      );
       NodeAssert.equal(failed?.status, "failed");
       NodeAssert.ok(retained.output.includes(marker.recruiting));
       failedAttempt = failed.attempt;
@@ -354,6 +406,10 @@ try {
       task.status === "failed" &&
       task.steps.find((step) => step.nodeId === "payroll")?.attempt === failedAttempt
     ) {
+      NodeAssert.ok(
+        !task.message?.includes("did not return the required output"),
+        "Root continuation completed without submitting its required output",
+      );
       await NodeTimersPromises.setTimeout(1500);
       continue;
     }
@@ -364,6 +420,15 @@ try {
     await NodeTimersPromises.setTimeout(1500);
   } while (Date.now() < deadline);
   NodeAssert.equal(task.status, "completed");
+  if (reviewGoal) {
+    NodeAssert.equal(
+      approvedPayrollAttempt,
+      task.steps.find((step) => step.nodeId === "payroll").attempt,
+    );
+    console.log(
+      "PASS payroll's mandatory review recorded the deciding actor before formal delivery",
+    );
+  }
   if (failDelivery) {
     NodeAssert.deepEqual(task.steps, completedSteps);
     console.log("PASS result-save recovery preserved all completed steps");
