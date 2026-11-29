@@ -155,6 +155,7 @@ export const fetchAuthenticatedEnvironment = Effect.fn(
   readonly init?: RequestInit;
   readonly fetch: typeof globalThis.fetch;
 }) {
+  const fetchRequest = input.fetch;
   const method = input.init?.method?.toUpperCase() ?? "GET";
   if (!["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"].includes(method)) {
     return yield* new RemoteEnvironmentAuthFetchError({
@@ -194,7 +195,7 @@ export const fetchAuthenticatedEnvironment = Effect.fn(
           for (const [name, value] of Object.entries(headers)) {
             if (value !== undefined) requestHeaders.set(name, value);
           }
-          return input.fetch(requestUrl, {
+          return fetchRequest(requestUrl, {
             ...input.init,
             headers: requestHeaders,
             credentials: authorization === null ? "include" : "omit",
@@ -229,7 +230,7 @@ export const fetchConnectedEnvironment = Effect.fn("environmentHttpAuth.fetchCon
       remoteAuthorization: yield* Effect.serviceOption(
         RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
       ),
-      fetch: (url, init) => globalThis.fetch(url, init),
+      fetch: globalThis.fetch,
     });
   },
 );
