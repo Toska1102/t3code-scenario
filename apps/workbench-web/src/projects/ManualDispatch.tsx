@@ -505,7 +505,7 @@ function DispatchForm({
             <ResourceMessage resource={history.resource} retry={history.retry} />
           ) : versions.length > (hasCurrentVersion ? 1 : 0) ? (
             <label>
-              <span>已确认版本</span>
+              <span>{t("已确认版本", "Confirmed version")}</span>
               <select
                 value={workflow.version}
                 onChange={(event) => switchVersion(event.target.value)}
@@ -531,18 +531,20 @@ function DispatchForm({
                 disabled={olderVersions.loading}
                 onClick={() => void olderVersions.load()}
               >
-                {olderVersions.loading ? "读取中…" : "加载更早版本"}
+                {olderVersions.loading
+                  ? t("读取中…", "Loading…")
+                  : t("加载更早版本", "Load earlier versions")}
               </button>
               {olderVersions.error && <p role="alert">{olderVersions.error}</p>}
             </div>
           )}
           {taskId && (!emptyHistory || unavailableSelections.length > 0) && (
-            <section aria-label="历史材料">
+            <section aria-label={t("历史材料", "Historical materials")}>
               {source.resource.status !== "ready" ? (
                 <ResourceMessage resource={source.resource} retry={source.retry} />
               ) : compatiblePreviousMaterials?.length ? (
                 <>
-                  <h3>选择要复用的历史材料</h3>
+                  <h3>{t("选择要复用的历史材料", "Select historical materials to reuse")}</h3>
                   {compatiblePreviousMaterials.map(({ materialId, name }) => (
                     <label key={materialId} className="product-dispatch-material-choice">
                       <input
@@ -562,14 +564,14 @@ function DispatchForm({
                     updateReusedIds(reusedIds.filter((id) => !unavailableSelections.includes(id)))
                   }
                 >
-                  取消复用已不可用的材料
+                  {t("取消复用已不可用的材料", "Deselect unavailable materials")}
                 </button>
               )}
             </section>
           )}
           {draft.newRequired.size > 0 && (
             <p role="status">
-              新增必填项：
+              {t("新增必填项：", "New required fields: ")}
               {form.fields
                 .filter((field) => draft.newRequired.has(field.id))
                 .map((field) => field.label)
@@ -578,7 +580,7 @@ function DispatchForm({
           )}
           {retainedIds.length > 0 && !locked && (
             <button type="button" onClick={clearRetainedMaterials}>
-              移除已保留的上传材料
+              {t("移除已保留的上传材料", "Remove retained uploads")}
             </button>
           )}
           {form.fields.map((field) =>
@@ -589,7 +591,12 @@ function DispatchForm({
                   {field.required ? " *" : ""}
                 </h3>
                 {locked && !materials.get(field.id)!.getState().items.length && values[field.id] ? (
-                  <p>已上传材料已保留。重试将使用原材料，无需再次上传。</p>
+                  <p>
+                    {t(
+                      "已上传材料已保留。重试将使用原材料，无需再次上传。",
+                      "Your uploads are retained and will be used on retry.",
+                    )}
+                  </p>
                 ) : (
                   <MaterialsPanel
                     controller={materials.get(field.id)!}
@@ -646,9 +653,9 @@ function DispatchForm({
             <table>
               <thead>
                 <tr>
-                  <th scope="col">任务</th>
-                  <th scope="col">岗位</th>
-                  <th scope="col">状态</th>
+                  <th scope="col">{t("任务", "Task")}</th>
+                  <th scope="col">{t("岗位", "Role")}</th>
+                  <th scope="col">{t("状态", "Status")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -673,7 +680,9 @@ function DispatchForm({
               </tbody>
             </table>
           ) : (
-            <p className="product-muted">此版本尚无任务。</p>
+            <p className="product-muted">
+              {t("此版本尚无任务。", "No tasks for this version yet.")}
+            </p>
           )}
         </section>
         {error && (
@@ -688,15 +697,25 @@ function DispatchForm({
             disabled={busy || locked}
             onClick={() => void reviseWorkflow()}
           >
-            修订 v{workflow.version} 并保留本次输入
+            {t("修订 v{version} 并保留本次输入", "Revise v{version} and keep these inputs", {
+              version: workflow.version,
+            })}
           </button>
         )}
         {locked && (
-          <p role="status">提交结果尚未确认。重试会使用同一提交标识找回任务，不会再建一单。</p>
+          <p role="status">
+            {t(
+              "提交结果尚未确认。重试会使用同一提交标识找回任务，不会再建一单。",
+              "Submission is unconfirmed. Retry to recover the same task.",
+            )}
+          </p>
         )}
         <footer className="product-title-row">
           <small>
-            提交后打开新任务的根节点会话。
+            {t(
+              "提交后打开新任务的根节点会话。",
+              "After submission, open the new task’s root conversation.",
+            )}
             <a
               onClick={(event) => {
                 if (!mayLeave()) event.preventDefault();
@@ -708,7 +727,7 @@ function DispatchForm({
                 version: workflow.version,
               })}
             >
-              查看此版本
+              {t("查看此版本", "View this version")}
             </a>
           </small>
           <div className="product-actions">
