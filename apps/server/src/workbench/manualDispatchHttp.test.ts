@@ -384,6 +384,7 @@ const harness = Effect.fnUntraced(function* (
     const bridge = WorkbenchRuntimeReviews.make(reviews, store.unsettled);
     const filesLayer = WorkbenchFiles.layerAt({ storageRoot: path.join(folder, "files") }).pipe(
       Layer.provide(layerTasks),
+      Layer.provide(WorkflowStore.layer.pipe(Layer.provide(persistence))),
       Layer.provide(storeLayer),
       Layer.provide(SqliteProjects.layer.pipe(Layer.provide(persistence))),
     );

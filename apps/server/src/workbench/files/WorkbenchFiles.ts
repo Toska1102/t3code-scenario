@@ -355,10 +355,11 @@ export const layerAt = (config: {
             const recovered =
               task?.status === "launched" ? yield* tasks.recover(input.taskId) : undefined;
             if (
+              !task ||
               !recovered ||
               recovered.projectId !== input.projectId ||
               recovered.taskId !== input.taskId ||
-              recovered.attemptId !== task?.attemptId
+              recovered.attemptId !== task.attemptId
             )
               return yield* new WorkbenchFilesError({
                 code: "not_found",

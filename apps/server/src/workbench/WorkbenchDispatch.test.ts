@@ -240,7 +240,9 @@ it.effect(
             dispatchKey: "receipt-less-delivery",
             workflowVersionId: "resume-review@1",
             input,
-            snapshot: snapshot(),
+            snapshot: snapshot({
+              review: new SnapshotReview({ title: "Required review", stepId: "screen" }),
+            }),
             submittedBy: "owner",
           });
           const started = yield* workflows.start(
@@ -252,17 +254,39 @@ it.effect(
             },
           );
           yield* store.markLaunched(registered.task.dispatchKey, started.runId);
-          const run = yield* workflows.waitFor(
-            started.runId,
-            (current) => current.status === "completed",
-          );
-          assert.deepEqual(yield* dispatch.recover(), { launched: 0, settled: 0 });
-          assert.equal(attempts, 5);
+          yield* workflows.waitFor(started.runId, (current) => current.detail === "review/screen");
           const scope = {
             projectId: registered.task.projectId,
             taskId: registered.task.taskId,
             actor: { kind: "workbench-admin" as const, userId: "reviewer" },
           };
+          const premature = yield* files.retry(scope).pipe(Effect.result);
+          assert.isTrue(Result.isFailure(premature));
+          yield* workflows.answer(
+            started.runId,
+            "review/screen",
+            { choice: "approve" },
+            { label: "Reviewer" },
+          );
+          const run = yield* workflows.waitFor(
+            started.runId,
+            (current) => current.status === "completed",
+          );
+          const reviewed = (yield* workflows.get(started.runId)).steps;
+          assert.deepEqual(yield* dispatch.recover(), { launched: 0, settled: 0 });
+          assert.equal(attempts, 5);
+          const foreign = yield* store.register({
+            dispatchKey: "other-dispatch",
+            workflowVersionId: "resume-review@1",
+            input,
+            snapshot: snapshot(),
+            submittedBy: "owner",
+          });
+          yield* store.markLaunched(foreign.task.dispatchKey, started.runId);
+          const wrongRun = yield* files
+            .retry({ ...scope, taskId: foreign.task.taskId })
+            .pipe(Effect.result);
+          assert.isTrue(Result.isFailure(wrongRun));
           assert.isUndefined((yield* files.result(scope)).receipt);
           assert.equal((yield* store.get(scope.taskId)).status, "launched");
           const executed = agents.prompts.size;
@@ -273,6 +297,7 @@ it.effect(
           assert.containSubset(recovered.receipt, run.result);
           assert.deepEqual(yield* files.retry(scope), recovered);
           assert.equal(agents.prompts.size, executed);
+          assert.deepEqual((yield* workflows.get(started.runId)).steps, reviewed);
           assert.equal((yield* store.get(scope.taskId)).status, "completed");
         }),
       );

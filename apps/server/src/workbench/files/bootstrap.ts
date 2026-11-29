@@ -12,6 +12,8 @@ import * as Files from "./WorkbenchFiles.ts";
 import * as Http from "./http.ts";
 import * as GoalStore from "../WorkbenchGoalStore.ts";
 
+const decodeOutcome = Schema.decodeUnknownEffect(Schema.fromJsonString(ExecutorOutcome));
+
 export const layerTasks = Layer.effect(
   Files.WorkbenchFileTasks,
   Effect.gen(function* () {
@@ -71,9 +73,7 @@ export const layerTasks = Layer.effect(
           Number(run.version) !== task.executorVersion
         )
           return undefined;
-        const outcome = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(ExecutorOutcome))(
-          run.result_json,
-        ).pipe(
+        const outcome = yield* decodeOutcome(run.result_json).pipe(
           Effect.mapError(
             () =>
               new Files.WorkbenchFilesError({ code: "conflict", message: "执行结果无法恢复。" }),

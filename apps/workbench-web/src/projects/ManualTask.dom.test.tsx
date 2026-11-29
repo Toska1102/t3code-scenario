@@ -494,7 +494,7 @@ it("keeps an uncertain review decision retryable while refreshing the mounted ma
 });
 
 it.each(["pending", "missing"])(
-  "retries a %s receipt and opens the saved file read-only through scoped transport",
+  "retries %s delivery with scoped file reads",
   async (receiptState) => {
     window.history.replaceState({}, "", "/#/projects/project-a/tasks/manual-2");
     let saved = false;

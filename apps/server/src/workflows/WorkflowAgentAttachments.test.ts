@@ -36,6 +36,7 @@ import { layerTasks } from "../workbench/files/bootstrap.ts";
 import { layerKeyValues } from "./stepServices.ts";
 import { WorkflowAgents } from "./WorkflowAgents.ts";
 import * as WorkflowAgentThreads from "./WorkflowAgentThreads.ts";
+import * as WorkflowStore from "./WorkflowStore.ts";
 import { unavailable, WorkflowForge } from "./WorkflowForge.ts";
 
 const provider = Schema.decodeSync(ServerProvider)({
@@ -249,6 +250,7 @@ it.effect(
         (connection) => Effect.sync(() => connection.close()),
       );
       const infrastructure = Layer.mergeAll(
+        WorkflowStore.layer,
         SqliteWorkbenchStore.layer,
         DispatchStore.layer.pipe(Layer.provide(layerKeyValues)),
         Layer.succeed(GoalDatabase, { database: goalDatabase }),

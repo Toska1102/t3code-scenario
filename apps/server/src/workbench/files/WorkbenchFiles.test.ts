@@ -298,13 +298,14 @@ it.effect(
   () =>
     Effect.gen(function* () {
       let materialId = "";
+      let attemptId = "attempt";
       const { files, request, stage, root } = yield* setup(undefined, (taskId) =>
         Effect.succeed(
           taskId === "task"
             ? {
                 projectId: "project",
                 taskId,
-                attemptId: "attempt",
+                attemptId,
                 summary: "Reviewed output",
                 text: "Original generated output",
                 files: [{ materialId }],
@@ -343,6 +344,11 @@ it.effect(
         503,
       );
       database.exec("DROP TRIGGER fail_receipt");
+      attemptId = "stale-attempt";
+      expect((yield* request("project/tasks/task/result/retry", reviewer.userId, {})).status).toBe(
+        404,
+      );
+      attemptId = "attempt";
       expect((yield* request("project/tasks/task/result/retry", undefined, {})).status).toBe(401);
       expect(
         (yield* request("other-project/tasks/task/result/retry", reviewer.userId, {})).status,
