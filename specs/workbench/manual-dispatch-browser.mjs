@@ -11,6 +11,7 @@ export async function verifyManualDispatch({
   model,
   reviewerId,
   agentTrail,
+  story46,
 }) {
   const workflows = `${base}/projects/${projectId}/workflows`;
   const request = page.request;
@@ -149,18 +150,18 @@ export async function verifyManualDispatch({
       const fetched = await request.get(resultUrl);
       NodeAssert.ok(fetched.ok(), `Result returned ${fetched.status()}`);
       result = await fetched.json();
-      if (result.receipt && (!evidence || result.receipt.state === "saved")) break;
+      if (hasResult(result)) return result;
       NodeAssert.ok(
         !["failed", "cancelled"].includes(result.taskStatus),
         `Manual task stopped in ${result.taskStatus}`,
       );
       await NodeTimersPromises.setTimeout(1000);
     } while (Date.now() < deadline);
-    NodeAssert.ok(
-      result.receipt && (!evidence || result.receipt.state === "saved"),
-      `No persisted result (last status ${result.taskStatus})`,
-    );
-    return result;
+    NodeAssert.fail(`No persisted result (last status ${result.taskStatus})`);
+  }
+  function hasResult(result) {
+    if (story46) return result.taskStatus === "completed" && result.receipt?.state === "saved";
+    return result.receipt && (!evidence || result.receipt.state === "saved");
   }
   for (let index = 0; index < 2; index++) {
     const marker = evidence ? "AgentTrail workspace read" : NodeCrypto.randomUUID();
@@ -301,6 +302,48 @@ export async function verifyManualDispatch({
     const taskUrl = `${base}/projects/${projectId}/tasks/${receipt.taskId}`;
     const resultUrl = `${taskUrl}/result`;
     const result = await waitForResult(resultUrl);
+    if (story46) {
+      const expectedText = `Receipt ${marker}`;
+      const saved = result.receipt;
+      NodeAssert.equal(result.readError, undefined);
+      NodeAssert.equal(saved.text, expectedText);
+      NodeAssert.equal(saved.taskId, receipt.taskId);
+      NodeAssert.equal(saved.projectId, projectId);
+      NodeAssert.equal(saved.attemptId, receipt.runId);
+      NodeAssert.ok(saved.savedAt);
+      NodeAssert.deepEqual(saved.files, []);
+      const version = await request.get(`${taskUrl}/workflow-version`);
+      NodeAssert.equal(version.status(), 200);
+      const [step] = (await version.json()).steps;
+      NodeAssert.equal(step.id, stepId);
+      NodeAssert.equal(step.agentInstanceId, "pi");
+      NodeAssert.equal(step.model, model, "First dispatch must pin the exact custom model ID");
+      const taskReply = await request.get(taskUrl);
+      NodeAssert.equal(taskReply.status(), 200);
+      const task = await taskReply.json();
+      NodeAssert.ok(
+        task.activities.some(
+          (entry) =>
+            entry.id.startsWith("native/") &&
+            entry.actor === "Pi" &&
+            entry.stepId === stepId &&
+            entry.title === "提供方回合 · 已完成",
+        ),
+        "The receipt step must have a completed native Pi turn",
+      );
+      const { verifyPiResultModel } = await import("./custom-model-browser.mjs");
+      await verifyPiResultModel(story46.piDir, model, expectedText);
+      await page.reload();
+      await page
+        .getByRole("region", { name: "任务结果", exact: true })
+        .getByRole("heading", { name: expectedText, exact: true })
+        .waitFor();
+      NodeAssert.deepEqual((await (await request.get(resultUrl)).json()).receipt, saved);
+      console.log(
+        `PASS story 46 first dispatch produced a saved receipt from the exact Pi model ${model}`,
+      );
+      return;
+    }
     if (evidence) {
       const saved = result.receipt;
       NodeAssert.ok(

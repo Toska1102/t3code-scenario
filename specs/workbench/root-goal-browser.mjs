@@ -14,49 +14,16 @@ NodeAssert.ok(origin && credential);
 const agentTrail = process.env.WORKBENCH_TEST_AGENTTRAIL
   ? JSON.parse(process.env.WORKBENCH_TEST_AGENTTRAIL)
   : null;
+const story46 = process.env.WORKBENCH_TEST_STORY_46
+  ? JSON.parse(process.env.WORKBENCH_TEST_STORY_46)
+  : null;
 const clarify = !agentTrail && process.env.WORKBENCH_TEST_CLARIFICATION === "1";
 const failDelivery = !agentTrail && process.env.WORKBENCH_TEST_DELIVERY_RECOVERY === "1";
 const recoveryPath = agentTrail ? undefined : process.env.WORKBENCH_TEST_RECOVERY_DB;
 NodeAssert.ok(!failDelivery || recoveryPath, "Delivery recovery requires --branch-recovery");
 let recoveryDatabase;
 let browser;
-async function run() {
-  browser = await chromium.launch();
-  const page = await browser.newPage();
-  const api = page.request;
-  NodeAssert.equal(
-    (await api.post(`${origin}/api/auth/browser-session`, { data: { credential } })).status(),
-    200,
-  );
-  const base = `${origin}/api/workbench`;
-  const teamReply = await api.post(`${base}/teams`, {
-    data: { requestId: NodeCrypto.randomUUID(), name: "目标验收团队" },
-  });
-  NodeAssert.equal(teamReply.status(), 201);
-  const team = await teamReply.json();
-  const projectReply = await api.post(`${base}/projects`, {
-    data: {
-      requestId: NodeCrypto.randomUUID(),
-      teamId: team.id,
-      name: "目标验收项目",
-      workDirectory: process.env.WORKBENCH_TEST_MANUAL_WORKSPACE ?? null,
-    },
-  });
-  NodeAssert.equal(projectReply.status(), 201);
-  const project = await projectReply.json();
-  NodeAssert.equal(
-    (await (await api.get(`${base}/workflow-runtime`)).json()).workflowsEnabled,
-    false,
-  );
-  await page.goto(`${origin}/#/projects/${project.id}`);
-  await page.getByRole("combobox", { name: "Language", exact: true }).selectOption("zh");
-  await page.getByRole("button", { name: "启用工作流执行" }).click();
-  await page.getByRole("region", { name: "工作流执行设置" }).waitFor({ state: "detached" });
-  NodeAssert.equal(
-    (await (await api.get(`${base}/workflow-runtime`)).json()).workflowsEnabled,
-    true,
-  );
-  console.log("PASS fresh installation enabled durable workflows from project UI");
+async function selectModel(api, base) {
   const provider = agentTrail ? "pi" : process.env.WORKBENCH_TEST_PROVIDER;
   if (agentTrail) {
     const { saveAgentTrailPi } = await import("./agenttrail-browser.mjs");
@@ -100,6 +67,49 @@ async function run() {
     const url = `${base}/agents/${encodeURIComponent(selected.instanceId)}/models/${encodeURIComponent(model.id)}`;
     NodeAssert.equal((await api.patch(url, { data: { enabled: true } })).status(), 200);
   }
+  return { selected, model };
+}
+
+async function run() {
+  browser = await chromium.launch();
+  const page = await browser.newPage();
+  const api = page.request;
+  NodeAssert.equal(
+    (await api.post(`${origin}/api/auth/browser-session`, { data: { credential } })).status(),
+    200,
+  );
+  const base = `${origin}/api/workbench`;
+  const teamReply = await api.post(`${base}/teams`, {
+    data: { requestId: NodeCrypto.randomUUID(), name: "目标验收团队" },
+  });
+  NodeAssert.equal(teamReply.status(), 201);
+  const team = await teamReply.json();
+  const projectReply = await api.post(`${base}/projects`, {
+    data: {
+      requestId: NodeCrypto.randomUUID(),
+      teamId: team.id,
+      name: "目标验收项目",
+      workDirectory: process.env.WORKBENCH_TEST_MANUAL_WORKSPACE ?? null,
+    },
+  });
+  NodeAssert.equal(projectReply.status(), 201);
+  const project = await projectReply.json();
+  NodeAssert.equal(
+    (await (await api.get(`${base}/workflow-runtime`)).json()).workflowsEnabled,
+    false,
+  );
+  await page.goto(`${origin}/#/projects/${project.id}`);
+  await page.getByRole("combobox", { name: "Language", exact: true }).selectOption("zh");
+  await page.getByRole("button", { name: "启用工作流执行" }).click();
+  await page.getByRole("region", { name: "工作流执行设置" }).waitFor({ state: "detached" });
+  NodeAssert.equal(
+    (await (await api.get(`${base}/workflow-runtime`)).json()).workflowsEnabled,
+    true,
+  );
+  console.log("PASS fresh installation enabled durable workflows from project UI");
+  const { selected, model } = story46
+    ? await (await import("./custom-model-browser.mjs")).verifyCustomModel(page, base, story46)
+    : await selectModel(api, base);
   const orgUrl = `${base}/teams/${team.id}/organization`;
   const organizationReply = await api.get(orgUrl);
   NodeAssert.equal(
@@ -234,8 +244,9 @@ async function run() {
       orgUrl,
       reviewerId,
       agentTrail,
+      story46,
     });
-    if (agentTrail) return;
+    if (agentTrail || story46) return;
   }
   if (recoveryPath) {
     NodeAssert.ok(NodeFS.existsSync(recoveryPath), "Expected the isolated acceptance database");

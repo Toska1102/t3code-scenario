@@ -237,26 +237,52 @@ describe("T3 agent instance store", () => {
     const instance = (await store.load()).find((entry) => entry.instanceId === "codex")!;
     expect(instance.envVars.map((variable) => variable.secret)).toEqual([true, true]);
   });
-  it("verifies a custom ID only when the provider inventory explicitly reports it", async () => {
-    const id = "extension/model";
-    const model = { slug: id, name: id, isCustom: false, capabilities: null };
+  it("keeps the exact custom ID and preferences when a fresh provider inventory discovers it", async () => {
+    const id = "extension/vendor/model";
+    const model = { slug: id, name: "Provider model name", isCustom: false, capabilities: null };
+    const sibling = { ...model, slug: `${id}-preview`, reportedByProvider: true };
     let provider = snapshot({ instanceId: "pi", driver: "pi" });
-    const service = createT3AgentConnections({
-      store: createT3AgentInstanceStore(createDeps({ snapshots: async () => [provider] })),
+    const deltas = deltasFixture();
+    const deps = createDeps({ deltas, snapshots: async () => [provider] });
+    const service = createT3AgentConnections({ store: createT3AgentInstanceStore(deps) });
+    const added = await service.addCustomModel("pi", id);
+    expect(added.instances[0]?.models).toMatchObject([
+      { id, source: "custom", verified: false, enabled: false },
+    ]);
+
+    provider = { ...provider, models: [model, sibling] };
+    expect((await service.getSnapshot()).instances[0]?.models[0]).toMatchObject({
+      id,
+      source: "custom",
+      verified: false,
+      enabled: false,
     });
-    await service.addCustomModel("pi", id);
-    provider = { ...provider, models: [model] };
-    const readModel = async () => (await service.getSnapshot()).instances[0]?.models[0];
-    expect(await readModel()).toMatchObject({ source: "custom", verified: false, enabled: false });
-    provider = {
-      ...provider,
-      modelDiscoveryCompleted: true,
-      models: [{ ...model, reportedByProvider: true }],
-    };
-    expect(await readModel()).toMatchObject({ source: "custom", verified: true, enabled: false });
+    provider = { ...provider, models: [{ ...model, reportedByProvider: true }, sibling] };
+    expect((await service.getSnapshot()).instances[0]?.models[0]?.verified).toBe(false);
+    provider = { ...provider, modelDiscoveryCompleted: true };
+    expect((await service.getSnapshot()).instances[0]?.models[0]).toMatchObject({
+      id,
+      source: "custom",
+      verified: true,
+      enabled: false,
+    });
     await service.setModelEnabled("pi", id, true);
+    await service.setModelFavorite("pi", id, true);
+    expect(deltas.current().customModels.pi).toEqual([id]);
+
+    const reloaded = createT3AgentConnections({ store: createT3AgentInstanceStore(deps) });
+    const readModels = async () => (await reloaded.getSnapshot()).instances[0]?.models;
+    const retained = { id, source: "custom", verified: true, enabled: true, favorite: true };
+    expect(await readModels()).toMatchObject([retained, { id: sibling.slug, source: "discovered" }]);
     provider = { ...provider, modelsRetained: true };
-    expect(await readModel()).toMatchObject({ source: "custom", verified: false, enabled: true });
+    expect((await readModels())?.[0]).toMatchObject({ ...retained, verified: false });
+    provider = { ...provider, modelsRetained: false, models: [sibling] };
+    expect(await readModels()).toMatchObject([
+      { id: sibling.slug, source: "discovered" },
+      { ...retained, verified: false },
+    ]);
+    provider = { ...provider, models: [sibling, { ...model, reportedByProvider: true }] };
+    expect(await readModels()).toMatchObject([{ id: sibling.slug, source: "discovered" }, retained]);
   });
 
   it("derives instances from registry snapshots with true auth and install state", async () => {

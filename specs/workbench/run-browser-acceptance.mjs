@@ -1,3 +1,4 @@
+import * as NodeAssert from "node:assert/strict";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeEvents from "node:events";
@@ -13,12 +14,46 @@ const repo = NodePath.resolve(import.meta.dirname, "../..");
 const web = NodePath.join(repo, "apps/workbench-web");
 const requireWeb = NodeModule.createRequire(NodePath.join(web, "package.json"));
 const ip = "127.0.0.1";
+const story46 = process.argv.includes("--story-46");
+const withAgentTrail = process.argv.includes("--agenttrail");
+NodeAssert.ok(!story46 || !withAgentTrail, "--story-46 and --agenttrail require different Pi setups");
+const story46Model = process.env.WORKBENCH_TEST_PI_MODEL_ID;
+const story46DefaultModel = process.env.WORKBENCH_TEST_PI_DEFAULT_MODEL_ID;
+const story46ModelsFile = process.env.WORKBENCH_TEST_PI_MODELS_FILE;
+if (story46) {
+  const modelIdPattern = /^[^/\s]+\/\S+$/u;
+  NodeAssert.match(
+    story46Model ?? "",
+    modelIdPattern,
+    "--story-46 requires WORKBENCH_TEST_PI_MODEL_ID with the exact Pi provider/model ID",
+  );
+  NodeAssert.match(
+    story46DefaultModel ?? "",
+    modelIdPattern,
+    "--story-46 requires WORKBENCH_TEST_PI_DEFAULT_MODEL_ID with a second available Pi model",
+  );
+  NodeAssert.notEqual(
+    story46Model,
+    story46DefaultModel,
+    "The live test requires a distinct Pi default model",
+  );
+  NodeAssert.ok(story46ModelsFile, "--story-46 requires WORKBENCH_TEST_PI_MODELS_FILE");
+}
 const state = await NodeFSP.realpath(
   await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-workbench-browser-")),
 );
 const credential = NodeCrypto.randomBytes(32).toString("hex");
-const withAgentTrail = process.argv.includes("--agenttrail");
-const manualDispatch = withAgentTrail || process.argv.includes("--manual-dispatch");
+const manualDispatch = story46 || withAgentTrail || process.argv.includes("--manual-dispatch");
+const story46Home = NodePath.join(state, "story-46-home");
+const story46Config = story46
+  ? {
+      modelId: story46Model,
+      defaultModelId: story46DefaultModel,
+      modelsFile: NodePath.resolve(story46ModelsFile),
+      executable: process.env.WORKBENCH_TEST_PI_EXECUTABLE || "pi",
+      piDir: NodePath.join(story46Home, ".pi", "agent"),
+    }
+  : null;
 const interruption = new AbortController();
 const manualWorkspace = NodePath.join(state, "project-workspace");
 
@@ -100,6 +135,20 @@ async function startMap() {
     "Official AgentTrail Map did not identify the disposable workspace on its assigned port",
   );
 }
+function isolatedProviderEnv(home, piDir) {
+  return {
+    HOME: home,
+    USERPROFILE: home,
+    PI_CODING_AGENT_DIR: piDir,
+    CODEX_HOME: NodePath.join(home, ".codex"),
+    CLAUDE_CONFIG_DIR: NodePath.join(home, ".claude"),
+    XDG_CONFIG_HOME: NodePath.join(home, ".config"),
+    XDG_DATA_HOME: NodePath.join(home, ".local", "share"),
+    XDG_STATE_HOME: NodePath.join(home, ".local", "state"),
+    XDG_CACHE_HOME: NodePath.join(home, ".cache"),
+  };
+}
+
 async function startBackend(origin) {
   backend = startChild(
     process.execPath,
@@ -119,20 +168,12 @@ async function startBackend(origin) {
     {
       cwd: NodePath.join(repo, "apps/server"),
       env: {
-        ...process.env,
-        ...(agentTrail && {
-          HOME: agentTrail.home,
-          USERPROFILE: agentTrail.home,
-          PI_CODING_AGENT_DIR: agentTrail.piDir,
-          AGENTTRAIL_PORT: "",
-          AGENTTRAIL_PORT_BASE: "",
-          CODEX_HOME: NodePath.join(agentTrail.home, ".codex"),
-          CLAUDE_CONFIG_DIR: NodePath.join(agentTrail.home, ".claude"),
-          XDG_CONFIG_HOME: NodePath.join(agentTrail.home, ".config"),
-          XDG_DATA_HOME: NodePath.join(agentTrail.home, ".local", "share"),
-          XDG_STATE_HOME: NodePath.join(agentTrail.home, ".local", "state"),
-          XDG_CACHE_HOME: NodePath.join(agentTrail.home, ".cache"),
-        }),
+        ...(story46Config
+          ? { PATH: process.env.PATH, T3CODE_TELEMETRY_ENABLED: "false" }
+          : process.env),
+        ...(agentTrail && { AGENTTRAIL_PORT: "", AGENTTRAIL_PORT_BASE: "" }),
+        ...((agentTrail || story46Config) &&
+          isolatedProviderEnv(agentTrail?.home ?? story46Home, (agentTrail ?? story46Config).piDir)),
         T3CODE_DEV_AUTH_TOKEN: credential,
       },
       stdio: "ignore",
@@ -172,6 +213,22 @@ process.on("SIGINT", interrupt);
 process.on("SIGTERM", interrupt);
 try {
   if (manualDispatch) await NodeFSP.mkdir(manualWorkspace);
+  if (story46Config) {
+    await NodeFSP.mkdir(story46Config.piDir, { recursive: true, mode: 0o700 });
+    const userdata = NodePath.join(state, "userdata");
+    await NodeFSP.mkdir(userdata);
+    // These providers are enabled on fresh installs and would otherwise probe local credentials.
+    await NodeFSP.writeFile(
+      NodePath.join(userdata, "settings.json"),
+      JSON.stringify({
+        providerInstances: {
+          codex: { driver: "codex", enabled: false },
+          claudeAgent: { driver: "claudeAgent", enabled: false },
+        },
+      }),
+      { flag: "wx", mode: 0o600 },
+    );
+  }
   if (withAgentTrail) await startMap();
   apiPort = await freePort();
   apiOrigin = `http://${ip}:${apiPort}`;
@@ -198,9 +255,19 @@ try {
     {
       stdio: ["inherit", "inherit", "inherit", "ipc"],
       env: {
-        ...process.env,
+        ...(story46Config
+          ? {
+              PATH: process.env.PATH,
+              HOME: process.env.HOME,
+              USERPROFILE: process.env.USERPROFILE,
+              LOCALAPPDATA: process.env.LOCALAPPDATA,
+              XDG_CACHE_HOME: process.env.XDG_CACHE_HOME,
+              PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH,
+            }
+          : process.env),
         ...(agentTrail && { DEBUG: "", NODE_DEBUG: "", PWDEBUG: "" }),
         WORKBENCH_PLAYWRIGHT: requireWeb.resolve("playwright"),
+        WORKBENCH_TEST_STORY_46: story46Config ? JSON.stringify(story46Config) : "",
         WORKBENCH_TEST_ORIGIN: origin,
         ...(manualDispatch && { WORKBENCH_TEST_MANUAL_WORKSPACE: manualWorkspace }),
         WORKBENCH_TEST_AGENTTRAIL: agentTrail
