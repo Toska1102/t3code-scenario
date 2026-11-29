@@ -24,19 +24,21 @@ export function CapabilityPage({
   route,
   mounts,
   identity,
+  onClose,
 }: {
   route: CapabilityRoute;
   mounts: ProductMounts;
   identity: ProductIdentity;
+  onClose?: () => void;
 }) {
   const load = useCallback(
     (signal: AbortSignal) => productClient.project(route.projectId, signal),
     [route.projectId],
   );
   const { resource, retry } = useResource(load);
-  const close = () => {
+  const close = onClose ?? (() => {
     window.location.hash = routeHref({ page: "project", projectId: route.projectId });
-  };
+  });
   if (resource.status !== "ready")
     return (
       <main className="product-workspace">

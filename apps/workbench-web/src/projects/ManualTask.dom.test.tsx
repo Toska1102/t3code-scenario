@@ -83,6 +83,7 @@ it("mounts the real task detail with scoped reads, read-only history, pinned red
     );
     await vi.waitFor(() => expect(screen.container.textContent).toContain("初审记录 1"));
     expect(screen.container.querySelector("textarea")).toBeNull();
+    expect(screen.container.querySelectorAll("header")).toHaveLength(1);
     expect(screen.container.textContent).not.toContain("建立时间");
     expect(
       screen.container.querySelector(

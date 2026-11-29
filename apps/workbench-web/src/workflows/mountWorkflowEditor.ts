@@ -762,6 +762,7 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
 
     panel.append(el("h3", "wb-prompt-title", "本步骤提示词"));
     const prompt = el("textarea", "wb-prompt-editor");
+    prompt.setAttribute("aria-label", "本步骤提示词");
     prompt.value = step.config.prompt;
     prompt.placeholder = "根据岗位要求拆解可核对审核标准。";
     prompt.addEventListener("input", () =>

@@ -81,6 +81,20 @@ if (values["audit-only"]) {
     const { createServer } = await import("vite-plus");
     const { chromium } = await import("playwright");
     const { nativeOrganization } = await import("./nativeOrganization.ts");
+    const { createNativeFixtures } = await import("./nativeFixtures.ts");
+    const { buildDemoProject } = await import("../../src/workbench/task-detail/fixtures.ts");
+    let native = await createNativeFixtures();
+    const sample = buildDemoProject();
+    const tasks = sample.tasks.map((task, index) => ({ ...task, taskId: `task-${index + 1}` }));
+    const taskSnapshots = new Map(sample.tasks.map((task, index) => {
+      const snapshot = sample.snapshots.get(task.taskId);
+      const taskId = tasks[index].taskId;
+      return [taskId, {
+        ...snapshot,
+        taskId,
+        conversations: snapshot.conversations.filter((entry) => entry.scope.kind !== "project-assistant").map((entry) => ({ ...entry, scope: { ...entry.scope, taskId } })),
+      }];
+    }));
     const { createOrganizationService } =
       await import("../../../../packages/workbench-core/src/teams/organization/SaveOrganization.ts");
     const teams = [
@@ -191,6 +205,77 @@ if (values["audit-only"]) {
               if (request.method === "PUT") project = { ...project, ...(await body(request)) };
               return send(project);
             }
+            if (url.pathname === "/api/workbench/agents") return send(await native.agents.getSnapshot());
+            const agent = /^\/api\/workbench\/agents\/([^/]+)(?:\/(enabled|default|check|models)(?:\/([^/]+))?)?$/.exec(url.pathname);
+            if (agent) {
+              const input = await body(request);
+              const id = decodeURIComponent(agent[1]);
+              if (!agent[2]) return send(await native.agents.saveInstance(id, input));
+              if (agent[2] === "enabled") return send(await native.agents.setInstanceEnabled(id, input.enabled));
+              if (agent[2] === "default") return send(await native.agents.setDefaultInstance(id));
+              if (agent[2] === "check") return send(await native.agents.checkConnection(id, input));
+              if (!agent[3]) return send(await native.agents.addCustomModel(id, input.modelId));
+              const model = decodeURIComponent(agent[3]);
+              return send("favorite" in input ? await native.agents.setModelFavorite(id, model, input.favorite) : await native.agents.setModelEnabled(id, model, input.enabled));
+            }
+            if (url.pathname === "/api/workbench/teams/hr/organization/people")
+              return send({ people: [{ id: "hr-lead", name: "HR 总管" }] });
+            if (url.pathname === "/api/workbench/projects/recruiting/activity") return send(native.activity);
+            const workflow = /^\/api\/workbench\/projects\/recruiting\/workflows\/([^/]+)(?:\/(.*))?$/.exec(url.pathname);
+            if (workflow) {
+              const id = workflow[1];
+              const action = workflow[2];
+              if (!action) {
+                if (request.method === "PUT") return send(await native.workflows.saveDraft((await body(request)).draft));
+                return send({ project, teamGraph: native.graph, draft: await native.workflows.loadDraft(id), versions: await native.workflows.listHistory(id) });
+              }
+              if (action === "versions") return send(await native.workflows.listHistory(id));
+              if (action === "confirm") {
+                const input = await body(request);
+                return send(await native.workflows.confirmDraft(id, input.draft.revision, input.draft));
+              }
+              if (action === "generate") return send(await native.workflows.generateSteps(id));
+              if (action === "revisions") {
+                const input = await body(request);
+                return send(await native.workflows.startRevision(id, input.versionNumber, input.revision));
+              }
+              const versionPath = /^versions\/(\d+)(?:\/(form|dispatch))?$/.exec(action);
+              if (versionPath) {
+                const version = await native.store.getVersion(id, Number(versionPath[1]));
+                if (!version) return send({ error: { message: "未找到工作流版本" } }, 404);
+                if (!versionPath[2]) return send(version);
+                if (versionPath[2] === "form") return send({ title: version.name, description: version.description, fields: version.inputFields.map((field) => ({ id: field.key, label: field.label, kind: field.kind, required: field.required, help: field.description })) });
+                if (request.method === "POST") {
+                  const input = await body(request);
+                  if (!receipts.has(input.requestId)) receipts.set(input.requestId, "task-1");
+                  return send({ taskId: receipts.get(input.requestId), runId: "isolated-run-1" });
+                }
+              }
+            }
+            if (url.pathname === "/api/workbench/projects/recruiting/files/materials" && request.method === "POST") {
+              let bytes = 0;
+              for await (const chunk of request) bytes += chunk.length;
+              if (!bytes) return send({ error: { message: "文件为空" } }, 400);
+              return send({ material: { materialId: `fixture-material-${request.headers["idempotency-key"]}`, name: decodeURIComponent(request.headers["x-workbench-filename"]) } });
+            }
+            if (url.pathname === "/api/workbench/projects/recruiting/tasks") return send(tasks);
+            const taskPath = /^\/api\/workbench\/projects\/recruiting\/tasks\/([^/]+)(?:\/(.*))?$/.exec(url.pathname);
+            if (taskPath && taskSnapshots.has(taskPath[1])) {
+              const snapshot = taskSnapshots.get(taskPath[1]);
+              if (!taskPath[2]) return send(snapshot);
+              if (taskPath[2] === "workflow-version") return send({ workflowVersionId: "resume/v1", projectId: project.id, teamId: "hr", steps: [] });
+              if (taskPath[2] === "execution/result") return send(null);
+              if (taskPath[2] === "messages") return send({ messages: [], nextCursor: null });
+              if (taskPath[2] === "events") {
+                response.setHeader("content-type", "text/event-stream");
+                response.write("event: resync\ndata: {}\n\n");
+                return;
+              }
+            }
+            if (/^\/api\/workbench\/projects\/recruiting\/files\/tasks\/task-\d+\/result$/.test(url.pathname))
+              return send({ taskStatus: "completed" });
+            if (/^\/api\/workbench\/tasks\/task-\d+\/review$/.test(url.pathname))
+              return send({ error: { code: "unknown_task", message: "此样本没有待处理评审" } }, 404);
             if (url.pathname === "/api/workbench/teams/hr/organization") {
               if (request.method === "PUT")
                 return send(
@@ -226,11 +311,6 @@ if (values["audit-only"]) {
                 url.pathname,
               );
             if (goal && goals.has(goal[1])) return send(goal[2] ? {} : goals.get(goal[1]));
-            if (url.pathname === "/api/visual-dispatch") {
-              for await (const _chunk of request) {
-              }
-              return send({ taskId: "task-1" });
-            }
             return send(
               {
                 error: {

@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type RefObject } from "react";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import { MaterialsPanel } from "../files/MaterialsPanel";
 import { createMaterialsDraftController } from "../files/materialsDraftController";
 import { createWorkbenchFilesClient } from "../files/filesClient";
 import { ResourceMessage } from "../product-shell/ProductShell";
+import { ProductModal } from "../product-shell/ProductModal";
 import { workbenchFetch } from "../http";
 import { createWorkflowHttpClient } from "../workflows/workflowHttpClient";
 import { dispatchWorkflow, type ManualDispatchInput } from "../workflows/manualDispatchClient";
@@ -74,6 +75,7 @@ export function ManualDispatch({
 }: ProductMountContext & {
   workflow: WorkflowLink;
 }) {
+  const sending = useRef(false);
   const load = useCallback(
     async (signal: AbortSignal) => {
       if (!/^[1-9]\d*$/.test(workflow.version) || !Number.isSafeInteger(Number(workflow.version)))
@@ -89,18 +91,13 @@ export function ManualDispatch({
   const { resource, retry } = useResource(load);
   const storageKey = `workbench:manual-dispatch:${JSON.stringify([identity.sessionId ?? "browser", project.id, workflow.id, workflow.version])}`;
   return (
-    <main className="product-workspace">
-      <div className="product-title-row">
-        <h1>派发任务 · {project.name}</h1>
-        <button
-          className="product-button"
-          onClick={() => {
-            if (canLeave(storageKey)) onClose();
-          }}
-        >
-          返回项目
-        </button>
-      </div>
+    <ProductModal
+      title={resource.status === "ready" ? `派发${resource.value.title}` : "派发任务"}
+      className="product-dispatch-modal"
+      onClose={() => {
+        if (!sending.current && canLeave(storageKey)) onClose();
+      }}
+    >
       {resource.status === "ready" ? (
         <DispatchForm
           key={storageKey}
@@ -110,11 +107,12 @@ export function ManualDispatch({
           form={resource.value}
           navigate={navigate}
           onClose={onClose}
+          sending={sending}
         />
       ) : (
         <ResourceMessage resource={resource} retry={retry} />
       )}
-    </main>
+    </ProductModal>
   );
 }
 
@@ -125,6 +123,7 @@ function DispatchForm({
   navigate,
   onClose,
   storageKey,
+  sending,
 }: {
   projectId: string;
   workflow: WorkflowLink;
@@ -132,6 +131,7 @@ function DispatchForm({
   navigate: ProductMountContext["navigate"];
   onClose: () => void;
   storageKey: string;
+  sending: RefObject<boolean>;
 }) {
   const files = useMemo(() => createWorkbenchFilesClient(projectId), [projectId]);
   const [draft] = useState(() => {
@@ -166,7 +166,6 @@ function DispatchForm({
   const [busy, setBusy] = useState(false);
   const [locked, setLocked] = useState(Boolean(restored));
   const [error, setError] = useState<string>();
-  const sending = useRef(false);
   const submission = useRef<ManualDispatchInput>(restored);
   const request = useRef<AbortController>(undefined);
   useEffect(() => () => request.current?.abort(), []);
@@ -246,54 +245,36 @@ function DispatchForm({
         )
       : [];
   return (
-    <div className="product-detail-grid">
+    <>
+      <p className="product-muted">
+        使用{form.title} v{workflow.version}。每次填写本次输入，提交后创建独立任务。
+      </p>
       <form
-        className="product-card product-composer"
         aria-label={form.title}
         onSubmit={(event) => void submit(event)}
       >
-        <h2>{form.title}</h2>
-        <p>{form.description}</p>
-        <p>
-          使用工作流 {workflow.id} · v{workflow.version}。提交后创建独立任务。
-        </p>
-        <a
-          className="product-button"
-          onClick={(event) => {
-            if (!canLeave(storageKey)) event.preventDefault();
-          }}
-          href={routeHref({
-            page: "workflow",
-            projectId,
-            workflowId: workflow.id,
-            version: workflow.version,
-          })}
-        >
-          查看此版本
-        </a>
-        <fieldset disabled={busy || locked} className="flex flex-col gap-4 border-0 p-0">
+        <fieldset disabled={busy || locked}>
           <legend>本次输入</legend>
           {form.fields.map((field) =>
             field.kind === "file" ? (
-              <section key={field.id}>
-                <h3>
+              <section key={field.id} className="product-dispatch-materials">
+                <h3 className="product-dispatch-field-label">
                   {field.label}
                   {field.required ? " *" : ""}
                 </h3>
-                <p className="product-muted">{field.help}</p>
                 {locked && !materials.get(field.id)!.getState().items.length && values[field.id] ? (
                   <p>已上传材料已保留。重试将使用原材料，无需再次上传。</p>
                 ) : (
                   <MaterialsPanel
                     controller={materials.get(field.id)!}
-                    label={field.label}
+                    label={`${field.label}${field.required ? " *" : ""}`}
                     onUpload={files.upload}
                     disabled={busy || locked}
                   />
                 )}
               </section>
             ) : (
-              <label key={field.id} className="product-composer-label">
+              <label key={field.id}>
                 <span>
                   {field.label}
                   {field.required ? " *" : ""}
@@ -303,6 +284,8 @@ function DispatchForm({
                     name={field.id}
                     value={values[field.id] ?? ""}
                     required={field.required}
+                    placeholder={field.help}
+                    rows={3}
                     onChange={(event) =>
                       updateValues({ ...values, [field.id]: event.target.value })
                     }
@@ -312,16 +295,46 @@ function DispatchForm({
                     name={field.id}
                     value={values[field.id] ?? ""}
                     required={field.required}
+                    placeholder={field.help}
                     onChange={(event) =>
                       updateValues({ ...values, [field.id]: event.target.value })
                     }
                   />
                 )}
-                <small className="product-muted">{field.help}</small>
               </label>
             ),
           )}
         </fieldset>
+        <section className="product-dispatch-tasks" aria-label="同一版本的已有任务">
+          <h3>同一版本的已有任务 · v{workflow.version}</h3>
+          {activity.resource.status !== "ready" ? (
+            <ResourceMessage resource={activity.resource} retry={activity.retry} />
+          ) : sameVersion.length ? (
+            <table>
+              <thead>
+                <tr><th scope="col">任务</th><th scope="col">岗位</th><th scope="col">状态</th></tr>
+              </thead>
+              <tbody>
+                {sameVersion.map((task) => (
+                  <tr key={task.id}>
+                    <td>
+                      <a
+                        href={routeHref({ page: "task", projectId, taskId: task.id })}
+                        onClick={(event) => {
+                          if (!canLeave(storageKey)) event.preventDefault();
+                        }}
+                      >#{task.id}</a>
+                    </td>
+                    <td>{task.title}</td>
+                    <td><span className="product-badge">{task.statusLabel}</span></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <p className="product-muted">此版本尚无任务。</p>
+          )}
+        </section>
         {error && (
           <p role="alert" className="product-error">
             {error}
@@ -330,7 +343,17 @@ function DispatchForm({
         {locked && (
           <p role="status">提交结果尚未确认。重试会使用同一提交标识找回任务，不会再建一单。</p>
         )}
-        <footer className="product-actions">
+        <footer className="product-title-row">
+          <small>
+            提交后打开新任务的根节点会话。
+            <a
+              onClick={(event) => {
+                if (!canLeave(storageKey)) event.preventDefault();
+              }}
+              href={routeHref({ page: "workflow", projectId, workflowId: workflow.id, version: workflow.version })}
+            >查看此版本</a>
+          </small>
+          <div className="product-actions">
           <button
             type="button"
             className="product-button"
@@ -344,31 +367,9 @@ function DispatchForm({
           <button type="submit" className="product-button product-primary" disabled={busy}>
             {busy ? "派发中…" : locked ? "重试本次派发" : "派发并运行"}
           </button>
+          </div>
         </footer>
       </form>
-      <section className="product-card" aria-label="同一版本的已有任务">
-        <h2>同一版本的已有任务 · v{workflow.version}</h2>
-        {activity.resource.status !== "ready" ? (
-          <ResourceMessage resource={activity.resource} retry={activity.retry} />
-        ) : sameVersion.length ? (
-          <ul>
-            {sameVersion.map((task) => (
-              <li key={task.id}>
-                <a
-                  href={routeHref({ page: "task", projectId, taskId: task.id })}
-                  onClick={(event) => {
-                    if (!canLeave(storageKey)) event.preventDefault();
-                  }}
-                >
-                  {task.title} · {task.statusLabel}
-                </a>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="product-muted">此版本尚无任务。</p>
-        )}
-      </section>
-    </div>
+    </>
   );
 }

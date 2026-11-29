@@ -39,6 +39,33 @@ function subscribeRoute(changed: () => void) {
 export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: ProductMounts }) {
   const hash = useSyncExternalStore(subscribeRoute, () => window.location.hash);
   const route = parseProductRoute(hash);
+  const [location, setLocation] = useState<{
+    hash: string;
+    background?: { hash: string; opener: Element | null };
+  }>({ hash });
+  if (location.hash !== hash) {
+    const previous = parseProductRoute(location.hash);
+    setLocation({
+      hash,
+      background:
+        route.page === "dispatch" && previous.page !== "dispatch"
+          ? "projectId" in previous && previous.projectId === route.projectId
+            ? { hash: location.hash, opener: document.activeElement }
+            : undefined
+          : route.page === "dispatch" || hash === location.background?.hash
+            ? location.background
+            : undefined,
+    });
+  }
+  const contentHash = route.page === "dispatch"
+    ? location.background?.hash ?? routeHref({ page: "project", projectId: route.projectId })
+    : hash;
+  const contentRoute = parseProductRoute(contentHash);
+  useLayoutEffect(() => {
+    const background = location.background;
+    if (route.page !== "dispatch" && hash === background?.hash && background.opener instanceof HTMLElement && background.opener.isConnected)
+      background.opener.focus();
+  }, [hash, route.page, location.background]);
   const identity = useWorkbenchIdentity();
   const [dialog, setDialog] = useState<
     | { page: "agents"; opener: Element | null }
@@ -107,21 +134,21 @@ export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: Pro
       back={back}
       breadcrumb={route.page === "home" ? undefined : "Agent 团队工作台 / 项目"}
     >
-      <div key={`${hash}:${revision}`}>
-        {route.page === "home" ? (
+      <div key={`${contentHash}:${revision}`}>
+        {contentRoute.page === "home" ? (
           <TeamHome
             onOrganization={organization}
             onCreateTeam={() => setDialog({ page: "create-team" })}
           />
-        ) : route.page === "projects" ? (
-          <ProjectList teamId={route.teamId} onOrganization={organization} />
-        ) : route.page === "create" ? (
-          <ProjectEditor teamId={route.teamId} />
-        ) : route.page === "settings" ? (
-          <ProjectEditor projectId={route.projectId} teamId={null} />
-        ) : route.page === "project" ? (
+        ) : contentRoute.page === "projects" ? (
+          <ProjectList teamId={contentRoute.teamId} onOrganization={organization} />
+        ) : contentRoute.page === "create" ? (
+          <ProjectEditor teamId={contentRoute.teamId} />
+        ) : contentRoute.page === "settings" ? (
+          <ProjectEditor projectId={contentRoute.projectId} teamId={null} />
+        ) : contentRoute.page === "project" ? (
           <ProjectDetail
-            projectId={route.projectId}
+            projectId={contentRoute.projectId}
             mounts={mounts}
             onOrganization={organization}
             onSettings={() => {
@@ -136,9 +163,14 @@ export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: Pro
             </a>
           </main>
         ) : (
-          <CapabilityPage route={route} mounts={mounts} identity={identity} />
+          <CapabilityPage route={contentRoute} mounts={mounts} identity={identity} />
         )}
       </div>
+      {route.page === "dispatch" && (
+        <CapabilityPage route={route} mounts={mounts} identity={identity} onClose={() => {
+          window.location.hash = contentHash;
+        }} />
+      )}
       {dialog?.page === "organization" && (
         <OrganizationMount
           teamId={dialog.teamId}
