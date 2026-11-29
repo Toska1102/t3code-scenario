@@ -4,17 +4,15 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import type {
-  WorkbenchGoalMessage,
-  WorkbenchGoalSnapshot,
-  WorkbenchGoalRunPayload,
-  SubmitWorkbenchGoal,
-} from "../../../../packages/contracts/src/workbenchGoals.ts";
 import {
+  type WorkbenchGoalMessage,
+  type WorkbenchGoalSnapshot,
+  type WorkbenchGoalRunPayload,
+  type SubmitWorkbenchGoal,
   GOAL_EXECUTOR_NAME,
   GOAL_EXECUTOR_VERSION,
   type WorkbenchGoalPlan,
-} from "../../../../packages/contracts/src/workbenchGoals.ts";
+} from "@t3tools/contracts";
 import { OrganizationDraft } from "@t3tools/contracts/workbenchOrganization";
 import { layerSchema } from "../../../../packages/workbench-adapters/src/sqlite/schema.ts";
 import { ServerConfig } from "../config.ts";

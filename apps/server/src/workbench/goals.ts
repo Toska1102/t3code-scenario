@@ -4,6 +4,8 @@ import {
   AuthFilesystemWriteScope,
   AuthOrchestrationReadScope,
   AuthOrchestrationOperateScope,
+  SendWorkbenchGoalMessage,
+  SubmitWorkbenchGoal,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -13,10 +15,6 @@ import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import {
-  SendWorkbenchGoalMessage,
-  SubmitWorkbenchGoal,
-} from "../../../../packages/contracts/src/workbenchGoals.ts";
 import * as ServerHttp from "../http.ts";
 import {
   layerAuthenticatedTaskReader,

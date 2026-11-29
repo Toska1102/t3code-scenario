@@ -1,9 +1,6 @@
 import { workbenchFetch } from "../http";
 import { readResponse } from "./productClient";
-import type {
-  WorkbenchGoalMessage,
-  WorkbenchGoalStepActivity,
-} from "../../../../packages/contracts/src/workbenchGoals";
+import type { WorkbenchGoalMessage, WorkbenchGoalStepActivity } from "@t3tools/contracts";
 import { readTaskHistory } from "../workbench/task-detail/httpAdapter";
 import type { ChatMessage } from "../workbench/task-detail/conversations";
 

@@ -1,5 +1,8 @@
-import type { TaskDetailHistoryCursor, TaskDetailHistoryPage } from "@t3tools/contracts";
-import type { WorkbenchGoalStepActivity } from "../../../../packages/contracts/src/workbenchGoals.ts";
+import type {
+  TaskDetailHistoryCursor,
+  TaskDetailHistoryPage,
+  WorkbenchGoalStepActivity,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

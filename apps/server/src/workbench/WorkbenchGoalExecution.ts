@@ -4,9 +4,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import { ProviderInstanceId } from "@t3tools/contracts";
-import { isModelDispatchable } from "../../../../packages/workbench-core/src/agents/domain/AgentAvailability.ts";
 import {
+  ProviderInstanceId,
   WorkbenchGoalPlan,
   WorkbenchGoalSnapshot,
   WorkbenchGoalMaterialIds,
@@ -17,7 +16,8 @@ import {
   GOAL_EXECUTOR_VERSION,
   type SubmitWorkbenchGoal,
   type SendWorkbenchGoalMessage,
-} from "../../../../packages/contracts/src/workbenchGoals.ts";
+} from "@t3tools/contracts";
+import { isModelDispatchable } from "../../../../packages/workbench-core/src/agents/domain/AgentAvailability.ts";
 import {
   validateOrganization,
   type OrgNode,

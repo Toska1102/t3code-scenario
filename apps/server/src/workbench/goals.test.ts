@@ -8,6 +8,8 @@ import {
   OrchestrationV2ProjectedTurnItem,
   ProjectId,
   ThreadId,
+  WorkbenchGoalSnapshot,
+  type TaskDetailHistoryPage,
 } from "@t3tools/contracts";
 import { vi } from "vite-plus/test";
 import { expect, it } from "@effect/vitest";
@@ -32,7 +34,6 @@ import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
 import * as Stream from "effect/Stream";
-import { WorkbenchGoalSnapshot } from "../../../../packages/contracts/src/workbenchGoals.ts";
 import type { WorkbenchTaskReviewState } from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore.ts";
 import { WorkflowAgentError, WorkflowAgents } from "../workflows/WorkflowAgents.ts";
 import { layerSchema } from "../../../../packages/workbench-adapters/src/sqlite/schema.ts";
@@ -43,7 +44,6 @@ import * as TaskDetailThreads from "./TaskDetailThreads.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
-import type { TaskDetailHistoryPage } from "@t3tools/contracts";
 import * as Goals from "./WorkbenchGoals.ts";
 import * as GoalExecution from "./WorkbenchGoalExecution.ts";
 import * as WorkflowEngine from "../workflows/WorkflowEngine.ts";

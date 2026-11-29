@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { WorkbenchGoalStepActivity } from "../../../../packages/contracts/src/workbenchGoals";
+import type { WorkbenchGoalStepActivity } from "@t3tools/contracts";
 import type { ChatMessage } from "../workbench/task-detail/conversations";
 import { ConversationMessages } from "../workbench/task-detail/ConversationMessages";
 import { ActivityRail } from "../workbench/task-detail/ActivityRail";
