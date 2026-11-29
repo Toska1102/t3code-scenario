@@ -54,6 +54,7 @@ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as WorkbenchThreadInput from "../orchestration-v2/WorkbenchThreadInput.ts";
 import { OrchestratorDispatchError } from "../orchestration-v2/Orchestrator.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
@@ -973,6 +974,22 @@ export const layer = Layer.effect(
       if (updated.length > 0) yield* notifyChanged;
     });
 
+    const readPublicDestination = Effect.fn("ScheduledTaskService.readPublicDestination")(
+      function* (threadId: ThreadId, taskId: ScheduledTaskId) {
+        const thread = yield* threadManagement
+          .getThreadShell(threadId)
+          .pipe(
+            Effect.mapError((cause) =>
+              taskError("Could not read the destination thread.", { taskId, cause }),
+            ),
+          );
+        if (WorkbenchThreadInput.isWorkbenchThread(thread)) {
+          return yield* taskError(WorkbenchThreadInput.refusalMessage, { taskId });
+        }
+        return thread;
+      },
+    );
+
     const runTask = Effect.fn("ScheduledTaskService.runTask")(function* (
       task: ScheduledTask,
       trigger: "scheduled" | "manual" | "webhook",
@@ -1010,6 +1027,9 @@ export const layer = Layer.effect(
             threadId: null,
             dispatchFailed: false,
           };
+        if (active.threadId !== null) {
+          yield* readPublicDestination(ThreadId.make(active.threadId), active.id);
+        }
         const parsedNextRunAt =
           active.nextRunAt === null ? Option.none() : DateTime.make(active.nextRunAt);
         if (
@@ -1440,13 +1460,7 @@ export const layer = Layer.effect(
 
     const requireDestinationThread = Effect.fn("ScheduledTaskService.requireDestinationThread")(
       function* (threadId: ThreadId, projectId: ProjectId, taskId: ScheduledTaskId) {
-        const thread = yield* threadManagement
-          .getThreadShell(threadId)
-          .pipe(
-            Effect.mapError((cause) =>
-              taskError("Could not read the destination thread.", { taskId, cause }),
-            ),
-          );
+        const thread = yield* readPublicDestination(threadId, taskId);
         if (thread === null || thread.deletedAt !== null) {
           return yield* taskError("That thread no longer exists.", { taskId });
         }

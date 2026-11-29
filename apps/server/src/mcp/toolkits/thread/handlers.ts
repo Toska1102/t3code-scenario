@@ -47,11 +47,17 @@ const dispatch = Effect.fn("mcp.dispatchThreadCommand")(function* (
   command: (common: { commandId: CommandId; threadId: ThreadId }) => OrchestrationV2Command,
 ) {
   const { threads, projection } = yield* readThread(threadId);
-  const result = yield* threads
-    .dispatch(command({ commandId: yield* newCommandId(), threadId: projection.thread.id }))
-    .pipe(Effect.mapError(dispatchFailure));
+  const result = yield* dispatchCommand(
+    threads,
+    command({ commandId: yield* newCommandId(), threadId: projection.thread.id }),
+  );
   return { sequence: result.sequence };
 });
+
+const dispatchCommand = (
+  threads: Pick<ThreadManagement.ThreadManagementService["Service"], "dispatchPublic">,
+  command: OrchestrationV2Command,
+) => threads.dispatchPublic(command).pipe(Effect.mapError(dispatchFailure));
 
 /**
  * Places an agent pin at the top of the Pinned section, as a client pin is placed.
@@ -185,32 +191,28 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           if (input.action === "merge_back") {
             const targetThreadId = yield* required(input.targetThreadId, "targetThreadId");
             yield* readThread(targetThreadId);
-            const result = yield* threads
-              .dispatch({
-                type: "thread.merge_back",
-                commandId,
-                sourceThreadId: projection.thread.id,
-                targetThreadId,
-                sourcePoint,
-                createdBy: "agent",
-                creationSource: "mcp",
-              })
-              .pipe(Effect.mapError(dispatchFailure));
-            return { sequence: result.sequence, targetThreadId };
-          }
-          const targetThreadId = ThreadId.make(`${commandId}:fork`);
-          const result = yield* threads
-            .dispatch({
-              type: "thread.fork",
+            const result = yield* dispatchCommand(threads, {
+              type: "thread.merge_back",
               commandId,
               sourceThreadId: projection.thread.id,
               targetThreadId,
               sourcePoint,
-              ...(input.title === undefined ? {} : { title: input.title }),
               createdBy: "agent",
               creationSource: "mcp",
-            })
-            .pipe(Effect.mapError(dispatchFailure));
+            });
+            return { sequence: result.sequence, targetThreadId };
+          }
+          const targetThreadId = ThreadId.make(`${commandId}:fork`);
+          const result = yield* dispatchCommand(threads, {
+            type: "thread.fork",
+            commandId,
+            sourceThreadId: projection.thread.id,
+            targetThreadId,
+            sourcePoint,
+            ...(input.title === undefined ? {} : { title: input.title }),
+            createdBy: "agent",
+            creationSource: "mcp",
+          });
           return { sequence: result.sequence, targetThreadId };
         }),
     ),
@@ -238,9 +240,12 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           projection: { thread },
         } = yield* readThread(input.threadId);
         const type = modelSelectionCommandType(thread.providerInstanceId, modelSelection);
-        const result = yield* threads
-          .dispatch({ type, threadId: thread.id, commandId: yield* newCommandId(), modelSelection })
-          .pipe(Effect.mapError(dispatchFailure));
+        const result = yield* dispatchCommand(threads, {
+          type,
+          threadId: thread.id,
+          commandId: yield* newCommandId(),
+          modelSelection,
+        });
         return { sequence: result.sequence };
       }),
     ),
@@ -270,15 +275,13 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           threadId: input.threadId,
           requestId,
         });
-        const result = yield* threads
-          .dispatch({
-            type: "runtime-request.respond",
-            threadId: projection.thread.id,
-            commandId: yield* newCommandId(),
-            requestId,
-            answers,
-          })
-          .pipe(Effect.mapError(dispatchFailure));
+        const result = yield* dispatchCommand(threads, {
+          type: "runtime-request.respond",
+          threadId: projection.thread.id,
+          commandId: yield* newCommandId(),
+          requestId,
+          answers,
+        });
         return { sequence: result.sequence };
       }),
     ),
@@ -369,7 +372,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                   : dispatchFailure(error),
               ),
             );
-            const result = yield* threads.dispatch(command).pipe(Effect.mapError(dispatchFailure));
+            const result = yield* dispatchCommand(threads, command);
             return { sequence: result.sequence };
           }
           case "reorder": {
@@ -438,7 +441,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         default:
           command = { ...common, type: `thread.${input.action}` };
       }
-      const result = yield* threads.dispatch(command).pipe(Effect.mapError(dispatchFailure));
+      const result = yield* dispatchCommand(threads, command);
       return { sequence: result.sequence };
     }),
   ),

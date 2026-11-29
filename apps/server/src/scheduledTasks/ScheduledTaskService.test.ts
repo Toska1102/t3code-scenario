@@ -44,6 +44,66 @@ const threadShell = (
   state: { archivedAt?: string | null; deletedAt?: string | null } = {},
 ) => ({ projectId, archivedAt: null, deletedAt: null, ...state }) as never;
 
+it.effect.each(["t3-workbench/task-executor", "workbench-goal"])(
+  "refuses new and previously bound native schedules for %s threads before side effects",
+  (protectedWorkflow) =>
+    Effect.gen(function* () {
+      let workflow: string | undefined;
+      let sends = 0;
+      const layer = ScheduledTaskService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            ManagedPolicy.layerTest(),
+            Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              getThreadShell: () =>
+                Effect.succeed({
+                  projectId: ProjectId.make("project:test"),
+                  archivedAt: null,
+                  deletedAt: null,
+                  ...(workflow === undefined ? {} : { workflowRun: { workflow } }),
+                } as never),
+              sendToThread: () =>
+                Effect.sync(() => {
+                  sends++;
+                }).pipe(Effect.andThen(Effect.die("Unexpected scheduled delivery"))),
+            }),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+            Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+              namedProjectsRoot: "/projects",
+            }),
+            NodeCrypto.layer,
+            Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const input: ScheduledTaskUpsertInput = {
+          title: "Bound task",
+          prompt: "Native injection",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 60_000 },
+          projectId: ProjectId.make("project:test"),
+          threadId: ThreadId.make("thread:internal"),
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        };
+        const { task } = yield* service.upsert(input);
+        const before = yield* service.list();
+        workflow = protectedWorkflow;
+        const run = yield* service.runNow({ id: task.id }).pipe(Effect.result);
+        assert.equal(run._tag, "Failure");
+        const save = yield* service.upsert(input).pipe(Effect.result);
+        assert.equal(save._tag, "Failure");
+        assert.equal(sends, 0);
+        assert.deepEqual(yield* service.list(), before);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 const insertRow = (
   sql: SqlClient.SqlClient,
   row: {
@@ -660,7 +720,7 @@ it.effect("a bound run follows its thread when promotion moves it mid-send", () 
     const sends = yield* Ref.make<Array<{ projectId: ProjectId; commandId: string }>>([]);
     // Saving reads it first. Then the rebind lands, and the promotion commits between the shell
     // read and the retry.
-    const shellProjects = yield* Ref.make([promoted, scratch, promoted]);
+    const shellProjects = yield* Ref.make([promoted, promoted, scratch, promoted]);
     const layer = ScheduledTaskService.layer.pipe(
       Layer.provide(
         Layer.mergeAll(

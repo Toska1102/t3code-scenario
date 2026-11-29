@@ -6,15 +6,20 @@ import {
   CommandId,
   ContextTransferId,
   EnvironmentId,
+  EventId,
+  MessageId,
   NodeId,
   type OrchestrationV2Run,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as DateTime from "effect/DateTime";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { McpSchema, McpServer } from "effect/ai";
@@ -23,6 +28,7 @@ import * as ServerConfig from "../config.ts";
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import { makeSubagentChildThread } from "@t3tools/provider-core/server/subagentProjection";
@@ -110,6 +116,7 @@ const layerLaunches = Layer.effect(
             })),
             Effect.orDie,
           ),
+      checkWorktreeBase: () => Effect.void,
     } as unknown as ThreadLaunch.ThreadLaunchService["Service"]);
   }),
 );
@@ -289,6 +296,170 @@ const usersOwnThread = Effect.gen(function* () {
 });
 
 it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts", (it) => {
+  it.effect.each(["t3-workbench/task-executor", "workbench-goal"])(
+    "protects internal %s threads at external and linked-peer MCP tool entry points",
+    (workflow) =>
+      Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const threadId = ThreadId.make(`internal:${workflow}`);
+        yield* threads.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`create:${workflow}`),
+          threadId,
+          projectId,
+          title: "Internal root",
+          modelSelection: { instanceId, model: "gpt-5" },
+          runtimeMode: "auto",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "system",
+          creationSource: "server",
+          workflowRun: {
+            environmentId: trusted.environmentId,
+            runId: "internal-goal",
+            workflow,
+            step: "root",
+          },
+        });
+        const send = (suffix: string) =>
+          threads.sendToThread({
+            projectId,
+            threadId,
+            commandId: CommandId.make(`${threadId}:${suffix}`),
+            messageId: MessageId.make(`${threadId}:${suffix}`),
+            text: "Trusted system work",
+            attachments: [],
+            createdBy: "system",
+            creationSource: "server",
+            mode: "queue",
+          });
+        const active = yield* send("first");
+        const queued = yield* send("queued");
+        const requestId = RuntimeRequestId.make(`${threadId}:question`);
+        const approvalId = RuntimeRequestId.make(`${threadId}:approval`);
+        const now = yield* DateTime.now;
+        const sink = yield* EventSink.EventSinkV2;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make(`${threadId}:approval`),
+              type: "runtime-request.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                id: approvalId,
+                nodeId: NodeId.make(`${threadId}:node`),
+                providerTurnId: null,
+                nativeRequestRef: null,
+                kind: "permission",
+                status: "pending",
+                responseCapability: { type: "message" },
+                createdAt: now,
+                resolvedAt: null,
+              },
+            },
+            {
+              id: EventId.make(`${threadId}:request`),
+              type: "runtime-request.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                id: requestId,
+                nodeId: NodeId.make(`${threadId}:node`),
+                providerTurnId: null,
+                nativeRequestRef: null,
+                kind: "user_input",
+                status: "pending",
+                responseCapability: { type: "message" },
+                createdAt: now,
+                resolvedAt: null,
+              },
+            },
+            {
+              id: EventId.make(`${threadId}:item`),
+              type: "turn-item.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                id: TurnItemId.make(`${threadId}:question`),
+                type: "user_input_request",
+                threadId,
+                runId: active.run.id,
+                nodeId: null,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 1,
+                status: "pending",
+                title: null,
+                startedAt: now,
+                completedAt: null,
+                updatedAt: now,
+                requestId,
+                questions: [],
+              },
+            },
+          ],
+        });
+        const sourceThreadId = yield* usersOwnThread;
+        const before = (yield* threads.getThreadSnapshot(threadId)).projection;
+        yield* threads.assertPublicInputAllowed({
+          type: "runtime-request.respond",
+          commandId: CommandId.make(`${threadId}:approve`),
+          threadId,
+          requestId: approvalId,
+          decision: "accept",
+        });
+        const forgedApproval = yield* threads
+          .dispatchPublic({
+            type: "runtime-request.respond",
+            commandId: CommandId.make(`${threadId}:forged-approval`),
+            threadId,
+            requestId,
+            decision: "accept",
+          })
+          .pipe(Effect.flip);
+        assert.equal(forgedApproval._tag, "OrchestratorCommandRejectedError");
+        for (const scope of [claudeCode, trusted]) {
+          for (const [name, args] of [
+            ["t3_thread_send", { threadId, message: "External injection", mode: "restart" }],
+            [
+              "t3_queue",
+              { threadId, action: "edit", queuedRunId: queued.run.id, text: "External injection" },
+            ],
+            [
+              "t3_queue",
+              {
+                threadId,
+                action: "promote_to_steer",
+                queuedRunId: queued.run.id,
+                targetRunId: active.run.id,
+              },
+            ],
+            [
+              "t3_pending_request",
+              {
+                threadId,
+                action: "respond",
+                requestId,
+                answers: { question: "External injection" },
+              },
+            ],
+            [
+              "t3_thread_transfer",
+              { threadId: sourceThreadId, action: "merge_back", targetThreadId: threadId },
+            ],
+          ] as const) {
+            const result = yield* call(scope, name, args);
+            assert.isTrue(result.isError, name);
+            assert.include(JSON.stringify(result.content), "Internal workbench threads", name);
+          }
+        }
+        assert.deepEqual((yield* threads.getThreadSnapshot(threadId)).projection, before);
+      }),
+  );
   it.effect("is stamped, and so is the work it derives", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;

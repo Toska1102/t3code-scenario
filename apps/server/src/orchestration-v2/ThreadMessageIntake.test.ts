@@ -35,6 +35,7 @@ import {
 } from "./Orchestrator.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
+import * as ThreadLaunch from "./ThreadLaunchService.ts";
 
 const dispatchCommand = (command: OrchestrationV2Command, sender = { managesProviders: true }) =>
   ThreadMessageIntake.dispatchCommand(command, sender);
@@ -44,6 +45,7 @@ const layerIntakeTest = ServerConfig.layerTest(process.cwd(), {
 }).pipe(
   Layer.provideMerge(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
   Layer.provideMerge(ServerSettings.layerTest()),
+  Layer.provideMerge(Layer.mock(ThreadLaunch.ThreadLaunchService)({})),
 );
 
 const layerFailingDispatchHandler =
@@ -66,7 +68,7 @@ const noPendingRuntimeRequests: ThreadManagementService.ThreadManagementServiceS
 
 const layerFailingDispatch = (captured: OrchestrationV2ServerCommand[]) =>
   Layer.mock(ThreadManagementService.ThreadManagementService)({
-    getThreadShell: () => Effect.succeed(null),
+    assertPublicInputAllowed: () => Effect.void,
     dispatch: layerFailingDispatchHandler(captured),
     getThreadRecords: noPendingRuntimeRequests,
   });
@@ -175,6 +177,7 @@ it.effect("leaves an async answer's text alone so its files travel as message at
     }).pipe(
       Effect.provide(
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          assertPublicInputAllowed: () => Effect.void,
           dispatch: layerFailingDispatchHandler(captured),
           getThreadRecords: () =>
             Effect.succeed({
@@ -271,6 +274,7 @@ it.effect("releases claimed copies when the command was already rejected", () =>
     }).pipe(
       Effect.provide(
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          assertPublicInputAllowed: () => Effect.void,
           getThreadRecords: noPendingRuntimeRequests,
           dispatch: (command) =>
             Effect.fail(
@@ -339,6 +343,7 @@ it.effect("releases claimed copies when dispatch replays an earlier accepted res
     }).pipe(
       Effect.provide(
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          assertPublicInputAllowed: () => Effect.void,
           getThreadRecords: noPendingRuntimeRequests,
           dispatch: () => Effect.succeed({ sequence: 1, storedEvents }),
         }),
@@ -410,6 +415,7 @@ it.effect("a retried response re-claims the preserved pending uploads", () =>
     const retry = yield* dispatchCommand(command).pipe(
       Effect.provide(
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          assertPublicInputAllowed: () => Effect.void,
           getThreadRecords: noPendingRuntimeRequests,
           dispatch: (dispatched) => {
             captured.push(dispatched);
@@ -459,7 +465,7 @@ it.effect("sends a guest message with the guest's files, never ones the client n
     const guestMessageId = GuestMessageId.make("guest-message:files");
     const captured: OrchestrationV2ServerCommand[] = [];
     const layerGuestShare = Layer.mock(ThreadManagementService.ThreadManagementService)({
-      getThreadShell: () => Effect.succeed(null),
+      assertPublicInputAllowed: () => Effect.void,
       dispatch: layerFailingDispatchHandler(captured),
       // Only the share is read.
       getThreadSnapshotWindow: () =>
@@ -525,10 +531,10 @@ it.effect("refuses a queued edit that keeps a file another edit already deleted"
       }).pipe(
         Effect.provide(
           Layer.mock(ThreadManagementService.ThreadManagementService)({
+            assertPublicInputAllowed: () => Effect.void,
             dispatch: layerFailingDispatchHandler(captured),
             hasReceipt: (commandId) =>
               Effect.succeed(captured.some((command) => command.commandId === commandId)),
-            getThreadShell: () => Effect.succeed(null),
           }),
         ),
         Effect.result,
@@ -576,9 +582,9 @@ it.effect("a queued /logout edit without provider management must keep an attach
       ).pipe(
         Effect.provide(
           Layer.mock(ThreadManagementService.ThreadManagementService)({
+            assertPublicInputAllowed: () => Effect.void,
             dispatch: layerFailingDispatchHandler(captured),
             hasReceipt: (commandId) => Effect.succeed(commandId === "edit-replayed-false"),
-            getThreadShell: () => Effect.succeed(null),
             getThreadRecords: () =>
               Effect.succeed({
                 runs: ["attached", "bare"].map((id) => ({

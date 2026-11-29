@@ -2,6 +2,7 @@ import { remapComposerContextAttachments } from "@t3tools/shared/composerContext
 import { appendUserInputAttachmentPaths } from "../provider/userInputAttachments.ts";
 import {
   AuthProvidersManageScope,
+  OrchestrationV2ThreadLaunchError,
   type ChatAttachment,
   type OrchestrationV2Command,
 } from "@t3tools/contracts";
@@ -132,7 +133,8 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
   incoming: OrchestrationV2Command,
   sender: { readonly managesProviders: boolean },
 ) {
-  yield* WorkbenchThreadInput.assertCommandAllowed(incoming);
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  yield* threads.assertPublicInputAllowed(incoming);
   if (incoming.type === "prepared-run.retry") {
     const launches = yield* ThreadLaunch.ThreadLaunchService;
     return yield* launches.retryPreparation(incoming);
@@ -143,7 +145,6 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
       : incoming.type === "queued-run.edit" && !sender.managesProviders
         ? yield* withQueuedAttachmentsOnSignOutText(incoming)
         : incoming;
-  const threads = yield* ThreadManagement.ThreadManagementService;
   if (command.type === "runtime-request.respond" && command.attachmentsByQuestionId) {
     const config = yield* ServerConfig.ServerConfig;
     const incomingByQuestionId = command.attachmentsByQuestionId;
@@ -288,12 +289,12 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
 export const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(function* (
   input: ThreadManagement.ThreadManagementSendInput,
 ) {
-  yield* WorkbenchThreadInput.assertThreadAllowed({
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  yield* threads.assertPublicInputAllowed({
     type: "message.dispatch",
     commandId: input.commandId,
     threadId: input.threadId,
   });
-  const threads = yield* ThreadManagement.ThreadManagementService;
   const claimed = yield* AttachmentClaims.claimPendingAttachments(input);
   return yield* threads.sendToThread({ ...input, attachments: claimed.attachments }).pipe(
     Effect.tap((result) => releaseUnusedClaims(claimed.claimedPaths, result.message.attachments)),
@@ -308,7 +309,35 @@ export const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(functi
 export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(function* (
   input: ThreadLaunch.ThreadLaunchInput,
 ) {
+  if (input.threadId !== undefined) {
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    yield* threads
+      .assertPublicInputAllowed({
+        type: "thread.create",
+        commandId: input.commandId,
+        threadId: input.threadId,
+      })
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new OrchestrationV2ThreadLaunchError({
+              commandId: input.commandId,
+              projectId: input.projectId,
+              message:
+                cause._tag === "OrchestratorCommandRejectedError"
+                  ? WorkbenchThreadInput.refusalMessage
+                  : "Failed to check the launch thread.",
+              cause,
+            }),
+        ),
+      );
+  }
   const launches = yield* ThreadLaunch.ThreadLaunchService;
+  yield* launches.checkWorktreeBase({
+    commandId: input.commandId,
+    projectId: input.projectId,
+    workspaceStrategy: input.workspaceStrategy,
+  });
   yield* AttachmentClaims.validateAttachmentLimits(input.initialMessage?.attachments ?? []);
   if (!input.initialMessage?.attachments.some(AttachmentClaims.attachmentIsPendingUpload)) {
     return yield* launches.launch(input);

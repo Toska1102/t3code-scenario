@@ -21,6 +21,7 @@ import {
   EnvironmentId,
   GitCommandError,
   MessageId,
+  NodeId,
   RunId,
   ProjectId,
   ProviderDriverKind,
@@ -89,6 +90,9 @@ const encodeThreadProjection = Schema.encodeEffect(OrchestrationV2ThreadProjecti
 const dispatchIntakeCommand = (
   command: Parameters<typeof ThreadMessageIntake.dispatchCommand>[0],
 ) => ThreadMessageIntake.dispatchCommand(command, { managesProviders: true });
+const layerWorkbenchIntake = ServerConfig.layerTest(process.cwd(), {
+  prefix: "workbench-native-",
+}).pipe(Layer.provideMerge(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))));
 const modelSelection = {
   instanceId: ProviderInstanceId.make("codex"),
   model: "gpt-5.1-codex",
@@ -593,7 +597,7 @@ it.effect.each([
         (yield* threads.getThreadSnapshot(launched.threadId)).projection,
         before.projection,
       );
-    }).pipe(Effect.provide(harness.layer));
+    }).pipe(Effect.provide(Layer.merge(harness.layer, layerWorkbenchIntake)));
   },
 );
 
@@ -618,6 +622,39 @@ it.effect.each(["t3-workbench/task-executor", "workbench-goal"])(
       const threadId = launched.threadId;
       const runId = RunId.make("run:internal");
       const commands: OrchestrationV2Command[] = [
+        {
+          type: "delegated_task.request",
+          commandId: CommandId.make("command:delegate"),
+          parentThreadId: threadId,
+          parentRunId: runId,
+          parentNodeId: NodeId.make("node:internal"),
+          task: "Inject a child task",
+          modelSelection,
+          runtimeMode: "auto",
+          interactionMode: "default",
+          createdBy: "system",
+          creationSource: "server",
+        },
+        {
+          type: "thread.runtime-mode.set",
+          commandId: CommandId.make("command:runtime-mode"),
+          threadId,
+          runtimeMode: "auto",
+        },
+        {
+          type: "delegated_task.wake-policy",
+          commandId: CommandId.make("command:wake-policy"),
+          parentThreadId: threadId,
+          taskId: NodeId.make("task:internal"),
+          completionWake: "always",
+        },
+        {
+          type: "delegated_task.completion-delivery.acknowledge",
+          commandId: CommandId.make("command:unobserved-ack"),
+          parentThreadId: threadId,
+          taskId: NodeId.make("task:internal"),
+          observedByRunId: null,
+        },
         { type: "queue.resume", commandId: CommandId.make("command:resume"), threadId },
         { type: "queued-run.start", commandId: CommandId.make("command:start"), threadId, runId },
         {
@@ -635,6 +672,37 @@ it.effect.each(["t3-workbench/task-executor", "workbench-goal"])(
           targetRunId: runId,
         },
         { type: "prepared-run.retry", commandId: CommandId.make("command:retry"), threadId, runId },
+        {
+          type: "prepared-run.release",
+          commandId: CommandId.make("command:release"),
+          threadId,
+          runId,
+        },
+        {
+          type: "thread.metadata.update",
+          commandId: CommandId.make("command:metadata-continuation"),
+          threadId,
+          title: "Injected title",
+          continuation: {
+            messageId: MessageId.make("metadata-message"),
+            text: "Continue via metadata",
+          },
+        },
+        {
+          type: "notification.delivery.accept",
+          commandId: CommandId.make("command:notification"),
+          threadId,
+          messageId: MessageId.make("notification"),
+        },
+        {
+          type: "thread.merge_back",
+          commandId: CommandId.make("command:merge"),
+          sourceThreadId: ThreadId.make("external-fork"),
+          targetThreadId: threadId,
+          sourcePoint: { type: "latest_stable" },
+          createdBy: "system",
+          creationSource: "server",
+        },
         ...(
           ["steer_active", "restart_active", "queue_after_active", "start_immediately"] as const
         ).map((type): OrchestrationV2Command => ({
@@ -663,7 +731,7 @@ it.effect.each(["t3-workbench/task-executor", "workbench-goal"])(
         assert.isFalse(yield* threads.hasReceipt(command.commandId));
       }
       assert.deepEqual((yield* threads.getThreadSnapshot(threadId)).projection, before);
-    }).pipe(Effect.provide(harness.layer));
+    }).pipe(Effect.provide(Layer.merge(harness.layer, layerWorkbenchIntake)));
   },
 );
 
@@ -757,11 +825,11 @@ it.effect.each([undefined, "review", "t3-workbench/other", "workbench-goal-other
       const { projection } = yield* threads.getThreadSnapshot(launched.threadId);
       assert.equal(projection.messages[0]?.text, "Native user message");
       assert.isTrue(yield* threads.hasReceipt(CommandId.make("command:ordinary-resume")));
-    }).pipe(Effect.provide(harness.layer));
+    }).pipe(Effect.provide(Layer.merge(harness.layer, layerWorkbenchIntake)));
   },
 );
 
-it.effect.each(["dispatch", "send"] as const)(
+it.effect.each(["dispatch", "send", "launch"] as const)(
   "refuses public workbench %s before claiming pending attachments",
   (entry) => {
     const harness = makeHarness();
@@ -805,18 +873,34 @@ it.effect.each(["dispatch", "send"] as const)(
         createdBy: "system" as const,
         creationSource: "server" as const,
       };
-      const result = yield* (
-        entry === "dispatch"
+      const result = yield* entry === "launch"
+        ? ThreadMessageIntake.launchThread({
+            ...launchInput({ command: "command:attachment-launch", thread: "thread:attachment" }),
+            reuseExistingThread: true,
+            initialMessage: {
+              messageId: input.messageId,
+              text: input.text,
+              attachments: input.attachments,
+            },
+          }).pipe(Effect.asVoid, Effect.result)
+        : entry === "dispatch"
           ? dispatchIntakeCommand({
               ...input,
               type: "message.dispatch",
               dispatchMode: { type: "start_immediately" },
-            })
-          : ThreadMessageIntake.sendToThread({ ...input, mode: "auto" })
-      ).pipe(Effect.result);
-      assert.isTrue(Result.isFailure(result));
-      if (Result.isFailure(result))
-        assert.equal(result.failure._tag, "OrchestratorCommandRejectedError");
+            }).pipe(Effect.asVoid, Effect.result)
+          : ThreadMessageIntake.sendToThread({ ...input, mode: "auto" }).pipe(
+              Effect.asVoid,
+              Effect.result,
+            );
+      assert.equal(result._tag, "Failure");
+      if (result._tag === "Failure")
+        assert.equal(
+          result.failure._tag,
+          entry === "launch"
+            ? "OrchestrationV2ThreadLaunchError"
+            : "OrchestratorCommandRejectedError",
+        );
       assert.deepEqual(yield* fs.readDirectory(config.attachmentsDir), files);
       assert.deepEqual(yield* fs.readFile(path), new Uint8Array([1, 2, 3]));
       assert.isFalse(yield* threads.hasReceipt(input.commandId));

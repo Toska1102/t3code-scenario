@@ -178,6 +178,7 @@ it.effect("an answered question reports already answered instead of not found", 
         Layer.provide(NodeCrypto.layer),
         Layer.provide(
           Layer.mock(ThreadManagement.ThreadManagementService)({
+            assertPublicInputAllowed: () => Effect.void,
             getThreadShell: () => Effect.succeed(shell),
             getProjectThreadRecords: () =>
               Effect.succeed({
@@ -218,7 +219,7 @@ it.effect("an answered question reports already answered instead of not found", 
                   },
                 ],
               }),
-            dispatch: () => Effect.die("an answered question must not dispatch again"),
+            dispatchPublic: () => Effect.die("an answered question must not dispatch again"),
           }),
         ),
       ),
@@ -254,6 +255,7 @@ it.effect("a pending question read keeps option previews", () => {
         Layer.provide(NodeCrypto.layer),
         Layer.provide(
           Layer.mock(ThreadManagement.ThreadManagementService)({
+            assertPublicInputAllowed: () => Effect.void,
             getThreadShell: () => Effect.succeed(shell),
             getProjectThreadRecords: () =>
               Effect.succeed({
@@ -399,6 +401,7 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
         Layer.provide(FetchHttpClient.layer),
         Layer.provide(
           Layer.mock(ThreadManagement.ThreadManagementService)({
+            assertPublicInputAllowed: () => Effect.void,
             getThreadShell: (id) =>
               Effect.succeed({
                 id,
@@ -486,13 +489,14 @@ it.effect("records only failed calls of tools that hand off no work", () => {
         Layer.provide(NodeCrypto.layer),
         Layer.provide(
           Layer.mock(ThreadManagement.ThreadManagementService)({
+            assertPublicInputAllowed: () => Effect.void,
             getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
             getProjectThreadRecords: ({ threadId: id }) =>
               Effect.succeed(
                 McpToolAccessTestkit.idleThreadProjection(McpToolAccessTestkit.liveThreadShell(id)),
               ),
             listActiveShellIndex: () => Effect.succeed([]),
-            dispatch: () => Effect.succeed({ sequence: 1 } as never),
+            dispatchPublic: () => Effect.succeed({ sequence: 1 } as never),
           }),
         ),
         Layer.provide(
@@ -537,6 +541,7 @@ const historyReads = (
     McpToolAccessTestkit.liveThreadShell(threadId),
   );
   return Layer.mock(ThreadManagement.ThreadManagementService)({
+    assertPublicInputAllowed: () => Effect.void,
     getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
     getProjectThreadRecords: (_target, fields, filter) =>
       Effect.sync(() => record(fields, filter)).pipe(Effect.as(projection as never)),
@@ -553,7 +558,7 @@ const historyReads = (
     getMessagesById: () =>
       Effect.succeed(new Map(queued === undefined ? [] : [["message:queued", queued]]) as never),
     hasReceipt: () => Effect.succeed(false),
-    dispatch: (command) =>
+    dispatchPublic: (command) =>
       Effect.sync(() => queued?.dispatched.push(command)).pipe(Effect.as({ sequence: 1 } as never)),
   });
 };
@@ -661,12 +666,13 @@ it.effect("rejects an unknown organize target instead of archiving the calling t
         Layer.provide(NodeCrypto.layer),
         Layer.provide(
           Layer.mock(ThreadManagement.ThreadManagementService)({
+            assertPublicInputAllowed: () => Effect.void,
             getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
             getProjectThreadRecords: ({ threadId: id }) =>
               Effect.succeed(
                 McpToolAccessTestkit.idleThreadProjection(McpToolAccessTestkit.liveThreadShell(id)),
               ),
-            dispatch: (command) => {
+            dispatchPublic: (command) => {
               dispatched.push(command);
               return Effect.succeed({ sequence: 1 } as never);
             },
@@ -698,6 +704,7 @@ it.effect("keeps unexpected handler defects private through the production regis
         Layer.provide(NodeCrypto.layer),
         Layer.provide(
           Layer.mock(ThreadManagement.ThreadManagementService)({
+            assertPublicInputAllowed: () => Effect.void,
             getThreadShell: () => Effect.die(new Error("private-storage-path")),
           }),
         ),
@@ -816,6 +823,7 @@ it.effect("a client caller targets any thread within its ceiling and cannot act 
         Layer.provide(NodeCrypto.layer),
         Layer.provide(
           Layer.mock(ThreadManagement.ThreadManagementService)({
+            assertPublicInputAllowed: () => Effect.void,
             getThreadShell: (id) =>
               Effect.succeed(McpToolAccessTestkit.liveThreadShell(id, { runtimeMode: "auto" })),
             getProjectThreadRecords: () =>
@@ -829,7 +837,7 @@ it.effect("a client caller targets any thread within its ceiling and cannot act 
                 },
               } as never),
             listActiveShellIndex: () => Effect.succeed([]),
-            dispatch: () => Effect.succeed({ sequence: 7, storedEvents: [] }),
+            dispatchPublic: () => Effect.succeed({ sequence: 7, storedEvents: [] }),
           }),
         ),
       ),
@@ -880,6 +888,7 @@ it.effect("an MCP pin lands above every existing pin, as a client pin does", () 
         Layer.provide(NodeCrypto.layer),
         Layer.provide(
           Layer.mock(ThreadManagement.ThreadManagementService)({
+            assertPublicInputAllowed: () => Effect.void,
             getThreadShell: (id) =>
               Effect.succeed(McpToolAccessTestkit.liveThreadShell(id, { runtimeMode: "auto" })),
             getProjectThreadRecords: ({ threadId: id }) => {
@@ -898,7 +907,7 @@ it.effect("an MCP pin lands above every existing pin, as a client pin does", () 
                 indexEntry("pinned-keyless", true, null),
                 indexEntry("unpinned-stale-key", false, "b"),
               ]),
-            dispatch: (command) => {
+            dispatchPublic: (command) => {
               dispatched.push(command);
               return Effect.succeed({ sequence: dispatched.length, storedEvents: [] });
             },
@@ -1002,6 +1011,7 @@ it.effect("a read-only client reads threads and is refused every write before it
         Layer.provide(NodeCrypto.layer),
         Layer.provide(
           Layer.mock(ThreadManagement.ThreadManagementService)({
+            assertPublicInputAllowed: () => Effect.void,
             getThreadShell: () =>
               Effect.succeed({
                 id: ThreadId.make("other-project-thread"),
@@ -1019,7 +1029,7 @@ it.effect("a read-only client reads threads and is refused every write before it
                   deletedAt: null,
                 },
               } as never),
-            dispatch: () =>
+            dispatchPublic: () =>
               Effect.sync(() => {
                 dispatched.push("dispatch");
                 return { sequence: 7 } as never;
@@ -1054,7 +1064,11 @@ it.effect("hides act-as-caller tools from a client caller", () =>
       layerOrchestratorToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
-        Layer.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
+        Layer.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            assertPublicInputAllowed: () => Effect.void,
+          }),
+        ),
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
         Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
@@ -1104,7 +1118,11 @@ it.effect("a caller cannot rewrite a scheduled task that runs above its own mode
       layerOrchestratorToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
-        Layer.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
+        Layer.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            assertPublicInputAllowed: () => Effect.void,
+          }),
+        ),
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
         Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
@@ -1178,7 +1196,11 @@ it.effect.each([
       McpHttpServer.layerThreadToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
-        Layer.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
+        Layer.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            assertPublicInputAllowed: () => Effect.void,
+          }),
+        ),
         Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
         Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
         Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
@@ -1217,7 +1239,11 @@ it.effect("run_scheduled_task_now reports why a started run failed to dispatch",
       McpHttpServer.layerThreadToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
-        Layer.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
+        Layer.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            assertPublicInputAllowed: () => Effect.void,
+          }),
+        ),
         Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
         Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
         Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
@@ -1293,6 +1319,7 @@ it.effect.each(["t3_thread_interrupt", "t3_workflow_stop"])(
           Layer.provide(NodeCrypto.layer),
           Layer.provide(
             Layer.mock(ThreadManagement.ThreadManagementService)({
+              assertPublicInputAllowed: () => Effect.void,
               getThreadShell: () =>
                 Effect.succeed({
                   projectId: "project-a",
@@ -1355,6 +1382,7 @@ it.effect(
           Layer.provide(NodeCrypto.layer),
           Layer.provide(
             Layer.mock(ThreadManagement.ThreadManagementService)({
+              assertPublicInputAllowed: () => Effect.void,
               getThreadShell: (id) =>
                 Effect.succeed(McpToolAccessTestkit.liveThreadShell(id, { activeRunId: null })),
               awaitBackgroundTasks: ({ taskIds }) =>
@@ -1447,6 +1475,7 @@ it.effect("discovers workflow stop targets and requires orchestration capability
         Layer.provide(NodeCrypto.layer),
         Layer.provide(
           Layer.mock(ThreadManagement.ThreadManagementService)({
+            assertPublicInputAllowed: () => Effect.void,
             getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
             getProjectThreadRecords: () =>
               Effect.succeed(McpToolAccessTestkit.idleThreadProjection(shell)),
@@ -1604,6 +1633,7 @@ it.effect.each([
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(
           Layer.mock(ThreadManagement.ThreadManagementService)({
+            assertPublicInputAllowed: () => Effect.void,
             getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
             getProjectThreadRecords: () =>
               Effect.succeed({
@@ -1662,6 +1692,7 @@ it.effect(
           Layer.provide(NodeCrypto.layer),
           Layer.provide(
             Layer.mock(ThreadManagement.ThreadManagementService)({
+              assertPublicInputAllowed: () => Effect.void,
               listProjectThreads: () => Effect.succeed([unsettled, settled]),
               getShellSnapshot: () => Effect.succeed({ threads: [unsettled, settled] } as never),
             }),

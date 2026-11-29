@@ -77,6 +77,15 @@ import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { checkOutput, outputRequestProblem } from "./runOutput.ts";
+import * as WorkbenchThreadInput from "./WorkbenchThreadInput.ts";
+
+type PublicThreadInput =
+  | OrchestrationV2Command
+  | {
+      readonly type: "thread.create" | "message.dispatch";
+      readonly commandId: CommandId;
+      readonly threadId: ThreadId;
+    };
 
 export type ThreadManagementSendMode = "auto" | "queue" | "steer" | "restart";
 
@@ -416,6 +425,12 @@ export type ThreadManagementError = typeof ThreadManagementError.Type;
 type ThreadManagementFailure = ThreadManagementError | Orchestrator.OrchestratorV2Error;
 
 export interface ThreadManagementServiceShape {
+  readonly assertPublicInputAllowed: (
+    command: PublicThreadInput,
+  ) => Effect.Effect<void, Orchestrator.OrchestratorV2Error>;
+  readonly dispatchPublic: (
+    command: OrchestrationV2Command,
+  ) => ReturnType<ThreadManagementServiceShape["dispatch"]>;
   readonly searchThreadStream: (
     input: OrchestrationV2SearchThreadInput,
   ) => Stream.Stream<OrchestrationV2SearchThreadResult, Orchestrator.OrchestratorV2Error>;
@@ -849,6 +864,73 @@ const make = Effect.gen(function* () {
       Effect.andThen(assertDispatchTargetEnabled(command)),
       Effect.andThen(orchestrator.dispatch(command)),
     );
+
+  const assertPublicThreadAllowed = Effect.fn("ThreadManagementService.assertPublicThreadAllowed")(
+    function* (command: {
+      readonly type: string;
+      readonly commandId: CommandId;
+      readonly threadId: ThreadId;
+    }) {
+      const thread = yield* orchestrator.getThreadShell(command.threadId);
+      if (WorkbenchThreadInput.isWorkbenchThread(thread)) {
+        return yield* new Orchestrator.OrchestratorCommandRejectedError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: WorkbenchThreadInput.refusalMessage,
+        });
+      }
+    },
+  );
+
+  const assertPublicInputAllowed = Effect.fn("ThreadManagementService.assertPublicInputAllowed")(
+    function* (command: PublicThreadInput) {
+      switch (command.type) {
+        case "thread.create":
+        case "message.dispatch":
+        case "queued-run.edit":
+        case "queued-message.promote-to-steer":
+        case "queued-run.start":
+        case "queue.resume":
+        case "prepared-run.retry":
+        case "prepared-run.release":
+        case "notification.delivery.accept":
+        case "thread.runtime-mode.set":
+          return yield* assertPublicThreadAllowed(command);
+        case "delegated_task.request":
+        case "delegated_task.wake-policy":
+          return yield* assertPublicThreadAllowed({ ...command, threadId: command.parentThreadId });
+        case "delegated_task.completion-delivery.acknowledge":
+          if (command.observedByRunId === null) {
+            yield* assertPublicThreadAllowed({ ...command, threadId: command.parentThreadId });
+          }
+          return;
+        case "thread.merge_back":
+          return yield* assertPublicThreadAllowed({ ...command, threadId: command.targetThreadId });
+        case "runtime-request.respond": {
+          const { runtimeRequests } = yield* orchestrator.getThreadRecords(command.threadId, [
+            "runtimeRequests",
+          ]);
+          if (
+            runtimeRequests.find((request) => request.id === command.requestId)?.kind ===
+            "user_input"
+          ) {
+            yield* assertPublicThreadAllowed(command);
+          }
+          return;
+        }
+        case "thread.metadata.update":
+          if (command.continuation !== undefined) yield* assertPublicThreadAllowed(command);
+          return;
+      }
+    },
+  );
+
+  const dispatchPublic = Effect.fn("ThreadManagementService.dispatchPublic")(function* (
+    command: OrchestrationV2Command,
+  ) {
+    yield* assertPublicInputAllowed(command);
+    return yield* dispatch(command);
+  });
 
   const getProjectThreadRecords: ThreadManagementServiceShape["getProjectThreadRecords"] = (
     input,
@@ -1923,6 +2005,8 @@ const make = Effect.gen(function* () {
       );
     }),
     dispatch,
+    assertPublicInputAllowed,
+    dispatchPublic,
     getThreadHistoryPage: Effect.fn("ThreadManagementService.getThreadHistoryPage")(
       function (threadId, cursor, throughEntryId, conversationOnly, workMode) {
         return ensureProjectionTranscript(threadId).pipe(
