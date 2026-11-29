@@ -263,7 +263,10 @@ export async function createRootGoalUploadHarness() {
   const executionLayer = GoalExecution.layer.pipe(
     Layer.provide(AgentDeltas.layerConfig),
     Layer.provide(
-      Layer.mock(ServerSettingsService)({ getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS) }),
+      Layer.mock(ServerSettingsService)({
+        getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+        withSettingsSnapshot: (use) => use(DEFAULT_SERVER_SETTINGS),
+      }),
     ),
     Layer.provide(Files.layerService),
     Layer.provide(GoalStore.layerDatabase),

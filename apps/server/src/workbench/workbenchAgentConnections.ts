@@ -3,7 +3,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as ServerConfig from "../config.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerSettingsServiceModule from "../serverSettings.ts";
@@ -36,26 +35,30 @@ export const createT3AgentSettingsPort = (
     const all = await Effect.runPromise(settings.getSettings);
     return all.providerInstances[ProviderInstanceId.make(instanceId)];
   },
-  async updateProviderInstanceConfigs(edits, beforePersist) {
+  async updateProviderInstanceConfigs(edits, deltas) {
     await Effect.runPromise(
-      settings.updateProviderInstances((current) =>
-        Effect.tryPromise({
-          try: async () => {
-            const next = { ...current };
-            for (const edit of edits) {
-              const instanceId = ProviderInstanceId.make(edit.instanceId);
-              const instance = Object.hasOwn(current, instanceId) ? current[instanceId] : undefined;
-              next[instanceId] = await edit.update(instance);
-            }
-            // Validate Workbench edits before writing deltas, and abort the settings write if it fails.
-            await beforePersist();
-            return next;
-          },
-          catch: (cause) =>
-            cause instanceof AgentConnectionError
-              ? cause
-              : new WorkbenchProviderSettingsError({ cause }),
-        }),
+      Effect.flatMap(T3AgentDeltaFile.encodeDeltas(deltas), (contents) =>
+        settings.updateProviderInstances(
+          (current) =>
+            Effect.tryPromise({
+              try: async () => {
+                const next = { ...current };
+                for (const edit of edits) {
+                  const instanceId = ProviderInstanceId.make(edit.instanceId);
+                  const instance = Object.hasOwn(current, instanceId)
+                    ? current[instanceId]
+                    : undefined;
+                  next[instanceId] = await edit.update(instance);
+                }
+                return next;
+              },
+              catch: (cause) =>
+                cause instanceof AgentConnectionError
+                  ? cause
+                  : new WorkbenchProviderSettingsError({ cause }),
+            }),
+          contents,
+        ),
       ),
     );
   },
@@ -84,11 +87,8 @@ export const layerWorkbenchAgentConnections = Layer.unwrap(
     const settings = yield* ServerSettingsServiceModule.ServerSettingsService;
     const secretStore = yield* ServerSecretStore.ServerSecretStore;
     const resolver = yield* SecretResolverCore.SecretResolver;
-    const config = yield* ServerConfig.ServerConfig;
     const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
-    const deltaFile = yield* T3AgentDeltaFile.T3AgentDeltaFile.pipe(
-      Effect.provide(T3AgentDeltaFile.layer(config.stateDir)),
-    );
+    const deltaFile = yield* T3AgentDeltaFile.T3AgentDeltaFile;
     const deltas = {
       read: () => runPromise(deltaFile.read),
       write: (value: Parameters<typeof deltaFile.write>[0]) => runPromise(deltaFile.write(value)),
@@ -114,4 +114,4 @@ export const layerWorkbenchAgentConnections = Layer.unwrap(
     const service = createT3AgentConnections({ store, probe });
     return layerAgentConnectionRoutes(createAgentConnectionRoutes(service));
   }),
-);
+).pipe(Layer.provide(T3AgentDeltaFile.layerConfig));

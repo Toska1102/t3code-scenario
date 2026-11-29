@@ -11,9 +11,13 @@ import {
 } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import { SECRET_MASK } from "../../../../packages/workbench-core/src/agents/domain/AgentAvailability.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Context from "effect/Context";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -32,6 +36,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as T3AgentDeltaFile from "./t3AgentDeltaFile.ts";
 import { createT3AgentConnections } from "./t3AgentConnections.ts";
 import { createT3AgentInstanceStore, emptyWorkbenchAgentDeltas } from "./t3AgentInstanceStore.ts";
 import {
@@ -289,4 +294,151 @@ it.effect("preserves a Settings write that commits while Workbench is preparing 
       ),
     ),
   ),
+);
+
+it.effect.each([
+  { stage: "rejected settings rename", committed: false, leaveJournal: false },
+  { stage: "failed secret restoration", committed: false, leaveJournal: true },
+  { stage: "rejected delta rename", committed: true, leaveJournal: true },
+] as const)(
+  "recovers a provider and delta save after $stage",
+  ({ stage, committed, leaveJournal }) =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const deltaPath = path.join(config.stateDir, "workbench-agent-deltas.json");
+      const journalPath = path.join(config.secretsDir, "settings-write-journal.json");
+      const instanceId = snapshot.instanceId;
+      const secondId = ProviderInstanceId.make("claude-work");
+      const firstSecret = "synthetic-recovery-before";
+      const nextSecret = "synthetic-recovery-after";
+      const reference = {
+        provider: SecretProviderId.make("fixture-vault"),
+        reference: "fixture-reference",
+      };
+      const before = {
+        ...emptyWorkbenchAgentDeltas(),
+        defaultInstanceId: instanceId,
+        models: { [instanceId]: { "fixture-model": { favorite: true } } },
+      };
+      const after = { ...before, defaultInstanceId: secondId };
+      let armed = false;
+      let settingsRenameRejected = false;
+      const renameFailure = PlatformError.systemError({
+        _tag: "PermissionDenied",
+        module: "FileSystem",
+        method: "rename",
+        description: "Injected commit failure.",
+      });
+      const failingFileSystem = FileSystem.FileSystem.of({
+        ...fs,
+        rename: (source, destination) =>
+          Effect.suspend(() => {
+            if (armed && destination === (committed ? deltaPath : config.settingsPath)) {
+              settingsRenameRejected = !committed;
+              return Effect.fail(renameFailure);
+            }
+            if (
+              settingsRenameRejected &&
+              stage === "failed secret restoration" &&
+              path.dirname(destination) === config.secretsDir
+            ) {
+              return Effect.fail(renameFailure);
+            }
+            return fs.rename(source, destination);
+          }),
+      });
+      const layerSettings = ServerSettings.layer.pipe(
+        Layer.provideMerge(ServerSecretStore.layer),
+        Layer.provide(SqlitePersistence.layerMemory),
+        Layer.provideMerge(ManagedPolicy.layerTest()),
+      );
+      const firstProcess = layerSettings.pipe(
+        Layer.provideMerge(Layer.succeed(FileSystem.FileSystem, failingFileSystem)),
+      );
+
+      yield* Effect.gen(function* () {
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const deltaFile = yield* T3AgentDeltaFile.T3AgentDeltaFile;
+        yield* settings.updateSettings({
+          providerInstances: {
+            [instanceId]: {
+              driver: snapshot.driver,
+              config: { homePath: "/fixture/codex" },
+              environment: [
+                { name: "TOKEN", value: firstSecret, sensitive: true },
+                { name: "BEFORE", value: reference, sensitive: true },
+              ],
+            },
+            [secondId]: { driver: ProviderDriverKind.make("claudeAgent") },
+          },
+          defaultModelSelection: { instanceId, model: "fixture-model" },
+          secretProviders: {
+            [reference.provider]: {
+              kind: SecretProviderKind.make("one_password"),
+              label: "Fixture vault",
+              config: { account: "fixture" },
+            },
+          },
+        });
+        yield* deltaFile.write(before);
+        armed = true;
+        const port = createT3AgentSettingsPort(settings);
+        yield* Effect.promise(() =>
+          expect(
+            port.updateProviderInstanceConfigs(
+              [
+                {
+                  instanceId,
+                  update: async (current) => ({
+                    ...current!,
+                    environment: [
+                      { name: "TOKEN", value: nextSecret, sensitive: true },
+                      { name: "AFTER", value: reference, sensitive: true },
+                    ],
+                  }),
+                },
+                {
+                  instanceId: secondId,
+                  update: async (current) => ({ ...current!, enabled: false }),
+                },
+              ],
+              after,
+            ),
+          ).rejects.toThrow(),
+        );
+        expect(yield* fs.exists(journalPath)).toBe(leaveJournal);
+        if (leaveJournal && (yield* HostProcess.Platform) !== "win32") {
+          expect((yield* fs.stat(journalPath)).mode & 0o777).toBe(0o600);
+        }
+        expect(JSON.parse(yield* fs.readFileString(deltaPath))).toEqual(before);
+      }).pipe(
+        Effect.provide(T3AgentDeltaFile.layer(config.stateDir)),
+        Effect.provide(firstProcess),
+      );
+
+      yield* Effect.gen(function* () {
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const deltaFile = yield* T3AgentDeltaFile.T3AgentDeltaFile;
+        expect(yield* deltaFile.read).toEqual(committed ? after : before);
+        expect(yield* fs.exists(journalPath)).toBe(false);
+        const restored = yield* settings.getSettings;
+        expect(restored.providerInstances[instanceId]).toMatchObject({
+          config: { homePath: "/fixture/codex" },
+          environment: [
+            { name: "TOKEN", value: committed ? nextSecret : firstSecret, sensitive: true },
+            { name: committed ? "AFTER" : "BEFORE", value: reference, sensitive: true },
+          ],
+        });
+        expect(restored.providerInstances[secondId]?.enabled).toBe(committed ? false : undefined);
+        expect(restored.defaultModelSelection).toEqual({ instanceId, model: "fixture-model" });
+        const persisted = yield* fs.readFileString(config.settingsPath);
+        expect(persisted).not.toContain(firstSecret);
+        expect(persisted).not.toContain(nextSecret);
+      }).pipe(Effect.provide(T3AgentDeltaFile.layerConfig), Effect.provide(layerSettings));
+    }).pipe(
+      Effect.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-provider-recovery-" })),
+      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    ),
 );

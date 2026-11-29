@@ -6,9 +6,11 @@ import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { workbenchAgentDeltaFileName, writeWorkbenchAgentDeltas } from "../settingsWriteJournal.ts";
 import { emptyWorkbenchAgentDeltas, type WorkbenchAgentDeltas } from "./t3AgentInstanceStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import type { ServerSettingsError } from "@t3tools/contracts";
 
 const DeltaSchema = Schema.Struct({
   defaultInstanceId: Schema.optionalKey(Schema.String),
@@ -45,16 +47,33 @@ const DeltaJson = Schema.fromJsonString(DeltaSchema);
 const decodeDelta = Schema.decodeEffect(DeltaJson);
 const encodeDelta = Schema.encodeEffect(DeltaJson);
 
+export const encodeDeltas = (deltas: WorkbenchAgentDeltas) => {
+  const lastCheck = Object.fromEntries(
+    Object.entries(deltas.lastCheck).map(([id, { version, modelsDiscovered, ...check }]) => [
+      id,
+      {
+        ...check,
+        ...(version !== undefined && { version }),
+        ...(modelsDiscovered !== undefined && { modelsDiscovered }),
+      },
+    ]),
+  );
+  return encodeDelta({ ...deltas, lastCheck });
+};
+
 export class T3AgentDeltaFile extends Context.Service<
   T3AgentDeltaFile,
   {
     readonly read: Effect.Effect<
       WorkbenchAgentDeltas,
-      PlatformError.PlatformError | Schema.SchemaError
+      PlatformError.PlatformError | Schema.SchemaError | ServerSettingsError
     >;
     readonly write: (
       deltas: WorkbenchAgentDeltas,
-    ) => Effect.Effect<void, PlatformError.PlatformError | Schema.SchemaError>;
+    ) => Effect.Effect<
+      void,
+      PlatformError.PlatformError | Schema.SchemaError | ServerSettingsError
+    >;
   }
 >()("t3/workbench/t3AgentDeltaFile") {}
 
@@ -63,7 +82,7 @@ const make = Effect.fn("T3AgentDeltaFile.make")(function* (stateDir: string) {
   const { join } = yield* Path.Path;
   const context = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
   const writes = yield* Semaphore.make(1);
-  const path = join(stateDir, "workbench-agent-deltas.json");
+  const path = join(stateDir, workbenchAgentDeltaFileName);
   return T3AgentDeltaFile.of({
     read: fs.readFileString(path).pipe(
       Effect.catchIf(
@@ -79,28 +98,8 @@ const make = Effect.fn("T3AgentDeltaFile.make")(function* (stateDir: string) {
     write: Effect.fn("T3AgentDeltaFile.write")((deltas) =>
       writes.withPermits(1)(
         Effect.gen(function* () {
-          const lastCheck = Object.fromEntries(
-            Object.entries(deltas.lastCheck).map(
-              ([id, { version, modelsDiscovered, ...check }]) => [
-                id,
-                {
-                  ...check,
-                  ...(version !== undefined && { version }),
-                  ...(modelsDiscovered !== undefined && { modelsDiscovered }),
-                },
-              ],
-            ),
-          );
-          const contents = yield* encodeDelta({ ...deltas, lastCheck });
-          yield* fs.chmod(path, 0o600).pipe(
-            Effect.catchIf(
-              (error) => error.reason._tag === "NotFound",
-              () => Effect.void,
-            ),
-          );
-          yield* writeFileStringAtomically({ filePath: path, contents }).pipe(
-            Effect.provideContext(context),
-          );
+          const contents = yield* encodeDeltas(deltas);
+          yield* writeWorkbenchAgentDeltas(stateDir, contents).pipe(Effect.provideContext(context));
         }),
       ),
     ),
@@ -109,6 +108,17 @@ const make = Effect.fn("T3AgentDeltaFile.make")(function* (stateDir: string) {
 
 export const layer = (stateDir: string) => Layer.effect(T3AgentDeltaFile, make(stateDir));
 
-export const layerConfig = Layer.unwrap(
-  Effect.map(ServerConfig.ServerConfig, (config) => layer(config.stateDir)),
+export const layerConfig = Layer.effect(
+  T3AgentDeltaFile,
+  Effect.gen(function* () {
+    const { stateDir } = yield* ServerConfig.ServerConfig;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const deltas = yield* make(stateDir);
+    return T3AgentDeltaFile.of({
+      read: settings.withSettingsSnapshot(() => deltas.read),
+      write: Effect.fn("T3AgentDeltaFile.write")((value) =>
+        settings.withSettingsSnapshot(() => deltas.write(value)),
+      ),
+    });
+  }),
 );

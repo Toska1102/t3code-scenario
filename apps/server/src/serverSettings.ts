@@ -24,6 +24,7 @@ import {
   withIdleCompaction,
 } from "@t3tools/contracts";
 import * as Cache from "effect/Cache";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -44,7 +45,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { syncWriteDirectory, writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
 import * as ServerConfig from "./config.ts";
 import { type DeepPartial, deepMerge } from "@t3tools/shared/Struct";
@@ -59,6 +60,7 @@ import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
 import { watchDirectoryReplacements } from "./watchDirectoryReplacements.ts";
+import * as SettingsWrite from "./settingsWriteJournal.ts";
 import {
   readSecretFieldValues,
   sourceControlHostSecretName,
@@ -79,7 +81,8 @@ export {
 } from "@t3tools/shared/serverSettings";
 
 const encodeServerSettings = Schema.encodeEffect(ServerSettings);
-const encodeServerSettingsJson = Schema.encodeUnknownEffect(fromJsonStringPretty(ServerSettings));
+const encodeStoredSettings = Schema.encodeUnknownEffect(ServerSettings);
+const encodeSettingsFile = Schema.encodeUnknownEffect(fromJsonStringPretty(Schema.Unknown));
 const decodeServerSettings = Schema.decodeUnknownEffect(ServerSettings);
 
 const textEncoder = new TextEncoder();
@@ -293,6 +296,7 @@ export class ServerSettingsService extends Context.Service<
     /** Update the stored provider instances under the settings write lock. */
     readonly updateProviderInstances: <E>(
       update: (instances: ProviderInstanceConfigMap) => Effect.Effect<ProviderInstanceConfigMap, E>,
+      workbenchDeltas?: string,
     ) => Effect.Effect<ServerSettings, E | ServerSettingsError>;
 
     readonly withSettingsSnapshot: <A, E, R>(
@@ -736,10 +740,13 @@ function foldLegacyProjectSettings(
 }
 
 const make = Effect.gen(function* () {
-  const { settingsPath } = yield* ServerConfig.ServerConfig;
+  const { settingsPath, stateDir, secretsDir } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const pathService = yield* Path.Path;
+  const fsContext = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
+  const random = yield* SecureRandom.SecureRandom;
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
+  const journal = yield* SettingsWrite.make;
   const sql = yield* SqlClient.SqlClient;
   const {
     settings: managed,
@@ -792,23 +799,18 @@ const make = Effect.gen(function* () {
     return Exit.isSuccess(parsed) ? parsed.value : undefined;
   });
 
-  const writeSettingsAtomically = Effect.fnUntraced(
-    function* (settings: ServerSettings) {
+  const encodeSettingsForWrite = Effect.fnUntraced(
+    function* (settings: ServerSettings, writeId?: string) {
       const stripped = stripDefaultServerSettings(settings, managed.defaults) ?? {};
-      const sparseSettingsJson = yield* encodeServerSettingsJson(
+      const stored = yield* encodeStoredSettings(
         managed.keepStored === undefined
           ? stripped
           : managed.keepStored(stripped, settings, yield* readStoredSettings, (key) =>
               ATOMIC_SETTINGS_KEYS.has(key),
             ),
       );
-
-      return yield* writeFileStringAtomically({
-        filePath: settingsPath,
-        contents: `${sparseSettingsJson}\n`,
-      }).pipe(
-        Effect.provideService(FileSystem.FileSystem, fs),
-        Effect.provideService(Path.Path, pathService),
+      return yield* encodeSettingsFile(
+        writeId === undefined ? stored : { ...stored, [SettingsWrite.settingsWriteIdKey]: writeId },
       );
     },
     Effect.mapError(
@@ -820,6 +822,70 @@ const make = Effect.gen(function* () {
         }),
     ),
   );
+
+  const writeSettingsAtomically = (contents: string) =>
+    writeFileStringAtomically({ filePath: settingsPath, contents: `${contents}\n` }).pipe(
+      Effect.provideContext(fsContext),
+      Effect.mapError(
+        (cause) => new ServerSettingsError({ settingsPath, operation: "write-file", cause }),
+      ),
+    );
+
+  const journalError = (cause?: unknown) =>
+    new ServerSettingsError({ settingsPath, operation: "write-file", cause });
+  const finishSettingsWrite = Effect.fn("ServerSettings.finishSettingsWrite")(function* (
+    pending: SettingsWrite.SettingsWriteJournal,
+    committed: boolean,
+  ) {
+    if (committed) {
+      if (pending.workbenchDeltas !== undefined) {
+        yield* SettingsWrite.writeWorkbenchAgentDeltas(stateDir, pending.workbenchDeltas).pipe(
+          Effect.provideContext(fsContext),
+        );
+      }
+    } else {
+      for (const { name, value } of pending.previousSecrets) {
+        if (value === null) yield* secretStore.remove(name);
+        else yield* secretStore.set(name, value);
+      }
+      if (pending.previousSecrets.length > 0) {
+        yield* syncWriteDirectory(secretsDir).pipe(Effect.provideContext(fsContext));
+      }
+    }
+    yield* journal.clear;
+  }, Effect.mapError(journalError));
+
+  // The marker is replaced with the settings file, even for a secret-only change whose JSON is identical.
+  const recoverSettingsWrite = Effect.fn("ServerSettings.recoverSettingsWrite")(function* () {
+    const pending = yield* journal.read.pipe(Effect.mapError(journalError));
+    if (pending === undefined) return;
+    let committed = false;
+    if (yield* readConfigExists) {
+      const parsed = decodeSettingsFileJsonExit(yield* readRawConfig);
+      if (
+        Exit.isFailure(parsed) ||
+        typeof parsed.value !== "object" ||
+        parsed.value === null ||
+        Array.isArray(parsed.value)
+      ) {
+        return yield* journalError();
+      }
+      committed =
+        (parsed.value as Record<string, unknown>)[SettingsWrite.settingsWriteIdKey] === pending.id;
+    }
+    if (committed) {
+      const target = yield* resolveSymlinkTarget(settingsPath).pipe(
+        Effect.provideContext(fsContext),
+        Effect.mapError(journalError),
+      );
+      yield* syncWriteDirectory(pathService.dirname(target)).pipe(
+        Effect.provideContext(fsContext),
+        Effect.mapError(journalError),
+      );
+    }
+    yield* finishSettingsWrite(pending, committed);
+    return committed;
+  }, Effect.uninterruptible);
 
   const moveInlineSettingsSecrets = Effect.fn("serverSettings.moveInlineSettingsSecrets")(
     function* (settings: ServerSettings) {
@@ -851,7 +917,13 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const firstRecovery = yield* Cache.makeWith(() => recoverSettingsWrite(), {
+    capacity: 1,
+    timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
+  });
+  const recoverOnFirstLoad = Cache.get(firstRecovery, cacheKey);
   const loadSettingsFromDisk = Effect.gen(function* () {
+    yield* recoverOnFirstLoad;
     let settings = managed.defaults;
     let legacyProviders: Readonly<Record<string, unknown>> | undefined;
     let legacySourceControl: Parameters<typeof migrateLegacySourceControlSettings>[1] = {};
@@ -972,7 +1044,7 @@ const make = Effect.gen(function* () {
       (settingsFileTrusted && legacyProviders !== undefined) ||
       hasLegacySourceControl
     ) {
-      yield* writeSettingsAtomically(migrated);
+      yield* writeSettingsAtomically(yield* encodeSettingsForWrite(migrated));
       for (const move of sourceControlMigration.secretMoves) {
         yield* secretStore.remove(move.from).pipe(Effect.ignore);
       }
@@ -1161,88 +1233,76 @@ const make = Effect.gen(function* () {
       };
     });
 
-  const rollbackSettingsSecretWrites = (
-    writes: ReadonlyArray<{
-      readonly secretName: string;
-      readonly previousValue: Option.Option<Uint8Array>;
-      readonly providerInstanceId?: string;
-      readonly environmentVariable?: string;
-    }>,
-  ) =>
-    Effect.forEach(
-      writes.toReversed(),
-      (write) =>
-        (Option.isSome(write.previousValue)
-          ? secretStore.set(write.secretName, write.previousValue.value)
-          : secretStore.remove(write.secretName)
-        ).pipe(
-          Effect.catch((cause) =>
-            Effect.logWarning("failed to roll back settings secret", {
-              providerInstanceId: write.providerInstanceId,
-              environmentVariable: write.environmentVariable,
+  const prepareSettingsSecretChanges = Effect.fn("ServerSettings.prepareSecretChanges")(function* (
+    changes: ReadonlyArray<SecretChange>,
+  ) {
+    const previousSecrets: SettingsWrite.SettingsWriteJournal["previousSecrets"][number][] = [];
+    const finalChanges = new Map(changes.map((change) => [change.secretName, change]));
+    const operations: SecretChange[] = [];
+    for (const [name, change] of finalChanges) {
+      const value = yield* secretStore.get(name).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ServerSettingsError({
+              settingsPath,
+              operation: "read-secret",
+              providerInstanceId: change.providerInstanceId,
+              environmentVariable: change.environmentVariable,
               cause,
             }),
+        ),
+      );
+      if (change.kind === "remove" && Option.isNone(value)) continue;
+      previousSecrets.push({ name, value: Option.getOrNull(value) });
+      operations.push(change);
+    }
+    return { previousSecrets, operations };
+  });
+
+  const applySettingsSecretChanges = (changes: ReadonlyArray<SecretChange>) =>
+    Effect.forEach(
+      changes,
+      (change) =>
+        (change.kind === "write"
+          ? secretStore.set(change.secretName, change.value)
+          : secretStore.remove(change.secretName)
+        ).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ServerSettingsError({
+                settingsPath,
+                operation: change.kind === "write" ? "write-secret" : change.operation,
+                providerInstanceId: change.providerInstanceId,
+                environmentVariable: change.environmentVariable,
+                cause,
+              }),
           ),
         ),
       { discard: true },
     );
 
-  const applySettingsSecretChanges = (changes: ReadonlyArray<SecretChange>) => {
-    const applied: Array<{
-      readonly secretName: string;
-      readonly previousValue: Option.Option<Uint8Array>;
-      readonly providerInstanceId?: string;
-      readonly environmentVariable?: string;
-    }> = [];
-    const rollback = Effect.suspend(() => rollbackSettingsSecretWrites(applied));
-    return Effect.forEach(
-      changes,
-      (change) =>
-        Effect.gen(function* () {
-          const previousValue = yield* secretStore.get(change.secretName).pipe(
-            Effect.mapError(
-              (cause) =>
-                new ServerSettingsError({
-                  settingsPath,
-                  operation: "read-secret",
-                  providerInstanceId: change.providerInstanceId,
-                  environmentVariable: change.environmentVariable,
-                  cause,
-                }),
-            ),
-          );
-          // A store operation may mutate before reporting an error (for example chmod after rename).
-          applied.push({ ...change, previousValue });
-          yield* (
-            change.kind === "write"
-              ? secretStore.set(change.secretName, change.value)
-              : secretStore.remove(change.secretName)
-          ).pipe(
-            Effect.mapError(
-              (cause) =>
-                new ServerSettingsError({
-                  settingsPath,
-                  operation: change.kind === "write" ? "write-secret" : change.operation,
-                  providerInstanceId: change.providerInstanceId,
-                  environmentVariable: change.environmentVariable,
-                  cause,
-                }),
-            ),
-          );
-        }),
-      { discard: true },
-    ).pipe(
-      Effect.tapError(() => rollback),
-      Effect.as(rollback),
-    );
-  };
+  let pendingSettingsWrite = false;
+  const settlePendingSettingsWrite = Effect.gen(function* () {
+    if (!pendingSettingsWrite) return;
+    const committed = yield* recoverSettingsWrite();
+    pendingSettingsWrite = false;
+    yield* invalidateMaterialized;
+    if (committed) {
+      const { settings } = yield* reloadSettings;
+      yield* emitChange(settings);
+    }
+    return committed;
+  }).pipe(Effect.uninterruptible);
 
   const updateAndPersistSettings = <E>(
     patch: ServerSettingsPatch,
     update: (current: ServerSettings) => Effect.Effect<ServerSettings, E>,
+    workbenchDeltas?: string,
   ): Effect.Effect<ServerSettings, E | ServerSettingsError> =>
     writeSemaphore.withPermits(1)(
       Effect.gen(function* () {
+        yield* recoverOnFirstLoad;
+        yield* settlePendingSettingsWrite;
         const { settings: current, parseFailure } = yield* reloadSettings;
         if (Option.isSome(parseFailure)) {
           return yield* new ServerSettingsError({
@@ -1291,36 +1351,71 @@ const make = Effect.gen(function* () {
           withoutRemovedSecretProviderReferences(current, vettedProviders.settings),
         );
         const next = yield* normalizeServerSettings(persisted.settings);
-        const materializedNext = yield* Effect.uninterruptibleMask(() =>
-          Effect.gen(function* () {
-            yield* invalidateMaterialized;
-            const rollbackSecretChanges = yield* applySettingsSecretChanges(persisted.changes);
-            const materializedExit = yield* Effect.exit(materializeSettingsSecrets(next));
-            if (Exit.isFailure(materializedExit)) {
-              yield* rollbackSecretChanges;
-              return yield* Effect.failCause(materializedExit.cause);
-            }
-            const writeExit = yield* Effect.exit(writeSettingsAtomically(next));
-            if (Exit.isFailure(writeExit)) {
-              yield* rollbackSecretChanges;
-              return yield* Effect.failCause(writeExit.cause);
-            }
-            return materializedExit.value;
-          }).pipe(Effect.ensuring(invalidateMaterialized)),
+        const { previousSecrets, operations } = yield* prepareSettingsSecretChanges(
+          persisted.changes,
         );
-        yield* Cache.set(settingsCache, cacheKey, { settings: next, parseFailure: Option.none() });
-        const resolved = toEffective(materializedNext);
-        materialized = { source: next, value: resolved };
-        yield* emitChange(next);
-        return resolved;
+        const pending: SettingsWrite.SettingsWriteJournal | undefined =
+          previousSecrets.length > 0 || workbenchDeltas !== undefined
+            ? {
+                id: yield* random.uuidV4(),
+                previousSecrets,
+                ...(workbenchDeltas === undefined ? {} : { workbenchDeltas }),
+              }
+            : undefined;
+        const contents = yield* encodeSettingsForWrite(next, pending?.id);
+        return yield* Effect.gen(function* () {
+          if (pending !== undefined) {
+            pendingSettingsWrite = true;
+            yield* journal.write(pending).pipe(Effect.mapError(journalError));
+          }
+          yield* invalidateMaterialized;
+          const saved = yield* Effect.exit(
+            Effect.gen(function* () {
+              yield* applySettingsSecretChanges(operations);
+              if (operations.some((change) => change.kind === "remove")) {
+                yield* syncWriteDirectory(secretsDir).pipe(
+                  Effect.provideContext(fsContext),
+                  Effect.mapError(journalError),
+                );
+              }
+              const materializedNext = yield* materializeSettingsSecrets(next);
+              yield* writeSettingsAtomically(contents);
+              return materializedNext;
+            }).pipe(Effect.ensuring(invalidateMaterialized)),
+          );
+          if (Exit.isFailure(saved)) {
+            if (yield* settlePendingSettingsWrite) return yield* getMaterializedSettings;
+            return yield* Effect.failCause(saved.cause);
+          }
+          yield* Cache.set(settingsCache, cacheKey, {
+            settings: next,
+            parseFailure: Option.none(),
+          });
+          const resolved = toEffective(saved.value);
+          materialized = { source: next, value: resolved };
+          if (pending !== undefined) {
+            yield* finishSettingsWrite(pending, true);
+            pendingSettingsWrite = false;
+          }
+          yield* emitChange(next);
+          return resolved;
+        }).pipe(Effect.uninterruptible);
       }),
     );
 
   const withSettingsSnapshot: ServerSettingsService["Service"]["withSettingsSnapshot"] = (use) =>
-    writeSemaphore.withPermits(1)(getMaterializedSettings.pipe(Effect.flatMap(use)));
+    writeSemaphore.withPermits(1)(
+      recoverOnFirstLoad.pipe(
+        Effect.andThen(settlePendingSettingsWrite),
+        Effect.andThen(Effect.suspend(() => getMaterializedSettings)),
+        Effect.flatMap(use),
+      ),
+    );
 
   const revalidateAndEmit = writeSemaphore.withPermits(1)(
     Effect.gen(function* () {
+      yield* recoverOnFirstLoad;
+      yield* settlePendingSettingsWrite;
       const { settings } = yield* reloadSettings;
       yield* emitChange(settings);
     }),
@@ -1445,7 +1540,12 @@ const make = Effect.gen(function* () {
 
     const startup = Effect.gen(function* () {
       yield* startWatcher;
-      yield* reloadSettings;
+      yield* writeSemaphore.withPermits(1)(
+        recoverOnFirstLoad.pipe(
+          Effect.andThen(settlePendingSettingsWrite),
+          Effect.andThen(reloadSettings),
+        ),
+      );
     });
 
     const startupExit = yield* Effect.exit(startup);
@@ -1477,11 +1577,14 @@ const make = Effect.gen(function* () {
           return applyProviderInstanceMutation(patched, mutation);
         }),
       ),
-    updateProviderInstances: (update) =>
-      updateAndPersistSettings({}, (current) =>
-        update(current.providerInstances).pipe(
-          Effect.map((providerInstances) => ({ ...current, providerInstances })),
-        ),
+    updateProviderInstances: (update, workbenchDeltas) =>
+      updateAndPersistSettings(
+        {},
+        (current) =>
+          update(current.providerInstances).pipe(
+            Effect.map((providerInstances) => ({ ...current, providerInstances })),
+          ),
+        workbenchDeltas,
       ),
     withSettingsSnapshot,
     get streamChanges() {

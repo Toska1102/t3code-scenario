@@ -71,7 +71,7 @@ export interface T3AgentSettingsPort {
   getProviderInstance(instanceId: string): Promise<ProviderInstanceConfig | undefined>;
   updateProviderInstanceConfigs(
     edits: ReadonlyArray<ProviderInstanceEdit>,
-    beforePersist: () => Promise<void>,
+    deltas: WorkbenchAgentDeltas,
   ): Promise<void>;
 }
 
@@ -257,6 +257,7 @@ export function modelsForInstance(
  */
 export function createT3AgentInstanceStore(deps: T3AgentInstanceStoreDeps): AgentInstanceStore {
   let baseline = new Map<string, AgentInstance>();
+  let loadedDeltas = emptyWorkbenchAgentDeltas();
   return {
     async load() {
       const [snapshots, deltas] = await Promise.all([deps.snapshots(), deps.deltas.read()]);
@@ -280,7 +281,9 @@ export function createT3AgentInstanceStore(deps: T3AgentInstanceStoreDeps): Agen
           })),
         );
         const enabled = config?.enabled ?? snapshot.enabled;
-        const lastCheck = deltas.lastCheck[snapshot.instanceId];
+        const lastCheck = Object.hasOwn(deltas.lastCheck, snapshot.instanceId)
+          ? deltas.lastCheck[snapshot.instanceId]
+          : undefined;
         const authState =
           snapshot.auth.status === "authenticated" &&
           (!snapshot.installed ||
@@ -319,31 +322,65 @@ export function createT3AgentInstanceStore(deps: T3AgentInstanceStoreDeps): Agen
       baseline = new Map(
         instances.map((instance) => [instance.instanceId, structuredClone(instance)]),
       );
+      loadedDeltas = deltas;
       return instances;
     },
 
     async save(instances) {
-      const deltas = emptyWorkbenchAgentDeltas();
+      const deltas = structuredClone(loadedDeltas);
+      const defaultId = instances.find((instance) => instance.isDefault)?.instanceId;
+      if (defaultId !== undefined) deltas.defaultInstanceId = defaultId;
       const edits: ProviderInstanceEdit[] = [];
       for (const instance of instances) {
-        if (instance.isDefault) deltas.defaultInstanceId = instance.instanceId;
-        if (instance.lastCheck) deltas.lastCheck[instance.instanceId] = instance.lastCheck;
-        deltas.models[instance.instanceId] = Object.fromEntries(
-          instance.models.map((model) => [
-            model.id,
-            { enabled: model.enabled, favorite: model.favorite },
-          ]),
-        );
-        deltas.customModels[instance.instanceId] = instance.models
-          .filter((model) => model.source === "custom")
+        const before = baseline.get(instance.instanceId);
+        if (!before) throw new Error("Provider instance must be loaded before saving.");
+        if (JSON.stringify(instance.lastCheck) !== JSON.stringify(before.lastCheck)) {
+          if (instance.lastCheck) deltas.lastCheck[instance.instanceId] = instance.lastCheck;
+          else delete deltas.lastCheck[instance.instanceId];
+        }
+        const previousModels = new Map(before.models.map((model) => [model.id, model]));
+        const storedModels = Object.hasOwn(deltas.models, instance.instanceId)
+          ? deltas.models[instance.instanceId]!
+          : {};
+        const changedModels = instance.models.flatMap((model) => {
+          const previous = previousModels.get(model.id);
+          const enabledChanged = previous?.enabled !== model.enabled;
+          const favoriteChanged = previous?.favorite !== model.favorite;
+          if (!enabledChanged && !favoriteChanged) return [];
+          const stored = Object.hasOwn(storedModels, model.id) ? storedModels[model.id] : undefined;
+          return [
+            [
+              model.id,
+              {
+                ...stored,
+                ...(enabledChanged ? { enabled: model.enabled } : {}),
+                ...(favoriteChanged ? { favorite: model.favorite } : {}),
+              },
+            ] as const,
+          ];
+        });
+        if (changedModels.length > 0) {
+          deltas.models[instance.instanceId] = {
+            ...storedModels,
+            ...Object.fromEntries(changedModels),
+          };
+        }
+        const addedCustomModels = instance.models
+          .filter((model) => model.source === "custom" && !previousModels.has(model.id))
           .map((model) => model.id);
+        if (addedCustomModels.length > 0) {
+          deltas.customModels[instance.instanceId] = [
+            ...(Object.hasOwn(deltas.customModels, instance.instanceId)
+              ? deltas.customModels[instance.instanceId]!
+              : []),
+            ...addedCustomModels,
+          ];
+        }
 
         const driver = (
           Object.entries(DRIVER_TO_PROVIDER) as Array<[WorkbenchDriverKind, string]>
         ).find(([, provider]) => provider === instance.provider)?.[0];
         if (!driver) continue;
-        const before = baseline.get(instance.instanceId);
-        if (!before) throw new Error("Provider instance must be loaded before saving.");
         const enabledChanged = instance.enabled !== before.enabled;
         const launchChanged = JSON.stringify(instance.launch) !== JSON.stringify(before.launch);
         const environmentChanged =
@@ -384,9 +421,8 @@ export function createT3AgentInstanceStore(deps: T3AgentInstanceStoreDeps): Agen
           },
         });
       }
-      const writeDeltas = () => deps.deltas.write(deltas);
-      if (edits.length > 0) await deps.settings.updateProviderInstanceConfigs(edits, writeDeltas);
-      else await writeDeltas();
+      if (edits.length > 0) await deps.settings.updateProviderInstanceConfigs(edits, deltas);
+      else await deps.deltas.write(deltas);
     },
   };
 }

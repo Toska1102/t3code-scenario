@@ -9,6 +9,7 @@ import * as Predicate from "effect/Predicate";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import { writeFileAtomically } from "@t3tools/shared/atomicWrite";
 
 import * as ServerConfig from "../config.ts";
 
@@ -212,42 +213,21 @@ export const make = Effect.gen(function* () {
 
   const set: ServerSecretStore["Service"]["set"] = (name, value) =>
     resolveSecretPath(name).pipe(
-      Effect.flatMap((secretPath) => setAt(name, secretPath, value)),
-      Effect.withSpan("ServerSecretStore.set"),
-    );
-
-  const setAt = (name: string, secretPath: string, value: Uint8Array) =>
-    crypto.uuidV4().pipe(
-      Effect.mapError(
-        (cause) =>
-          new SecretStoreTemporaryPathError({
-            resource: `secret ${name}`,
-            cause,
-          }),
-      ),
-      Effect.flatMap((uuid) => {
-        const tempPath = `${secretPath}.${uuid}.tmp`;
-        return Effect.gen(function* () {
-          yield* fileSystem.writeFile(tempPath, value);
-          yield* fileSystem.chmod(tempPath, 0o600);
-          yield* fileSystem.rename(tempPath, secretPath);
-          yield* fileSystem.chmod(secretPath, 0o600);
+      Effect.flatMap((secretPath) =>
+        writeFileAtomically({
+          filePath: secretPath,
+          contents: value,
+          mode: 0o600,
+          followSymlinks: false,
         }).pipe(
-          Effect.catch((cause) =>
-            fileSystem.remove(tempPath).pipe(
-              Effect.ignore,
-              Effect.flatMap(() =>
-                Effect.fail(
-                  new SecretStorePersistError({
-                    resource: `secret ${name}`,
-                    cause,
-                  }),
-                ),
-              ),
-            ),
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+          Effect.mapError(
+            (cause) => new SecretStorePersistError({ resource: `secret ${name}`, cause }),
           ),
-        );
-      }),
+        ),
+      ),
+      Effect.withSpan("ServerSecretStore.set"),
     );
 
   // `link` publishes the fully written temp file under the final name, or fails with

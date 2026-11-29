@@ -33,17 +33,36 @@ const isUnsupportedSync = (error: PlatformError.PlatformError) => {
   return code === "EINVAL" || code === "ENOTSUP" || code === "ENOSYS";
 };
 
+export const syncWriteDirectory = Effect.fnUntraced(function* (directory: string) {
+  if ((yield* HostProcess.Platform) === "win32") return;
+  const fs = yield* FileSystem.FileSystem;
+  // A write can succeed in a directory without read access even when opening it for sync fails.
+  yield* fs.open(directory, { flag: "r" }).pipe(
+    Effect.flatMap((handle) => handle.sync),
+    Effect.scoped,
+    Effect.catchIf(
+      (error) => error.reason._tag === "PermissionDenied" || isUnsupportedSync(error),
+      (error) => Effect.logWarning(error),
+    ),
+  );
+});
+
 /** Resolves symlink targets before renaming so writes preserve the link. Iterable contents stream in bounded batches. */
-export const writeFileStringAtomically = (input: {
+export const writeFileAtomically = (input: {
   readonly filePath: string;
-  readonly contents: string | Iterable<string>;
+  readonly contents: string | Uint8Array | Iterable<string>;
+  readonly mode?: number;
+  readonly followSymlinks?: boolean;
 }) =>
   Effect.scoped(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const platform = yield* HostProcess.Platform;
-      const targetPath = yield* resolveSymlinkTarget(input.filePath);
+      const targetPath =
+        input.followSymlinks === false
+          ? input.filePath
+          : yield* resolveSymlinkTarget(input.filePath);
       const targetDirectory = path.dirname(targetPath);
 
       yield* fs.makeDirectory(targetDirectory, { recursive: true });
@@ -65,8 +84,10 @@ export const writeFileStringAtomically = (input: {
           const file = yield* fs.open(tempPath, { flag: "w" });
           const encoder = new TextEncoder();
           const contents = input.contents;
-          if (typeof contents === "string") {
-            yield* file.writeAll(encoder.encode(contents));
+          if (typeof contents === "string" || contents instanceof Uint8Array) {
+            yield* file.writeAll(
+              typeof contents === "string" ? encoder.encode(contents) : contents,
+            );
           } else {
             let batch: string[] = [];
             let batchLength = 0;
@@ -81,23 +102,14 @@ export const writeFileStringAtomically = (input: {
             if (batchLength > 0) yield* file.writeAll(encoder.encode(batch.join("")));
           }
           if (platform !== "win32") {
-            yield* fs.chmod(tempPath, yield* replacedMode(fs, targetPath));
+            yield* fs.chmod(tempPath, input.mode ?? (yield* replacedMode(fs, targetPath)));
           }
           yield* file.sync;
         }),
       );
       if (platform !== "win32") {
         yield* fs.rename(tempPath, targetPath);
-        // Persists the rename. A directory without read access cannot be opened to sync, and
-        // replacing in one needs only write and search access, so that save stands.
-        return yield* fs.open(targetDirectory, { flag: "r" }).pipe(
-          Effect.flatMap((directory) => directory.sync),
-          Effect.scoped,
-          Effect.catchIf(
-            (error) => error.reason._tag === "PermissionDenied" || isUnsupportedSync(error),
-            (error) => Effect.logWarning(error),
-          ),
-        );
+        return yield* syncWriteDirectory(targetDirectory);
       }
 
       // Stop retrying if another save changes the target; read-only targets also return permanent EPERM.
@@ -130,3 +142,5 @@ export const writeFileStringAtomically = (input: {
       return yield* lockError;
     }),
   );
+
+export const writeFileStringAtomically = writeFileAtomically;

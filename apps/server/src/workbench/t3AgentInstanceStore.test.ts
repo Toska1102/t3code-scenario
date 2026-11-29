@@ -42,17 +42,18 @@ const snapshot = (overrides: { instanceId: string; driver: string } & Record<str
 
 export function settingsFixture(
   instances: Record<string, ProviderInstanceConfig> = {},
+  deltaFile?: T3AgentDeltaFilePort,
 ): T3AgentSettingsPort & { configs(): Record<string, ProviderInstanceConfig> } {
   const current = { ...instances };
   return {
     async getProviderInstance(instanceId) {
       return current[instanceId];
     },
-    async updateProviderInstanceConfigs(edits, beforePersist) {
+    async updateProviderInstanceConfigs(edits, deltas) {
       const next: Record<string, ProviderInstanceConfig> = {};
       for (const { instanceId, update } of edits)
         next[instanceId] = await update(current[instanceId]);
-      await beforePersist();
+      await deltaFile?.write(deltas);
       Object.assign(current, next);
     },
     configs: () => current,
@@ -124,11 +125,11 @@ function boardSnapshots(): ServerProvider[] {
 }
 
 function createDeps(overrides: Partial<Parameters<typeof createT3AgentInstanceStore>[0]> = {}) {
-  const settings = overrides.settings ?? settingsFixture();
+  const deltas = overrides.deltas ?? deltasFixture();
   return {
-    settings,
+    settings: overrides.settings ?? settingsFixture({}, deltas),
     ...overrides,
-    deltas: overrides.deltas ?? deltasFixture(),
+    deltas,
     secrets: overrides.secrets ?? secretsFixture(),
     snapshots: overrides.snapshots ?? (async () => boardSnapshots()),
   };
@@ -400,8 +401,8 @@ describe("T3 agent instance store", () => {
   });
 
   it("persists launch edits into provider settings and dialog facts into deltas", async () => {
-    const settings = settingsFixture();
     const deltas = deltasFixture();
+    const settings = settingsFixture({}, deltas);
     const store = createT3AgentInstanceStore(createDeps({ settings, deltas }));
 
     const instances = (await store.load()).map((instance) =>
@@ -443,7 +444,7 @@ describe("T3 agent instance store", () => {
     expect(saved.defaultInstanceId).toBe("claudeAgent");
     expect(saved.customModels.codex).toEqual(["review-model"]);
     expect(saved.models.codex).toMatchObject({
-      "gpt-5.2": { enabled: true, favorite: true },
+      "gpt-5.2": { favorite: true },
       "review-model": { enabled: true },
     });
     expect(saved.lastCheck.codex).toMatchObject({ status: "available" });
@@ -463,14 +464,17 @@ describe("T3 agent instance store", () => {
       const secretName = `provider-env-${Buffer.from("codex").toString("base64url")}-${Buffer.from("API_KEY").toString("base64url")}`;
       const secrets = secretsFixture({ [secretName]: "synthetic-before" });
       const directWrite = vi.spyOn(secrets, "writeStored");
-      const settings = settingsFixture({
-        codex: {
-          driver: ProviderDriverKind.make("codex"),
-          enabled: true,
-          environment: [{ name: "API_KEY", value: "", sensitive: true, valueRedacted: true }],
-        },
-      });
       const deltas = deltasFixture();
+      const settings = settingsFixture(
+        {
+          codex: {
+            driver: ProviderDriverKind.make("codex"),
+            enabled: true,
+            environment: [{ name: "API_KEY", value: "", sensitive: true, valueRedacted: true }],
+          },
+        },
+        deltas,
+      );
       const failure = new Error(`synthetic ${stage} persistence failure`);
       const settingsUpdate = vi.spyOn(settings, "updateProviderInstanceConfigs");
       if (stage === "delta") vi.spyOn(deltas, "write").mockRejectedValue(failure);
@@ -500,7 +504,10 @@ describe("T3 agent instance store", () => {
         config: { binaryPath: "/opt/tools/codex", launchArgs: "--profile old" },
       },
     });
-    const deltas = deltasFixture();
+    const deltas = deltasFixture({
+      ...emptyWorkbenchAgentDeltas(),
+      models: { codex: { "temporarily-undiscovered": { enabled: false } } },
+    });
     const store = createT3AgentInstanceStore(createDeps({ settings, deltas }));
     const instances = await store.load();
     const instance = instances.find((entry) => entry.instanceId === "codex")!;
@@ -518,7 +525,10 @@ describe("T3 agent instance store", () => {
 
     expect(settingsUpdate).not.toHaveBeenCalled();
     expect(settings.configs()).toEqual({ codex: concurrentConfig });
-    expect(deltas.current().models.codex!["gpt-5.2"]).toMatchObject({ favorite: true });
+    expect(deltas.current().models.codex).toEqual({
+      "gpt-5.2": { favorite: true },
+      "temporarily-undiscovered": { enabled: false },
+    });
   });
 
   it("preserves concurrent unrelated settings when saving a target launch edit", async () => {
