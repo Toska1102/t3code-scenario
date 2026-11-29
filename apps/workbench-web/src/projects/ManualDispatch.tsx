@@ -59,6 +59,12 @@ function dispatchFieldKey(field: DispatchFormDefinition["fields"][number]) {
   return JSON.stringify([field.id, field.kind]);
 }
 
+function hasRetainedInput(input: RetainedDispatchInput) {
+  return Boolean(
+    input.value || input.materials?.getState().items.length || input.configured?.length,
+  );
+}
+
 type DispatchDraft = {
   storageKey: string;
   fields: DispatchFormDefinition["fields"];
@@ -105,10 +111,7 @@ function canLeave(key: string, t: Translate) {
       draft.configuredEdited ||
       Object.values(draft.values).some(Boolean) ||
       [...draft.materials.values()].some((controller) => controller.getState().items.length) ||
-      draft.unmatchedInputs.some(
-        (input) =>
-          input.value || input.materials?.getState().items.length || input.configured?.length,
-      ));
+      draft.unmatchedInputs.some(hasRetainedInput));
   return (
     !dirty ||
     window.confirm(
@@ -399,7 +402,9 @@ function DispatchForm({
     }
     const matchingInputs = new Map(
       form.fields.flatMap((field) => {
-        const retained = retainedInputs.get(dispatchFieldKey(field));
+        const key = dispatchFieldKey(field);
+        const retained = retainedInputs.get(key);
+        retainedInputs.delete(key);
         return retained ? [[field.id, retained] as const] : [];
       }),
     );
@@ -461,10 +466,7 @@ function DispatchForm({
       reusedIds: pending
         ? (pending.reuse?.materialIds ?? [])
         : (previous?.reusedIds ?? []).filter((id) => !incompatibleIds.has(id)),
-      unmatchedInputs: [...retainedInputs.values()].filter(
-        (input) =>
-          !form.fields.some((field) => dispatchFieldKey(field) === dispatchFieldKey(input.field)),
-      ),
+      unmatchedInputs: [...retainedInputs.values()],
       ...(preview && {
         configuredEdited: previous?.configuredEdited ?? false,
         configured: Object.fromEntries(
@@ -977,10 +979,7 @@ function DispatchForm({
             ),
           )}
         </fieldset>
-        {draft.unmatchedInputs.some(
-          (input) =>
-            input.value || input.materials?.getState().items.length || input.configured?.length,
-        ) && (
+        {draft.unmatchedInputs.some(hasRetainedInput) && (
           <details className="product-dispatch-tasks">
             <summary>{t("未匹配的原输入", "Unmatched original inputs")}</summary>
             <p className="product-muted">
@@ -989,7 +988,7 @@ function DispatchForm({
                 "These inputs are kept for review and are not sent to this version. Switch back to a matching version to restore them.",
               )}
             </p>
-            {draft.unmatchedInputs.map((input) => (
+            {draft.unmatchedInputs.filter(hasRetainedInput).map((input) => (
               <section key={dispatchFieldKey(input.field)}>
                 <h3>{input.field.label}</h3>
                 {input.value && <p className="whitespace-pre-wrap">{input.value}</p>}

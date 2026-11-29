@@ -772,11 +772,6 @@ it.each([false, true])(
     expect(field("changed")?.value).toBe("");
     expect(field("resume")?.value).toBe("");
     expect(field("removed")).toBeNull();
-    const retained = screen.container.querySelector("details")!;
-    expect(retained?.textContent).toContain("removed text");
-    expect(retained.textContent).toContain("original short text");
-    for (const name of ["resume.txt", "first.txt", "second.txt"])
-      expect(retained.textContent).toContain(name);
     expect(screen.container.textContent).toContain("新增必填项：新增必填");
     expect(released).toEqual([]);
     await fillInput(field("changed")!, "new long text");
@@ -791,6 +786,11 @@ it.each([false, true])(
     await switchVersion("2");
     expect(field("changed")?.value).toBe("new long text");
     expect(field("resume")?.value).toBe("new text, not a file");
+    const retained = screen.container.querySelector("details")!;
+    expect(retained?.textContent).toContain("removed text");
+    expect(retained.textContent).toContain("original short text");
+    for (const name of ["resume.txt", "first.txt", "second.txt"])
+      expect(retained.textContent).toContain(name);
     await act(() => screen.container.querySelector("form")!.requestSubmit());
     await vi.waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]).toEqual({
@@ -806,6 +806,14 @@ it.each([false, true])(
     await act(() => uploads.resolve());
     await vi.waitFor(() => expect(uploadNames).toHaveLength(3));
     expect(released).toEqual([]);
+    await vi.waitFor(() => expect(screen.container.textContent).toContain("测试拒绝，保留草稿"));
+    for (const name of ["keep", "changed", "resume", "added"]) await fillInput(field(name)!, "");
+    using confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    await act(() =>
+      screen.container.querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!.click(),
+    );
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(screen.container.querySelector("dialog")).not.toBeNull();
   },
 );
 
