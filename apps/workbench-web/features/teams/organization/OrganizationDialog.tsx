@@ -2,6 +2,7 @@
 // 行为全部经 props 注入，保存权威校验在服务端。挂载入口见 ./index.ts。
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { useCopy } from "../../../src/i18n/LanguageProvider";
+import type { Translate } from "../../../src/i18n/copy";
 import type { ConfigurationImpact } from "@t3tools/contracts/workbenchOrganization";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { parseImportedOrganization, serializeOrganizationForExport } from "./organizationImport.ts";
@@ -85,12 +86,13 @@ function assigneeLabel(
   node: OrgNode,
   people: PersonRef[],
   agents: AgentInstanceRef[],
+  t: Translate,
 ): { text: string; bound: boolean } {
   const assignee = node.assignee;
-  if (!assignee) return { text: "未绑定", bound: false };
+  if (!assignee) return { text: t("未绑定", "Unassigned"), bound: false };
   if (assignee.kind === "person") {
     return {
-      text: people.find((p) => p.id === assignee.personId)?.name ?? "人员",
+      text: people.find((p) => p.id === assignee.personId)?.name ?? t("人员", "Person"),
       bound: true,
     };
   }
@@ -351,7 +353,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
     if (saving || stale) return;
     const found = validateOrganization(draft);
     if (!teamName.trim()) {
-      found.push({ code: "name_required", message: "团队名称必填" });
+      found.push({ code: "name_required", message: t("团队名称必填", "Team name is required") });
     }
     if (found.length > 0) {
       setIssues(found);
@@ -373,7 +375,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
       } else {
         if (result.conflict && onLoadLatest) setStale(true);
         // 服务失败：保留草稿与输入，给出可重试的错误。
-        setSaveMessage(result.message ?? "保存失败，请重试");
+        setSaveMessage(result.message ?? t("保存失败，请重试", "Could not save. Try again."));
         if (result.issues) {
           setIssues(result.issues);
           const firstNode = result.issues.find((i) => i.nodeId)?.nodeId;
@@ -390,7 +392,12 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
     const found = validateOrganization(draft);
     if (found.length > 0) {
       setIssues(found);
-      setSaveMessage("组织存在校验问题，修正后才能导出 YAML");
+      setSaveMessage(
+        t(
+          "组织存在校验问题，修正后才能导出 YAML",
+          "Fix the validation issues before exporting YAML",
+        ),
+      );
       const firstNode = found.find((i) => i.nodeId)?.nodeId;
       if (firstNode) setSelectedId(firstNode);
       return;
@@ -506,7 +513,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
             fontSize: 17.5,
           }}
         >
-          <li style={{ fontWeight: 600 }}>{teamName || "团队"}</li>
+          <li style={{ fontWeight: 600 }}>{teamName || t("团队", "Team")}</li>
           <li aria-hidden="true" style={{ color: COLORS.muted }}>
             /
           </li>
@@ -526,7 +533,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
             fontSize: 17.5,
           }}
         >
-          返回
+          {t("返回", "Back")}
         </button>
         {agentSummary && (
           <span
@@ -543,9 +550,12 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
               fontWeight: 500,
             }}
           >
-            Agent 连接
+            {t("Agent 连接", "Agent connections")}
             <span style={{ color: COLORS.muted, fontSize: 15 }}>
-              {agentSummary.available} / {agentSummary.total} 可用
+              {t("{available} / {total} 可用", "{available} / {total} available", {
+                available: agentSummary.available,
+                total: agentSummary.total,
+              })}
             </span>
           </span>
         )}
@@ -574,17 +584,22 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
           <div className="organization-team-fields">
             <div style={{ flex: "1 1 320px" }}>
               <h2 style={{ fontSize: 28, lineHeight: "44px", fontWeight: 600, margin: 0 }}>
-                团队配置
+                {t("团队配置", "Team settings")}
               </h2>
-              <p className="organization-team-hint">从上到下按层级展开，连线表示直接汇报关系。</p>
+              <p className="organization-team-hint">
+                {t(
+                  "从上到下按层级展开，连线表示直接汇报关系。",
+                  "Levels expand from top to bottom; connecting lines show direct reporting relationships.",
+                )}
+              </p>
             </div>
             <div style={{ flex: "0 1 300px" }}>
               <label htmlFor="team-name" style={labelStyle}>
-                团队名称
+                {t("团队名称", "Team name")}
               </label>
               <input
                 id="team-name"
-                aria-label="团队名称"
+                aria-label={t("团队名称", "Team name")}
                 value={teamName}
                 onChange={(e) => setTeamName(e.target.value)}
                 style={inputStyle}
@@ -592,11 +607,11 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
             </div>
             <div style={{ flex: "0 1 530px" }}>
               <label htmlFor="team-description" style={labelStyle}>
-                团队描述
+                {t("团队描述", "Team description")}
               </label>
               <input
                 id="team-description"
-                aria-label="团队描述"
+                aria-label={t("团队描述", "Team description")}
                 value={teamDescription}
                 onChange={(e) => setTeamDescription(e.target.value)}
                 style={inputStyle}
@@ -635,14 +650,19 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
               <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20">
                 <path d="M10 4v12M4 10h12" stroke="currentColor" strokeWidth="1.6" fill="none" />
               </svg>
-              添加节点
+              {t("添加节点", "Add node")}
             </button>
             {layerHint ? (
               <span style={{ color: COLORS.danger, fontSize: 15 }}>
-                第三层节点下不能再添加，请选择其他上级节点
+                {t(
+                  "第三层节点下不能再添加，请选择其他上级节点",
+                  "Cannot add under a third-level node. Pick a different parent node",
+                )}
               </span>
             ) : (
-              <span style={{ color: COLORS.muted, fontSize: 15 }}>新节点会挂在当前选中节点下</span>
+              <span style={{ color: COLORS.muted, fontSize: 15 }}>
+                {t("新节点会挂在当前选中节点下", "New nodes are added under the currently selected node")}
+              </span>
             )}
             <span style={{ flex: 1 }} />
             <button
@@ -673,7 +693,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
                   fill="none"
                 />
               </svg>
-              导入 YAML
+              {t("导入 YAML", "Import YAML")}
             </button>
             <button
               type="button"
@@ -700,7 +720,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
                   fill="none"
                 />
               </svg>
-              导出 YAML
+              {t("导出 YAML", "Export YAML")}
             </button>
           </div>
 
@@ -737,7 +757,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
             >
               <button
                 type="button"
-                aria-label="放大画布"
+                aria-label={t("放大画布", "Zoom in")}
                 onClick={() => setZoom((z) => Math.min(1.6, z + 0.1))}
                 style={{
                   background: COLORS.nodeBg,
@@ -752,7 +772,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
               </button>
               <button
                 type="button"
-                aria-label="缩小画布"
+                aria-label={t("缩小画布", "Zoom out")}
                 onClick={() => setZoom((z) => Math.max(0.6, z - 0.1))}
                 style={{
                   background: COLORS.nodeBg,
@@ -767,7 +787,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
               </button>
               <button
                 type="button"
-                aria-label="重置画布视图"
+                aria-label={t("重置画布视图", "Reset canvas view")}
                 onClick={() => setZoom(1)}
                 style={{
                   background: COLORS.nodeBg,
@@ -845,7 +865,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
                 const pos = layout.positions.get(node.id);
                 if (!pos) return null;
                 const isSelected = node.id === selectedId;
-                const label = assigneeLabel(node, people, agentInstances);
+                const label = assigneeLabel(node, people, agentInstances, t);
                 return (
                   <button
                     key={node.id}
@@ -917,7 +937,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
         {/* 导入 YAML 面板 */}
         {importOpen && (
           <section
-            aria-label="导入 YAML"
+            aria-label={t("导入 YAML", "Import YAML")}
             style={{
               background: COLORS.card,
               border: `1px solid ${COLORS.border}`,
@@ -926,10 +946,12 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
               marginTop: 16,
             }}
           >
-            <h3 style={{ margin: "0 0 12px", fontSize: 23, fontWeight: 600 }}>导入 YAML</h3>
+            <h3 style={{ margin: "0 0 12px", fontSize: 23, fontWeight: 600 }}>
+              {t("导入 YAML", "Import YAML")}
+            </h3>
             <input
               type="file"
-              aria-label="选择 YAML 文件"
+              aria-label={t("选择 YAML 文件", "Choose a YAML file")}
               accept=".yaml,.yml,.txt"
               onChange={async (e) => {
                 const file = e.target.files?.[0];
@@ -938,7 +960,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
               style={{ color: COLORS.muted, marginBottom: 12, display: "block" }}
             />
             <textarea
-              aria-label="导入 YAML 内容"
+              aria-label={t("导入 YAML 内容", "YAML to import")}
               rows={6}
               value={importText}
               onChange={(e) => setImportText(e.target.value)}
@@ -946,7 +968,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
             />
             {importIssues.length > 0 && (
               <ul
-                aria-label="导入错误"
+                aria-label={t("导入错误", "Import errors")}
                 style={{ color: COLORS.danger, fontSize: 15, margin: "12px 0 0", paddingLeft: 20 }}
               >
                 {importIssues.map((issue) => (
@@ -981,7 +1003,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
                   fontWeight: 500,
                 }}
               >
-                解析并预览
+                {t("解析并预览", "Parse and preview")}
               </button>
               <button
                 type="button"
@@ -1000,7 +1022,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
                   fontSize: 17.5,
                 }}
               >
-                取消
+                {t("取消", "Cancel")}
               </button>
             </div>
           </section>
@@ -1010,7 +1032,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
         <section
           ref={formRef}
           data-role="node-form"
-          aria-label="所选岗位配置"
+          aria-label={t("所选岗位配置", "Selected role settings")}
           style={{
             background: COLORS.card,
             border: `1px solid ${COLORS.border}`,
@@ -1042,7 +1064,10 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
             />
           ) : (
             <p style={{ color: COLORS.muted, fontSize: 17.5, margin: 0 }}>
-              在组织图中选择节点后在此配置岗位、汇报关系与评审规则。
+              {t(
+                "在组织图中选择节点后在此配置岗位、汇报关系与评审规则。",
+                "Select a node in the graph to configure its role, reporting lines, and review rules here.",
+              )}
             </p>
           )}
         </section>
@@ -1078,12 +1103,15 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
           background: COLORS.page,
         }}
       >
-        <span
-          style={{ color: COLORS.muted, fontSize: 15 }}
-        >{`${draft.nodes.length} 个节点 · ${boundAgentCount} 个绑定 Agent`}</span>
+        <span style={{ color: COLORS.muted, fontSize: 15 }}>
+          {t("{nodes} 个节点 · {agents} 个绑定 Agent", "{nodes} nodes · {agents} bound agents", {
+            nodes: draft.nodes.length,
+            agents: boundAgentCount,
+          })}
+        </span>
         {issues.length > 0 && (
           <ul
-            aria-label="校验问题"
+            aria-label={t("校验问题", "Validation issues")}
             style={{ color: COLORS.danger, fontSize: 15, margin: 0, paddingLeft: 20 }}
           >
             {issues.slice(0, 3).map((issue) => (
@@ -1152,7 +1180,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
             fontSize: 17.5,
           }}
         >
-          取消
+          {t("取消", "Cancel")}
         </button>
         <button
           type="button"
@@ -1169,7 +1197,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
             opacity: saving ? 0.6 : 1,
           }}
         >
-          {saving ? "正在保存" : "保存团队"}
+          {saving ? t("正在保存", "Saving…") : t("保存团队", "Save team")}
         </button>
       </footer>
 
@@ -1177,7 +1205,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
       {deletePreview?.ok && (
         <div
           role="alertdialog"
-          aria-label="删除预览"
+          aria-label={t("删除预览", "Delete preview")}
           style={{
             position: "fixed",
             inset: 0,
@@ -1199,14 +1227,19 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
             }}
           >
             <h3 style={{ margin: "0 0 8px", fontSize: 23, fontWeight: 600 }}>
-              删除「{deletePreview.preview.nodeName}」
+              {t("删除「{name}」", "Delete “{name}”", { name: deletePreview.preview.nodeName })}
             </h3>
             <p style={{ color: COLORS.muted, fontSize: 15, margin: "0 0 16px" }}>
-              确认后在草稿中移除节点和相关边；已有任务的运行快照保留。
+              {t(
+                "确认后在草稿中移除节点和相关边；已有任务的运行快照保留。",
+                "Confirming removes the node and its edges from the draft; run snapshots of existing tasks are kept.",
+              )}
             </p>
             {deletePreview.preview.descendants.length > 0 && (
               <>
-                <p style={{ fontSize: 15, color: COLORS.muted, margin: "0 0 6px" }}>受影响下属：</p>
+                <p style={{ fontSize: 15, color: COLORS.muted, margin: "0 0 6px" }}>
+                  {t("受影响下属：", "Affected child nodes:")}
+                </p>
                 <ul style={{ margin: "0 0 12px", paddingLeft: 20, fontSize: 17.5 }}>
                   {deletePreview.preview.descendants.map((d) => (
                     <li key={d.id} style={{ display: "flex", gap: 12, alignItems: "center" }}>
@@ -1304,7 +1337,10 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
                         <ul>
                           {references.map((workflow) => (
                             <li key={`${workflow.projectId}/${workflow.id}`}>
-                              {workflow.name}（{workflow.projectName}）
+                              {t("{name}（{project}）", "{name} ({project})", {
+                                name: workflow.name,
+                                project: workflow.projectName,
+                              })}
                             </li>
                           ))}
                         </ul>
@@ -1328,7 +1364,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
                   fontSize: 17.5,
                 }}
               >
-                取消
+                {t("取消", "Cancel")}
               </button>
               <button
                 type="button"
@@ -1345,7 +1381,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
                   fontWeight: 600,
                 }}
               >
-                确认删除
+                {t("确认删除", "Confirm delete")}
               </button>
             </div>
           </div>
@@ -1356,7 +1392,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
       {importPreview && (
         <div
           role="dialog"
-          aria-label="导入预览"
+          aria-label={t("导入预览", "Import preview")}
           style={{
             position: "fixed",
             inset: 0,
@@ -1377,13 +1413,26 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
               overflow: "auto",
             }}
           >
-            <h3 style={{ margin: "0 0 12px", fontSize: 23, fontWeight: 600 }}>导入预览</h3>
+            <h3 style={{ margin: "0 0 12px", fontSize: 23, fontWeight: 600 }}>
+              {t("导入预览", "Import preview")}
+            </h3>
             <ul style={{ margin: 0, paddingLeft: 20, fontSize: 17.5 }}>
-              <li>团队名称：{importPreview.team.name}</li>
               <li>
-                节点数：{draft.nodes.length} → {importPreview.organization.nodes.length}
+                {t("团队名称：{name}", "Team name: {name}", { name: importPreview.team.name })}
               </li>
-              <li>需重新绑定人员或 Agent 的节点：{importPreview.organization.nodes.length} 个</li>
+              <li>
+                {t("节点数：{before} → {after}", "Nodes: {before} → {after}", {
+                  before: draft.nodes.length,
+                  after: importPreview.organization.nodes.length,
+                })}
+              </li>
+              <li>
+                {t(
+                  "需重新绑定人员或 Agent 的节点：{count} 个",
+                  "Nodes that need people or agents rebound: {count}",
+                  { count: importPreview.organization.nodes.length },
+                )}
+              </li>
             </ul>
             <div style={{ display: "flex", gap: 12, justifyContent: "flex-end", marginTop: 20 }}>
               <button
@@ -1399,7 +1448,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
                   fontSize: 17.5,
                 }}
               >
-                取消
+                {t("取消", "Cancel")}
               </button>
               <button
                 type="button"
@@ -1422,7 +1471,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
                   fontWeight: 600,
                 }}
               >
-                应用到草稿
+                {t("应用到草稿", "Apply to draft")}
               </button>
             </div>
           </div>
@@ -1433,7 +1482,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
       {exitGuard && (
         <div
           role="alertdialog"
-          aria-label="未保存的修改"
+          aria-label={t("未保存的修改", "Unsaved changes")}
           style={{
             position: "fixed",
             inset: 0,
@@ -1452,9 +1501,14 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
               width: 460,
             }}
           >
-            <h3 style={{ margin: "0 0 12px", fontSize: 23, fontWeight: 600 }}>未保存的修改</h3>
+            <h3 style={{ margin: "0 0 12px", fontSize: 23, fontWeight: 600 }}>
+              {t("未保存的修改", "Unsaved changes")}
+            </h3>
             <p style={{ color: COLORS.muted, fontSize: 15, margin: "0 0 20px" }}>
-              组织草稿尚未保存，离开将放弃这些修改。
+              {t(
+                "组织草稿尚未保存，离开将放弃这些修改。",
+                "The organization draft is not saved. Leaving now discards these changes.",
+              )}
             </p>
             <div style={{ display: "flex", gap: 12, justifyContent: "flex-end" }}>
               <button
@@ -1470,7 +1524,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
                   fontSize: 17.5,
                 }}
               >
-                继续编辑
+                {t("继续编辑", "Continue editing")}
               </button>
               <button
                 type="button"
@@ -1488,7 +1542,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
                   fontWeight: 600,
                 }}
               >
-                放弃修改
+                {t("放弃修改", "Discard changes")}
               </button>
             </div>
           </div>
@@ -1527,6 +1581,7 @@ function NodeForm(props: {
     onDelete,
   } = props;
   const isRoot = node.id === props.draft.rootNodeId;
+  const t = useCopy();
   const ruleText = node.reviewRules
     .map(
       (r) =>
@@ -1547,7 +1602,12 @@ function NodeForm(props: {
       const matches = reviewerName ? props.draft.nodes.filter((n) => n.name === reviewerName) : [];
       const taskType = match?.[1]?.trim();
       if (!match || !taskType || matches.length !== 1) {
-        setRuleError("评审规则需要形如「简历审核 → HR 总管 必审」，且评审节点名称唯一存在");
+        setRuleError(
+          t(
+            "评审规则需要形如「简历审核 → HR 总管 必审」，且评审节点名称唯一存在",
+            "Review rules must look like “Resume screening → HR manager 必审”, and the reviewer node name must be unique",
+          ),
+        );
         return;
       }
       rules.push({
@@ -1561,15 +1621,14 @@ function NodeForm(props: {
     onUpdate({ reviewRules: rules });
   };
 
-  const t = useCopy();
   return (
     <>
       <div style={{ display: "flex", alignItems: "center", marginBottom: 24 }}>
         <h2
-          aria-label={`岗位配置 · ${node.name}`}
+          aria-label={t("岗位配置 · {name}", "Role settings · {name}", { name: node.name })}
           style={{ fontSize: 30, fontWeight: 600, margin: 0 }}
         >
-          岗位配置 · {node.name}
+          {t("岗位配置 · {name}", "Role settings · {name}", { name: node.name })}
         </h2>
         <span style={{ flex: 1 }} />
         {!isRoot && (
@@ -1596,7 +1655,7 @@ function NodeForm(props: {
                 fill="none"
               />
             </svg>
-            删除
+            {t("删除", "Delete")}
           </button>
         )}
       </div>
@@ -1604,11 +1663,11 @@ function NodeForm(props: {
       <div className="organization-role-fields">
         <div>
           <label htmlFor={`name-${node.id}`} style={labelStyle}>
-            名称
+            {t("名称", "Name")}
           </label>
           <input
             id={`name-${node.id}`}
-            aria-label="名称"
+            aria-label={t("名称", "Name")}
             value={node.name}
             onChange={(e) => onUpdate({ name: e.target.value })}
             style={inputStyle}
@@ -1616,26 +1675,26 @@ function NodeForm(props: {
         </div>
         <div>
           <label htmlFor={`type-${node.id}`} style={labelStyle}>
-            类型
+            {t("类型", "Type")}
           </label>
           <select
             id={`type-${node.id}`}
-            aria-label="类型"
+            aria-label={t("类型", "Type")}
             value={node.type}
             onChange={(e) => onUpdate({ type: e.target.value as OrgNode["type"] })}
             style={inputStyle}
           >
-            <option value="role">岗位</option>
-            <option value="capability">能力</option>
+            <option value="role">{t("岗位", "Role")}</option>
+            <option value="capability">{t("能力", "Capability")}</option>
           </select>
         </div>
         <div>
           <label htmlFor={`assignee-${node.id}`} style={labelStyle}>
-            执行者
+            {t("执行者", "Assignee")}
           </label>
           <select
             id={`assignee-${node.id}`}
-            aria-label="执行者"
+            aria-label={t("执行者", "Assignee")}
             value={
               node.assignee
                 ? node.assignee.kind === "person"
@@ -1656,36 +1715,41 @@ function NodeForm(props: {
             }}
             style={inputStyle}
           >
-            <option value="">未绑定</option>
+            <option value="">{t("未绑定", "Unassigned")}</option>
             {people.map((p) => (
               <option key={p.id} value={`person:${p.id}`}>
-                人员 · {p.name}
+                {t("人员 · {name}", "Person · {name}", { name: p.name })}
               </option>
             ))}
             {agentInstances.map((a) => (
               <option key={a.id} value={`agent:${a.id}`}>
                 Agent · {a.name}
-                {a.available ? "" : "（不可用）"}
+                {a.available ? "" : t("（不可用）", " (unavailable)")}
               </option>
             ))}
           </select>
         </div>
         <div>
           <label htmlFor={`parents-${node.id}`} style={labelStyle}>
-            {isRoot ? "汇报给（根节点）" : "汇报给（可多选相邻上层）"}
+            {isRoot
+              ? t("汇报给（根节点）", "Reports to (root node)")
+              : t(
+                  "汇报给（可多选相邻上层）",
+                  "Reports to (multi-select the level above)",
+                )}
           </label>
           {isRoot ? (
             <input
               id={`parents-${node.id}`}
-              aria-label="汇报给"
-              value="无（根节点）"
+              aria-label={t("汇报给", "Reports to")}
+              value={t("无（根节点）", "None (root node)")}
               readOnly
               style={{ ...inputStyle, color: COLORS.muted }}
             />
           ) : (
             <select
               id={`parents-${node.id}`}
-              aria-label="汇报给"
+              aria-label={t("汇报给", "Reports to")}
               multiple
               value={node.parentIds}
               onChange={(e) =>
@@ -1703,11 +1767,11 @@ function NodeForm(props: {
         </div>
         <div>
           <label htmlFor={`duty-${node.id}`} style={labelStyle}>
-            职责
+            {t("职责", "Responsibilities")}
           </label>
           <input
             id={`duty-${node.id}`}
-            aria-label="职责"
+            aria-label={t("职责", "Responsibilities")}
             value={node.responsibility}
             onChange={(e) => onUpdate({ responsibility: e.target.value })}
             style={inputStyle}
@@ -1715,11 +1779,11 @@ function NodeForm(props: {
         </div>
         <div>
           <label htmlFor={ruleInputId} style={labelStyle}>
-            评审规则
+            {t("评审规则", "Review rules")}
           </label>
           <input
             id={ruleInputId}
-            aria-label="评审规则"
+            aria-label={t("评审规则", "Review rules")}
             value={ruleDraft}
             onChange={(e) => {
               setRuleDraft(e.target.value);
@@ -1729,7 +1793,7 @@ function NodeForm(props: {
             style={inputStyle}
           />
           <p style={{ color: COLORS.muted, fontSize: 15, margin: "6px 0 0" }}>
-            例如：简历审核 → HR 总管 必审
+            {t("例如：简历审核 → HR 总管 必审", "Example: Resume screening → HR manager 必审")}
           </p>
           {ruleError && (
             <p style={{ color: COLORS.danger, fontSize: 15, margin: "6px 0 0" }}>{ruleError}</p>
@@ -1737,9 +1801,11 @@ function NodeForm(props: {
         </div>
       </div>
 
-      <h3 style={{ fontSize: 23, fontWeight: 600, margin: "28px 0 12px" }}>岗位提示词</h3>
+      <h3 style={{ fontSize: 23, fontWeight: 600, margin: "28px 0 12px" }}>
+        {t("岗位提示词", "Role prompt")}
+      </h3>
       <textarea
-        aria-label="岗位提示词"
+        aria-label={t("岗位提示词", "Role prompt")}
         rows={12}
         value={node.prompt}
         onChange={(e) => onUpdate({ prompt: e.target.value })}
@@ -1766,30 +1832,34 @@ function NodeForm(props: {
             <summary aria-label={t("工具策略", "Tool policy")} style={inputStyle}>
               {node.tools === null
                 ? t("提供方默认", "Provider defaults")
-                : node.tools.join("、") || t("无工具", "No tools")}
+                : node.tools.join(t("、", ", ")) || t("无工具", "No tools")}
             </summary>
             <div className="organization-tool-policy">
               <label htmlFor={`tool-policy-${node.id}`} style={labelStyle}>
-                工具策略
+                {t("工具策略", "Tool policy")}
               </label>
               <select
                 id={`tool-policy-${node.id}`}
-                aria-label="工具策略"
+                aria-label={t("工具策略", "Tool policy")}
                 value={node.tools === null ? "provider-default" : "allowlist"}
                 onChange={(event) =>
                   onUpdate({ tools: event.target.value === "provider-default" ? null : [] })
                 }
                 style={inputStyle}
               >
-                <option value="allowlist">工具白名单（留空表示无工具）</option>
-                <option value="provider-default">提供方默认（不限制工具）</option>
+                <option value="allowlist">
+                  {t("工具白名单（留空表示无工具）", "Tool allowlist (empty means no tools)")}
+                </option>
+                <option value="provider-default">
+                  {t("提供方默认（不限制工具）", "Provider default (no tool restrictions)")}
+                </option>
               </select>
               <label htmlFor={`tools-${node.id}`} style={labelStyle}>
-                工具
+                {t("工具", "Tools")}
               </label>
               <select
                 id={`tools-${node.id}`}
-                aria-label="工具"
+                aria-label={t("工具", "Tools")}
                 multiple
                 value={node.tools ?? []}
                 disabled={node.tools === null}
@@ -1806,10 +1876,16 @@ function NodeForm(props: {
               </select>
               <p style={{ color: COLORS.muted, fontSize: 13 }}>
                 {node.tools === null
-                  ? "使用提供方默认工具权限，不保证无工具执行。"
+                  ? t(
+                      "使用提供方默认工具权限，不保证无工具执行。",
+                      "Uses the provider's default tool permissions. Tool-free execution is not guaranteed.",
+                    )
                   : node.tools.length === 0
-                    ? "无工具（空白名单）"
-                    : "仅允许所选工具。提供方无法强制执行白名单时拒绝运行。"}
+                    ? t("无工具（空白名单）", "No tools (empty allowlist)")
+                    : t(
+                        "仅允许所选工具。提供方无法强制执行白名单时拒绝运行。",
+                        "Only the selected tools are allowed. Dispatches are rejected when the provider cannot enforce the allowlist.",
+                      )}
               </p>
             </div>
           </details>
@@ -1834,14 +1910,14 @@ function NodeForm(props: {
           <span style={labelStyle}>{t("模型", "Models")}</span>
           <details>
             <summary aria-label={t("模型", "Models")} style={inputStyle}>
-              {node.models.join("、") || t("未选择", "Not selected")}
+              {node.models.join(t("、", ", ")) || t("未选择", "Not selected")}
             </summary>
             <label htmlFor={`models-${node.id}`} style={labelStyle}>
-              模型
+              {t("模型", "Models")}
             </label>
             <select
               id={`models-${node.id}`}
-              aria-label="模型"
+              aria-label={t("模型", "Models")}
               multiple
               value={node.models}
               onChange={(e) =>
@@ -1861,7 +1937,7 @@ function NodeForm(props: {
 
       {issues.length > 0 && (
         <ul
-          aria-label="节点校验问题"
+          aria-label={t("节点校验问题", "Node validation issues")}
           style={{ color: COLORS.danger, fontSize: 15, margin: "16px 0 0", paddingLeft: 20 }}
         >
           {issues.map((issue) => (

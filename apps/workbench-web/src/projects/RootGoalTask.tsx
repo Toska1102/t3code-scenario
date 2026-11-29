@@ -285,16 +285,18 @@ export function RootGoalTask({
         </label>
         <ResourceMessage resource={activity.resource} retry={activity.retry} />
       </div>
-      <p className="product-muted">任务 {taskId} · 仅与根节点对话，子任务进度只读。</p>
+      <p className="product-muted">
+        {t("任务 {task} · 仅与根节点对话，子任务进度只读。", "Task {task} · Chat with the root agent only. Subtask progress is read-only.", { task: taskId })}
+      </p>
       {error && (
         <div className="product-error" role="alert">
           <p>{error}</p>
           <button className="product-button" onClick={refresh}>
-            重新读取任务
+            {t("重新读取任务", "Refresh task")}
           </button>
         </div>
       )}
-      {!snapshot && !error && <p role="status">正在读取任务…</p>}
+      {!snapshot && !error && <p role="status">{t("正在读取任务…", "Loading…")}</p>}
       {snapshot && (
         <>
           <section className="product-card root-goal-section root-goal-summary">
@@ -307,7 +309,9 @@ export function RootGoalTask({
                   : t("待保存正式结果", "Waiting to save formal results")
                 : rootStatus(snapshot.status, t)}
             </p>
-            <p className="product-muted">进度从服务端自动更新；子任务完成不等于团队正式交付。</p>
+            <p className="product-muted">
+              {t("进度从服务端自动更新；子任务完成不等于团队正式交付。", "Progress updates automatically. Completing subtasks does not mean the team has delivered the final result.")}
+            </p>
           </section>
           <div className="product-detail-grid">
             <div className="root-goal-section">
@@ -325,10 +329,10 @@ export function RootGoalTask({
                       <li key={entry.id}>
                         <p className="product-muted">
                           {entry.role === "user"
-                            ? "用户"
+                            ? t("用户", "User")
                             : entry.id.startsWith("rejected/") && entry.actorId === "workbench"
-                              ? "工作台"
-                              : "根节点"}{" "}
+                              ? t("工作台", "Workbench")
+                              : t("根节点", "Root agent")}{" "}
                           · {entry.actorId}
                         </p>
                         <p className="root-goal-copy">{entry.text}</p>
@@ -343,7 +347,7 @@ export function RootGoalTask({
                 ) : snapshot.message ? (
                   <RootGoalContent value={snapshot.message} />
                 ) : (
-                  <p>根节点尚未回复。可以补充材料，或刷新查看进展。</p>
+                  <p>{t("根节点尚未回复。可以补充材料，或刷新查看进展。", "The root agent has not replied yet. Add materials or refresh to check progress.")}</p>
                 )}
                 {!snapshot.conversation?.some((entry) => entry.materialIds?.length) && (
                   <GoalMaterialLinks
@@ -359,7 +363,10 @@ export function RootGoalTask({
                   </div>
                 ) : null}
                 <p className="product-muted">
-                  缺材料、岗位不可执行、分支失败或保存失败时，请在下方向根节点补充信息或请求恢复当前任务，复用仍有效的产出。人工评审须由指定评审人在评审面板处理，对话消息不能代替评审记录。
+                  {t(
+                    "缺材料、岗位不可执行、分支失败或保存失败时，请在下方向根节点补充信息或请求恢复当前任务，复用仍有效的产出。人工评审须由指定评审人在评审面板处理，对话消息不能代替评审记录。",
+                    "If materials are missing, a role is unavailable, or a branch or save fails, add information below or ask the root agent to resume and reuse valid outputs. The assigned reviewer must record their decision in the review panel; chat messages do not count as reviews.",
+                  )}
                 </p>
               </section>
               {!error && <RootGoalComposer project={project} taskId={taskId} onSent={refresh} />}
@@ -376,7 +383,10 @@ export function RootGoalTask({
             >
               <h2>{t("子任务进度（只读）", "Subtask progress (read-only)")}</h2>
               <p className="product-muted">
-                执行岗位、输入、依赖、尝试和产出由根节点安排。这里不提供对岗位或内部线程的续聊入口。
+                {t(
+                  "执行岗位、输入、依赖、尝试和产出由根节点安排。这里不提供对岗位或内部线程的续聊入口。",
+                  "The root agent manages roles, inputs, dependencies, attempts, and outputs. You cannot continue internal conversations here.",
+                )}
               </p>
               {snapshot.steps.length ? (
                 <>
@@ -397,7 +407,7 @@ export function RootGoalTask({
                       taskId={taskId}
                       stepId={selectedStepId}
                       title={String(
-                        selectedStep.title ?? selectedStep.name ?? `子任务 ${selectedIndex + 1}`,
+                        selectedStep.title ?? selectedStep.name ?? t("子任务 {count}", "Subtask {count}", { count: selectedIndex + 1 }),
                       )}
                       step={selectedStep}
                       onClose={() => setSelectedStepId(undefined)}
@@ -405,7 +415,7 @@ export function RootGoalTask({
                     />
                   )}
                   <details>
-                    <summary>查看子任务输入、依赖与产出</summary>
+                    <summary>{t("查看子任务输入、依赖与产出", "View subtask inputs, dependencies, and outputs")}</summary>
                     <ol className="root-goal-steps">
                       {rootContentEntries(snapshot.steps).map((entry) => (
                         <li key={entry.key}>
@@ -417,7 +427,7 @@ export function RootGoalTask({
                 </>
               ) : (
                 <p>
-                  根节点尚未派发子任务。目标已归当前任务，可在原会话补充信息，无需重新提交目标。
+                  {t("根节点尚未派发子任务。目标已归当前任务，可在原会话补充信息，无需重新提交目标。", "The root agent has not assigned any subtasks yet. Your goal is already linked to this task. Add information in the existing conversation without resubmitting the goal.")}
                 </p>
               )}
             </section>
@@ -464,7 +474,10 @@ export function RootGoalTask({
               </>
             ) : (
               <p>
-                尚无已保存的正式交付物。根节点须收齐必要子任务的有效产出、通过适用必审并保存正式结果，任务才能完成。可向根节点询问具体缺项或请求重试保存，无需重跑有效分支。
+                {t(
+                  "尚无已保存的正式交付物。根节点须收齐必要子任务的有效产出、通过适用必审并保存正式结果，任务才能完成。可向根节点询问具体缺项或请求重试保存，无需重跑有效分支。",
+                  "No final deliverable has been saved. To complete the task, the root agent must collect valid subtask outputs, pass any required reviews, and save the final result. Ask what is missing or request another save without rerunning valid branches.",
+                )}
               </p>
             )}
           </TaskDestinationSection>

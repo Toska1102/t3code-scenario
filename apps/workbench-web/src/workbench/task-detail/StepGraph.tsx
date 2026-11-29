@@ -1,4 +1,5 @@
 import { useId } from "react";
+import { useCopy } from "../../i18n/LanguageProvider";
 import { graphLayout } from "./graph";
 import type { StepStatus, TaskGraph } from "./domain";
 import { cn } from "./cn";
@@ -33,6 +34,7 @@ function StepNodeView({
   onSelect: (stepId: string) => void;
   canvasWidth: number;
 }) {
+  const t = useCopy();
   return (
     <button
       type="button"
@@ -54,14 +56,14 @@ function StepNodeView({
       <span className="mt-1.5 block truncate text-xs text-[#9AA8BC]">
         {step.agentName} ·{" "}
         {step.status === "done"
-          ? "已完成"
+          ? t("已完成", "Completed")
           : step.status === "running"
-            ? "进行中"
+            ? t("进行中", "Running")
             : step.status === "failed"
-              ? "失败"
+              ? t("失败", "Failed")
               : step.status === "blocked"
-                ? "受阻"
-                : "待开始"}
+                ? t("受阻", "Blocked")
+                : t("待开始", "Pending")}
       </span>
     </button>
   );

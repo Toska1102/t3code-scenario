@@ -70,14 +70,6 @@ export interface TaskDetailSnapshot {
   readonly conversations: readonly ConversationDescriptor[];
 }
 
-export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
-  running: "进行中",
-  "awaiting-review": "待评审",
-  "pending-delivery": "待保存正式结果",
-  done: "已完成",
-  failed: "失败",
-};
-
 const scopeKey = (taskId: string, kind: ConversationKind, stepId: string | null): string =>
   `${taskId}::${kind}::${stepId ?? "-"}`;
 

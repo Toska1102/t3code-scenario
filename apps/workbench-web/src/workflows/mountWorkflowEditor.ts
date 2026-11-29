@@ -304,7 +304,7 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
         list.append(
           button(
             "wb-btn wb-btn-outline",
-            "加载更早版本",
+            t("加载更早版本", "Load earlier versions"),
             () => void controller.loadEarlierHistory(),
             state.status !== "idle",
           ),
@@ -315,7 +315,7 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
     const fieldSummary =
       state.draft.inputFields.map((field) => field.label).join("、") || "未定义派发输入";
     const inputs = el("div", "wb-io");
-    inputs.append(el("div", "wb-io-label", "派发输入"));
+    inputs.append(el("div", "wb-io-label", t("派发输入", "Dispatch inputs")));
     const inputsBox = el("button", "wb-io-box", fieldSummary);
     inputsBox.type = "button";
     inputsBox.setAttribute(
@@ -327,7 +327,7 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
     inputsBox.addEventListener("click", () => controller.toggleFieldsOpen());
     inputs.append(inputsBox);
     const deliverable = el("div", "wb-io");
-    deliverable.append(el("div", "wb-io-label", "交付物"));
+    deliverable.append(el("div", "wb-io-label", t("交付物", "Deliverable")));
     const deliverableInput = el("input");
     deliverableInput.setAttribute("aria-label", t("交付物", "Deliverable"));
     deliverableInput.value = state.draft.deliverable;

@@ -13,11 +13,9 @@ import {
   resolveWebLocaleSelection,
 } from "../../../web/src/i18n/locales";
 
-import translations from "./translations.json";
+import { catalogs } from "./catalog";
 
 export { DEFAULT_LOCALE, SUPPORTED_LOCALES };
-
-const catalogs: Readonly<Record<string, Readonly<Record<string, string>>>> = translations;
 
 export function translator(
   locale: string,

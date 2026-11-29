@@ -89,29 +89,34 @@ function ReviewDecisionFields(
         </h3>
         {record ? (
           <dl className="review-record">
-            <dt>状态</dt>
-            <dd>{record.status === "approved" ? "已通过" : "已退回"}</dd>
-            <dt>指定负责人</dt>
+            <dt>{t("状态", "Status")}</dt>
+            <dd>{record.status === "approved" ? t("已通过", "Approved") : t("已退回", "Returned")}</dd>
+            <dt>{t("指定负责人", "Assigned reviewer")}</dt>
             <dd>{record.assignedReviewerId}</dd>
-            <dt>实际操作人</dt>
-            <dd>{record.decidedByActorId ?? "未记录"}</dd>
-            <dt>产出尝试</dt>
+            <dt>{t("实际操作人", "Decided by")}</dt>
+            <dd>{record.decidedByActorId ?? t("未记录", "No record yet")}</dd>
+            <dt>{t("产出尝试", "Output attempt")}</dt>
             <dd>#{record.attempt}</dd>
             {record.decidedAt ? (
               <>
-                <dt>处理时间</dt>
+                <dt>{t("处理时间", "Decision time")}</dt>
                 <dd>{record.decidedAt}</dd>
               </>
             ) : null}
             {record.reason ? (
               <>
-                <dt>退回原因</dt>
+                <dt>{t("退回原因", "Reason for return")}</dt>
                 <dd>{record.reason}</dd>
               </>
             ) : null}
           </dl>
         ) : (
-          <p className="review-empty">评审尚未开始：等待全部前置步骤完成。</p>
+          <p className="review-empty">
+            {t(
+              "评审尚未开始：等待全部前置步骤完成。",
+              "Review has not started: waiting for all preceding steps to complete.",
+            )}
+          </p>
         )}
       </section>
     );
@@ -237,7 +242,7 @@ function ReviewDecisionFields(
           <option value="">{t("选择要返工的步骤", "Select a step to rework")}</option>
           {candidates.map((step) => (
             <option key={step.stepId} value={step.stepId}>
-              {step.stepId} · {statusLabel(step.status)}
+              {step.stepId} · {statusLabel(step.status, t)}
             </option>
           ))}
         </select>
@@ -246,7 +251,7 @@ function ReviewDecisionFields(
             ? t(
                 "受影响下游：{steps}，退回后将创建新尝试并需重新评审。",
                 "Affected downstream steps: {steps}. Returning creates new attempts and requires review again.",
-                { steps: downstream.join("、") },
+                { steps: downstream.join(t("、", ", ")) },
               )
             : t(
                 "选择返工目标后显示受影响的下游步骤。",
@@ -256,11 +261,17 @@ function ReviewDecisionFields(
       </div>
       {error ? (
         <p role="alert" className="review-error">
-          操作失败（{error.code}）：{error.message}
+          {t("操作失败（{code}）：{message}", "Action failed ({code}): {message}", {
+            code: error.code,
+            message: error.message,
+          })}
         </p>
       ) : null}
       <p className="review-note">
-        重复提交不会产生额外评审结果；其他管理员处理后将显示其操作记录。
+        {t(
+          "重复提交不会产生额外评审结果；其他管理员处理后将显示其操作记录。",
+          "Repeated submissions do not create additional review results; other administrators' actions appear here once handled.",
+        )}
       </p>
     </section>
   );

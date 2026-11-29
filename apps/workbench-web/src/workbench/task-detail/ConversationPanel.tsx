@@ -75,7 +75,7 @@ export function ConversationPanel({
         <p className="task-conversations-hint text-[#9AA8BC]">
           {t(
             "切换任务时，进度、活动、评审与会话一起切换",
-            "Switching tasks updates progress, activity, reviews, and conversations together.",
+            "Progress, activity, reviews and conversations switch together with the task.",
           )}
         </p>
       </div>
@@ -106,14 +106,20 @@ export function ConversationPanel({
                 onClick={() => onSend(active.scope, draft)}
                 className="rounded-lg bg-cyan-400 px-4 py-2.5 text-sm font-medium text-[#0A0F1A] disabled:cursor-not-allowed disabled:opacity-40"
               >
-                {sending ? "发送中…" : "发送"}
+                {sending ? t("发送中…", "Sending…") : t("发送", "Send")}
               </button>
             </div>
           ) : (
             <p className="py-4 text-sm text-[#9AA8BC]">
               {conversations.some((conversation) => isRootConversation(conversation.scope))
-                ? "只读记录。如需补充信息，请切换到根节点会话。"
-                : "只读运行记录。如需调整输入，请用此版本再派一单。"}
+                ? t(
+                    "只读记录。如需补充信息，请切换到根节点会话。",
+                    "Read-only record. To add information, switch to the root agent conversation.",
+                  )
+                : t(
+                    "只读运行记录。如需调整输入，请用此版本再派一单。",
+                    "Read-only run record. To adjust inputs, dispatch again using this version.",
+                  )}
             </p>
           )}
         </>

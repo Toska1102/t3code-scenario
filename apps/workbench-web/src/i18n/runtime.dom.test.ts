@@ -34,6 +34,16 @@ it("reuses an upstream translation and keeps Pencil copy for Simplified Chinese"
   );
 });
 
+it("localizes workbench-specific copy without translating its interpolated value", async () => {
+  const fr = await loadTranslator("fr");
+  const zh = await loadTranslator("zh");
+  const values = { time: "02:15 PM" };
+  expect(fr("上次检查 {time}", "Last checked {time}", values)).toBe(
+    "Dernière vérification : 02:15 PM",
+  );
+  expect(zh("上次检查 {time}", "Last checked {time}", values)).toBe("上次检查 02:15 PM");
+});
+
 it("updates only the language in upstream browser settings", async () => {
   expect(await readLanguage()).toBe("en");
   const old = { language: "future-language", timestampFormat: "12-hour", futureSetting: { a: 1 } };

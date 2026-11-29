@@ -65,7 +65,7 @@ export function ActivityRail({
     <aside className="flex w-full shrink-0 flex-col border-t border-[#2A384B] bg-[#0D1524] xl:w-[300px] xl:border-t-0 xl:border-l">
       <div className="flex items-center justify-between px-5 pt-5">
         <h3 className="text-sm font-medium text-[#F3F4F7]">
-          {focusedStepId !== null ? "已聚焦步骤活动" : feedTitle}
+          {focusedStepId !== null ? t("已聚焦步骤活动", "Focused step activity") : feedTitle}
         </h3>
         {focusedStepId !== null ? (
           <button
@@ -73,7 +73,7 @@ export function ActivityRail({
             onClick={onClearStepFocus}
             className="rounded-md border border-[#2A384B] px-3 py-1 text-xs text-[#F3F4F7] hover:bg-[#16233A]"
           >
-            查看全部活动
+            {t("查看全部活动", "View all activity")}
           </button>
         ) : null}
       </div>
@@ -94,7 +94,7 @@ export function ActivityRail({
       ) : null}
       <ol className="m-0 mt-2 shrink-0 list-none px-5 pb-5">
         {focusedActivities.length === 0 ? (
-          <li className="pt-2 text-xs text-[#9AA8BC]">该步骤暂无活动</li>
+          <li className="pt-2 text-xs text-[#9AA8BC]">{t("该步骤暂无活动", "No activity for this step yet")}</li>
         ) : null}
         {focusedActivities.map((activity) => {
           const linked = activity.stepId !== null && stepIds.has(activity.stepId);

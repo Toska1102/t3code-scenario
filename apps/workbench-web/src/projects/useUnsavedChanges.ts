@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { useCopy } from "../i18n/LanguageProvider";
 
 export function guardUnsavedChanges(isDirty: () => boolean, message: () => string) {
   const currentUrl = window.location.href;
@@ -57,11 +58,12 @@ export function guardUnsavedChanges(isDirty: () => boolean, message: () => strin
 }
 
 export function useUnsavedChanges(dirty: boolean) {
+  const t = useCopy();
+  const message = t(
+    "项目尚未保存，确定放弃修改？",
+    "You have unsaved changes. Leave and discard them?",
+  );
   useEffect(() => {
-    if (dirty)
-      return guardUnsavedChanges(
-        () => true,
-        () => "项目尚未保存，确定放弃修改？",
-      );
-  }, [dirty]);
+    if (dirty) return guardUnsavedChanges(() => true, () => message);
+  }, [dirty, message]);
 }

@@ -19,6 +19,7 @@ import type { ProductMounts, ProjectTask, WorkflowLink } from "./productMounts";
 import { routeHref, type TaskDestination } from "./productRoutes";
 import { useResource } from "./useResource";
 import { RootGoalComposer } from "./RootGoalComposer";
+import { rootStatus } from "./RootGoalContent";
 import { projectTaskRoute, useProjectTasks } from "./useProjectTasks";
 
 import { WorkflowRuntimeSetup } from "./WorkflowRuntimeSetup";
@@ -33,10 +34,12 @@ export function ProjectTaskStatus({ task }: { task: ProjectTask }) {
     task.statusLabel === "已完成"
       ? t("已完成", "Completed")
       : task.statusLabel === "待评审"
-        ? t("待评审", "Waiting for review")
+        ? t("待评审", "Awaiting review")
         : task.statusLabel === "待保存正式结果"
           ? t("待保存正式结果", "Waiting to save formal results")
-          : task.statusLabel;
+          : task.statusLabel === "待规划"
+            ? t("待规划", "Waiting for planning")
+            : rootStatus(task.status, t, task.statusLabel);
   return (
     <span
       className="product-badge product-task-status"
@@ -203,7 +206,7 @@ export function ProjectDetail({
                 </button>
               </>
             ) : (
-              <span className="product-muted">任务与工作流数量暂不可用</span>
+              <span className="product-muted">{t("任务与工作流数量暂不可用", "Task and workflow counts are unavailable")}</span>
             )}
           </div>
           <section className="product-detail-grid">
@@ -305,17 +308,21 @@ export function ProjectDetail({
                               version: task.workflow.version,
                             })}
                           >
-                            {t("调用工作流 · {name} v{version}", "Workflow · {name} v{version}", {
-                              name: task.workflow.name,
-                              version: task.workflow.version,
-                            })}
+                            {t(
+                              "调用工作流 · {workflow} {version}",
+                              "Uses workflow · {workflow} {version}",
+                              { workflow: task.workflow.name, version: `v${task.workflow.version}` },
+                            )}
                           </a>
                         ) : (
                           <span className="product-task-workflow">
-                            {task.kind === "goal" ? "项目目标" : "手动派发"}
+                            {task.kind === "goal" ? t("项目目标", "Project goal") : t("手动派发", "Manual dispatch")}
+                            {" · "}
                             {task.plan
-                              ? ` · 已锁定执行计划 · ${task.plan.stepCount} 步`
-                              : " · 待规划"}
+                              ? t("已锁定执行计划 · {count} 步", "Execution plan locked · {count} steps", {
+                                  count: task.plan.stepCount,
+                                })
+                              : t("待规划", "Waiting for planning")}
                           </span>
                         )}
                       </li>
@@ -361,7 +368,9 @@ export function ProjectDetail({
               </p>
             )}
             {activity.resource.status === "failed" && (
-              <p className="product-muted">工作流列表不可用，可在项目任务区域重试。</p>
+              <p className="product-muted">
+                {t("工作流列表不可用，可在项目任务区域重试。", "Workflows are unavailable. Retry from Project tasks.")}
+              </p>
             )}
             {revision.error && (
               <p className="product-error" role="alert">
@@ -436,7 +445,7 @@ export function ProjectDetail({
                       </div>
                       {calls.length > 0 && (
                         <div className="product-workflow-tasks">
-                          <small>调用此流程 · {calls.length} 个任务</small>
+                          <small>{t("调用此流程 · {count} 个任务", "Uses this workflow · {count} tasks", { count: calls.length })}</small>
                           {calls.map((task) => (
                             <a key={task.id} href={taskLink(task)}>
                               #{task.id} {task.title}

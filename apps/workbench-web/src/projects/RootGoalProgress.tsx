@@ -13,8 +13,8 @@ export function RootGoalProgress({
   const t = useCopy();
   const nodes = steps.map((step, index) => ({
     id: String(step.stepId ?? step.id ?? index),
-    title: String(step.title ?? step.name ?? `子任务 ${index + 1}`),
-    executor: String(step.executor ?? step.nodeId ?? "团队岗位"),
+    title: String(step.title ?? step.name ?? t("子任务 {count}", "Subtask {count}", { count: index + 1 })),
+    executor: String(step.executor ?? step.nodeId ?? t("团队岗位", "Team role")),
     status: String(step.status ?? "pending"),
     dependencies: Array.isArray(step.dependsOn) ? step.dependsOn.map(String) : [],
   }));
@@ -59,7 +59,9 @@ export function RootGoalProgress({
                   </span>
                   {node.dependencies.length > 0 && (
                     <small>
-                      前置 · {node.dependencies.map((id) => byId.get(id)?.title ?? id).join("、")}
+                      {t("前置 · {steps}", "Prerequisites · {steps}", {
+                        steps: node.dependencies.map((id) => byId.get(id)?.title ?? id).join(t("、", ", ")),
+                      })}
                     </small>
                   )}
                 </button>

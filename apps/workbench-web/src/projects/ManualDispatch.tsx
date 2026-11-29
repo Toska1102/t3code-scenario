@@ -535,7 +535,10 @@ function DispatchForm({
       });
     } catch (cause) {
       setError({
-        message: cause instanceof Error ? cause.message : "无法开始修订，请重试。",
+        message:
+          cause instanceof Error
+            ? cause.message
+            : t("无法开始修订，请重试。", "Could not start a revision. Try again."),
         revisionRequired: true,
       });
     } finally {

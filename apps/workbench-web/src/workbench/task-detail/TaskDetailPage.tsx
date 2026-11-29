@@ -3,7 +3,7 @@ import type { TaskDetailHistoryCursor } from "@t3tools/contracts";
 import { useCopy } from "../../i18n/LanguageProvider";
 
 import type { ConversationScope } from "./domain";
-import { conversationScopeKey, isRootConversation, TASK_STATUS_LABEL } from "./domain";
+import { conversationScopeKey, isRootConversation } from "./domain";
 import { createConversationStore } from "./conversations";
 import { initialTaskRuntime, reduceTaskRuntime, type TaskRuntimeState } from "./runtime";
 import type { TeamInfo, TaskDetailPorts, TaskSummary } from "./ports";
@@ -79,6 +79,13 @@ export function TaskDetailPage({
   redispatchHref,
 }: TaskDetailPageProps) {
   const t = useCopy();
+  const statusLabels = {
+    running: t("进行中", "Running"),
+    "awaiting-review": t("待评审", "Awaiting review"),
+    "pending-delivery": t("待保存正式结果", "Waiting to save formal results"),
+    done: t("已完成", "Completed"),
+    failed: t("失败", "Failed"),
+  };
   const [runtimes, setRuntimes] = useState<ReadonlyMap<string, TaskRuntimeState>>(
     () => new Map([[selectedTaskId, initialTaskRuntime(selectedTaskId)]]),
   );
@@ -96,7 +103,13 @@ export function TaskDetailPage({
   );
   const selectedStepId = stepFocusByTask.get(selectedTaskId) ?? null;
   const [scopeByTask, setScopeByTask] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const [historyError, setHistoryError] = useState<string>();
+  const [historyFailure, setHistoryError] = useState<"load" | "paging" | { message: string }>();
+  const historyError =
+    historyFailure === "load"
+      ? t("无法读取会话记录。", "Could not read the conversation history.")
+      : historyFailure === "paging"
+        ? t("会话分页未前进，请重新读取。", "Conversation paging did not advance. Reload it.")
+        : historyFailure?.message;
   const [historyAttempt, setHistoryAttempt] = useState(0);
   const [historyPages, setHistoryPages] = useState<{
     scopeKey: string;
@@ -141,7 +154,7 @@ export function TaskDetailPage({
           if (!active) return;
           updateRuntime(selectedTaskId, {
             type: "transport-failed",
-            message: error instanceof Error ? error.message : "加载失败",
+            message: error instanceof Error ? error.message : "",
           });
         }
       }
@@ -216,7 +229,7 @@ export function TaskDetailPage({
         bumpStore();
       },
       (cause: unknown) => {
-        if (active) setHistoryError(cause instanceof Error ? cause.message : "无法读取会话记录。");
+        if (active) setHistoryError(cause instanceof Error ? { message: cause.message } : "load");
       },
     );
     return () => {
@@ -310,7 +323,7 @@ export function TaskDetailPage({
             </span>
             <span className="font-semibold">{projectName}</span>
             <span className="text-[#9AA8BC]">/</span>
-            <span className="text-[#9AA8BC]">具体任务</span>
+            <span className="text-[#9AA8BC]">{t("具体任务", "Task")}</span>
           </div>
           <div className="flex items-center gap-3">
             {onOpenProjectSettings && (
@@ -323,14 +336,14 @@ export function TaskDetailPage({
               onClick={onBackToProject}
               className="rounded-lg border border-[#2A384B] bg-[#0A0F1A] px-4 py-2.5 text-sm hover:bg-[#16233A]"
             >
-              返回项目详情
+              {t("返回项目详情", "Back to project details")}
             </button>
             <button
               type="button"
               onClick={onOpenAgentConnections}
               className="rounded-lg border border-[#2A384B] bg-[#0A0F1A] px-4 py-2.5 text-sm hover:bg-[#16233A]"
             >
-              Agent 连接
+              {t("Agent 连接", "Agent connections")}
               {agentAvailability ? (
                 <span className="ml-2 text-[#9AA8BC]">{agentAvailability}</span>
               ) : null}
@@ -341,25 +354,27 @@ export function TaskDetailPage({
       <div className="flex min-h-0 flex-1">
         <aside className="task-sidebar hidden w-[361px] shrink-0 flex-col border-r border-[#2A384B] bg-[#101A29] lg:flex">
           <section className="border-b border-[#2A384B] p-5">
-            <h2 className="text-sm font-semibold">团队管理</h2>
+            <h2 className="text-sm font-semibold">{t("团队管理", "Team management")}</h2>
             <dl className="mt-4 space-y-2 text-sm">
               <div className="flex gap-6">
-                <dt className="text-[#9AA8BC]">团队名称</dt>
+                <dt className="text-[#9AA8BC]">{t("团队名称", "Team name")}</dt>
                 <dd>{team.name}</dd>
               </div>
               <div className="flex gap-6">
-                <dt className="shrink-0 text-[#9AA8BC]">团队描述</dt>
+                <dt className="shrink-0 text-[#9AA8BC]">{t("团队描述", "Team description")}</dt>
                 <dd className="min-w-0">{team.description}</dd>
               </div>
               {team.establishedAt && (
                 <div className="flex gap-6">
-                  <dt className="text-[#9AA8BC]">建立时间</dt>
+                  <dt className="text-[#9AA8BC]">{t("建立时间", "Established")}</dt>
                   <dd>{team.establishedAt}</dd>
                 </div>
               )}
               <div className="flex items-center justify-between">
                 {team.nodeCount !== undefined && (
-                  <dt className="text-[#9AA8BC]">{team.nodeCount} 个节点</dt>
+                  <dt className="text-[#9AA8BC]">
+                    {t("{count} 个节点", "{count} nodes", { count: team.nodeCount })}
+                  </dt>
                 )}
                 <dd>
                   <button
@@ -392,7 +407,7 @@ export function TaskDetailPage({
                 disabled={!onDescribeGoal}
                 className="text-xs text-cyan-300"
               >
-                + 描述要做的事
+                + {t("描述要做的事", "Describe what to do")}
               </button>
             </div>
             {taskListNotice}
@@ -421,9 +436,7 @@ export function TaskDetailPage({
                         )}
                       </span>
                       <span className={cn("task-status-badge", TASK_BADGE_STYLE[task.status])}>
-                        {task.status === "pending-delivery"
-                          ? t("待保存正式结果", "Waiting to save formal results")
-                          : TASK_STATUS_LABEL[task.status]}
+                        {statusLabels[task.status]}
                       </span>
                     </button>
                   </li>
@@ -459,12 +472,12 @@ export function TaskDetailPage({
           )}
           <div className="task-toolbar flex flex-wrap items-center justify-between gap-3 border-b border-[#2A384B] py-4">
             <h2 className="border-b-2 border-cyan-300 pb-4 text-sm font-medium text-cyan-300">
-              运行进度 · AgentTrail
+              {t("运行进度", "Run progress")} · AgentTrail
             </h2>
             <div className="flex flex-wrap items-center gap-3">
               {snapshot ? (
                 <span className="rounded-full border border-[#2A384B] px-3 py-1.5 text-xs text-[#9AA8BC]">
-                  执行流程 · {snapshot.workflowVersion}
+                  {t("执行流程", "Execution workflow")} · {snapshot.workflowVersion}
                 </span>
               ) : null}
               {workflowHref ? (
@@ -489,7 +502,7 @@ export function TaskDetailPage({
                   href={redispatchHref}
                   className="rounded-lg border border-[#2A384B] px-4 py-2 text-sm hover:bg-[#16233A]"
                 >
-                  用此流程再派一单
+                  {t("用此流程再派一单", "Dispatch using this workflow")}
                 </a>
               ) : (
                 <button
@@ -498,20 +511,24 @@ export function TaskDetailPage({
                   disabled={!onRedispatch}
                   className="rounded-lg border border-[#2A384B] px-4 py-2 text-sm hover:bg-[#16233A]"
                 >
-                  用此流程再派一单
+                  {t("用此流程再派一单", "Dispatch using this workflow")}
                 </button>
               )}
             </div>
           </div>
           {runtime.phase === "failed" ? (
             <div className="mt-6 rounded-lg border border-red-400/60 bg-red-400/10 p-4 text-sm">
-              <p>暂时无法加载任务：{runtime.transportError}</p>
+              <p>
+                {t("暂时无法加载任务：{reason}", "Could not load the task: {reason}", {
+                  reason: runtime.transportError || t("加载失败", "Load failed"),
+                })}
+              </p>
               <button
                 type="button"
                 onClick={() => setSnapshotAttempt((attempt) => attempt + 1)}
                 className="mt-2 rounded-md border border-[#2A384B] px-3 py-1 text-xs hover:bg-[#16233A]"
               >
-                重试
+                {t("重试", "Retry")}
               </button>
             </div>
           ) : null}
@@ -520,17 +537,18 @@ export function TaskDetailPage({
               <div className="task-title flex items-center justify-between py-4">
                 <h1 className="text-lg font-semibold">{snapshot.title}</h1>
                 <span className={cn("task-status-badge", TASK_BADGE_STYLE[snapshot.status])}>
-                  {snapshot.status === "pending-delivery"
-                    ? t("待保存正式结果", "Waiting to save formal results")
-                    : TASK_STATUS_LABEL[snapshot.status]}{" "}
-                  · {snapshot.completedSteps} / {snapshot.totalSteps} 步完成
+                  {statusLabels[snapshot.status]} ·{" "}
+                  {t("{completed} / {total} 步完成", "{completed} / {total} steps completed", {
+                    completed: snapshot.completedSteps,
+                    total: snapshot.totalSteps,
+                  })}
                 </span>
               </div>
               <div className="flex min-h-0 flex-1 flex-col">
                 <div className="task-conversation-column flex min-w-0 flex-1 flex-col">
                   <div className="task-progress-panel">
                     <div className="task-step-canvas">
-                      <p className="pb-2 text-xs text-[#9AA8BC]">本次任务步骤</p>
+                      <p className="pb-2 text-xs text-[#9AA8BC]">{t("本次任务步骤", "Task steps")}</p>
                       <StepGraph
                         graph={snapshot.graph}
                         selectedStepId={selectedStepId}
@@ -538,7 +556,9 @@ export function TaskDetailPage({
                       />
                     </div>
                     <ActivityRail
-                      feedTitle={`${shortTaskId(snapshot.title)} 运行活动`}
+                      feedTitle={t("{task} 运行活动", "{task} run activity", {
+                        task: shortTaskId(snapshot.title),
+                      })}
                       activities={snapshot.activities}
                       agentTrail={snapshot.agentTrail}
                       stepIds={stepIds}
@@ -550,7 +570,7 @@ export function TaskDetailPage({
                   </div>
                   {selectedStepId ? (
                     <div className="flex items-center gap-3 pt-3">
-                      <span className="text-xs text-[#9AA8BC]">已选中步骤</span>
+                      <span className="text-xs text-[#9AA8BC]">{t("已选中步骤", "Selected step")}</span>
                       <button
                         type="button"
                         data-testid="enter-step-conversation"
@@ -571,14 +591,14 @@ export function TaskDetailPage({
                         }}
                         className="rounded-lg border border-[#2A384B] px-3 py-1 text-xs hover:bg-[#16233A]"
                       >
-                        查看步骤记录
+                        {t("查看步骤记录", "View step conversation")}
                       </button>
                       <button
                         type="button"
                         onClick={() => focusStep(selectedTaskId, null)}
                         className="rounded-lg border border-[#2A384B] px-3 py-1 text-xs hover:bg-[#16233A]"
                       >
-                        取消聚焦
+                        {t("取消聚焦", "Clear step focus")}
                       </button>
                     </div>
                   ) : null}
@@ -600,7 +620,11 @@ export function TaskDetailPage({
                       bumpStore();
                     }}
                     store={store}
-                    composerPlaceholder={`询问或补充 ${shortTaskId(snapshot.title)} 的任务材料...`}
+                    composerPlaceholder={t(
+                      "询问或补充 {task} 的任务材料...",
+                      "Ask about or add materials for {task}…",
+                      { task: shortTaskId(snapshot.title) },
+                    )}
                     onDraftChange={bumpStore}
                     onSend={handleSend}
                     onRetry={handleRetrySend}
@@ -614,7 +638,7 @@ export function TaskDetailPage({
                                 type="button"
                                 onClick={() => setHistoryAttempt((value) => value + 1)}
                               >
-                                重新读取会话
+                                {t("重新读取会话", "Reload conversation")}
                               </button>
                             </div>
                           )}
@@ -640,14 +664,15 @@ export function TaskDetailPage({
                                   )
                                 }
                               >
-                                较早记录
+                                {t("较早记录", "Earlier messages")}
                               </button>
                               <span>
-                                第{" "}
-                                {historyPages?.scopeKey === activeScopeKey
-                                  ? historyPages.cursors.length
-                                  : 1}{" "}
-                                页
+                                {t("第 {page} 页", "Page {page}", {
+                                  page:
+                                    historyPages?.scopeKey === activeScopeKey
+                                      ? historyPages.cursors.length
+                                      : 1,
+                                })}
                               </span>
                               <button
                                 type="button"
@@ -670,7 +695,7 @@ export function TaskDetailPage({
                                       (cursor) => JSON.stringify(cursor) === JSON.stringify(next),
                                     )
                                   ) {
-                                    setHistoryError("会话分页未前进，请重新读取。");
+                                    setHistoryError("paging");
                                     return;
                                   }
                                   setHistoryPages({
@@ -679,7 +704,7 @@ export function TaskDetailPage({
                                   });
                                 }}
                               >
-                                后续记录
+                                {t("后续记录", "Newer messages")}
                               </button>
                             </nav>
                           )}
@@ -691,7 +716,7 @@ export function TaskDetailPage({
               </div>
             </div>
           ) : runtime.phase === "loading" || runtime.phase === "idle" ? (
-            <p className="py-10 text-sm text-[#9AA8BC]">正在加载任务…</p>
+            <p className="py-10 text-sm text-[#9AA8BC]">{t("正在加载任务…", "Loading…")}</p>
           ) : null}
         </main>
       </div>

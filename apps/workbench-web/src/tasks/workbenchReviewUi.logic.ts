@@ -2,6 +2,7 @@ import type {
   WorkbenchReviewRecord,
   WorkbenchStepStatus,
 } from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore";
+import type { Translate } from "../i18n/copy";
 
 export interface ReviewDiagramStep {
   stepId: string;
@@ -56,17 +57,26 @@ export function layoutDiagramSteps(steps: readonly ReviewDiagramStep[]): Diagram
     });
 }
 
-const STATUS_LABEL: Record<WorkbenchStepStatus, string> = {
-  pending: "待执行",
-  running: "执行中",
-  succeeded: "已完成",
-  waitingReview: "待评审",
-  approved: "评审通过",
-  returned: "已退回",
-};
-
-export function statusLabel(status: WorkbenchStepStatus): string {
-  return STATUS_LABEL[status] ?? status;
+export function statusLabel(
+  status: WorkbenchStepStatus,
+  t: Translate = (chinese) => chinese,
+): string {
+  switch (status) {
+    case "pending":
+      return t("待执行", "Pending");
+    case "running":
+      return t("执行中", "Running");
+    case "succeeded":
+      return t("已完成", "Completed");
+    case "waitingReview":
+      return t("待评审", "Awaiting review");
+    case "approved":
+      return t("评审通过", "Approved");
+    case "returned":
+      return t("已退回", "Returned");
+    default:
+      return status;
+  }
 }
 
 export type StatusTone = "neutral" | "active" | "good" | "attention" | "bad";

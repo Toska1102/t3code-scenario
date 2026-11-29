@@ -1,5 +1,6 @@
 import { keepFocusInDialog } from "../../src/product-shell/ProductModal";
 import { useCopy } from "../../src/i18n/LanguageProvider";
+import type { Translate } from "../../src/i18n/copy";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { ProductModal } from "../../src/product-shell/ProductModal";
 import type { ConfigurationImpact } from "@t3tools/contracts/workbenchOrganization";
@@ -12,12 +13,7 @@ import {
   type ConnectionCheckResult,
   type AgentInstanceView,
 } from "../../../../packages/workbench-core/src/agents/domain/AgentAvailability.ts";
-import {
-  AGENT_DIALOG_PALETTE as P,
-  PROVIDER_ENV_EMPTY_HINTS,
-  PROVIDER_LAUNCH_DEFAULTS,
-  modelStatus,
-} from "./agentDialogConfig.ts";
+import { AGENT_DIALOG_PALETTE as P, PROVIDER_LAUNCH_DEFAULTS } from "./agentDialogConfig.ts";
 import {
   createAgentConnectionsViewModel,
   type AgentConnectionsViewModel,
@@ -56,14 +52,26 @@ export function AgentConnectionsDialog({
   const [, render] = useState(0);
   const [checking, setChecking] = useState(false);
   const [modelInput, setModelInput] = useState("");
-  const [modelError, setModelError] = useState("");
+  const [modelError, setModelError] = useState<{ cause: unknown }>();
   const [modelVerification, setModelVerification] = useState<{
     instanceId: string;
     modelId: string;
     status: "verified" | "not_listed" | "unavailable";
   }>();
   const [secretVisible, setSecretVisible] = useState<Record<string, boolean>>({});
-  const [operationError, setOperationError] = useState<string>();
+  const [operationFailure, setOperationError] = useState<"load" | "operation">();
+  const operationError =
+    operationFailure === "load"
+      ? t(
+          "无法读取 Agent 连接，请重试。已有修改不会丢失。",
+          "Could not read the agent connections. Try again. Your edits so far are kept.",
+        )
+      : operationFailure === "operation"
+        ? t(
+            "操作未完成。请检查连接或配置后重试，未保存的修改已保留。",
+            "The operation did not finish. Check the connection or settings and try again. Unsaved edits are kept.",
+          )
+        : undefined;
   const [working, setWorking] = useState(false);
   const [disablePreview, setDisablePreview] = useState<{
     instanceId: string;
@@ -91,7 +99,7 @@ export function AgentConnectionsDialog({
         },
         () => {
           if (active) {
-            setOperationError("无法读取 Agent 连接，请重试。已有修改不会丢失。");
+            setOperationError("load");
             setLoading(false);
           }
         },
@@ -112,7 +120,7 @@ export function AgentConnectionsDialog({
       if (vm.summary !== previous) onSummary?.(vm.summary);
       rerender();
     } catch {
-      setOperationError("操作未完成。请检查连接或配置后重试，未保存的修改已保留。");
+      setOperationError("operation");
     } finally {
       pending.current = false;
       setWorking(false);
@@ -155,8 +163,11 @@ export function AgentConnectionsDialog({
         <p role={operationError ? "alert" : "status"}>
           {operationError ??
             (loading
-              ? "正在读取 Agent 连接…"
-              : "服务器尚未提供 Agent 实例。请配置 Provider 后重试。")}
+              ? t("正在读取 Agent 连接…", "Reading agent connections…")
+              : t(
+                  "服务器尚未提供 Agent 实例。请配置 Provider 后重试。",
+                  "The server has no agent instances yet. Configure a provider and try again.",
+                ))}
         </p>
         <button
           className="product-button"
@@ -184,7 +195,7 @@ export function AgentConnectionsDialog({
         onKeyDown={keepFocusInDialog}
         onCancel={(event) => {
           event.preventDefault();
-          if (!pending.current) close(vm, onClose);
+          if (!pending.current) close(vm, onClose, t);
         }}
       >
         <fieldset
@@ -205,7 +216,7 @@ export function AgentConnectionsDialog({
             color: P.text,
           }}
         >
-          <DialogTitle onClose={() => close(vm, onClose)} />
+          <DialogTitle onClose={() => close(vm, onClose, t)} />
           <div className="agent-connections-body">
             <AgentSummaryList
               summary={vm.summary}
@@ -246,14 +257,14 @@ export function AgentConnectionsDialog({
                     instance={selected}
                     modelInput={modelInput}
                     setModelInput={setModelInput}
-                    modelError={modelError}
+                    modelError={modelError ? modelErrorMessage(modelError.cause, t) : ""}
                     onAddModel={async () => {
                       try {
                         await vm.addCustomModel(selected.instanceId, modelInput);
-                        setModelError("");
+                        setModelError(undefined);
                         setModelInput("");
                       } catch (error) {
-                        setModelError(modelErrorMessage(error));
+                        setModelError({ cause: error });
                       }
                       rerender();
                     }}
@@ -306,27 +317,49 @@ export function AgentConnectionsDialog({
       </dialog>
       {disablePreview && (
         <ProductModal
-          title="停用影响"
+          title={t("停用影响", "Disable impact")}
           onClose={() => {
             if (!pending.current) setDisablePreview(undefined);
           }}
         >
-          <p>停用「{disablePreview.label}」将影响以下引用。</p>
           <p>
-            {disablePreview.impact.nodes.length} 个组织节点，
-            {disablePreview.impact.workflows.length} 个任务工作流。
+            {t("停用「{name}」将影响以下引用。", "Disabling “{name}” affects the references below.", {
+              name: disablePreview.label,
+            })}
+          </p>
+          <p>
+            {t(
+              "{nodes} 个组织节点，{workflows} 个任务工作流。",
+              "{nodes} organization nodes, {workflows} task workflows.",
+              {
+                nodes: disablePreview.impact.nodes.length,
+                workflows: disablePreview.impact.workflows.length,
+              },
+            )}
           </p>
           {disablePreview.impact.nodes.length > 0 && (
-            <p>组织节点：{disablePreview.impact.nodes.map((node) => node.name).join("、")}</p>
+            <p>
+              {t("组织节点：{names}", "Organization nodes: {names}", {
+                names: disablePreview.impact.nodes.map((node) => node.name).join(t("、", ", ")),
+              })}
+            </p>
           )}
           <ul>
             {disablePreview.impact.workflows.map((workflow) => (
               <li key={`${workflow.projectId}/${workflow.id}`}>
-                {workflow.name}（{workflow.projectName}）
+                {t("{name}（{project}）", "{name} ({project})", {
+                  name: workflow.name,
+                  project: workflow.projectName,
+                })}
               </li>
             ))}
           </ul>
-          <p>停用后，相关流程需调整配置才能继续派发。已开始的任务继续使用原配置。</p>
+          <p>
+            {t(
+              "停用后，相关流程需调整配置才能继续派发。已开始的任务继续使用原配置。",
+              "After disabling, affected workflows need new settings before they can dispatch again. Tasks already running keep their original settings.",
+            )}
+          </p>
           {operationError && <p role="alert">{operationError}</p>}
           <footer className="product-title-row">
             <button
@@ -334,7 +367,7 @@ export function AgentConnectionsDialog({
               disabled={working}
               onClick={() => setDisablePreview(undefined)}
             >
-              取消
+              {t("取消", "Cancel")}
             </button>
             <button
               className="product-button primary"
@@ -353,7 +386,7 @@ export function AgentConnectionsDialog({
                 })
               }
             >
-              确认停用
+              {t("确认停用", "Confirm disable")}
             </button>
           </footer>
         </ProductModal>
@@ -362,16 +395,27 @@ export function AgentConnectionsDialog({
   );
 }
 
-function close(vm: AgentConnectionsViewModel, onClose: () => void) {
-  if (vm.hasUnsavedChanges && !window.confirm("有未保存的修改。确定放弃修改并关闭？")) return;
+function close(vm: AgentConnectionsViewModel, onClose: () => void, t: Translate) {
+  if (
+    vm.hasUnsavedChanges &&
+    !window.confirm(
+      t(
+        "有未保存的修改。确定放弃修改并关闭？",
+        "You have unsaved edits. Close and discard them?",
+      ),
+    )
+  )
+    return;
   onClose();
 }
 
-function modelErrorMessage(error: unknown): string {
-  const code = (error as { code?: string }).code;
-  if (code === "duplicate_model_id") return "该模型 ID 已存在。";
-  if (code === "invalid_model_id") return "模型 ID 不能为空或包含空白。";
-  return "添加失败，请重试。";
+function modelErrorMessage(error: unknown, t: Translate): string {
+  const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+  if (code === "duplicate_model_id")
+    return t("该模型 ID 已存在。", "This model ID already exists.");
+  if (code === "invalid_model_id")
+    return t("模型 ID 不能为空或包含空白。", "The model ID cannot be empty or contain spaces.");
+  return t("添加失败，请重试。", "Could not add the model. Try again.");
 }
 
 function DialogTitle({ onClose }: { onClose: () => void }) {
@@ -407,10 +451,11 @@ function AgentSummaryList({
   selectedId: string;
   onSelect: (instanceId: string) => void;
 }) {
+  const t = useCopy();
   return (
     <nav
       className="agent-connections-sidebar"
-      aria-label="本机 Agent"
+      aria-label={t("本机 Agent", "Local agents")}
       style={{
         width: 360,
         flexShrink: 0,
@@ -423,9 +468,12 @@ function AgentSummaryList({
       }}
     >
       <div className="agent-sidebar-heading">
-        <span style={{ fontSize: 17.5, fontWeight: 600 }}>本机 Agent</span>
+        <span style={{ fontSize: 17.5, fontWeight: 600 }}>{t("本机 Agent", "Local agents")}</span>
         <span style={{ fontSize: 15, color: P.muted }}>
-          {summary.availableCount} / {summary.totalCount} 可用
+          {t("{available} / {total} 可用", "{available} / {total} available", {
+            available: summary.availableCount,
+            total: summary.totalCount,
+          })}
         </span>
       </div>
       <ul
@@ -447,7 +495,9 @@ function AgentSummaryList({
             >
               <span className="agent-summary-heading">
                 <span>{instance.displayName}</span>
-                {instance.isDefault && <span className="agent-default-badge">默认</span>}
+                {instance.isDefault && (
+                  <span className="agent-default-badge">{t("默认", "Default")}</span>
+                )}
                 <StatusBadge instance={instance} />
               </span>
               <span className="agent-summary-source">{instance.sourceLabel}</span>
@@ -456,13 +506,21 @@ function AgentSummaryList({
         ))}
       </ul>
       <p style={{ marginTop: "auto", fontSize: 15, color: P.muted }}>
-        可在团队的组织架构中为岗位绑定 Agent。
+        {t("可在团队的组织架构中为岗位绑定 Agent。", "Bind agents to roles in the team's organization.")}
       </p>
     </nav>
   );
 }
 
 function StatusBadge({ instance }: { instance: AgentInstanceView }) {
+  const t = useCopy();
+  const label = !instance.enabled
+    ? t(instance.statusBadge, "Disabled")
+    : instance.authState === "authenticated"
+      ? t(instance.statusBadge, "Available")
+      : instance.authState === "unauthenticated"
+        ? t(instance.statusBadge, "Authentication required")
+        : t(instance.statusBadge, "Not checked yet");
   const color =
     instance.statusBadge === "可用"
       ? P.green
@@ -476,7 +534,7 @@ function StatusBadge({ instance }: { instance: AgentInstanceView }) {
       style={{ color, background: `${color}1a`, borderColor: `${color}55` }}
     >
       <span aria-hidden />
-      {instance.statusBadge}
+      {label}
     </span>
   );
 }
@@ -530,14 +588,18 @@ function AgentDetailHeader({
       </div>
       <div className="agent-header-controls">
         <div className="agent-header-actions">
-          <Switch checked={instance.enabled} label="启用" onChange={onToggleEnabled} />
-          <span>启用</span>
+          <Switch
+            checked={instance.enabled}
+            label={t("启用", "Enabled")}
+            onChange={onToggleEnabled}
+          />
+          <span>{t("启用", "Enabled")}</span>
           <button
             onClick={onSetDefault}
             disabled={!instance.available || instance.isDefault}
             style={ghostButtonStyle}
           >
-            {instance.isDefault ? "当前默认" : "设为默认"}
+            {instance.isDefault ? t("当前默认", "Current default") : t("设为默认", "Set as default")}
           </button>
           <button onClick={onCheck} disabled={checking} style={ghostButtonStyle}>
             {checking ? t("检测中…", "Checking…") : t("⟳ 检查连接", "⟳ Check connection")}
@@ -604,21 +666,33 @@ function LaunchConfigCard({
     </label>
   );
   return (
-    <section aria-label="启动配置" data-provider={instance.provider} style={cardStyle}>
-      <h4 style={cardTitleStyle}>启动配置</h4>
+    <section
+      aria-label={t("启动配置", "Launch configuration")}
+      data-provider={instance.provider}
+      style={cardStyle}
+    >
+      <h4 style={cardTitleStyle}>{t("启动配置", "Launch configuration")}</h4>
       <div className="agent-launch-fields">
-        {field("可执行文件", "executable", defaults.executablePlaceholder)}
-        {field("启动参数", "args", defaults.argsPlaceholder)}
+        {field(t("可执行文件", "Executable"), "executable", defaults.executablePlaceholder)}
+        {field(t("启动参数", "Launch options"), "args", t("使用默认值", "Use defaults"))}
         {field(
-          "配置目录",
+          t("配置目录", "Configuration directory"),
           "configDir",
           `~/${defaults.executablePlaceholder}`,
           defaults.configDirEnv,
         )}
         {instance.provider === "claude-code" && (
           <div className="agent-compression-fields">
-            {field("压缩阈值", "compressionThreshold", "使用默认值")}
-            {field("空闲压缩", "idleCompression", "继承环境设置")}
+            {field(
+              t("压缩阈值", "Compression threshold"),
+              "compressionThreshold",
+              t("使用默认值", "Use defaults"),
+            )}
+            {field(
+              t("空闲压缩", "Idle compression"),
+              "idleCompression",
+              t("继承环境设置", "Inherit environment settings"),
+            )}
           </div>
         )}
       </div>
@@ -667,20 +741,25 @@ function EnvVarsCard({
   secretVisible: Record<string, boolean>;
   setSecretVisible: (next: Record<string, boolean>) => void;
 }) {
+  const t = useCopy();
   const envVars = vm.draftFor(instance.instanceId).envVars;
   const setEnvVars = (next: AgentEnvVar[]) => {
     vm.editEnvVars(instance.instanceId, next);
     rerender();
   };
   return (
-    <section aria-label="环境变量" className="agent-env-card" style={cardStyle}>
+    <section
+      aria-label={t("环境变量", "Environment variables")}
+      className="agent-env-card"
+      style={cardStyle}
+    >
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <h4 style={cardTitleStyle}>环境变量</h4>
+        <h4 style={cardTitleStyle}>{t("环境变量", "Environment variables")}</h4>
         <button
           onClick={() => setEnvVars([...envVars, { name: "", value: "", secret: false }])}
           style={ghostButtonStyle}
         >
-          ＋ 添加
+          {t("＋ 添加", "＋ Add")}
         </button>
       </div>
       {envVars.length > 0 && (
@@ -702,7 +781,7 @@ function EnvVarsCard({
             return (
               <li key={key} className="agent-env-row">
                 <input
-                  aria-label="变量名"
+                  aria-label={t("变量名", "Variable name")}
                   value={envVar.name}
                   onChange={(event) => {
                     const next = [...envVars];
@@ -716,7 +795,7 @@ function EnvVarsCard({
                   style={inputStyle}
                 />
                 <input
-                  aria-label="变量值"
+                  aria-label={t("变量值", "Variable value")}
                   value={envVar.value}
                   type={envVar.secret && !showTypedValue ? "password" : "text"}
                   onChange={(event) => {
@@ -729,7 +808,7 @@ function EnvVarsCard({
                 <div className="agent-env-secret">
                   <Switch
                     checked={envVar.secret}
-                    label="密钥"
+                    label={t("密钥", "Secret")}
                     disabled={masked}
                     onChange={(next) => {
                       const copy = [...envVars];
@@ -737,10 +816,10 @@ function EnvVarsCard({
                       setEnvVars(copy);
                     }}
                   />
-                  <span aria-hidden>密钥</span>
+                  <span aria-hidden>{t("密钥", "Secret")}</span>
                 </div>
                 <button
-                  aria-label="显示或隐藏值"
+                  aria-label={t("显示或隐藏值", "Show or hide value")}
                   disabled={!envVar.secret || masked}
                   onClick={() =>
                     setSecretVisible({ ...secretVisible, [visibleKey]: !showTypedValue })
@@ -764,7 +843,7 @@ function EnvVarsCard({
                   </svg>
                 </button>
                 <button
-                  aria-label="删除变量"
+                  aria-label={t("删除变量", "Delete variable")}
                   onClick={() => setEnvVars(envVars.filter((_, i) => i !== index))}
                   className="agent-env-icon"
                 >
@@ -787,7 +866,22 @@ function EnvVarsCard({
           })}
         </ul>
       )}
-      <p style={hintStyle}>{PROVIDER_ENV_EMPTY_HINTS[instance.provider]}</p>
+      <p style={hintStyle}>
+        {instance.provider === "pi"
+          ? t(
+              "当前实例没有单独设置环境变量。",
+              "This instance has no environment variables of its own.",
+            )
+          : instance.provider === "codex"
+            ? t(
+                "当前实例沿用设备上的 Codex 登录。",
+                "This instance uses the Codex sign-in on this device.",
+              )
+            : t(
+                "凭据保存在运行设备。诊断信息与团队 YAML 不包含密钥。",
+                "Credentials stay on the device that runs the agent. Diagnostics and the team YAML never contain secrets.",
+              )}
+      </p>
     </section>
   );
 }
@@ -815,17 +909,20 @@ function ModelsCard({
 }) {
   const t = useCopy();
   return (
-    <section aria-label="模型" className="agent-model-card" style={cardStyle}>
-      <h4 style={cardTitleStyle}>模型</h4>
+    <section aria-label={t("模型", "Models")} className="agent-model-card" style={cardStyle}>
+      <h4 style={cardTitleStyle}>{t("模型", "Models")}</h4>
       <div className="agent-model-scroll">
-        <table className="agent-model-table" aria-label={`${instance.displayName} 模型`}>
+        <table
+          className="agent-model-table"
+          aria-label={t("{name} 模型", "{name} models", { name: instance.displayName })}
+        >
           <thead>
             <tr>
-              <th scope="col" aria-label="收藏" />
-              <th scope="col">模型</th>
-              <th scope="col">来源</th>
-              <th scope="col">状态</th>
-              <th scope="col">启用</th>
+              <th scope="col" aria-label={t("收藏", "Favorite")} />
+              <th scope="col">{t("模型", "Model")}</th>
+              <th scope="col">{t("来源", "Source")}</th>
+              <th scope="col">{t("状态", "Status")}</th>
+              <th scope="col">{t("启用", "Enabled")}</th>
             </tr>
           </thead>
           <tbody>
@@ -833,7 +930,7 @@ function ModelsCard({
               <tr key={model.id}>
                 <td>
                   <button
-                    aria-label={`${model.favorite ? "取消收藏" : "收藏"} ${model.label}`}
+                    aria-label={`${model.favorite ? t("取消收藏", "Unfavorite") : t("收藏", "Favorite")} ${model.label}`}
                     aria-pressed={model.favorite}
                     onClick={() => onToggleFavorite(model.id, !model.favorite)}
                     style={{ ...ghostButtonStyle, color: model.favorite ? P.amber : P.muted }}
@@ -843,10 +940,12 @@ function ModelsCard({
                 </td>
                 <td>{model.label}</td>
                 <td style={{ color: P.muted }}>
-                  {model.source === "discovered" ? "自动发现" : "自定义"}
+                  {model.source === "discovered"
+                    ? t("自动发现", "Discovered")
+                    : t("自定义", "Custom")}
                 </td>
                 <td style={{ color: modelStatusColor(model) }}>
-                  {modelStatus(model)}
+                  {modelStatusText(model, t)}
                   {model.source === "custom" && !model.verified && (
                     <button
                       type="button"
@@ -860,7 +959,7 @@ function ModelsCard({
                 <td>
                   <Switch
                     checked={model.enabled}
-                    label={`启用 ${model.label}`}
+                    label={t("启用 {name}", "Enable {name}", { name: model.label })}
                     disabled={!model.verified && !model.enabled}
                     onChange={(enabled) => onToggleModel(model.id, enabled)}
                   />
@@ -872,14 +971,14 @@ function ModelsCard({
       </div>
       <div style={{ display: "flex", gap: 8 }}>
         <input
-          aria-label="添加自定义模型 ID"
-          placeholder="添加自定义模型 ID"
+          aria-label={t("添加自定义模型 ID", "Add a custom model ID")}
+          placeholder={t("添加自定义模型 ID", "Add a custom model ID")}
           value={modelInput}
           onChange={(event) => setModelInput(event.target.value)}
           style={{ ...inputStyle, flex: 1 }}
         />
         <button onClick={onAddModel} className="agent-form-action" style={ghostButtonStyle}>
-          添加模型
+          {t("添加模型", "Add model")}
         </button>
       </div>
       {verification && (
@@ -914,6 +1013,11 @@ function modelStatusColor(model: { enabled: boolean; verified: boolean }): strin
   return model.enabled ? P.green : P.muted;
 }
 
+function modelStatusText(model: { enabled: boolean; verified: boolean }, t: Translate): string {
+  if (!model.verified) return t("未验证", "Unverified");
+  return model.enabled ? t("已启用", "Enabled") : t("已停用", "Disabled");
+}
+
 function DialogFooter({
   hasUnsavedChanges,
   selectedDirty,
@@ -925,6 +1029,7 @@ function DialogFooter({
   onDiscard: () => void;
   onSave: () => Promise<void>;
 }) {
+  const t = useCopy();
   return (
     <div
       className="agent-dialog-footer"
@@ -937,7 +1042,9 @@ function DialogFooter({
       }}
     >
       <span style={{ fontSize: 15, color: P.muted }}>
-        {hasUnsavedChanges ? "有未保存的修改" : "所有修改已保存"}
+        {hasUnsavedChanges
+          ? t("有未保存的修改", "Unsaved edits")
+          : t("所有修改已保存", "All changes saved")}
       </span>
       <div style={{ display: "flex", gap: 10 }}>
         <button
@@ -946,7 +1053,7 @@ function DialogFooter({
           className="agent-form-action"
           style={ghostButtonStyle}
         >
-          放弃修改
+          {t("放弃修改", "Discard changes")}
         </button>
         <button
           onClick={onSave}
@@ -954,7 +1061,7 @@ function DialogFooter({
           className="agent-form-action"
           style={primaryButtonStyle}
         >
-          保存
+          {t("保存", "Save")}
         </button>
       </div>
     </div>

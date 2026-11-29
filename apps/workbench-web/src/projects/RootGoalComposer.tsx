@@ -158,7 +158,7 @@ function ScopedRootComposer({
       selected.length >= materialsController.limits.maxMaterialsPerScope &&
       !item.previousMaterialId
     )
-      throw new Error("每次最多附上 20 个文件，请移除文件后重试。");
+      throw new Error(t("每次最多附上 20 个文件，请移除文件后重试。", "Attach up to 20 files at a time. Remove files and try again."));
     const { previousMaterialId, ...uploadItem } = item;
     const material = await filesClient.upload({
       ...uploadItem,
@@ -287,7 +287,7 @@ function ScopedRootComposer({
         .map((receipt) => (
           <div key={receipt.materialId} className="product-title-row">
             <span>{receipt.name}</span>
-            <span>已附上</span>
+            <span>{t("已附上", "Attached")}</span>
             <button
               type="button"
               className="product-button"
@@ -295,11 +295,13 @@ function ScopedRootComposer({
               disabled={filesDisabled}
               onClick={() => removeMaterial(receipt.materialId)}
             >
-              移除
+              {t("移除", "Remove")}
             </button>
           </div>
         ))}
-      {tooManyMaterials && <p role="alert">每次最多附上 20 个文件，请移除文件后重试。</p>}
+      {tooManyMaterials && (
+        <p role="alert">{t("每次最多附上 20 个文件，请移除文件后重试。", "Attach up to 20 files at a time. Remove files and try again.")}</p>
+      )}
     </>
   );
   return (
@@ -337,7 +339,7 @@ function ScopedRootComposer({
       )}
       {taskId && materialControls}
       {!taskId && !project.teamId && (
-        <p role="status">请先在项目设置选择团队，再向团队根节点提交目标。</p>
+        <p role="status">{t("请先在项目设置选择团队，再向团队根节点提交目标。", "Choose a team in Project settings before submitting a goal to the root agent.")}</p>
       )}
       <label className="product-composer-label">
         <span>{taskId ? t("发给根节点", "Message to the root agent") : t("目标", "Goal")}</span>
@@ -390,10 +392,14 @@ function ScopedRootComposer({
         </p>
       )}
       {draft.pending && !busy && (
-        <p role="status">发送结果尚未确认。重试沿用原内容和请求编号，不会另建任务或重复发送。</p>
+        <p role="status">
+          {t("发送结果尚未确认。重试沿用原内容和请求编号，不会另建任务或重复发送。", "Sending is unconfirmed. Retrying uses the same content and request ID without creating a duplicate task or message.")}
+        </p>
       )}
       {sent && (
-        <p role="status">消息已交给根节点，正在重新读取任务；进度和结果以服务端记录为准。</p>
+        <p role="status">
+          {t("消息已交给根节点，正在重新读取任务；进度和结果以服务端记录为准。", "Message sent to the root agent. Reloading the task to show progress and results from the server.")}
+        </p>
       )}
       <footer className="product-title-row">
         <a className="product-button" href={routeHref({ page: "settings", projectId: project.id })}>

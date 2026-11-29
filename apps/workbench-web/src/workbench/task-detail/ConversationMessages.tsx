@@ -1,4 +1,5 @@
 import type { ChatMessage } from "./conversations";
+import { useCopy } from "../../i18n/LanguageProvider";
 import { cn } from "./cn";
 
 export function ConversationMessages({
@@ -8,6 +9,7 @@ export function ConversationMessages({
   messages: readonly ChatMessage[];
   onRetry?: (message: ChatMessage) => void;
 }) {
+  const t = useCopy();
   return (
     <div className="mt-3 min-h-0 flex-1 space-y-3 overflow-auto">
       {messages.map((message) => (
@@ -26,16 +28,18 @@ export function ConversationMessages({
             )}
           >
             <p className="whitespace-pre-wrap">{message.text}</p>
-            {message.textTruncated && <p className="mt-1 text-xs text-[#9AA8BC]">记录已截断</p>}
+            {message.textTruncated && (
+              <p className="mt-1 text-xs text-[#9AA8BC]">{t("记录已截断", "Record truncated")}</p>
+            )}
             {onRetry && message.status === "failed" && (
               <div className="mt-1 flex items-center gap-2">
-                <span className="text-xs text-red-300">发送失败</span>
+                <span className="text-xs text-red-300">{t("发送失败", "Send failed")}</span>
                 <button
                   type="button"
                   onClick={() => onRetry(message)}
                   className="rounded-md border border-[#2A384B] px-2 py-0.5 text-xs text-[#F3F4F7] hover:bg-[#16233A]"
                 >
-                  重试
+                  {t("重试", "Retry")}
                 </button>
               </div>
             )}

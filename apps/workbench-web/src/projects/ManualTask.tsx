@@ -239,7 +239,9 @@ function TaskOutputs({
       retry();
       onChanged();
     } catch (cause) {
-      setFileError(cause instanceof Error ? cause.message : "无法保存结果，请重试。");
+      setFileError(
+        cause instanceof Error ? cause.message : t("无法保存结果，请重试。", "Could not save results. Try again."),
+      );
     } finally {
       saving.current = false;
       setRetryingSave(false);
