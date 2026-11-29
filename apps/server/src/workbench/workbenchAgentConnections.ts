@@ -1,13 +1,15 @@
-import { ProviderInstanceId, type ProviderInstanceConfig } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as ServerConfig from "../config.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerSettingsServiceModule from "../serverSettings.ts";
 import * as SecretResolverCore from "@t3tools/secret-provider-core/server/SecretResolver";
 import { createAgentConnectionRoutes } from "../../../../packages/workbench-adapters/src/http/agents/AgentConnectionRoutes.ts";
+import { AgentConnectionError } from "../../../../packages/workbench-core/src/agents/application/AgentConnections.ts";
 import {
   createT3AgentInstanceStore,
   type T3AgentSecretsPort,
@@ -18,6 +20,15 @@ import { layerAgentConnectionRoutes } from "./agentConnectionsHttp.ts";
 import * as T3AgentDeltaFile from "./t3AgentDeltaFile.ts";
 import { createT3AgentConnections } from "./t3AgentConnections.ts";
 
+class WorkbenchProviderSettingsError extends Schema.TaggedError<WorkbenchProviderSettingsError>()(
+  "WorkbenchProviderSettingsError",
+  { cause: Schema.Defect() },
+) {
+  override get message() {
+    return "Failed to prepare Workbench provider settings.";
+  }
+}
+
 export const createT3AgentSettingsPort = (
   settings: ServerSettingsServiceModule.ServerSettingsService["Service"],
 ): T3AgentSettingsPort => ({
@@ -25,15 +36,28 @@ export const createT3AgentSettingsPort = (
     const all = await Effect.runPromise(settings.getSettings);
     return all.providerInstances[ProviderInstanceId.make(instanceId)];
   },
-  async updateProviderInstanceConfigs(edits) {
-    for (const edit of edits) {
-      const mutation = {
-        operation: "upsert" as const,
-        instanceId: ProviderInstanceId.make(edit.instanceId),
-        instance: edit.config satisfies ProviderInstanceConfig,
-      };
-      await Effect.runPromise(settings.updateProviderInstance(mutation));
-    }
+  async updateProviderInstanceConfigs(edits, beforePersist) {
+    await Effect.runPromise(
+      settings.updateProviderInstances((current) =>
+        Effect.tryPromise({
+          try: async () => {
+            const next = { ...current };
+            for (const edit of edits) {
+              const instanceId = ProviderInstanceId.make(edit.instanceId);
+              const instance = Object.hasOwn(current, instanceId) ? current[instanceId] : undefined;
+              next[instanceId] = await edit.update(instance);
+            }
+            // Validate Workbench edits before writing deltas, and abort the settings write if it fails.
+            await beforePersist();
+            return next;
+          },
+          catch: (cause) =>
+            cause instanceof AgentConnectionError
+              ? cause
+              : new WorkbenchProviderSettingsError({ cause }),
+        }),
+      ),
+    );
   },
 });
 

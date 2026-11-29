@@ -1,5 +1,6 @@
 import {
   ClaudeSettings,
+  defaultInstanceIdForDriver,
   ProviderDriverKind,
   SecretProviderId,
   type ProviderInstanceConfig,
@@ -11,6 +12,7 @@ import * as Schema from "effect/Schema";
 import { AgentConnectionError } from "../../../../packages/workbench-core/src/agents/application/AgentConnections.ts";
 import {
   isInstanceAvailable,
+  type AgentEnvVar,
   type AgentInstance,
   type AgentInstanceModel,
   type AgentLaunchConfig,
@@ -59,11 +61,17 @@ export const emptyWorkbenchAgentDeltas = (): WorkbenchAgentDeltas => ({
   lastCheck: {},
 });
 
+type ProviderInstanceEdit = {
+  instanceId: string;
+  update: (current: ProviderInstanceConfig | undefined) => Promise<ProviderInstanceConfig>;
+};
+
 /** Server-side ports the store binds to; the composition layer wires the real services. */
 export interface T3AgentSettingsPort {
   getProviderInstance(instanceId: string): Promise<ProviderInstanceConfig | undefined>;
   updateProviderInstanceConfigs(
-    edits: ReadonlyArray<{ instanceId: string; config: ProviderInstanceConfig }>,
+    edits: ReadonlyArray<ProviderInstanceEdit>,
+    beforePersist: () => Promise<void>,
   ): Promise<void>;
 }
 
@@ -157,6 +165,46 @@ function launchToConfig(
     throw new AgentConnectionError("invalid_launch_config", "launch");
   }
   return next;
+}
+
+async function mergeEnvironment(
+  instanceId: string,
+  current: ReadonlyArray<StoredEnvVariable>,
+  draft: AgentEnvVar[],
+  baseline: AgentEnvVar[],
+  secrets: T3AgentSecretsPort,
+): Promise<StoredEnvVariable[]> {
+  const storedByName = new Map(current.map((variable) => [variable.name, variable]));
+  const baselineByName = new Map(baseline.map((variable) => [variable.name, variable]));
+  const draftNames = new Set(draft.map((variable) => variable.name));
+  const environment: StoredEnvVariable[] = [];
+  for (const { name, value, secret, previousName } of draft) {
+    const stored = storedByName.get(name);
+    if (previousName !== undefined) {
+      const source = storedByName.get(previousName);
+      if (!source || stored) throw new AgentConnectionError("invalid_env_var", name);
+      const reference = asReference(source.value);
+      if (reference) {
+        environment.push({ name, value: reference, sensitive: true });
+        continue;
+      }
+      const renamedValue = await readStoredEnvValue(instanceId, source, secrets);
+      if (source.valueRedacted && renamedValue.length === 0) {
+        throw new AgentConnectionError("invalid_env_var", name);
+      }
+      environment.push({ name, value: renamedValue, sensitive: true });
+      continue;
+    }
+    const previous = baselineByName.get(name);
+    if (previous?.value === value && previous.secret === secret) {
+      if (stored) environment.push(stored);
+      continue;
+    }
+    environment.push({ name, value, sensitive: secret });
+  }
+  return environment.concat(
+    current.filter((variable) => !baselineByName.has(variable.name) && !draftNames.has(variable.name)),
+  );
 }
 
 export function modelsForInstance(
@@ -274,7 +322,7 @@ export function createT3AgentInstanceStore(deps: T3AgentInstanceStoreDeps): Agen
 
     async save(instances) {
       const deltas = emptyWorkbenchAgentDeltas();
-      const edits: Array<{ instanceId: string; config: ProviderInstanceConfig }> = [];
+      const edits: ProviderInstanceEdit[] = [];
       for (const instance of instances) {
         if (instance.isDefault) deltas.defaultInstanceId = instance.instanceId;
         if (instance.lastCheck) deltas.lastCheck[instance.instanceId] = instance.lastCheck;
@@ -299,60 +347,42 @@ export function createT3AgentInstanceStore(deps: T3AgentInstanceStoreDeps): Agen
         const environmentChanged =
           JSON.stringify(instance.envVars) !== JSON.stringify(before.envVars);
         if (!enabledChanged && !launchChanged && !environmentChanged) continue;
-        const current = await deps.settings.getProviderInstance(instance.instanceId);
-        const storedByName = new Map(
-          (current?.environment ?? []).map((variable) => [variable.name, variable]),
-        );
-        const environment: StoredEnvVariable[] = [];
-        for (const envVar of instance.envVars) {
-          const stored = storedByName.get(envVar.name);
-          if (envVar.previousName !== undefined) {
-            const source = storedByName.get(envVar.previousName);
-            if (!source || stored) throw new AgentConnectionError("invalid_env_var", envVar.name);
-            const reference = asReference(source.value);
-            if (reference) {
-              environment.push({ name: envVar.name, value: reference, sensitive: true });
-              continue;
-            }
-            if (source.valueRedacted && envVar.value.length === 0) {
-              throw new AgentConnectionError("invalid_env_var", envVar.name);
-            }
-          }
-          const previous = before.envVars.find((candidate) => candidate.name === envVar.name);
-          const unchanged = previous?.value === envVar.value && previous.secret === envVar.secret;
-          if (unchanged && stored) {
-            environment.push({ ...stored });
-            continue;
-          }
-          if (envVar.secret) {
-            environment.push({
-              name: envVar.name,
-              value: envVar.value,
-              sensitive: true,
-            });
-            continue;
-          }
-          environment.push({
-            name: envVar.name,
-            value: envVar.value,
-            sensitive: false,
-          });
-        }
+        const driverKind = ProviderDriverKind.make(driver);
         edits.push({
           instanceId: instance.instanceId,
-          config: {
-            ...current,
-            driver: ProviderDriverKind.make(driver),
-            ...(enabledChanged ? { enabled: instance.enabled } : {}),
-            ...(environmentChanged ? { environment } : {}),
-            ...(launchChanged
-              ? { config: launchToConfig(driver, current?.config, instance.launch, before.launch) }
-              : {}),
+          async update(current) {
+            if (
+              current === undefined
+                ? instance.instanceId !== defaultInstanceIdForDriver(driverKind)
+                : current.driver !== driverKind
+            ) {
+              throw new AgentConnectionError("instance_not_found");
+            }
+            return {
+              ...current,
+              driver: driverKind,
+              ...(enabledChanged ? { enabled: instance.enabled } : {}),
+              ...(launchChanged
+                ? { config: launchToConfig(driver, current?.config, instance.launch, before.launch) }
+                : {}),
+              ...(environmentChanged
+                ? {
+                    environment: await mergeEnvironment(
+                      instance.instanceId,
+                      current?.environment ?? [],
+                      instance.envVars,
+                      before.envVars,
+                      deps.secrets,
+                    ),
+                  }
+                : {}),
+            };
           },
         });
       }
-      await deps.deltas.write(deltas);
-      if (edits.length > 0) await deps.settings.updateProviderInstanceConfigs(edits);
+      const writeDeltas = () => deps.deltas.write(deltas);
+      if (edits.length > 0) await deps.settings.updateProviderInstanceConfigs(edits, writeDeltas);
+      else await writeDeltas();
     },
   };
 }

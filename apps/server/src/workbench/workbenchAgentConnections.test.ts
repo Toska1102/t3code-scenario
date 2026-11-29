@@ -5,11 +5,15 @@ import {
   EnvironmentHttpApi,
   ProviderDriverKind,
   ProviderInstanceId,
+  SecretProviderId,
+  SecretProviderKind,
   ServerProvider,
 } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import { SECRET_MASK } from "../../../../packages/workbench-core/src/agents/domain/AgentAvailability.ts";
 import * as Effect from "effect/Effect";
 import * as Context from "effect/Context";
+import * as Fiber from "effect/Fiber";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -28,7 +32,12 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { layerWorkbenchAgentConnections } from "./workbenchAgentConnections.ts";
+import { createT3AgentConnections } from "./t3AgentConnections.ts";
+import { createT3AgentInstanceStore, emptyWorkbenchAgentDeltas } from "./t3AgentInstanceStore.ts";
+import {
+  createT3AgentSettingsPort,
+  layerWorkbenchAgentConnections,
+} from "./workbenchAgentConnections.ts";
 
 const DEV_TOKEN = "synthetic-provider-test-dev-token-long-enough";
 const SECRET = "synthetic-provider-env-credential";
@@ -159,4 +168,122 @@ it.live(
         (app) => Effect.promise(() => app.dispose()),
       );
     }).pipe(Effect.provide(NodeCrypto.layer)),
+);
+
+it.effect("preserves a Settings write that commits while Workbench is preparing to save", () =>
+  Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const instanceId = snapshot.instanceId;
+    const driver = snapshot.driver;
+    const oldReference = {
+      provider: SecretProviderId.make("fixture-vault"),
+      reference: "op://fixture/item/old-key",
+    };
+    const reference = { ...oldReference, reference: "op://fixture/item/new-key" };
+    yield* settings.updateProviderInstance(
+      {
+        operation: "upsert",
+        instanceId,
+        instance: {
+          driver,
+          displayName: "Original account",
+          config: { binaryPath: "original-codex", launchArgs: "--profile original" },
+          environment: [
+            { name: "MODE", value: "original", sensitive: false },
+            { name: "API_KEY", value: oldReference, sensitive: true },
+            { name: "RETIRED", value: "old-mode", sensitive: false },
+          ],
+        },
+      },
+      {
+        secretProviders: {
+          [oldReference.provider]: {
+            kind: SecretProviderKind.make("one_password"),
+            config: { account: "fixture" },
+          },
+        },
+      },
+    );
+
+    const reachedWrite = Promise.withResolvers<void>();
+    const releaseWrite = Promise.withResolvers<void>();
+    const port = createT3AgentSettingsPort(settings);
+    const service = createT3AgentConnections({
+      store: createT3AgentInstanceStore({
+        snapshots: async () => [snapshot],
+        settings: {
+          ...port,
+          async updateProviderInstanceConfigs(...args) {
+            reachedWrite.resolve();
+            await releaseWrite.promise;
+            return port.updateProviderInstanceConfigs(...args);
+          },
+        },
+        secrets: { readStored: async () => undefined, resolveReference: async () => undefined },
+        deltas: { read: async () => emptyWorkbenchAgentDeltas(), write: async () => {} },
+      }),
+    });
+    const workbenchSave = yield* Effect.tryPromise(() =>
+      service.saveInstance(instanceId, {
+        launch: { executable: "workbench-codex", args: "--profile original" },
+        envVars: [
+          { name: "MODE", value: "workbench", secret: false },
+          { name: "API_KEY", value: SECRET_MASK, secret: true },
+          { name: "RETIRED", value: "old-mode", secret: false },
+        ],
+      }),
+    ).pipe(Effect.forkChild({ startImmediately: true }));
+
+    const model = { instanceId, model: "fixture-model" };
+    yield* Effect.gen(function* () {
+      yield* Effect.raceFirst(
+        Effect.promise(() => reachedWrite.promise),
+        Fiber.join(workbenchSave).pipe(
+          Effect.andThen(Effect.die("Workbench save completed before reaching the settings write.")),
+        ),
+      );
+      yield* settings.updateProviderInstance(
+        {
+          operation: "upsert",
+          instanceId,
+          instance: {
+            driver,
+            displayName: "Renamed account",
+            enabled: false,
+            config: { binaryPath: "original-codex", launchArgs: "--profile settings" },
+            environment: [
+              { name: "MODE", value: "original", sensitive: false },
+              { name: "API_KEY", value: reference, sensitive: true },
+              { name: "ADDED", value: "settings", sensitive: false },
+            ],
+          },
+        },
+        { defaultModelSelection: model },
+      );
+    }).pipe(Effect.ensuring(Effect.sync(() => releaseWrite.resolve())));
+    yield* Fiber.join(workbenchSave);
+
+    const saved = yield* ServerSettings.readServerSettingsFromDisk;
+    expect(saved.providerInstances[instanceId]).toMatchObject({
+      displayName: "Renamed account",
+      enabled: false,
+      config: { binaryPath: "workbench-codex", launchArgs: "--profile settings" },
+      environment: [
+        { name: "MODE", value: "workbench", sensitive: false },
+        { name: "API_KEY", value: reference, sensitive: true },
+        { name: "ADDED", value: "settings", sensitive: false },
+      ],
+    });
+    expect(saved.defaultModelSelection).toEqual(model);
+  }).pipe(
+    Effect.provide(
+      ServerSettings.layer.pipe(
+        Layer.provide(ServerSecretStore.layer),
+        Layer.provide(SqlitePersistence.layerMemory),
+        Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-provider-race-" })),
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        Layer.provideMerge(ManagedPolicy.layerTest()),
+      ),
+    ),
+  ),
 );

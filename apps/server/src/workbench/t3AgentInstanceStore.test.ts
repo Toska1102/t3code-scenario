@@ -48,8 +48,11 @@ export function settingsFixture(
     async getProviderInstance(instanceId) {
       return current[instanceId];
     },
-    async updateProviderInstanceConfigs(edits) {
-      for (const edit of edits) current[edit.instanceId] = edit.config;
+    async updateProviderInstanceConfigs(edits, beforePersist) {
+      const next: Record<string, ProviderInstanceConfig> = {};
+      for (const { instanceId, update } of edits) next[instanceId] = await update(current[instanceId]);
+      await beforePersist();
+      Object.assign(current, next);
     },
     configs: () => current,
   };
@@ -451,7 +454,7 @@ describe("T3 agent instance store", () => {
       expect(settings.configs().codex!.environment).toEqual([
         { name: "API_KEY", value: "", sensitive: true, valueRedacted: true },
       ]);
-      if (stage === "delta") expect(settingsUpdate).not.toHaveBeenCalled();
+      if (stage === "delta") expect(deltas.current()).toEqual(emptyWorkbenchAgentDeltas());
     },
   );
 
@@ -475,9 +478,7 @@ describe("T3 agent instance store", () => {
       environment: [{ name: "API_KEY", value: "synthetic-rotated", sensitive: true }],
       config: { binaryPath: "/opt/tools/codex-new", launchArgs: "--profile new" },
     };
-    await settings.updateProviderInstanceConfigs([
-      { instanceId: "codex", config: concurrentConfig },
-    ]);
+    settings.configs().codex = concurrentConfig;
     const settingsUpdate = vi.spyOn(settings, "updateProviderInstanceConfigs");
 
     await store.save(instances);
@@ -522,11 +523,8 @@ describe("T3 agent instance store", () => {
       enabled: false,
       config: { binaryPath: "/opt/tools/claude-new" },
     };
-    await settings.updateProviderInstanceConfigs([
-      { instanceId: "codex", config: concurrentConfig },
-      { instanceId: "claudeAgent", config: otherConfig },
-    ]);
-    const settingsUpdate = vi.spyOn(settings, "updateProviderInstanceConfigs");
+    settings.configs().codex = concurrentConfig;
+    settings.configs().claudeAgent = otherConfig;
     const expectedConfig = {
       ...concurrentConfig,
       config: {
@@ -538,9 +536,6 @@ describe("T3 agent instance store", () => {
 
     await store.save(instances);
 
-    expect(settingsUpdate).toHaveBeenCalledExactlyOnceWith([
-      { instanceId: "codex", config: expectedConfig },
-    ]);
     expect(settings.configs()).toEqual({ codex: expectedConfig, claudeAgent: otherConfig });
   });
 
