@@ -223,7 +223,12 @@ it.effect(
                   execution("independent"),
                 ],
                 reviews: [
-                  { id: "editorial", title: "Editorial", stepId: "draft", dependsOn: ["draft"] },
+                  new SnapshotReview({
+                    id: "editorial",
+                    title: "Editorial",
+                    stepId: "draft",
+                    dependsOn: ["draft"],
+                  }),
                 ],
               }),
               input: {},
@@ -810,12 +815,12 @@ it.effect(
             workbenchExecutor.name,
             new ExecutorPayload({
               snapshot: snapshot({
-                review: {
+                review: new SnapshotReview({
                   title: "Approve",
                   stepId: "draft",
                   reviewerId: "reviewer",
                   ownerNodeId: "owner",
-                },
+                }),
               }),
               input: { topic: "Report" },
               materials: {
