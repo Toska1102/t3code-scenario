@@ -3,6 +3,7 @@ import { act } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { fillInput, renderDom } from "../../test/renderDom";
+import { WorkbenchSession, getInitialSession } from "../WorkbenchSession";
 import { ProductApp } from "./ProductApp";
 
 it("keeps the workflow description and successful uploads when one attachment fails", async () => {
@@ -78,6 +79,65 @@ it("keeps the workflow description and successful uploads when one attachment fa
   });
   expect(attempts[1]).toEqual(attempts[0]);
   expect(uploaded).toEqual(["good.txt", "broken.txt", "fixed.txt"]);
+});
+
+it("restores an uncertain draft creation after reload and clears a definitive rejection", async () => {
+  const route = "/#/projects/reload-draft/new-workflow";
+  window.history.replaceState({}, "", route);
+  let sessionId = "session-a";
+  let requestReplayScope = "scope-a";
+  const attempts: Array<{ description: string; submissionKey: string }> = [];
+  using _transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (path === "/api/auth/session")
+      return Response.json({ authenticated: true, sessionId, requestReplayScope });
+    if (path.endsWith("/projects/reload-draft"))
+      return Response.json({ id: "reload-draft", name: "Project", teamId: null, workDirectory: null });
+    if (path.endsWith("/workflows") && init?.method === "POST") {
+      attempts.push(JSON.parse(String(init.body)));
+      expect(new Headers(init.headers).get("x-t3-request-replay-scope")).toBe("scope-a");
+      if (attempts.length === 1) throw new TypeError("Lost draft response");
+      if (attempts.length === 2)
+        return Response.json({ error: { code: "invalid_request", message: "Draft refused" } }, { status: 400 });
+      return Response.json({ ok: true, value: { id: "created-after-repair", revision: 1 } });
+    }
+    return new Promise<Response>(() => {});
+  });
+  async function open() {
+    const initial = await getInitialSession();
+    return renderDom(<WorkbenchSession initial={initial}><ProductApp /></WorkbenchSession>);
+  }
+  {
+    await using screen = await open();
+    const prompt = () => screen.container.querySelector<HTMLTextAreaElement>("textarea")!;
+    await vi.waitFor(() => expect(prompt()).toBeTruthy());
+    await fillInput(prompt(), "Original draft");
+    await act(() => screen.container.querySelector("form")!.requestSubmit());
+    await vi.waitFor(() => expect(screen.container.textContent).toContain("Lost draft response"));
+  }
+  expect(Object.keys(sessionStorage).some((key) => key.includes('"reload-draft"'))).toBe(true);
+  sessionId = "session-foreign";
+  requestReplayScope = "scope-foreign";
+  {
+    await using screen = await open();
+    await vi.waitFor(() => expect(screen.container.querySelector("textarea")?.value).toBe(""));
+  }
+  sessionId = "session-a-rotated";
+  requestReplayScope = "scope-a";
+  await using screen = await open();
+  const prompt = () => screen.container.querySelector<HTMLTextAreaElement>("textarea")!;
+  await vi.waitFor(() => expect(prompt()?.value).toBe("Original draft"));
+  expect(prompt().disabled).toBe(true);
+  await act(() => screen.container.querySelector("form")!.requestSubmit());
+  await vi.waitFor(() => expect(screen.container.textContent).toContain("Draft refused"));
+  expect(attempts[1]).toEqual(attempts[0]);
+  expect(prompt().disabled).toBe(false);
+  expect(Object.keys(sessionStorage).some((key) => key.includes('"reload-draft"'))).toBe(false);
+  await fillInput(prompt(), "Repaired draft");
+  await act(() => screen.container.querySelector("form")!.requestSubmit());
+  await vi.waitFor(() => expect(window.location.hash).toContain("/workflows/created-after-repair/"));
+  expect(attempts[2]?.description).toBe("Repaired draft");
+  expect(attempts[2]?.submissionKey).not.toBe(attempts[0]?.submissionKey);
 });
 
 it("returns a project opened from the team overview to the unassigned list and keeps working empty-state actions", async () => {

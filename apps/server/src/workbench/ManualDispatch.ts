@@ -75,6 +75,7 @@ export class ManualDispatch extends Context.Service<
       command: FirstSubmission,
       actor: string,
       confirmedBy: string,
+      replaySessionId?: string,
     ) => Effect.Effect<{ taskId: string; runId: string }, ManualDispatchError>;
   }
 >()("t3/workbench/ManualDispatch") {}
@@ -256,6 +257,7 @@ const make = Effect.gen(function* () {
       command: Submission,
       actor: string,
       confirmedBy = actor,
+      replaySessionId?: string,
     ) {
       const draftRevision = "draftRevision" in command ? command.draftRevision : undefined;
       const first = !("version" in command);
@@ -273,14 +275,27 @@ const make = Effect.gen(function* () {
           code: "invalid_request",
           message: "Invalid manual dispatch request.",
         });
-      const dispatchKey = submissionKey(command, actor);
-      const receiptKey = `workbench/manual-receipt/${dispatchKey}`;
+      const dispatchKey = replaySessionId
+        ? `manual-first-session/${JSON.stringify([replaySessionId, command.projectId, command.workflowId, command.requestId])}`
+        : submissionKey(command, actor);
       const submission = fingerprint(command);
       const workflowStore = yield* io(() => openSqliteWorkflowStore(db, command.projectId));
       const existing = Effect.gen(function* () {
-        const known = yield* store.byKey(dispatchKey);
+        let known = yield* store.byKey(dispatchKey);
+        if (!known && replaySessionId) {
+          const legacy = yield* store.byKey(submissionKey(command, actor));
+          if (legacy) {
+            const versionMatch = /\/v([1-9]\d*)$/.exec(legacy.workflowVersionId);
+            const version = versionMatch
+              ? yield* io(() =>
+                  workflowStore.getVersion(command.workflowId, Number(versionMatch[1])),
+                )
+              : undefined;
+            if (version?.confirmedBy === confirmedBy) known = legacy;
+          }
+        }
         if (known) {
-          const receipt = yield* keys.get(receiptKey);
+          const receipt = yield* keys.get(`workbench/manual-receipt/${known.dispatchKey}`);
           if (receipt !== submission)
             return yield* new ManualDispatchError({
               status: 409,
@@ -484,7 +499,7 @@ const make = Effect.gen(function* () {
                     materialIds,
                     submittedBy: actor,
                   });
-                  yield* keys.set(receiptKey, submission);
+                  yield* keys.set(`workbench/manual-receipt/${dispatchKey}`, submission);
                   if (materialIds.length && Option.isSome(files))
                     yield* files.value
                       .reserve({
@@ -515,7 +530,7 @@ const make = Effect.gen(function* () {
       if (!registered.task.runId) yield* enabled;
       const launched = yield* dispatch
         .dispatch({
-          dispatchKey,
+          dispatchKey: registered.task.dispatchKey,
           form: registered.form,
           input: registered.task.input,
           snapshot: registered.task.snapshot,

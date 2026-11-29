@@ -22,6 +22,7 @@ import {
   openSqliteWorkflowStore,
   WorkflowScopeError,
   WorkflowHistoryTooLarge,
+  WorkflowSubmissionConflict,
 } from "../../../../packages/workbench-adapters/src/sqlite/workflowStore.ts";
 
 export class WorkflowRequestError extends Schema.TaggedError<WorkflowRequestError>()(
@@ -60,12 +61,14 @@ export class WorkbenchWorkflows extends Context.Service<
     readonly execute: (
       command: WorkflowCommand,
       actor: string,
+      replayIdentity: string,
     ) => Effect.Effect<unknown, WorkflowRequestError>;
   }
 >()("t3/workbench/WorkbenchWorkflows") {}
 
 const isWorkflowScopeError = Schema.is(WorkflowScopeError);
 const isWorkflowHistoryTooLarge = Schema.is(WorkflowHistoryTooLarge);
+const isWorkflowSubmissionConflict = Schema.is(WorkflowSubmissionConflict);
 const isWorkflowRevisionConflict = Schema.is(WorkflowRevisionConflict);
 const isWorkflowDispatchUnsupported = Schema.is(WorkflowDispatchUnsupported);
 
@@ -78,6 +81,7 @@ export const layer = Layer.effect(
     const execute = Effect.fn("WorkbenchWorkflows.execute")(function* (
       command: WorkflowCommand,
       actor: string,
+      replayIdentity: string,
     ) {
       const id = yield* random.uuidV4();
       const timestamp = DateTime.formatIso(yield* DateTime.now);
@@ -94,7 +98,10 @@ export const layer = Layer.effect(
               ? await generatorForProject(context.project)
               : generator;
           const service = createWorkflowService({
-            store,
+            store: {
+              ...store,
+              createDraft: (draft, key) => store.createDraft(draft, key, replayIdentity),
+            },
             ...(scopedGenerator ? { generator: scopedGenerator } : {}),
             currentTeamGraph: async () => store.context().teamGraph,
             actor: () => actor,
@@ -172,6 +179,12 @@ export const layer = Layer.effect(
           }
         },
         catch: (cause) => {
+          if (isWorkflowSubmissionConflict(cause))
+            return new WorkflowRequestError({
+              status: 409,
+              code: "workflow.submission.conflict",
+              message: "无法重放这次草稿提交。请检查项目中的工作流后重试。",
+            });
           if (isWorkflowScopeError(cause))
             return new WorkflowRequestError({
               status: 404,

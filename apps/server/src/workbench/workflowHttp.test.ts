@@ -2,6 +2,7 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  AUTH_REQUEST_REPLAY_SCOPE_HEADER,
   AuthSettingsWriteScope,
   AuthOrchestrationReadScope,
   AuthOrchestrationOperateScope,
@@ -54,6 +55,22 @@ it.live(
         subject: "actual-admin",
         scopes: [AuthSettingsWriteScope],
       });
+      const rotated = yield* auth.issueSession({
+        subject: "actual-admin",
+        scopes: [AuthSettingsWriteScope],
+      });
+      const otherPrincipal = yield* auth.issueSession({
+        subject: "another-admin",
+        scopes: [AuthSettingsWriteScope],
+      });
+      const pairingA = yield* auth.issueSession({
+        subject: "one-time-token",
+        scopes: [AuthSettingsWriteScope],
+      });
+      const pairingB = yield* auth.issueSession({
+        subject: "one-time-token",
+        scopes: [AuthSettingsWriteScope],
+      });
       const operator = yield* auth.issueSession({
         subject: "operator",
         scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
@@ -62,6 +79,12 @@ it.live(
         subject: "reader",
         scopes: [AuthOrchestrationReadScope],
       });
+      const replayScope = yield* auth.requestReplayScope(session);
+      expect(yield* auth.requestReplayScope(rotated)).toBe(replayScope);
+      expect(yield* auth.requestReplayScope(otherPrincipal)).not.toBe(replayScope);
+      expect(yield* auth.requestReplayScope(pairingA)).not.toBe(
+        yield* auth.requestReplayScope(pairingB),
+      );
       const directory = yield* filesystem.makeTempDirectoryScoped({ prefix: "workflow-http-" });
       const dbPath = path.join(directory, "statev2.sqlite");
       let db = new NodeSqlite.DatabaseSync(dbPath);
@@ -137,11 +160,21 @@ it.live(
       let { handler, dispose } = routes();
       yield* Effect.promise(async () => {
         const base = "/api/workbench/projects/project/workflows";
-        const request = (path: string, method = "GET", body?: unknown, token = session.token) =>
+        const request = (
+          path: string,
+          method = "GET",
+          body?: unknown,
+          token = session.token,
+          expectedScope?: string,
+        ) =>
           handler(
             new Request(`http://localhost${path}`, {
               method,
-              headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+              headers: {
+                authorization: `Bearer ${token}`,
+                "content-type": "application/json",
+                ...(expectedScope ? { [AUTH_REQUEST_REPLAY_SCOPE_HEADER]: expectedScope } : {}),
+              },
               ...(body === undefined ? {} : { body: JSON.stringify(body) }),
             }),
             Context.empty(),
@@ -186,8 +219,44 @@ it.live(
           expect(created.ok).toBe(true);
           if (!created.ok) return;
           const draft = created.value;
-          const retry = await client.createWorkflowDraft({ description: "retry", materials: [] });
-          expect(retry).toEqual(created);
+          const creation = {
+            submissionKey: "create-once",
+            description: "Review candidates",
+            materials: [],
+          };
+          const retry = await request(base, "POST", creation, rotated.token, replayScope);
+          expect(await retry.json()).toEqual(created);
+          const staleTab = await request(base, "POST", creation, otherPrincipal.token, replayScope);
+          expect(staleTab.status).toBe(409);
+          expect(await staleTab.json()).toMatchObject({
+            error: { code: "auth.replayScope.changed" },
+          });
+          const mismatch = await request(base, "POST", { ...creation, description: "Changed" });
+          expect(mismatch.status).toBe(409);
+          expect(await mismatch.json()).toMatchObject({
+            error: { code: "workflow.submission.conflict" },
+          });
+          db.prepare("INSERT INTO workbench_workflow_submissions VALUES(?,?,?)").run(
+            "project",
+            "legacy-creation",
+            draft.id,
+          );
+          const legacy = await request(base, "POST", {
+            ...creation,
+            submissionKey: "legacy-creation",
+          });
+          expect(legacy.status).toBe(409);
+          expect(await legacy.json()).not.toHaveProperty("value");
+          const isolatedIds = new Set([draft.id]);
+          for (const principal of [otherPrincipal, pairingA, pairingB]) {
+            const response = await request(base, "POST", creation, principal.token);
+            expect(response.status).toBe(200);
+            const body = await response.json();
+            expect(isolatedIds.has(body.value.id)).toBe(false);
+            isolatedIds.add(body.value.id);
+            const repeat = await request(base, "POST", creation, principal.token);
+            expect(await repeat.json()).toEqual(body);
+          }
           const snapshot = await client.loadEditor(draft.id);
           expect(snapshot.teamGraph).toMatchObject({
             teamId: "team",
@@ -292,8 +361,8 @@ it.live(
             fetch: transport,
             submissionKey: "create-once",
           });
-          const replayed = await afterRestart.createWorkflowDraft({ materials: [] });
-          expect(replayed).toMatchObject({ ok: true, value: { id: draft.id } });
+          const replayed = await request(base, "POST", creation, rotated.token, replayScope);
+          expect(await replayed.json()).toMatchObject({ ok: true, value: { id: draft.id } });
           expect(await afterRestart.confirmDraft(input)).toEqual(confirmation);
           expect(await afterRestart.getDispatchDefinition(draft.id, 1)).toEqual(dispatch);
           expect(await afterRestart.listHistory(draft.id)).toHaveLength(1);

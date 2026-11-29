@@ -1,4 +1,7 @@
-import { ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts";
+import {
+  AUTH_REQUEST_REPLAY_SCOPE_HEADER,
+  ORCHESTRATION_PROTOCOL_HEADER,
+} from "@t3tools/contracts";
 
 export const browserApiCorsAllowedMethods = [
   "GET",
@@ -17,6 +20,7 @@ export const browserApiCorsAllowedHeaders = [
   "x-workbench-filename",
   "idempotency-key",
   "x-workbench-replaces",
+  AUTH_REQUEST_REPLAY_SCOPE_HEADER,
   ORCHESTRATION_PROTOCOL_HEADER,
 ] as const;
 

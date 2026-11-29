@@ -44,6 +44,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerConfig from "../config.ts";
 import * as EnvironmentAuthPolicy from "./EnvironmentAuthPolicy.ts";
 import * as PairingGrantStore from "./PairingGrantStore.ts";
+import * as PayloadSigner from "./PayloadSigner.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 import * as SessionStore from "./SessionStore.ts";
 import { REUSABLE_DEV_SESSION_EXPIRES_AT, resolveReusableDevAuth } from "./ReusableDevAuth.ts";
@@ -96,6 +97,20 @@ const RENEWABLE_ACCESS_TOKEN_TTL = Duration.hours(1);
 const RENEWABLE_SESSION_WINDOW = Duration.days(30);
 const PAIRING_LINK_SUBJECT = "one-time-token";
 
+// These subjects describe how a credential was issued and can be shared by unrelated clients.
+const sharedCredentialSubjects = new Set([
+  "browser",
+  "cli",
+  DEFAULT_SESSION_SUBJECT,
+  "desktop-bootstrap",
+  INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT,
+  PAIRING_LINK_SUBJECT,
+  CLOUD_CONNECT_SUBJECT,
+  "reusable-dev-token",
+  "reusable-dev-token-child",
+  MCP_CLIENT_SUBJECT,
+]);
+
 export interface McpClientSession {
   readonly sessionId: AuthSessionId;
   readonly label: string;
@@ -120,6 +135,13 @@ export interface AuthenticatedSession {
   readonly proofKeyThumbprint?: string;
   readonly expiresAt?: DateTime.DateTime;
 }
+
+export const requestReplayIdentity = (session: Pick<AuthenticatedSession, "subject" | "sessionId">) =>
+  !session.subject.trim() ||
+  sharedCredentialSubjects.has(session.subject) ||
+  session.subject.startsWith(MCP_APPROVAL_SUBJECT_PREFIX)
+    ? (["session", session.sessionId] as const)
+    : (["subject", session.subject] as const);
 
 const serverAuthInternalErrorContext = {
   cause: Schema.Defect(),
@@ -503,6 +525,7 @@ export class EnvironmentAuth extends Context.Service<
   EnvironmentAuth,
   {
     readonly getDescriptor: () => Effect.Effect<ServerAuthDescriptor>;
+    readonly requestReplayScope: (session: AuthenticatedSession) => Effect.Effect<string>;
     readonly getSessionState: (
       request: HttpServerRequest.HttpServerRequest,
     ) => Effect.Effect<AuthSessionState, ServerAuthInternalError>;
@@ -829,6 +852,11 @@ export const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
   const devAuth = resolveReusableDevAuth(config);
+  const replaySigner = yield* PayloadSigner.fromSecret(
+    yield* secretStore.getOrCreateRandom("request-replay-scope", 32),
+  );
+  const requestReplayScope: EnvironmentAuth["Service"]["requestReplayScope"] = (session) =>
+    replaySigner.sign(JSON.stringify(requestReplayIdentity(session)));
 
   const authenticateToken = (
     token: string,
@@ -935,16 +963,20 @@ export const make = Effect.gen(function* () {
 
   const getSessionState: EnvironmentAuth["Service"]["getSessionState"] = (request) =>
     authenticateRequest(request).pipe(
-      Effect.map(
-        (session) =>
-          ({
-            authenticated: true,
-            auth: descriptor,
-            ...authScopeResponse(session.scopes),
-            sessionMethod: session.method,
-            sessionId: session.sessionId,
-            ...(session.expiresAt ? { expiresAt: DateTime.toUtc(session.expiresAt) } : {}),
-          }) satisfies AuthSessionState,
+      Effect.flatMap((session) =>
+        Effect.map(
+          requestReplayScope(session),
+          (scope) =>
+            ({
+              authenticated: true,
+              auth: descriptor,
+              ...authScopeResponse(session.scopes),
+              sessionMethod: session.method,
+              sessionId: session.sessionId,
+              requestReplayScope: scope,
+              ...(session.expiresAt ? { expiresAt: DateTime.toUtc(session.expiresAt) } : {}),
+            }) satisfies AuthSessionState,
+        ),
       ),
       Effect.catchIf(isServerAuthCredentialError, () =>
         Effect.succeed({
@@ -1769,6 +1801,7 @@ export const make = Effect.gen(function* () {
       return Effect.succeed(descriptor);
     }),
     getSessionState,
+    requestReplayScope,
     createBrowserSession,
     exchangeBootstrapCredentialForAccessToken,
     renewAccessToken,

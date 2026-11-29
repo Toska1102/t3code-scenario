@@ -1,4 +1,5 @@
 import {
+  AUTH_REQUEST_REPLAY_SCOPE_HEADER,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthSettingsWriteScope,
@@ -72,6 +73,12 @@ const handle = Effect.fn("workbench.workflows.http")(function* () {
     );
   }
   const session = admitted.success;
+  const expectedScope = request.headers[AUTH_REQUEST_REPLAY_SCOPE_HEADER];
+  if (expectedScope !== undefined && expectedScope !== (yield* auth.requestReplayScope(session)))
+    return json(
+      { error: { code: "auth.replayScope.changed", message: "登录身份已更改。请刷新后继续。" } },
+      409,
+    );
   const scope = AuthSettingsWriteScope;
   if (!session.scopes.includes(scope))
     return json(
@@ -121,6 +128,9 @@ const handle = Effect.fn("workbench.workflows.http")(function* () {
         { ...scope, ...decoded.success },
         session.subject,
         `${session.subject}:${session.sessionId}`,
+        EnvironmentAuth.requestReplayIdentity(session)[0] === "session"
+          ? session.sessionId
+          : undefined,
       ),
     );
   }
@@ -245,7 +255,13 @@ const handle = Effect.fn("workbench.workflows.http")(function* () {
     } else return json({ error: { code: "not_found" } }, 404);
   }
   const service = yield* WorkbenchWorkflows.WorkbenchWorkflows;
-  return yield* service.execute(command, `${session.subject}:${session.sessionId}`).pipe(
+  const replayIdentity = JSON.stringify(EnvironmentAuth.requestReplayIdentity(session));
+  const operation = service.execute(
+    command,
+    `${session.subject}:${session.sessionId}`,
+    replayIdentity,
+  );
+  return yield* operation.pipe(
     Effect.map((body) => {
       const problems =
         isObject(body) && body.ok === false && Array.isArray(body.problems) ? body.problems : [];

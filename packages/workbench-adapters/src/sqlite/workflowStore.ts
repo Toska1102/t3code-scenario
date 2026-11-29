@@ -22,6 +22,11 @@ export class WorkflowScopeError extends Schema.TaggedError<WorkflowScopeError>()
   { message: Schema.String },
 ) {}
 
+export class WorkflowSubmissionConflict extends Schema.TaggedError<WorkflowSubmissionConflict>()(
+  "WorkflowSubmissionConflict",
+  {},
+) {}
+
 export class WorkflowHistoryTooLarge extends Schema.TaggedError<WorkflowHistoryTooLarge>()(
   "WorkflowHistoryTooLarge",
   { message: Schema.String },
@@ -69,6 +74,12 @@ export function openSqliteWorkflowStore(db: NodeSqlite.DatabaseSync, projectId: 
   CREATE TABLE IF NOT EXISTS workbench_workflow_submissions (
     project_id TEXT NOT NULL REFERENCES workbench_projects(id), submission_key TEXT NOT NULL,
     workflow_id TEXT NOT NULL REFERENCES workbench_workflow_drafts(id), PRIMARY KEY(project_id,submission_key)
+  );
+  CREATE TABLE IF NOT EXISTS workbench_workflow_creation_receipts (
+    project_id TEXT NOT NULL REFERENCES workbench_projects(id),
+    replay_identity TEXT NOT NULL, submission_key TEXT NOT NULL, fingerprint TEXT NOT NULL,
+    workflow_id TEXT NOT NULL REFERENCES workbench_workflow_drafts(id),
+    PRIMARY KEY(project_id,replay_identity,submission_key)
   );
   CREATE TABLE IF NOT EXISTS workbench_workflow_versions (
     workflow_id TEXT NOT NULL REFERENCES workbench_workflow_drafts(id),
@@ -256,8 +267,37 @@ export function openSqliteWorkflowStore(db: NodeSqlite.DatabaseSync, projectId: 
   return {
     context,
     nextVersionNumber,
-    createDraft: async (draft, key) =>
+    createDraft: async (draft: WorkflowDraft, key?: string, replayIdentity?: string) =>
       transaction(() => {
+        if (key && replayIdentity !== undefined) {
+          const fingerprint = JSON.stringify([draft.name, draft.description, draft.materials]);
+          const receipt = db
+            .prepare(
+              "SELECT workflow_id AS id, fingerprint FROM workbench_workflow_creation_receipts WHERE project_id=? AND replay_identity=? AND submission_key=?",
+            )
+            .get(projectId, replayIdentity, key) as { id: string; fingerprint: string } | undefined;
+          if (receipt) {
+            if (receipt.fingerprint !== fingerprint) throw new WorkflowSubmissionConflict({});
+            return getDraft(receipt.id)!;
+          }
+          // Legacy receipts cannot be assigned to an authenticated principal.
+          const legacy = db
+            .prepare(
+              "SELECT 1 FROM workbench_workflow_submissions WHERE project_id=? AND submission_key=?",
+            )
+            .get(projectId, key);
+          if (legacy) throw new WorkflowSubmissionConflict({});
+          if (!compareAndSet(draft, null))
+            throw new WorkflowScopeError({ message: "工作流已存在。" });
+          db.prepare("INSERT INTO workbench_workflow_creation_receipts VALUES(?,?,?,?,?)").run(
+            projectId,
+            replayIdentity,
+            key,
+            fingerprint,
+            draft.id,
+          );
+          return draft;
+        }
         const previous = key
           ? (db
               .prepare(

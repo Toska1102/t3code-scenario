@@ -7,6 +7,7 @@ import { workflowApiPath } from "../../../../packages/workbench-contracts/src/wo
 import type { FirstDispatchPreview } from "../../../../packages/workbench-contracts/src/workflow/dispatch";
 import { workbenchFetch } from "../http";
 import { readResponse } from "../projects/productClient";
+import { workflowReplayHeaders } from "../projects/workflowReplay";
 
 export type ManualDispatchInput = typeof ManualDispatchRequest.Type;
 export type FirstDispatchInput = typeof FirstDispatchRequest.Type;
@@ -29,8 +30,9 @@ export function dispatchDraft(
   workflowId: string,
   input: FirstDispatchInput,
   signal: AbortSignal,
+  requestReplayScope?: string,
 ) {
-  return submit(firstDispatchPath(projectId, workflowId), input, signal);
+  return submit(firstDispatchPath(projectId, workflowId), input, signal, requestReplayScope);
 }
 
 function dispatchPath(projectId: string, workflowId: string, version: string) {
@@ -71,13 +73,14 @@ async function submit(
   path: string,
   input: FirstDispatchInput | ManualDispatchInput,
   signal?: AbortSignal,
+  requestReplayScope?: string,
 ) {
   const receipt = await readResponse<{ taskId: string; runId: string }>(
     await workbenchFetch(path, {
       method: "POST",
       credentials: "same-origin",
       cache: "no-store",
-      headers: { "content-type": "application/json" },
+      headers: workflowReplayHeaders(requestReplayScope),
       body: JSON.stringify(input),
       ...(signal ? { signal } : {}),
     }),

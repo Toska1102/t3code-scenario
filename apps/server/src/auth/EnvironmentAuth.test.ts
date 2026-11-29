@@ -1026,6 +1026,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           headers: { host: "localhost:13773", origin: "http://localhost:13773" },
         } as never);
         expect(own.sessionId).toBe(session.sessionId);
+        expect(own.requestReplayScope).toBe(yield* serverAuth.requestReplayScope(session));
 
         const otherPort = yield* Effect.flip(
           post({ origin: "http://localhost:3000", "sec-fetch-site": "same-site" }),

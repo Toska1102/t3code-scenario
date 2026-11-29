@@ -1,4 +1,5 @@
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Schema from "effect/Schema";
 import {
   useCallback,
   useEffect,
@@ -13,7 +14,6 @@ import { ProjectBreadcrumb, ResourceMessage } from "../product-shell/ProductShel
 import { useCopy } from "../i18n/LanguageProvider";
 import { createWorkbenchFilesClient } from "../files/filesClient";
 import { createMaterialsDraftController } from "../files/materialsDraftController";
-import type { WorkflowMaterial } from "../../../../packages/workbench-contracts/src/project/types";
 import { productClient } from "./productClient";
 import type { ProductMounts, ProjectTask, WorkflowLink } from "./productMounts";
 import { routeHref, type TaskDestination } from "./productRoutes";
@@ -22,6 +22,9 @@ import { RootGoalComposer } from "./RootGoalComposer";
 import { rootStatus } from "./RootGoalContent";
 import { projectTaskRoute, useProjectTasks } from "./useProjectTasks";
 
+import { useWorkbenchIdentity } from "../WorkbenchSession";
+import { hasPendingFirstDispatch } from "./pendingDispatch";
+import { createPendingWorkflowStore } from "./workflowReplay";
 import { WorkflowRuntimeSetup } from "./WorkflowRuntimeSetup";
 
 function focusWorkflow(node: HTMLElement | null) {
@@ -71,6 +74,7 @@ export function ProjectDetail({
   onSettings: () => void;
 }) {
   const t = useCopy();
+  const identity = useWorkbenchIdentity();
   const load = useCallback(
     async (signal: AbortSignal) => {
       const [project, teams] = await Promise.all([
@@ -450,7 +454,9 @@ export function ProjectDetail({
                               page: "dispatch",
                               projectId,
                               workflowId: workflow.id,
-                              version: workflow.version,
+                              version: hasPendingFirstDispatch(identity, projectId, workflow.id)
+                                ? "draft"
+                                : workflow.version,
                             })}
                           >
                             {t("用此流程派发", "Dispatch using this workflow")}
@@ -494,24 +500,31 @@ export function ProjectDetail({
   );
 }
 
-const pendingCompositions = new Map<
-  string,
-  { submissionKey: string; prompt: string; materials: WorkflowMaterial[] }
->();
+const pendingCompositions = createPendingWorkflowStore(
+  Schema.decodeUnknownSync(
+    Schema.Struct({
+      submissionKey: Schema.NonEmptyString,
+      prompt: Schema.NonEmptyString,
+      materials: Schema.Array(Schema.Struct({ id: Schema.String, fileName: Schema.String })),
+    }),
+  ),
+);
 
 export function WorkflowComposer({
   projectId,
   projectName,
   composerKey,
+  durable,
   mounts,
 }: {
   projectId: string;
   projectName: string;
   composerKey: string;
+  durable: boolean;
   mounts: ProductMounts;
 }) {
   const t = useCopy();
-  const [original] = useState(() => pendingCompositions.get(composerKey));
+  const [original] = useState(() => pendingCompositions.read(composerKey, durable));
   const [materials] = useState(() =>
     createMaterialsDraftController({
       staged:
@@ -554,6 +567,11 @@ export function WorkflowComposer({
     setBusy(true);
     setError(undefined);
     setFileErrors(new Map());
+    const replaying = submission.current !== undefined;
+    const clearSubmission = (key: string) => {
+      if (pendingCompositions.read(composerKey, durable)?.submissionKey === key)
+        pendingCompositions.write(composerKey, undefined, durable);
+    };
     try {
       await materials.upload(files.upload);
       if (abandoned.current) return;
@@ -567,10 +585,10 @@ export function WorkflowComposer({
         ),
       };
       const attempt = submission.current;
-      pendingCompositions.set(composerKey, attempt);
+      pendingCompositions.write(composerKey, attempt, durable);
       setLocked(true);
       const result = await mounts.createWorkflow({ projectId, ...attempt });
-      if (pendingCompositions.get(composerKey) === attempt) pendingCompositions.delete(composerKey);
+      clearSubmission(attempt.submissionKey);
       if (!result.ok) {
         submission.current = undefined;
         if (abandoned.current) {
@@ -599,6 +617,18 @@ export function WorkflowComposer({
           version: result.value.version,
         });
     } catch (cause) {
+      const code = cause && typeof cause === "object" && "code" in cause ? cause.code : undefined;
+      if (
+        submission.current &&
+        (code === "invalid_request" ||
+          code === "workflow.notFound" ||
+          code === "workflow.submission.conflict" ||
+          (!replaying && (code === "scope_required" || code === "unauthenticated")))
+      ) {
+        clearSubmission(submission.current.submissionKey);
+        submission.current = undefined;
+        if (!abandoned.current) setLocked(false);
+      }
       if (!abandoned.current)
         setError(
           cause instanceof Error

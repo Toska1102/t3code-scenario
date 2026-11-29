@@ -530,6 +530,8 @@ export const AuthCreatePairingCredentialInput = Schema.Union([
 ]);
 export type AuthCreatePairingCredentialInput = typeof AuthCreatePairingCredentialInput.Type;
 
+export const AUTH_REQUEST_REPLAY_SCOPE_HEADER = "x-t3-request-replay-scope";
+
 export const AuthSessionState = Schema.Struct({
   authenticated: Schema.Boolean,
   auth: ServerAuthDescriptor,
@@ -538,6 +540,8 @@ export const AuthSessionState = Schema.Struct({
   sessionMethod: Schema.optionalKey(ServerAuthSessionMethod),
   /** This client's own session, so it can tell what it did from what another client did. */
   sessionId: Schema.optionalKey(AuthSessionId),
+  /** Opaque environment-local namespace for authenticated mutation retries. */
+  requestReplayScope: Schema.optionalKey(Schema.NonEmptyString),
   expiresAt: Schema.optionalKey(Schema.DateTimeUtc),
 });
 export type AuthSessionState = typeof AuthSessionState.Type;

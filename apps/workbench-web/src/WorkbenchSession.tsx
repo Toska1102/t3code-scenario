@@ -42,6 +42,9 @@ export async function getInitialSession(): Promise<ProductIdentity & { problem?:
     return {
       authenticated: session.authenticated === true,
       sessionId: session.sessionId,
+      ...(session.authenticated === true &&
+        typeof session.requestReplayScope === "string" &&
+        session.requestReplayScope && { requestReplayScope: session.requestReplayScope }),
       scopes: session.scopes,
     };
   } catch (error) {

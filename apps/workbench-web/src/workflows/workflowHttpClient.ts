@@ -12,11 +12,13 @@ import type {
 import type { WorkflowDispatchDefinition } from "../../../../packages/workbench-contracts/src/workflow/dispatch.ts";
 import type { WorkflowEditorOperations } from "./WorkflowEditorController.ts";
 import type { CreateWorkflowPanelOperations } from "./CreateWorkflowPanelController.ts";
+import { workflowReplayHeaders } from "../projects/workflowReplay.ts";
 
 export interface WorkflowHttpClientOptions {
   fetch?: typeof fetch;
   baseUrl?: string;
   submissionKey?: string;
+  requestReplayScope?: string | undefined;
 }
 
 export type WorkflowEditorSnapshot = WorkflowProjectContext & {
@@ -36,21 +38,35 @@ export function createWorkflowHttpClient(
     ).join("");
   const revisions = new Map<string, number>();
   const path = (id?: string) => `${options.baseUrl ?? ""}${workflowApiPath(projectId, id)}`;
-  const call = async <Value>(url: string, method = "GET", input?: unknown): Promise<Value> => {
+  const call = async <Value>(
+    url: string,
+    method = "GET",
+    input?: unknown,
+    replayScope?: string,
+  ): Promise<Value> => {
     const response = await transport(url, {
       method,
       credentials: "include",
       ...(input === undefined
         ? {}
-        : { headers: { "content-type": "application/json" }, body: JSON.stringify(input) }),
+        : { headers: workflowReplayHeaders(replayScope), body: JSON.stringify(input) }),
     });
     const body: unknown = await response.json();
-    if (!response.ok && !(isObject(body) && body.ok === false && Array.isArray(body.problems))) {
+    if (
+      !response.ok &&
+      !(
+        isObject(body) &&
+        body.ok === false &&
+        Array.isArray(body.problems) &&
+        (replayScope === undefined || response.status < 500)
+      )
+    ) {
       const message =
         isObject(body) && isObject(body.error) && typeof body.error.message === "string"
           ? body.error.message
           : "工作流请求失败，请重试。";
-      throw new Error(message);
+      const code = isObject(body) && isObject(body.error) ? body.error.code : undefined;
+      throw Object.assign(new Error(message), { code });
     }
     return body as Value;
   };
@@ -65,12 +81,19 @@ export function createWorkflowHttpClient(
   };
   const operations = {
     createWorkflowDraft: async (input) => {
-      const result = await call<CreateWorkflowResponse>(path(), "POST", {
-        ...input,
-        submissionKey: key,
-      });
-      if (result.ok) remember(result.value);
-      return result;
+      const result = await call<CreateWorkflowResponse>(
+        path(),
+        "POST",
+        { ...input, submissionKey: key },
+        options.requestReplayScope,
+      );
+      if (result?.ok === true && typeof result.value?.id === "string" && result.value.id.trim()) {
+        remember(result.value);
+        return result;
+      }
+      if (result?.ok === false && Array.isArray(result.problems) && result.problems.length)
+        return result;
+      throw new Error("无法读取草稿创建回执，请重试。");
     },
     saveDraft: async (draft) => {
       const result = await call<WorkflowResult<WorkflowDraft>>(path(draft.id), "PUT", { draft });

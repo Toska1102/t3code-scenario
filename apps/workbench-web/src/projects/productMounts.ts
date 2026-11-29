@@ -18,6 +18,7 @@ import type {
 export interface ProductIdentity {
   authenticated: boolean;
   sessionId?: string;
+  requestReplayScope?: string;
   scopes?: readonly string[];
 }
 
@@ -59,12 +60,15 @@ export interface ProductMounts {
     >
   >;
   loadProjectActivity?: (projectId: string, signal: AbortSignal) => Promise<ProjectActivity>;
-  createWorkflow?: (input: {
-    projectId: string;
-    prompt: string;
-    materials: WorkflowMaterial[];
-    submissionKey: string;
-  }) => Promise<ProjectResult<WorkflowLink>>;
+  createWorkflow?: (
+    input: {
+      projectId: string;
+      prompt: string;
+      materials: readonly WorkflowMaterial[];
+      submissionKey: string;
+    },
+    requestReplayScope?: string,
+  ) => Promise<ProjectResult<WorkflowLink>>;
   reviseWorkflow?: (
     projectId: string,
     workflow: WorkflowLink,

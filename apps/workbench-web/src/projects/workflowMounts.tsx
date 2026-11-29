@@ -7,26 +7,28 @@ import { browserAgentGateway } from "./agentClient";
 import { WorkflowComposer } from "./ProjectDetail";
 import { routeHref, type DispatchOrigin } from "./productRoutes";
 import { startWorkflowRevision } from "./workflowRevision";
-import type { ProductMounts, WorkflowLink } from "./productMounts";
+import type { ProductIdentity, ProductMounts, WorkflowLink } from "./productMounts";
 import { ManualDispatch } from "./ManualDispatch";
+import { hasPendingFirstDispatch } from "./pendingDispatch";
 import { guardUnsavedChanges } from "./useUnsavedChanges";
+import { workflowReplayIdentity } from "./workflowReplay";
 
-const createWorkflow: NonNullable<ProductMounts["createWorkflow"]> = async ({
-  projectId,
-  prompt,
-  materials,
-  submissionKey,
-}) => {
+const createWorkflow: NonNullable<ProductMounts["createWorkflow"]> = async (
+  { projectId, prompt, materials, submissionKey },
+  requestReplayScope,
+) => {
   const result = await createWorkflowHttpClient(projectId, {
     fetch: workbenchFetch,
     submissionKey,
-  }).createWorkflowDraft({ description: prompt, materials });
+    requestReplayScope,
+  }).createWorkflowDraft({ description: prompt, materials: [...materials] });
   return result.ok ? { ok: true, value: { id: result.value.id, version: "draft" } } : result;
 };
 
 function WorkflowEditor(props: {
   projectId: string;
   workflow: WorkflowLink;
+  identity: ProductIdentity;
   dispatchOrigin?: DispatchOrigin;
   openAgents: () => void;
   stepId?: string;
@@ -44,6 +46,7 @@ function WorkflowEditor(props: {
 function WorkflowEditorSession({
   projectId,
   workflow,
+  identity,
   dispatchOrigin,
   openAgents,
   stepId,
@@ -51,6 +54,7 @@ function WorkflowEditorSession({
 }: {
   projectId: string;
   workflow: WorkflowLink;
+  identity: ProductIdentity;
   dispatchOrigin?: DispatchOrigin;
   openAgents: () => void;
   stepId?: string;
@@ -175,9 +179,12 @@ function WorkflowEditorSession({
               if (!(await editor.controller.saveDraft())) return;
             }
             const saved = editor?.controller.getState().draft ?? current;
-            const targetVersion =
-              version?.versionNumber ??
-              (saved.status === "confirmed" ? saved.lastConfirmedVersionNumber : null);
+            const recoveringFirstDispatch =
+              workflow.version === "draft" && hasPendingFirstDispatch(identity, projectId, current.id);
+            const targetVersion = recoveringFirstDispatch
+              ? null
+              : version?.versionNumber ??
+                (saved.status === "confirmed" ? saved.lastConfirmedVersionNumber : null);
             if (active)
               window.location.hash = routeHref({
                 page: "dispatch",
@@ -218,7 +225,16 @@ function WorkflowEditorSession({
       editor?.destroy();
       editorRef.current = undefined;
     };
-  }, [projectId, workflow.id, workflow.version, originVersion, originTaskId, openAgents, stepId]);
+  }, [
+    identity,
+    projectId,
+    workflow.id,
+    workflow.version,
+    originVersion,
+    originTaskId,
+    openAgents,
+    stepId,
+  ]);
   return (
     <>
       <div ref={container} />
@@ -252,19 +268,25 @@ export function workflowMounts(
         {...(openOrganization ? { openOrganization } : {})}
       />
     ),
-    renderNewWorkflow: ({ project, identity }) => (
-      <WorkflowComposer
-        key={JSON.stringify([identity.sessionId, project.id])}
-        composerKey={JSON.stringify([identity.sessionId, project.id])}
-        projectId={project.id}
-        projectName={project.name}
-        mounts={{ createWorkflow }}
-      />
-    ),
-    renderWorkflow: ({ project, workflow, dispatchOrigin, stepId }) => (
+    renderNewWorkflow: ({ project, identity }) => {
+      const replayIdentity = workflowReplayIdentity(identity);
+      const composerKey = `workbench:workflow-creation:${JSON.stringify([replayIdentity, project.id])}`;
+      return (
+        <WorkflowComposer
+          key={composerKey}
+          composerKey={composerKey}
+          durable={replayIdentity !== undefined}
+          projectId={project.id}
+          projectName={project.name}
+          mounts={{ createWorkflow: (input) => createWorkflow(input, identity.requestReplayScope) }}
+        />
+      );
+    },
+    renderWorkflow: ({ project, workflow, identity, dispatchOrigin, stepId }) => (
       <WorkflowEditor
         projectId={project.id}
         workflow={workflow}
+        identity={identity}
         openAgents={openAgents}
         {...(stepId ? { stepId } : {})}
         {...(dispatchOrigin ? { dispatchOrigin } : {})}

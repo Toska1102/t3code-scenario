@@ -41,6 +41,23 @@ model.
   Stored grants are never expanded when scopes split. Auth responses preserve legacy `scopes`
   alongside exact `permissions` so older clients and servers stay compatible.
 
+## Workbench submission recovery
+
+The Workbench keeps a pending draft creation or first dispatch in the current tab across reloads.
+The authenticated session response supplies an opaque, environment-local namespace. The server
+checks the namespace against the credential on each submission that carries it, so a tab whose
+credential changed cannot send the previous principal’s pending input under the new identity.
+
+An explicitly assigned subject can recover its submission across sessions with the required
+permissions. Built-in subjects for ordinary pairing, desktop bootstrap, Connect, CLI defaults,
+and development credentials are issuance labels shared by multiple sessions. Recovery for those
+labels stays with the issuing session. A fresh pairing or a switch between desktop and paired
+browser credentials can require checking the project’s workflow and task lists for the outcome.
+Tab storage must still be available for the browser to recover the original input and request ID.
+
+Draft creation receipts written before subject scoping have no creator to verify. A matching
+legacy key returns a conflict and the existing draft remains in the project’s workflow list.
+
 ## Non-standard principals
 
 - **Guest links are not sessions.** [GuestShareService](../../apps/server/src/guest/GuestShareService.ts)

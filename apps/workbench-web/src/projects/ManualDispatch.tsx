@@ -1,11 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import {
-  FirstDispatchRequest,
-  ManualDispatchRequest,
-  type ManualDispatchSourceMaterials,
-} from "@t3tools/contracts";
+import type { ManualDispatchSourceMaterials } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import * as Schema from "effect/Schema";
 import {
   confirmedWorkflowVersions,
   matchDispatchFields,
@@ -28,8 +23,6 @@ import {
   dispatchWorkflow,
   loadDispatchSource,
   loadFirstDispatch,
-  type FirstDispatchInput,
-  type ManualDispatchInput,
 } from "../workflows/manualDispatchClient";
 import { productClient } from "./productClient";
 import { ProjectTaskStatus } from "./ProjectDetail";
@@ -39,8 +32,12 @@ import { useResource } from "./useResource";
 import type { WorkflowVersionRecord } from "../../../../packages/workbench-contracts/src/workflow/types";
 import { startWorkflowRevision } from "./workflowRevision";
 import type { FirstDispatchPreview } from "../../../../packages/workbench-contracts/src/workflow/dispatch";
+import {
+  firstDispatchStorageKey,
+  pendingDispatches,
+  type DispatchSubmission,
+} from "./pendingDispatch";
 
-type DispatchSubmission = FirstDispatchInput | ManualDispatchInput;
 type Repair = {
   openAgents?: () => void;
   openOrganization?: (teamId: string) => void;
@@ -61,13 +58,10 @@ type DispatchDraft = {
   newRequired: ReadonlySet<string>;
   configured?: Readonly<Record<string, readonly string[]>>;
   configuredEdited?: boolean;
-  rejected?: { version: string; submission: DispatchSubmission };
+  rejected?: { version: string; submission: DispatchSubmission } | undefined;
 };
 
 const drafts = new Map<string, DispatchDraft>();
-const decodeSubmission = Schema.decodeUnknownSync(
-  Schema.Union([FirstDispatchRequest, ManualDispatchRequest]),
-);
 
 function canLeave(key: string, t: Translate) {
   const draft = drafts.get(key);
@@ -86,56 +80,6 @@ function canLeave(key: string, t: Translate) {
       ),
     )
   );
-}
-
-type PendingDispatch = {
-  submission: DispatchSubmission;
-  configured?: Readonly<Record<string, readonly string[]>>;
-  uploads: Readonly<Record<string, readonly StagedMaterial[]>>;
-};
-
-const decodeConfigured = Schema.decodeUnknownSync(
-  Schema.Record(Schema.String, Schema.Array(Schema.String)),
-);
-const decodeUploads = Schema.decodeUnknownSync(
-  Schema.Record(
-    Schema.String,
-    Schema.Array(Schema.Struct({ materialId: Schema.String, name: Schema.String })),
-  ),
-);
-
-const pendingDispatches = new Map<string, PendingDispatch>();
-
-function readSubmission(key: string): PendingDispatch | undefined {
-  const pending = pendingDispatches.get(key);
-  if (pending) return pending;
-  try {
-    const value: unknown = JSON.parse(sessionStorage.getItem(key) ?? "null");
-    const envelope =
-      value && typeof value === "object" && "submission" in value ? value : undefined;
-    const submission = decodeSubmission(envelope ? envelope.submission : value);
-    let uploads: PendingDispatch["uploads"] = {};
-    try {
-      if (envelope && "uploads" in envelope) uploads = decodeUploads(envelope.uploads);
-    } catch {
-      // Missing field metadata must not prevent replaying an otherwise valid request.
-    }
-    const configured =
-      envelope && "configured" in envelope ? decodeConfigured(envelope.configured) : undefined;
-    return { submission, uploads, ...(configured && { configured }) };
-  } catch {
-    return;
-  }
-}
-
-function storeSubmission(key: string, value?: PendingDispatch) {
-  pendingDispatches.delete(key);
-  try {
-    if (value) sessionStorage.setItem(key, JSON.stringify(value));
-    else sessionStorage.removeItem(key);
-  } catch {
-    if (value) pendingDispatches.set(key, value);
-  }
 }
 
 export function ManualDispatch({
@@ -163,6 +107,7 @@ export function ManualDispatch({
     [project.id],
   );
   const historyKey = JSON.stringify([project.id, workflow.id]);
+  const [rejectedRecovery, setRejectedRecovery] = useState<{ key: string; message: string }>();
   const [older, setOlder] = useState<{
     key: string;
     versions: WorkflowVersionRecord[];
@@ -232,11 +177,20 @@ export function ManualDispatch({
     [client, first, project.id, workflow.id, workflow.version],
   );
   const { resource, retry } = useResource(load);
+  const firstKey = first ? firstDispatchStorageKey(identity, project.id, workflow.id) : undefined;
   const draftKey = `workbench:manual-dispatch:${JSON.stringify([identity.sessionId ?? "browser", project.id, workflow.id, originVersion, ...(taskId ? [taskId] : [])])}`;
-  const storageKey =
+  const sessionKey =
     taskId || originVersion !== workflow.version ? `${draftKey}:${workflow.version}` : draftKey;
+  const storageKey = firstKey ?? (first ? `${sessionKey}:first-memory` : sessionKey);
+  const durable = !first || firstKey !== undefined;
+  const legacyKey = first && identity.authenticated && identity.sessionId ? sessionKey : undefined;
   const confirmedPreview = resource.status === "ready" && resource.value.preview?.confirmed;
-  const canRecover = confirmedPreview && Boolean(readSubmission(storageKey));
+  const rejection = rejectedRecovery?.key === storageKey ? rejectedRecovery.message : undefined;
+  const canRecover =
+    confirmedPreview &&
+    Boolean(
+      pendingDispatches.read(storageKey, durable) ?? (legacyKey && pendingDispatches.read(legacyKey)),
+    );
   return (
     <ProductModal
       title={
@@ -249,13 +203,14 @@ export function ManualDispatch({
         if (!sending.current && canLeave(draftKey, t)) onClose();
       }}
     >
-      {resource.status === "ready" && confirmedPreview && !canRecover ? (
+      {resource.status === "ready" && confirmedPreview && (!canRecover || rejection) ? (
         <>
           <p role="alert">
-            {t(
-              "草稿已确认，请使用已确认版本派发。",
-              "This draft is already confirmed. Dispatch the confirmed version instead.",
-            )}
+            {rejection ??
+              t(
+                "草稿已确认，请使用已确认版本派发。",
+                "This draft is already confirmed. Dispatch the confirmed version instead.",
+              )}
           </p>
           <button
             type="button"
@@ -278,6 +233,9 @@ export function ManualDispatch({
           key={JSON.stringify([draftKey, storageKey])}
           draftKey={draftKey}
           storageKey={storageKey}
+          legacyKey={legacyKey}
+          durable={durable}
+          requestReplayScope={identity.requestReplayScope}
           projectId={project.id}
           workflow={workflow}
           originVersion={originVersion}
@@ -293,6 +251,8 @@ export function ManualDispatch({
           form={resource.value.form}
           preview={resource.value.preview}
           retryPreview={retry}
+          recoveryRejection={rejection}
+          onRecoveryRejected={(message) => setRejectedRecovery({ key: storageKey, message })}
           repair={{
             teamId: project.teamId,
             ...(openAgents ? { openAgents } : {}),
@@ -329,11 +289,16 @@ function DispatchForm({
   form,
   preview,
   retryPreview,
+  recoveryRejection,
+  onRecoveryRejected,
   repair,
   navigate,
   onClose,
   draftKey,
   storageKey,
+  legacyKey,
+  durable,
+  requestReplayScope,
   mayLeave,
   beginSubmit,
   endSubmit,
@@ -351,18 +316,26 @@ function DispatchForm({
   form: DispatchFormDefinition;
   preview: FirstDispatchPreview | undefined;
   retryPreview: () => void;
+  recoveryRejection: string | undefined;
+  onRecoveryRejected: (message: string) => void;
   repair: Repair;
   navigate: ProductMountContext["navigate"];
   onClose: () => void;
   draftKey: string;
   storageKey: string;
+  legacyKey: string | undefined;
+  durable: boolean;
+  requestReplayScope: string | undefined;
   mayLeave: () => boolean;
   beginSubmit: () => boolean;
   endSubmit: () => void;
 }) {
   const t = useCopy();
   const files = useMemo(() => createWorkbenchFilesClient(projectId), [projectId]);
-  const [restored] = useState(() => readSubmission(storageKey));
+  const [restored] = useState(() =>
+    pendingDispatches.read(storageKey, durable) ??
+    (legacyKey ? pendingDispatches.read(legacyKey) : undefined),
+  );
   const replayed = restored?.submission;
   const [draft] = useState<DispatchDraft>(() => {
     const previous = drafts.get(draftKey);
@@ -379,7 +352,7 @@ function DispatchForm({
     const savedInput = pending && "draftRevision" in pending ? pending : undefined;
     const previousPending =
       previous && previous.storageKey !== storageKey
-        ? readSubmission(previous.storageKey)
+        ? pendingDispatches.read(previous.storageKey)
         : undefined;
     // Direct navigation can bypass the locked version selector while another version is pending.
     const protectedIds = new Set(previousPending?.submission.materialIds);
@@ -506,7 +479,7 @@ function DispatchForm({
     revisionRequired?: boolean;
     stepId?: string;
     repair?: string;
-  }>();
+  }>(() => (recoveryRejection ? { message: recoveryRejection } : undefined));
   const submission = useRef<DispatchSubmission>(replayed);
   const uncertain = useRef(Boolean(replayed));
   const request = useRef<AbortController>(undefined);
@@ -553,6 +526,16 @@ function DispatchForm({
     setError(undefined);
     const controller = new AbortController();
     request.current = controller;
+    const clearSubmission = () => {
+      for (const key of new Set([storageKey, legacyKey])) {
+        if (
+          key &&
+          pendingDispatches.read(key, durable)?.submission.requestId === submission.current?.requestId
+        ) {
+          pendingDispatches.write(key, undefined, durable);
+        }
+      }
+    };
     try {
       if (!submission.current) {
         await Promise.all(
@@ -611,16 +594,33 @@ function DispatchForm({
             ? previous.requestId
             : SecureRandom.uuidV4Unsafe();
         submission.current = { ...payload, requestId };
-        storeSubmission(storageKey, {
-          submission: submission.current,
-          uploads: Object.fromEntries(uploads),
-          ...(preview && { configured }),
-        });
+        pendingDispatches.write(
+          storageKey,
+          {
+            submission: submission.current,
+            uploads: Object.fromEntries(uploads),
+            ...(preview && { configured }),
+          },
+          durable,
+        );
+      } else if (
+        restored &&
+        legacyKey &&
+        legacyKey !== storageKey &&
+        pendingDispatches.read(legacyKey)?.submission.requestId === submission.current.requestId
+      ) {
+        pendingDispatches.write(storageKey, restored, durable);
       }
       setLocked(true);
       const receipt =
         "draftRevision" in submission.current
-          ? await dispatchDraft(projectId, workflow.id, submission.current, controller.signal)
+          ? await dispatchDraft(
+              projectId,
+              workflow.id,
+              submission.current,
+              controller.signal,
+              requestReplayScope,
+            )
           : await dispatchWorkflow(
               projectId,
               workflow.id,
@@ -629,7 +629,7 @@ function DispatchForm({
               controller.signal,
             );
       if (controller.signal.aborted) return;
-      storeSubmission(storageKey);
+      clearSubmission();
       drafts.delete(draftKey);
       navigate({ page: "task", projectId, taskId: receipt.taskId });
     } catch (cause) {
@@ -637,27 +637,38 @@ function DispatchForm({
       const code = cause && typeof cause === "object" && "code" in cause ? cause.code : undefined;
       const status =
         cause && typeof cause === "object" && "status" in cause ? cause.status : undefined;
+      const message =
+        cause instanceof Error ? cause.message : t("派发失败，请重试。", "Dispatch failed. Try again.");
       if (
         submission.current &&
         (([400, 403, 404, 422].includes(Number(status)) &&
           (!uncertain.current || status === 422)) ||
-          (first && code === "dispatch.draft.changed"))
+          (first &&
+            (code === "invalid_request" ||
+              code === "dispatch.draft.changed" ||
+              code === "dispatch.request.conflict")))
       ) {
-        saveDraft({ rejected: { version: workflow.version, submission: submission.current } });
+        saveDraft({
+          rejected:
+            code === "dispatch.request.conflict"
+              ? undefined
+              : { version: workflow.version, submission: submission.current },
+        });
+        clearSubmission();
         submission.current = undefined;
         uncertain.current = false;
-        storeSubmission(storageKey);
         setLocked(false);
+        if (first && (preview?.confirmed || code === "dispatch.draft.changed")) {
+          onRecoveryRejected(message);
+          if (!preview?.confirmed) retryPreview();
+        }
       } else if (submission.current) {
         uncertain.current = true;
       }
       if (code === "dispatch.material.unavailable" && taskId) source.retry();
       const details = typeof cause === "object" && cause !== null ? cause : {};
       setError({
-        message:
-          cause instanceof Error
-            ? cause.message
-            : t("派发失败，请重试。", "Dispatch failed. Try again."),
+        message,
         revisionRequired: !first && code === "dispatch.revision.required",
         ...("stepId" in details && typeof details.stepId === "string"
           ? { stepId: details.stepId }
