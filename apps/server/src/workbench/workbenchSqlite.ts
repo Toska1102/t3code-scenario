@@ -5,7 +5,11 @@ export const isSqliteBusy = (cause: unknown) =>
   cause instanceof Error && "errcode" in cause && cause.errcode === 5;
 
 export const sqliteEffect = Effect.fn("workbenchSqlite.operation")(<Value>(action: () => Value) =>
-  Effect.try({ try: action, catch: (cause) => cause }).pipe(
+  Effect.try({
+    try: action,
+    catch: (cause) =>
+      cause instanceof Error ? cause : new Error("SQLite operation failed", { cause }),
+  }).pipe(
     Effect.retry({ while: isSqliteBusy, schedule: Schedule.spaced("25 millis"), times: 200 }),
     Effect.orDie,
   ),

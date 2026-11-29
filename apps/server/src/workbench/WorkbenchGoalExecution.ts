@@ -447,9 +447,14 @@ const make = Effect.gen(function* () {
       const waiting = task.steps.filter((item) => item.status === "waiting_input");
       if (task.planSaved && waiting.length > 0) {
         const response = yield* call(
-          taskId, `clarification-answer/${message.requestId}`, "clarification-answer", root,
+          taskId,
+          `clarification-answer/${message.requestId}`,
+          "clarification-answer",
+          root,
           goalAnswerPrompt(task.goal, waiting, message.text),
-          WorkbenchGoalExecutionAnswers, true, [message],
+          WorkbenchGoalExecutionAnswers,
+          true,
+          [message],
         );
         if (
           new Set(response.answers.map((answer) => answer.stepId)).size !==
@@ -794,8 +799,15 @@ const make = Effect.gen(function* () {
     const waiting = task.steps.filter((item) => item.status === "waiting_input");
     if (waiting.length > 0) {
       const key = `clarification/${goalKey(waiting.map((item) => [item.id, item.attempt, item.clarifications, item.message]))}`;
-      const question = yield* call(taskId, key, "clarification", root,
-        `Ask the user for missing execution information in the original root conversation. Explain what is needed without claiming these subtasks succeeded. Mention any independently failed branches and their recovery needs.\nRoot instructions: ${root.prompt}\nOriginal goal: ${task.goal}\nWaiting subtasks: ${jsonText(waiting)}\nFailed subtasks: ${jsonText(task.steps.filter((item) => item.status === "failed"))}`, readText, true);
+      const question = yield* call(
+        taskId,
+        key,
+        "clarification",
+        root,
+        `Ask the user for missing execution information in the original root conversation. Explain what is needed without claiming these subtasks succeeded. Mention any independently failed branches and their recovery needs.\nRoot instructions: ${root.prompt}\nOriginal goal: ${task.goal}\nWaiting subtasks: ${jsonText(waiting)}\nFailed subtasks: ${jsonText(task.steps.filter((item) => item.status === "failed"))}`,
+        readText,
+        true,
+      );
       yield* change(taskId, (state) => {
         state.status = "waiting_input";
         state.message = question;
@@ -804,8 +816,12 @@ const make = Effect.gen(function* () {
       return;
     }
     if (task.steps.some((item) => item.status === "failed"))
-      return yield* invalid(task.steps.filter((item) => item.status === "failed")
-        .map((item) => `${item.id}: ${item.message}`).join("\n"));
+      return yield* invalid(
+        task.steps
+          .filter((item) => item.status === "failed")
+          .map((item) => `${item.id}: ${item.message}`)
+          .join("\n"),
+      );
     const reviewed = yield* io(() => review.getTask(taskId)!);
     if ([...gates.values()].flat().some((id) => reviewed.stepRuns[id]?.status !== "approved")) {
       yield* change(taskId, (state) => {
@@ -992,8 +1008,14 @@ const make = Effect.gen(function* () {
       const payload = { taskId, projectId: task.projectId, ownerId: task.actor, key };
       const intent = task.runIntents?.[key];
       if (!intent || !Schema.toEquivalence(WorkbenchGoalRunPayload)(intent, payload))
-        return yield* invalid("The original durable goal start intent is unavailable or does not match.");
-      return { payload, name: task.execution.executorName, version: task.execution.executorVersion };
+        return yield* invalid(
+          "The original durable goal start intent is unavailable or does not match.",
+        );
+      return {
+        payload,
+        name: task.execution.executorName,
+        version: task.execution.executorVersion,
+      };
     }),
     authorize: Effect.fn("GoalExecution.authorize")(function* (payload, runId) {
       const task = yield* io(() => store.get(payload.taskId));

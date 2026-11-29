@@ -141,7 +141,9 @@ export const layer = Layer.effect(
       (connection) => Effect.sync(() => connection.close()),
     );
     return make(
-      createWorkbenchReviewService({ store: createWorkbenchReviewSqliteStore(database, { busyTimeoutMs: 0 }) }),
+      createWorkbenchReviewService({
+        store: createWorkbenchReviewSqliteStore(database, { busyTimeoutMs: 0 }),
+      }),
       tasks.unsettled,
     );
   }),

@@ -49,7 +49,11 @@ const respond = Effect.fn("WorkbenchReviewHttp.respond")(
       try: action,
       catch: (cause) => ({ _tag: "ReviewOperationFailed" as const, cause }),
     }).pipe(
-      Effect.retry({ while: (error) => isSqliteBusy(error.cause), schedule: Schedule.spaced("25 millis"), times: 200 }),
+      Effect.retry({
+        while: (error) => isSqliteBusy(error.cause),
+        schedule: Schedule.spaced("25 millis"),
+        times: 200,
+      }),
       Effect.map((response) =>
         HttpServerResponse.jsonUnsafe(response.body, {
           status: response.status,

@@ -64,10 +64,13 @@ it.effect(
         store: createWorkbenchReviewSqliteStore(database, { busyTimeoutMs: 0 }),
       });
       const attempted = Deferred.makeUnsafe<void>();
-      const service = { ...native, decideReview: (...args: Parameters<typeof native.decideReview>) => {
-        Effect.runSync(Deferred.succeed(attempted, undefined));
-        return native.decideReview(...args);
-      } };
+      const service = {
+        ...native,
+        decideReview: (...args: Parameters<typeof native.decideReview>) => {
+          Deferred.doneUnsafe(attempted, Effect.void);
+          return native.decideReview(...args);
+        },
+      };
       const writer = yield* Effect.acquireRelease(
         Effect.sync(() => new NodeSqlite.DatabaseSync(filename)),
         (connection) => Effect.sync(() => connection.close()),
@@ -149,7 +152,9 @@ it.effect(
       ).toBe(400);
       expect(yield* Effect.promise(() => queue.json())).toEqual({ reviews: [] });
       writer.exec("BEGIN IMMEDIATE");
-      const pending = yield* Effect.forkScoped(send("/api/workbench/reviews/decide", cookie, input));
+      const pending = yield* Effect.forkScoped(
+        send("/api/workbench/reviews/decide", cookie, input),
+      );
       yield* Deferred.await(attempted);
       writer.exec("COMMIT");
       const result = yield* Fiber.join(pending);

@@ -214,10 +214,31 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
     },
     verifyPlan(state: GoalState) {
       const versionId = state.execution?.workflowVersionId;
-      const row = database.prepare("SELECT snapshot FROM workbench_goal_versions WHERE version_id = ?").get(versionId ?? "") as { snapshot: string } | undefined;
-      const steps = state.steps.map(({ id, nodeId, input, dependsOn, expectedOutput, taskType }) => ({ id, nodeId, input, dependsOn, expectedOutput, taskType }));
-      if (!row || versionId !== `goal-plan/${goalKey(row.snapshot)}` || row.snapshot !== JSON.stringify({ goal: state.goal, context: state.executionContext, steps }))
-        throw new GoalError({ status: 409, code: "plan_version_mismatch", message: "The exact immutable goal plan is unavailable or does not match. Restore its version before resuming." });
+      const row = database
+        .prepare("SELECT snapshot FROM workbench_goal_versions WHERE version_id = ?")
+        .get(versionId ?? "") as { snapshot: string } | undefined;
+      const steps = state.steps.map(
+        ({ id, nodeId, input, dependsOn, expectedOutput, taskType }) => ({
+          id,
+          nodeId,
+          input,
+          dependsOn,
+          expectedOutput,
+          taskType,
+        }),
+      );
+      if (
+        !row ||
+        versionId !== `goal-plan/${goalKey(row.snapshot)}` ||
+        row.snapshot !==
+          JSON.stringify({ goal: state.goal, context: state.executionContext, steps })
+      )
+        throw new GoalError({
+          status: 409,
+          code: "plan_version_mismatch",
+          message:
+            "The exact immutable goal plan is unavailable or does not match. Restore its version before resuming.",
+        });
     },
     byRequest(projectId: string, requestId: string) {
       const row = database
