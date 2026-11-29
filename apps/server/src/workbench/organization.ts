@@ -63,9 +63,30 @@ const put = Effect.gen(function* () {
   return json(yield* service.save({ ...input, teamId: teamId! }, subject));
 }).pipe(Effect.catchTags({ OrganizationRequestError: respond }));
 
+const organizationImpact = Effect.gen(function* () {
+  const { subject } = yield* WorkbenchActor.WorkbenchActor;
+  const { teamId } = yield* HttpRouter.params;
+  const service = yield* OrganizationService.OrganizationService;
+  yield* service.load(teamId!, subject);
+  return json(yield* service.impact({ teamId: teamId! }));
+}).pipe(Effect.catchTags({ OrganizationRequestError: respond }));
+
+const agentImpact = Effect.gen(function* () {
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  const query = new URL(request.url, "http://workbench").searchParams;
+  const instanceId = query.get("instanceId");
+  const modelId = query.get("modelId");
+  if (!instanceId?.trim() || (modelId !== null && !modelId.trim()))
+    return json({ error: { code: "invalid_request", message: "An instance is required." } }, 400);
+  const service = yield* OrganizationService.OrganizationService;
+  return json(yield* service.impact({ instanceId, ...(modelId === null ? {} : { modelId }) }));
+}).pipe(Effect.catchTags({ OrganizationRequestError: respond }));
+
 export const layer = HttpRouter.addAll([
   HttpRouter.route("GET", ORGANIZATION_ROUTE, get),
   HttpRouter.route("GET", `${ORGANIZATION_ROUTE}/people`, people),
+  HttpRouter.route("GET", `${ORGANIZATION_ROUTE}/impact`, organizationImpact),
+  HttpRouter.route("GET", "/api/workbench/configuration-impact", agentImpact),
   HttpRouter.route("PUT", ORGANIZATION_ROUTE, put),
 ]).pipe(
   Layer.provide(layerAuthenticatedAdmin),

@@ -45,6 +45,7 @@ export interface ProductMounts {
       | "availableTools"
       | "availableModels"
       | "agentSummary"
+      | "workflowReferences"
     >
   >;
   loadProjectActivity?: (projectId: string, signal: AbortSignal) => Promise<ProjectActivity>;

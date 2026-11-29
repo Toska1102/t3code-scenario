@@ -22,7 +22,11 @@ export const PROVIDER_LAUNCH_DEFAULTS: Record<
   AgentInstanceView["provider"],
   { executablePlaceholder: string; configDirEnv: string; argsPlaceholder: string }
 > = {
-  pi: { executablePlaceholder: "pi", configDirEnv: "PI_HOME", argsPlaceholder: "使用默认值" },
+  pi: {
+    executablePlaceholder: "pi",
+    configDirEnv: "PI_CODING_AGENT_DIR",
+    argsPlaceholder: "使用默认值",
+  },
   codex: {
     executablePlaceholder: "codex",
     configDirEnv: "CODEX_HOME",

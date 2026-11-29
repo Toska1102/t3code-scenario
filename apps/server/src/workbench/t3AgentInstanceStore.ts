@@ -41,7 +41,7 @@ const LAUNCH_FIELDS_BY_DRIVER: Record<
     idleCompression: "idleCompaction",
   },
   codex: { executable: "binaryPath", args: "launchArgs", configDir: "homePath" },
-  pi: { executable: "binaryPath", args: "launchArgs" },
+  pi: { executable: "binaryPath", args: "launchArgs", configDir: "homePath" },
 };
 
 /** Workbench-only facts the provider registry does not carry, persisted as one JSON delta file. */

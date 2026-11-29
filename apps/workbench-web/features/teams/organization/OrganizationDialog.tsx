@@ -1,6 +1,7 @@
 // 组织架构弹窗（画板 01.02）。仅依赖 React；团队、人员、Agent 实例与保存
 // 行为全部经 props 注入，保存权威校验在服务端。挂载入口见 ./index.ts。
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import type { ConfigurationImpact } from "../../../../../packages/workbench-contracts/src/configurationImpact";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { parseImportedOrganization, serializeOrganizationForExport } from "./organizationImport.ts";
 import { organizationLayout } from "./organizationLayout.ts";
@@ -45,6 +46,7 @@ export interface OrganizationDialogProps {
   agentInstances: AgentInstanceRef[];
   agentSummary?: { available: number; total: number };
   workflowUsageByNode?: Record<string, number>;
+  workflowReferences?: ConfigurationImpact["workflows"];
   availableTools?: string[];
   availableModels?: string[];
   onSave: (payload: SaveOrganizationPayload) => Promise<SaveOrganizationResult>;
@@ -101,6 +103,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
     agentInstances,
     agentSummary,
     workflowUsageByNode = {},
+    workflowReferences,
     availableTools = DEFAULT_TOOLS,
     availableModels = DEFAULT_MODELS,
     onSave,
@@ -1157,15 +1160,27 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
               const affected = [
                 deletePreview.preview.nodeId,
                 ...deletePreview.preview.descendants.map((d) => d.id),
-              ];
-              const workflows = affected.reduce(
-                (sum, id) => sum + (workflowUsageByNode[id] ?? 0),
-                0,
+              ].filter((id) => id === deletePreview.preview.nodeId || deleteCascade[id] !== false);
+              const references = workflowReferences?.filter((workflow) =>
+                workflow.nodeIds.some((id) => affected.includes(id)),
               );
+              const workflows = references?.length ?? affected.reduce(
+                  (sum, id) => sum + (workflowUsageByNode[id] ?? 0),
+                  0,
+                );
               return workflows > 0 ? (
-                <p style={{ color: COLORS.muted, fontSize: 15, margin: "0 0 12px" }}>
-                  影响 {workflows} 个任务工作流，修订流程后方可继续派发。
-                </p>
+                <div style={{ color: COLORS.muted, fontSize: 15, margin: "0 0 12px" }}>
+                  <p>影响 {workflows} 个任务工作流，修订流程后方可继续派发。</p>
+                  {references && (
+                    <ul>
+                      {references.map((workflow) => (
+                        <li key={`${workflow.projectId}/${workflow.id}`}>
+                          {workflow.name}（{workflow.projectName}）
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
               ) : null;
             })()}
             <div style={{ display: "flex", gap: 12, justifyContent: "flex-end" }}>

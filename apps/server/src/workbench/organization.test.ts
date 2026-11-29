@@ -26,6 +26,9 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as Organization from "./organization.ts";
+import { openSqliteWorkflowStore } from "../../../../packages/workbench-adapters/src/sqlite/workflowStore.ts";
+import type { WorkflowDraft } from "../../../../packages/workbench-contracts/src/workflow/types.ts";
+import type { StoredOrganization } from "../../../../packages/workbench-core/src/teams/organization/SaveOrganization.ts";
 
 const credential = "organization-integration-test-credential";
 class AuthTestApi extends HttpApi.make("environment").add(EnvironmentHttpApi.groups.auth) {}
@@ -171,6 +174,115 @@ it.effect("offers the authenticated actor as a review assignee for an existing t
       db.close();
     }
   }),
+);
+
+it.effect(
+  "projects persisted workflow references before organization deletion and instance/model disabling",
+  () =>
+    withServer(async (handler, databasePath) => {
+      const admin = await signIn(handler);
+      const initial = (await (
+        await send(handler, "GET", path, admin)
+      ).json()) as StoredOrganization;
+      const root = {
+        ...initial.organization.nodes[0]!,
+        assignee: { kind: "agent" as const, instanceId: "pi-work" },
+        models: ["model-a", "model-b"],
+      };
+      expect(
+        (
+          await send(handler, "PUT", path, admin, {
+            ...initial,
+            expectedRevision: 0,
+            organization: { ...initial.organization, nodes: [root] },
+          })
+        ).status,
+      ).toBe(200);
+      const db = new NodeSqlite.DatabaseSync(databasePath());
+      try {
+        const store = openSqliteWorkflowStore(db, "project-A");
+        const draft: WorkflowDraft = {
+          id: "workflow-a",
+          revision: 1,
+          name: "Candidate review",
+          description: "Review candidates",
+          status: "draft",
+          inputFields: [],
+          deliverable: "Review",
+          memberIds: [root.id],
+          steps: [
+            {
+              id: "step-a",
+              title: "Review",
+              ownerId: root.id,
+              mode: "execution",
+              dependsOn: [],
+              position: { x: 0, y: 0 },
+              config: {
+                prompt: "Review",
+                inputRefs: [],
+                outputKey: "review",
+                outputLabel: "Review",
+                tools: "",
+                tokens: 0,
+                model: "model-a",
+              },
+            },
+          ],
+          baseVersionNumber: null,
+          lastConfirmedVersionNumber: null,
+          lastConfirmedRevision: null,
+        };
+        await store.createDraft(draft);
+        await store.appendVersion({
+          ...draft,
+          workflowId: draft.id,
+          versionNumber: 1,
+          teamGraph: store.context().teamGraph,
+          confirmedAt: "2026-11-29T00:00:00Z",
+          confirmedBy: "test",
+        });
+        expect((await send(handler, "GET", `${path}/impact`)).status).toBe(401);
+        const response = await send(handler, "GET", `${path}/impact`, admin);
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({
+          workflows: [
+            {
+              id: "workflow-a",
+              name: "Candidate review",
+              projectId: "project-A",
+              nodeIds: [root.id],
+            },
+          ],
+        });
+        const impactUrl = "/api/workbench/configuration-impact?instanceId=pi-work";
+        const impact = await send(handler, "GET", impactUrl, admin);
+        expect(impact.status).toBe(200);
+        expect(await impact.json()).toMatchObject({
+          nodes: [{ id: root.id, teamId: "team-A" }],
+          workflows: [{ id: "workflow-a" }],
+        });
+        expect(
+          await (await send(handler, "GET", `${impactUrl}&modelId=model-a`, admin)).json(),
+        ).toMatchObject({ workflows: [{ id: "workflow-a" }] });
+        expect(
+          await (await send(handler, "GET", `${impactUrl}&modelId=model-b`, admin)).json(),
+        ).toMatchObject({ workflows: [] });
+        expect(
+          await (
+            await send(
+              handler,
+              "GET",
+              "/api/workbench/configuration-impact?instanceId=other",
+              admin,
+            )
+          ).json(),
+        ).toEqual({ nodes: [], workflows: [] });
+        expect(await store.getDraft("workflow-a")).toEqual(draft);
+      } finally {
+        db.close();
+      }
+    }),
 );
 
 it.effect("publishes immutable revisions and team edits atomically, taking the actor from T3", () =>

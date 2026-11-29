@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { ProductModal } from "../../src/product-shell/ProductModal";
+import type { ConfigurationImpact } from "../../../../packages/workbench-contracts/src/configurationImpact";
 import "./agentConnections.css";
 import type { AgentConnectionsGateway } from "../../../../packages/workbench-core/src/agents/application/AgentConnectionsGateway.ts";
 import {
@@ -21,6 +22,7 @@ import {
 export interface AgentConnectionsDialogProps {
   /** The Agent connections gateway port; the server service satisfies it directly. */
   gateway: AgentConnectionsGateway;
+  loadImpact: (target: { instanceId: string; modelId?: string }) => Promise<ConfigurationImpact>;
   open: boolean;
   onClose: () => void;
 }
@@ -30,7 +32,7 @@ export interface AgentConnectionsDialogProps {
  * selected instance's launch config, environment variables and models on the
  * right. One dialog, three selection states.
  */
-export function AgentConnectionsDialog({ gateway, open, onClose }: AgentConnectionsDialogProps) {
+export function AgentConnectionsDialog({ gateway, loadImpact, open, onClose }: AgentConnectionsDialogProps) {
   const [vm] = useState(() => createAgentConnectionsViewModel({ gateway }));
   const [, render] = useState(0);
   const [checking, setChecking] = useState(false);
@@ -39,6 +41,12 @@ export function AgentConnectionsDialog({ gateway, open, onClose }: AgentConnecti
   const [secretVisible, setSecretVisible] = useState<Record<string, boolean>>({});
   const [operationError, setOperationError] = useState<string>();
   const [working, setWorking] = useState(false);
+  const [disablePreview, setDisablePreview] = useState<{
+    instanceId: string;
+    modelId?: string;
+    label: string;
+    impact: ConfigurationImpact;
+  }>();
   const [loading, setLoading] = useState(true);
   const pending = useRef(false);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -85,6 +93,25 @@ export function AgentConnectionsDialog({ gateway, open, onClose }: AgentConnecti
     }
   }
 
+  function setEnabled(instance: AgentInstanceView, enabled: boolean, modelId?: string) {
+    return run(async () => {
+      if (!enabled) {
+        const impact = await loadImpact({ instanceId: instance.instanceId, modelId });
+        if (impact.nodes.length > 0 || impact.workflows.length > 0) {
+          setDisablePreview({
+            instanceId: instance.instanceId,
+            modelId,
+            label: modelId ?? instance.displayName,
+            impact,
+          });
+          return;
+        }
+      }
+      if (modelId === undefined) await vm.setEnabled(instance.instanceId, enabled);
+      else await vm.setModelEnabled(instance.instanceId, modelId, enabled);
+    });
+  }
+
   useEffect(() => {
     if (!visible || !dialog.current) return;
     const element = dialog.current;
@@ -118,6 +145,7 @@ export function AgentConnectionsDialog({ gateway, open, onClose }: AgentConnecti
   if (!selected) return null;
 
   return (
+    <>
     <dialog
       ref={dialog}
       className="agent-connections-dialog"
@@ -148,7 +176,7 @@ export function AgentConnectionsDialog({ gateway, open, onClose }: AgentConnecti
       }}
     >
       <fieldset
-        disabled={working}
+        disabled={working || disablePreview !== undefined}
         className="agent-connections-frame"
         style={{
           width: "100%",
@@ -182,7 +210,7 @@ export function AgentConnectionsDialog({ gateway, open, onClose }: AgentConnecti
                 lastCheck={vm.lastCheckFor(selected.instanceId) ?? selected.lastCheck}
                 checking={checking}
                 onToggleEnabled={() =>
-                  run(() => vm.setEnabled(selected.instanceId, !selected.enabled))
+                  setEnabled(selected, !selected.enabled)
                 }
                 onSetDefault={() => run(() => vm.setDefault(selected.instanceId))}
                 onCheck={async () => {
@@ -229,14 +257,14 @@ export function AgentConnectionsDialog({ gateway, open, onClose }: AgentConnecti
                     rerender();
                   }}
                   onToggleModel={(modelId, enabled) =>
-                    run(() => vm.setModelEnabled(selected.instanceId, modelId, enabled))
+                    setEnabled(selected, enabled, modelId)
                   }
                   onToggleFavorite={(modelId, favorite) =>
                     run(() => vm.setModelFavorite(selected.instanceId, modelId, favorite))
                   }
                 />
               </div>
-              {operationError && (
+              {operationError && !disablePreview && (
                 <p role="alert" style={{ margin: "8px 20px", color: P.text }}>
                   {operationError}
                 </p>
@@ -254,6 +282,31 @@ export function AgentConnectionsDialog({ gateway, open, onClose }: AgentConnecti
         </div>
       </fieldset>
     </dialog>
+    {disablePreview && (
+      <ProductModal title="停用影响" onClose={() => { if (!pending.current) setDisablePreview(undefined); }}>
+        <p>停用「{disablePreview.label}」将影响以下引用。</p>
+        <p>{disablePreview.impact.nodes.length} 个组织节点，{disablePreview.impact.workflows.length} 个任务工作流。</p>
+        {disablePreview.impact.nodes.length > 0 && (
+          <p>组织节点：{disablePreview.impact.nodes.map((node) => node.name).join("、")}</p>
+        )}
+        <ul>
+          {disablePreview.impact.workflows.map((workflow) => (
+            <li key={`${workflow.projectId}/${workflow.id}`}>{workflow.name}（{workflow.projectName}）</li>
+          ))}
+        </ul>
+        <p>停用后，相关流程需调整配置才能继续派发。已开始的任务继续使用原配置。</p>
+        {operationError && <p role="alert">{operationError}</p>}
+        <footer className="product-title-row">
+          <button className="product-button" disabled={working} onClick={() => setDisablePreview(undefined)}>取消</button>
+          <button className="product-button primary" disabled={working} onClick={() => void run(async () => {
+            if (disablePreview.modelId === undefined) await vm.setEnabled(disablePreview.instanceId, false);
+            else await vm.setModelEnabled(disablePreview.instanceId, disablePreview.modelId, false);
+            setDisablePreview(undefined);
+          })}>确认停用</button>
+        </footer>
+      </ProductModal>
+    )}
+    </>
   );
 }
 

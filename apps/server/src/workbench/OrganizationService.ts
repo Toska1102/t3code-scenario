@@ -7,6 +7,11 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { OrganizationFailure } from "@t3tools/contracts/workbenchOrganization";
 import { openOrganizationRepository } from "../../../../packages/workbench-adapters/src/sqlite/organizationRepository.ts";
+import { readConfigurationImpact } from "../../../../packages/workbench-adapters/src/sqlite/configurationImpact.ts";
+import type {
+  ConfigurationImpact,
+  ConfigurationImpactTarget,
+} from "../../../../packages/workbench-contracts/src/configurationImpact.ts";
 import {
   createOrganizationService,
   OrganizationInvalidError,
@@ -36,6 +41,9 @@ export class OrganizationService extends Context.Service<
       command: SaveOrganizationCommand,
       actor: string,
     ) => Effect.Effect<{ revision: number }, OrganizationRequestError>;
+    readonly impact: (
+      target: ConfigurationImpactTarget,
+    ) => Effect.Effect<ConfigurationImpact, OrganizationRequestError>;
   }
 >()("t3/workbench/OrganizationService") {}
 
@@ -107,7 +115,10 @@ const make = Effect.gen(function* () {
         catch: failure,
       }),
   );
-  return OrganizationService.of({ load, save });
+  const impact = Effect.fn("OrganizationService.impact")((target: ConfigurationImpactTarget) =>
+    Effect.try({ try: () => readConfigurationImpact(db, target), catch: failure }),
+  );
+  return OrganizationService.of({ load, save, impact });
 });
 
 export const layer = Layer.effect(OrganizationService, make);

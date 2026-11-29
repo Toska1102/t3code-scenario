@@ -27,12 +27,14 @@ export function OrganizationMount({
       if (loadOrganizationReferences) {
         return { stored, references: await loadOrganizationReferences(teamId, signal) };
       }
-      const [{ people }, catalog] = await Promise.all([
+      const [{ people }, catalog, impact] = await Promise.all([
         productClient.organizationPeople(teamId, signal),
         (agentGateway ?? browserAgentGateway).getSnapshot(),
+        productClient.organizationImpact(teamId, signal),
       ]);
       const references = {
         people,
+        workflowReferences: impact.workflows,
         agentInstances: catalog.instances.map((instance) => ({
           id: instance.instanceId,
           name: instance.displayName,
@@ -114,7 +116,14 @@ export function AgentsMount({
         </button>
       </ProductModal>
     );
-  return <AgentConnectionsDialog gateway={gateway} open onClose={onClose} />;
+  return (
+    <AgentConnectionsDialog
+      gateway={gateway}
+      loadImpact={productClient.agentImpact}
+      open
+      onClose={onClose}
+    />
+  );
 }
 
 export function CreateTeamDialog({

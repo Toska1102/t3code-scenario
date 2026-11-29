@@ -1,4 +1,8 @@
 import { workbenchFetch } from "../http";
+import type {
+  ConfigurationImpact,
+  ConfigurationImpactTarget,
+} from "../../../../packages/workbench-contracts/src/configurationImpact";
 
 export interface Team {
   id: string;
@@ -101,6 +105,15 @@ export function createProductClient(transport: typeof fetch = workbenchFetch) {
       request<StoredOrganization>(`/teams/${encodeURIComponent(teamId)}/organization`, {
         signal: signal ?? null,
       }),
+    organizationImpact: (teamId: string, signal?: AbortSignal) =>
+      request<ConfigurationImpact>(`/teams/${encodeURIComponent(teamId)}/organization/impact`, {
+        signal: signal ?? null,
+      }),
+    agentImpact: (target: Pick<ConfigurationImpactTarget, "instanceId" | "modelId">) => {
+      const query = new URLSearchParams({ instanceId: target.instanceId ?? "" });
+      if (target.modelId !== undefined) query.set("modelId", target.modelId);
+      return request<ConfigurationImpact>(`/configuration-impact?${query}`);
+    },
     saveOrganization: (teamId: string, input: SaveOrganizationPayload) =>
       request<{ revision: number }>(`/teams/${encodeURIComponent(teamId)}/organization`, {
         method: "PUT",
