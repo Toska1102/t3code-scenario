@@ -25,7 +25,7 @@ import {
   confirmProblems,
   fieldKeyPattern,
 } from "../../../../packages/workbench-core/src/workflow/validation.ts";
-import type { Translate } from "../i18n/copy.ts";
+import { LocalizedError, nativeCopy, type Translate } from "../i18n/copy.ts";
 
 export interface WorkflowEditorOperations {
   saveDraft(draft: WorkflowDraft): Promise<WorkflowResult<WorkflowDraft>>;
@@ -48,7 +48,7 @@ export interface WorkflowEditorState {
   problems: WorkflowProblem[];
   status: EditorStatus;
   /** Failure message from the last failed operation; the draft is preserved. */
-  lastError: string | null;
+  lastError: string | LocalizedError | null;
   dirty: boolean;
   versions: WorkflowVersionRecord[];
   savedDraftRevision?: number;
@@ -141,10 +141,7 @@ export class WorkflowEditorController {
   }
 
   private copy(...args: Parameters<Translate>): string {
-    return (
-      this.callbacks.translate?.(...args) ??
-      args[0].replace(/\{(\w+)\}/g, (match, key) => String(args[2]?.[key] ?? match))
-    );
+    return (this.callbacks.translate ?? nativeCopy)(...args);
   }
 
   private setDraft(patch: Partial<WorkflowDraft>): void {
@@ -177,16 +174,9 @@ export class WorkflowEditorController {
 
   renameInputField(previous: string, next: string): string | null {
     if (!this.canEdit || previous === next) return null;
-    if (!fieldKeyPattern.test(next))
-      return this.copy(
-        "字段标识须以字母开头，可包含字母、数字、连字符和下划线。",
-        "Field IDs must start with a letter and may contain letters, numbers, hyphens, and underscores.",
-      );
+    const error = this.inputFieldKeyError(next);
+    if (error) return error;
     const { inputFields, steps } = this.state.draft;
-    if (inputFields.some((field) => field.key === next))
-      return this.copy("输入字段标识「{id}」重复。", "Input field ID {id} is already in use.", {
-        id: next,
-      });
     this.setDraft({
       inputFields: inputFields.map((field) =>
         field.key === previous ? { ...field, key: next } : field,
@@ -201,6 +191,19 @@ export class WorkflowEditorController {
         },
       })),
     });
+    return null;
+  }
+
+  inputFieldKeyError(key: string): string | null {
+    if (!fieldKeyPattern.test(key))
+      return this.copy(
+        "字段标识须以字母开头，可包含字母、数字、连字符和下划线。",
+        "Field IDs must start with a letter and may contain letters, numbers, hyphens, and underscores.",
+      );
+    if (this.state.draft.inputFields.some((field) => field.key === key))
+      return this.copy("输入字段标识「{id}」重复。", "Input field ID {id} is already in use.", {
+        id: key,
+      });
     return null;
   }
 
@@ -220,7 +223,11 @@ export class WorkflowEditorController {
       this.state.draft.inputFields.find((field) => field.key === fieldKey)?.label ?? fieldKey;
     if (affected.length) {
       const proceed = await this.guard(
-        `删除字段「${label}」会影响步骤：${affected.join("、")}。确定删除吗？`,
+        this.copy(
+          "删除字段「{label}」会影响步骤：{steps}。确定删除吗？",
+          "Delete field {label}? Affected steps: {steps}",
+          { label, steps: affected.join(this.copy("、", ", ")) },
+        ),
       );
       if (!proceed) return;
     }
@@ -278,9 +285,17 @@ export class WorkflowEditorController {
     const pool = this.memberChips();
     const selected = pool.filter((chip) => chip.selected).map((chip) => chip.name);
     const auto = pool.filter((chip) => chip.autoIncluded).map((chip) => chip.name);
-    if (!selected.length) return "尚未选择参与成员。";
-    const autoPart = auto.length ? `，上级 ${auto.join("、")} 自动带入` : "";
-    return `已选 ${selected.join("、")}${autoPart}。`;
+    if (!selected.length)
+      return this.copy("尚未选择参与成员。", "No participating members selected.");
+    const separator = this.copy("、", ", ");
+    const members = selected.join(separator);
+    return auto.length
+      ? this.copy(
+          "已选 {members}，上级 {managers} 自动带入。",
+          "Selected: {members}. Managers included automatically: {managers}.",
+          { members, managers: auto.join(separator) },
+        )
+      : this.copy("已选 {members}。", "Selected: {members}.", { members });
   }
 
   // ── steps (stories 24/25) ─────────────────────────────────────────────
@@ -292,7 +307,7 @@ export class WorkflowEditorController {
     const ownerId = this.state.draft.memberIds[0] ?? this.state.teamGraph.nodes[0]?.id ?? "";
     const step: WorkflowStep = {
       id: `s-${SecureRandom.uuidV4Unsafe()}`,
-      title: "新步骤",
+      title: this.copy("新步骤", "New step"),
       ownerId,
       mode: "execution",
       dependsOn: last ? [last.id] : [],
@@ -341,18 +356,28 @@ export class WorkflowEditorController {
   async deleteStep(stepId: string): Promise<void> {
     if (!this.canEdit) return;
     const impact = deleteStepImpact(this.state.draft.steps, stepId);
+    const separator = this.copy("、", ", ");
     const lines = [
       impact.directDependentTitles.length
-        ? `直接依赖它的步骤：${impact.directDependentTitles.join("、")}`
+        ? this.copy("直接依赖它的步骤：{steps}", "Directly dependent steps: {steps}", {
+            steps: impact.directDependentTitles.join(separator),
+          })
         : null,
       impact.inputStepTitles.length
-        ? `读取它输出的步骤：${impact.inputStepTitles.join("、")}`
+        ? this.copy("读取它输出的步骤：{steps}", "Steps reading its output: {steps}", {
+            steps: impact.inputStepTitles.join(separator),
+          })
         : null,
     ].filter(Boolean);
+    const step = this.stepTitle(stepId);
     const proceed = await this.guard(
       lines.length
-        ? `删除「${this.stepTitle(stepId)}」将影响：${lines.join("；")}。确定删除吗？`
-        : `确定删除「${this.stepTitle(stepId)}」吗？`,
+        ? this.copy(
+            "删除「{step}」将影响：{impact}。确定删除吗？",
+            "Deleting {step} affects the following: {impact}. Delete it?",
+            { step, impact: lines.join(this.copy("；", "; ")) },
+          )
+        : this.copy("确定删除「{step}」吗？", "Delete {step}?", { step }),
     );
     if (!proceed) return;
     this.setDraft({ steps: removeStep(this.state.draft.steps, stepId) });
@@ -363,10 +388,27 @@ export class WorkflowEditorController {
     return this.state.draft.steps.find((step) => step.id === stepId)?.title ?? stepId;
   }
 
+  connectionProblem(from: string, to: string): string | null {
+    const problem = canAddEdge(this.state.draft.steps, from, to);
+    if (problem) {
+      switch (problem.code) {
+        case "graph.selfEdge":
+          return this.copy("步骤不能连接自身。", "A step cannot connect to itself.");
+        case "graph.duplicateEdge":
+          return this.copy("这条连线已存在。", "This connection already exists.");
+        case "graph.cycle":
+          return this.copy("这条连线会形成执行环。", "This connection would create a cycle.");
+        default:
+          return problem.message;
+      }
+    }
+    return null;
+  }
+
   /** Returns a blocking message when the edge is rejected; null when added. */
   connectSteps(from: string, to: string): string | null {
-    const problem = canAddEdge(this.state.draft.steps, from, to);
-    if (problem) return problem.message;
+    const error = this.connectionProblem(from, to);
+    if (error) return error;
     this.setDraft({
       steps: this.state.draft.steps.map((step) =>
         step.id === to ? { ...step, dependsOn: [...step.dependsOn, from] } : step,
@@ -402,7 +444,7 @@ export class WorkflowEditorController {
     const values = {
       from: this.stepTitle(edge.from),
       to: this.stepTitle(edge.to),
-      steps: [...affected].join("、"),
+      steps: [...affected].join(this.copy("、", ", ")),
     };
     const proceed = await this.guard(
       affected.size
@@ -494,7 +536,7 @@ export class WorkflowEditorController {
           );
         }),
     );
-    const join = (ids: Iterable<string>) => [...ids].map(name).join("、") || none;
+    const join = (ids: Iterable<string>) => [...ids].map(name).join(this.copy("、", ", ")) || none;
     const notes = [
       this.copy(
         "重新生成将替换现有 {count} 个步骤（含连线和步骤配置），保留派发输入和交付物。",
@@ -518,7 +560,7 @@ export class WorkflowEditorController {
                 ({ ownerNodeId, reviewerNodeId }) =>
                   `${name(ownerNodeId)} → ${name(reviewerNodeId)}`,
               )
-              .join("；") || none,
+              .join(this.copy("；", "; ")) || none,
         },
       ),
     ];
@@ -559,7 +601,9 @@ export class WorkflowEditorController {
     } catch (error) {
       this.set({
         status: "idle",
-        lastError: error instanceof Error ? error.message : "生成失败，请重试。",
+        lastError: LocalizedError.from(error, (t) =>
+          t("生成失败，请重试。", "Could not generate steps. Try again."),
+        ),
       });
       return;
     }
@@ -598,7 +642,9 @@ export class WorkflowEditorController {
     } catch (error) {
       this.set({
         status: "idle",
-        lastError: error instanceof Error ? error.message : "保存失败，请重试。",
+        lastError: LocalizedError.from(error, (t) =>
+          t("保存失败，请重试。", "Could not save the draft. Try again."),
+        ),
       });
       return false;
     }
@@ -634,7 +680,7 @@ export class WorkflowEditorController {
                     "请先从已确认版本开始修订。",
                     "Start a revision from the confirmed version first.",
                   )
-                : "正在处理其他操作。",
+                : this.copy("正在处理其他操作。", "Another operation is in progress."),
           },
         ],
       };
@@ -644,8 +690,14 @@ export class WorkflowEditorController {
     try {
       result = await this.operations.confirmDraft(this.state.draft);
     } catch (error) {
-      const message = error instanceof Error ? error.message : "确认失败，请重试。";
-      this.set({ status: "idle", lastError: message });
+      const lastError = LocalizedError.from(error, (t) =>
+        t("确认失败，请重试。", "Could not confirm the workflow. Try again."),
+      );
+      const message =
+        typeof lastError === "string"
+          ? lastError
+          : lastError.messageFor(this.callbacks.translate ?? nativeCopy);
+      this.set({ status: "idle", lastError });
       return {
         ok: false,
         problems: [{ code: "workflow.request.failed", target: { kind: "workflow" }, message }],
@@ -729,7 +781,9 @@ export class WorkflowEditorController {
     } catch (error) {
       this.set({
         status: "idle",
-        lastError: error instanceof Error ? error.message : "读取历史版本失败，请重试。",
+        lastError: LocalizedError.from(error, (t) =>
+          t("读取历史版本失败，请重试。", "Could not load version history. Try again."),
+        ),
       });
     }
   }
@@ -767,17 +821,27 @@ export class WorkflowEditorController {
     } catch (error) {
       this.set({
         status: "idle",
-        lastError: error instanceof Error ? error.message : "无法编辑历史版本，请重试。",
+        lastError: LocalizedError.from(error, (t) =>
+          t("无法编辑历史版本，请重试。", "Could not edit this version. Try again."),
+        ),
       });
     }
   }
 
   subtitle(): string {
     const { draft, confirmedVersion } = this.state;
+    const name = draft.name || this.copy("未命名", "Untitled");
     if (confirmedVersion)
-      return `${draft.name || "未命名"} · 已确认 v${confirmedVersion.versionNumber}`;
+      return this.copy("{name} · 已确认 v{version}", "{name} · Confirmed v{version}", {
+        name,
+        version: confirmedVersion.versionNumber,
+      });
     if (draft.baseVersionNumber !== null)
-      return `${draft.name || "未命名"} · 已确认 v${draft.baseVersionNumber}（修订草稿）`;
-    return `${draft.name || "未命名"} · 草稿`;
+      return this.copy(
+        "{name} · 已确认 v{version}（修订草稿）",
+        "{name} · Confirmed v{version} (revision draft)",
+        { name, version: draft.baseVersionNumber },
+      );
+    return this.copy("{name} · 草稿", "{name} · Draft", { name });
   }
 }

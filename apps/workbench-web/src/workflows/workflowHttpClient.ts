@@ -13,6 +13,7 @@ import type { WorkflowDispatchDefinition } from "../../../../packages/workbench-
 import type { WorkflowEditorOperations } from "./WorkflowEditorController.ts";
 import type { CreateWorkflowPanelOperations } from "./CreateWorkflowPanelController.ts";
 import { workflowReplayHeaders } from "../projects/workflowReplay.ts";
+import { LocalizedError } from "../i18n/copy.ts";
 
 export interface WorkflowHttpClientOptions {
   fetch?: typeof fetch;
@@ -61,12 +62,14 @@ export function createWorkflowHttpClient(
         (replayScope === undefined || response.status < 500)
       )
     ) {
-      const message =
-        isObject(body) && isObject(body.error) && typeof body.error.message === "string"
-          ? body.error.message
-          : "工作流请求失败，请重试。";
-      const code = isObject(body) && isObject(body.error) ? body.error.code : undefined;
-      throw Object.assign(new Error(message), { code });
+      const detail = isObject(body) && isObject(body.error) ? body.error : undefined;
+      const error =
+        typeof detail?.message === "string"
+          ? new Error(detail.message)
+          : new LocalizedError((t) =>
+              t("工作流请求失败，请重试。", "Workflow request failed. Try again."),
+            );
+      throw Object.assign(error, { code: detail?.code });
     }
     return body as Value;
   };
@@ -110,7 +113,13 @@ export function createWorkflowHttpClient(
       ),
     startRevision: async (id, versionNumber) => {
       const revision = revisions.get(id);
-      if (revision === undefined) throw new Error("请先读取工作流再编辑历史版本。");
+      if (revision === undefined)
+        throw new LocalizedError((t) =>
+          t(
+            "请先读取工作流再编辑历史版本。",
+            "Load the workflow before editing a historical version.",
+          ),
+        );
       return remember(
         await call<WorkflowDraft>(`${path(id)}/revisions`, "POST", { versionNumber, revision }),
       );

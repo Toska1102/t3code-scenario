@@ -1,16 +1,21 @@
 import {
-  DISPATCH_INPUT_FIELD_KIND_LABEL,
-  WORKFLOW_STEP_MODE_LABEL,
+  type DispatchInputFieldKind,
   type TeamGraphSnapshot,
   type WorkflowDraft,
+  type WorkflowProblem,
+  type WorkflowStepMode,
   type WorkflowVersionRecord,
   edgeId,
 } from "../../../../packages/workbench-contracts/src/workflow/types.ts";
-import { candidatePool } from "../../../../packages/workbench-core/src/workflow/members.ts";
+import {
+  applicableReviewRules,
+  candidatePool,
+} from "../../../../packages/workbench-core/src/workflow/members.ts";
 import type { DependencyEdge } from "../../../../packages/workbench-core/src/workflow/graph.ts";
 import { workflowEditorCss } from "./designTokens.ts";
 import "./dispatchDialog.css";
 import { translator, type Translate } from "../i18n/runtime";
+import { LocalizedError } from "../i18n/copy";
 import {
   WorkflowEditorController,
   type WorkflowEditorCallbacks,
@@ -83,6 +88,28 @@ function labeled(label: string, input: HTMLElement, required = false): HTMLDivEl
   return wrap;
 }
 
+function updateEditorCopy(current: Element, next: Element): void {
+  for (const attribute of ["aria-label", "placeholder", "title"]) {
+    const value = next.getAttribute(attribute);
+    if (current.getAttribute(attribute) !== value) {
+      if (value === null) current.removeAttribute(attribute);
+      else current.setAttribute(attribute, value);
+    }
+  }
+  // Copy-only renders keep the element tree stable, including native input controls.
+  const text = next.firstChild instanceof Text ? next.firstChild.data : "";
+  if (current.firstChild instanceof Text) {
+    if (current.firstChild.data !== text) current.firstChild.data = text;
+  } else if (text) current.prepend(text);
+  for (
+    let child = current.firstElementChild, replacement = next.firstElementChild;
+    child && replacement;
+    child = child.nextElementSibling, replacement = replacement.nextElementSibling
+  ) {
+    updateEditorCopy(child, replacement);
+  }
+}
+
 const canvasNodeWidth = 332;
 const canvasNodeHeight = 104;
 const canvasColumnSpacing = 1.8;
@@ -141,8 +168,11 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
   };
   document.addEventListener("keydown", onKeyDown);
 
+  const invalidFieldKeys = new WeakMap<WorkflowDraft["inputFields"][number], string>();
+  let blockedConnection: DependencyEdge | undefined;
   const render = (): void => {
     if (destroyed) return;
+    blockedConnection = undefined;
     const controls = Array.from(
       container.querySelectorAll("input, textarea, select, button, [tabindex='0']"),
     );
@@ -188,7 +218,8 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
     setTranslate(next) {
       if (next === t) return;
       t = next;
-      render();
+      const current = container.firstElementChild;
+      if (current && !destroyed) updateEditorCopy(current, renderEditor());
     },
     destroy() {
       destroyed = true;
@@ -200,6 +231,25 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
   };
 
   // ── rendering ─────────────────────────────────────────────────────────
+
+  function toolLabel(value: string): string {
+    switch (value) {
+      case "":
+        return t("提供方默认（不限制工具）", "Provider default (unrestricted tools)");
+      case "无工具":
+        return t("无工具", "No tools");
+      case "读取文件":
+        return t("读取文件", "Read files");
+      case "读写文件":
+        return t("读写文件", "Read and write files");
+      default:
+        return value;
+    }
+  }
+
+  function modeLabel(mode: WorkflowStepMode): string {
+    return mode === "execution" ? t("执行", "Execution") : t("人工必审", "Human review");
+  }
 
   function renderEditor(): HTMLElement {
     const state = controller.getState();
@@ -240,15 +290,15 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
       avatar,
       el("span", "wb-crumb-team", options.project.teamName),
       el("span", "wb-crumb-sep", "/"),
-      el("span", "wb-crumb-page", options.project.pageName ?? "任务工作流"),
+      el("span", "wb-crumb-page", options.project.pageName ?? t("任务工作流", "Task workflow")),
     );
     const badge = button("wb-agent-badge", "", () => options.onOpenAgentConnections?.());
     badge.append(
-      el("strong", undefined, "Agent 连接"),
+      el("strong", undefined, t("Agent 连接", "Agent connections")),
       el(
         "span",
         undefined,
-        `${options.agentSummary.available} / ${options.agentSummary.total} 可用`,
+        t("{available} / {total} 可用", "{available} / {total} available", options.agentSummary),
       ),
     );
     nav.append(crumbs, badge);
@@ -277,7 +327,10 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
     left.append(subtitle);
     if (state.historyOpen) {
       const list = el("div", "wb-history-list");
-      if (!state.versions.length) list.append(el("div", "wb-history-row", "还没有已确认的版本。"));
+      if (!state.versions.length)
+        list.append(
+          el("div", "wb-history-row", t("还没有已确认的版本。", "No confirmed versions yet.")),
+        );
       for (const version of [...state.versions].reverse()) {
         const rowNode = el("div", "wb-history-row");
         rowNode.append(
@@ -313,7 +366,8 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
     }
     const ioRow = el("div", "wb-io-row");
     const fieldSummary =
-      state.draft.inputFields.map((field) => field.label).join("、") || "未定义派发输入";
+      state.draft.inputFields.map((field) => field.label).join(t("、", ", ")) ||
+      t("未定义派发输入", "No dispatch inputs defined");
     const inputs = el("div", "wb-io");
     inputs.append(el("div", "wb-io-label", t("派发输入", "Dispatch inputs")));
     const inputsBox = el("button", "wb-io-box", fieldSummary);
@@ -331,7 +385,7 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
     const deliverableInput = el("input");
     deliverableInput.setAttribute("aria-label", t("交付物", "Deliverable"));
     deliverableInput.value = state.draft.deliverable;
-    deliverableInput.placeholder = "最终交付的产物";
+    deliverableInput.placeholder = t("最终交付的产物", "Final deliverable");
     deliverableInput.addEventListener("input", () =>
       controller.setDeliverable(deliverableInput.value),
     );
@@ -349,11 +403,16 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
   ): HTMLElement {
     const editor = el("div", "wb-fields-editor");
     editor.style.flexBasis = "100%";
+    const fieldKinds = {
+      shortText: t("短文本", "Short text"),
+      longText: t("长文本", "Long text"),
+      file: t("文件", "File"),
+    } satisfies Record<DispatchInputFieldKind, string>;
     for (const field of state.draft.inputFields) {
       const row = el("div", "wb-field-row");
       const label = el("input");
       label.value = field.label;
-      label.placeholder = "标签";
+      label.placeholder = t("标签", "Label");
       label.addEventListener("change", () => {
         controller.setInputFields(
           state.draft.inputFields.map((candidate) =>
@@ -362,17 +421,24 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
         );
       });
       const key = el("input");
-      key.value = field.key;
+      const invalidKey = invalidFieldKeys.get(field);
+      key.value = invalidKey ?? field.key;
       key.placeholder = t("稳定标识", "Stable ID");
       const keyError = el("small", "wb-hint");
       keyError.setAttribute("role", "alert");
-      key.addEventListener("change", () => {
-        const error = controller.renameInputField(field.key, key.value);
+      const showKeyError = (error: string | null) => {
         keyError.textContent = error ?? "";
         key.setAttribute("aria-invalid", String(Boolean(error)));
+      };
+      if (invalidKey !== undefined) showKeyError(controller.inputFieldKeyError(invalidKey));
+      key.addEventListener("change", () => {
+        invalidFieldKeys.delete(field);
+        const error = controller.renameInputField(field.key, key.value);
+        if (error) invalidFieldKeys.set(field, key.value);
+        showKeyError(error);
       });
       const kind = el("select");
-      for (const [value, text] of Object.entries(DISPATCH_INPUT_FIELD_KIND_LABEL)) {
+      for (const [value, text] of Object.entries(fieldKinds)) {
         const option = el("option", undefined, text);
         (option as HTMLOptionElement).value = value;
         if (value === field.kind) option.selected = true;
@@ -389,8 +455,8 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
       });
       const required = el("select");
       for (const [value, text] of [
-        ["required", "必填"],
-        ["optional", "选填"],
+        ["required", t("必填", "Required")],
+        ["optional", t("选填", "Optional")],
       ] as const) {
         const option = el("option", undefined, text);
         (option as HTMLOptionElement).value = value;
@@ -408,7 +474,7 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
       });
       const description = el("input");
       description.value = field.description;
-      description.placeholder = "说明";
+      description.placeholder = t("说明", "Description");
       description.addEventListener("change", () => {
         controller.setInputFields(
           state.draft.inputFields.map((candidate) =>
@@ -444,7 +510,13 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
             const key = `field-${index}`;
             controller.setInputFields([
               ...state.draft.inputFields,
-              { key, label: "新字段", kind: "shortText", required: false, description: "" },
+              {
+                key,
+                label: t("新字段", "New field"),
+                kind: "shortText",
+                required: false,
+                description: "",
+              },
             ]);
           },
           state.status !== "idle",
@@ -460,8 +532,15 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
     const head = el("div", "wb-panel-head");
     const headText = el("div");
     headText.append(
-      el("h2", undefined, "描述工作并选择参与成员"),
-      el("p", "wb-hint", "项目助手会根据描述和成员职责生成步骤草稿。"),
+      el("h2", undefined, t("描述工作并选择参与成员", "Describe the work and select members")),
+      el(
+        "p",
+        "wb-hint",
+        t(
+          "项目助手会根据描述和成员职责生成步骤草稿。",
+          "The project assistant drafts steps from the description and member responsibilities.",
+        ),
+      ),
     );
     head.append(headText);
     if (state.draft.status === "draft")
@@ -480,21 +559,23 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
     const form = el("div", "wb-form-grid");
     const nameInput = el("input");
     nameInput.value = state.draft.name;
-    nameInput.placeholder = "例如：简历审核";
+    nameInput.placeholder = t("例如：简历审核", "For example: Résumé review");
     nameInput.addEventListener("input", () => controller.setName(nameInput.value));
     form.append(labeled(t("任务名称", "Task name"), nameInput, true));
     const descriptionInput = el("textarea");
     descriptionInput.value = state.draft.description;
     descriptionInput.rows = 3;
-    descriptionInput.placeholder =
-      "我想审核一批研发岗简历。请整理每份简历和岗位要求的匹配依据，再由 HR 总管复核。";
+    descriptionInput.placeholder = t(
+      "我想审核一批研发岗简历。请整理每份简历和岗位要求的匹配依据，再由 HR 总管复核。",
+      "I want to review a batch of engineering résumés. Show how each résumé matches the job requirements, then have the HR lead review the findings.",
+    );
     descriptionInput.addEventListener("input", () =>
       controller.setDescription(descriptionInput.value),
     );
-    form.append(labeled("这件事通常怎么做", descriptionInput));
+    form.append(labeled(t("这件事通常怎么做", "How is this usually done?"), descriptionInput));
     panel.append(form);
 
-    panel.append(el("div", "wb-field-label", "参与成员"));
+    panel.append(el("div", "wb-field-label", t("参与成员", "Participating members")));
     const chips = el("div", "wb-members");
     for (const chip of controller.memberChips()) {
       const node = el(
@@ -510,7 +591,9 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
         el("span", "wb-member-dot", included ? "✓" : ""),
         el("span", "wb-member-name", chip.name),
       );
-      node.append(el("span", "wb-member-tag", chip.autoIncluded ? "自动带入" : chip.agentLabel));
+      node.append(
+        el("span", "wb-member-tag", chip.autoIncluded ? t("自动带入", "Auto-included") : chip.agentLabel),
+      );
       node.addEventListener("click", () => controller.toggleMember(chip.id));
       chips.append(node);
     }
@@ -537,7 +620,14 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
           () => controller.autoLayoutSteps(),
           !state.draft.steps.length || state.status !== "idle",
         ),
-        el("span", "wb-canvas-hint", "拖动右侧圆点连接步骤 · 选中连线按 Delete 删除"),
+        el(
+          "span",
+          "wb-canvas-hint",
+          t(
+            "拖动右侧圆点连接步骤 · 选中连线按 Delete 删除",
+            "Drag from the right dot to connect steps · Select a connection and press Delete to remove it",
+          ),
+        ),
       );
     panel.append(toolbar);
     panel.append(renderCanvas(state));
@@ -547,6 +637,10 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
   function renderCanvas(state: ReturnType<WorkflowEditorController["getState"]>): HTMLElement {
     const canvas = el("div", "wb-canvas");
     canvas.setAttribute("aria-label", t("工作流依赖图", "Workflow dependency graph"));
+    if (blockedConnection) {
+      const warning = controller.connectionProblem(blockedConnection.from, blockedConnection.to);
+      if (warning) canvas.title = warning;
+    }
     canvas.toggleAttribute("data-readonly", state.draft.status === "confirmed");
     const scroll = el("div", "wb-canvas-scroll");
     canvas.append(scroll);
@@ -556,7 +650,10 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
         el(
           "div",
           "wb-empty",
-          "填写上方描述并选择成员后，点击「重新生成草稿」，或手动「添加步骤」。",
+          t(
+            "填写上方描述并选择成员后，点击「重新生成草稿」，或手动「添加步骤」。",
+            "Describe the work and select members above, then choose Regenerate draft or add a step manually.",
+          ),
         ),
       );
       world.classList.add("wb-canvas-empty");
@@ -654,18 +751,13 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
         }
       });
       const owner = state.teamGraph.nodes.find((candidate) => candidate.id === step.ownerId);
+      const ownerName = owner?.name ?? step.ownerId;
+      const mode = modeLabel(step.mode);
       node.append(
-        el("strong", undefined, step.title || "未命名步骤"),
-        el(
-          "span",
-          undefined,
-          `${owner?.name ?? step.ownerId} · ${WORKFLOW_STEP_MODE_LABEL[step.mode]}`,
-        ),
+        el("strong", undefined, step.title || t("未命名步骤", "Untitled step")),
+        el("span", undefined, `${ownerName} · ${mode}`),
       );
-      node.setAttribute(
-        "aria-label",
-        `${step.title}，${owner?.name ?? step.ownerId}，${WORKFLOW_STEP_MODE_LABEL[step.mode]}`,
-      );
+      node.setAttribute("aria-label", [step.title, ownerName, mode].join(t("，", ", ")));
       node.addEventListener("click", (event) => {
         event.stopPropagation();
         controller.selectStep(step.id);
@@ -728,8 +820,13 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
       const from = pendingFrom;
       pendingFrom = null;
       const blocked = controller.connectSteps(from, toStepId);
-      if (blocked) canvas.setAttribute("title", blocked);
-      else canvas.removeAttribute("title");
+      if (blocked) {
+        blockedConnection = { from, to: toStepId };
+        canvas.title = blocked;
+      } else {
+        blockedConnection = undefined;
+        canvas.removeAttribute("title");
+      }
     }
 
     const zoomControls = el("div", "wb-zoom");
@@ -767,11 +864,14 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
     const step = state.draft.steps.find((candidate) => candidate.id === state.selectedStepId);
     if (!step) {
       panel.append(
-        el("h2", undefined, "步骤配置"),
+        el("h2", undefined, t("步骤配置", "Step settings")),
         el(
           "p",
           "wb-hint",
-          "在画布上选择一个步骤后，在这里配置它的名称、负责人、输入输出、提示词与运行参数。",
+          t(
+            "在画布上选择一个步骤后，在这里配置它的名称、负责人、输入输出、提示词与运行参数。",
+            "Select a step on the canvas to configure its name, assignee, inputs, outputs, prompt, and run settings.",
+          ),
         ),
       );
       return panel;
@@ -801,7 +901,7 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
     const title = el("input");
     title.value = step.title;
     title.addEventListener("input", () => controller.updateStep(step.id, { title: title.value }));
-    grid.append(labeled("步骤名称", title, true));
+    grid.append(labeled(t("步骤名称", "Step name"), title, true));
 
     const pool = candidatePool(state.teamGraph, state.draft.memberIds);
     const owner = el("select");
@@ -820,11 +920,11 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
           tokens: Math.min(step.config.tokens, nextOwner.node.tokens),
         });
     });
-    grid.append(labeled("负责人", owner));
+    grid.append(labeled(t("负责人", "Assignee"), owner));
 
     const mode = el("select");
-    for (const [value, text] of Object.entries(WORKFLOW_STEP_MODE_LABEL)) {
-      const option = el("option", undefined, text);
+    for (const value of ["execution", "humanReview"] as const) {
+      const option = el("option", undefined, modeLabel(value));
       (option as HTMLOptionElement).value = value;
       if (value === step.mode) option.selected = true;
       mode.append(option);
@@ -832,17 +932,17 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
     mode.addEventListener("change", () =>
       controller.updateStep(step.id, { mode: mode.value as typeof step.mode }),
     );
-    grid.append(labeled("执行方式", mode));
+    grid.append(labeled(t("执行方式", "Execution mode"), mode));
 
     const dependencies = el("div");
     dependencies.append(
-      el("span", "wb-field-label", "依赖步骤"),
+      el("span", "wb-field-label", t("依赖步骤", "Step dependencies")),
       el(
         "p",
         "wb-step-dependencies",
         step.dependsOn.length
-          ? step.dependsOn.map((id) => controller.stepTitle(id)).join("、")
-          : "无（起始步骤）",
+          ? step.dependsOn.map((id) => controller.stepTitle(id)).join(t("、", ", "))
+          : t("无（起始步骤）", "None (starting step)"),
       ),
     );
     grid.append(dependencies);
@@ -851,7 +951,13 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
     // 输入来源 (story 24): dispatch fields and upstream outputs, toggle to add/remove.
     const inputGrid = el("div", "wb-form-grid wb-step-io");
     const inputSources = el("div", "wb-input-sources");
-    inputSources.append(el("div", "wb-field-label", "输入来源（勾选后缺失的须补齐）"));
+    inputSources.append(
+      el(
+        "div",
+        "wb-field-label",
+        t("输入来源（勾选后缺失的须补齐）", "Input sources (resolve any missing selections)"),
+      ),
+    );
     const stepById = new Map(state.draft.steps.map((candidate) => [candidate.id, candidate]));
     const upstreamIds = new Set<string>();
     const pending = [...step.dependsOn];
@@ -883,7 +989,7 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
     for (const field of state.draft.inputFields) {
       inputSources.append(
         renderInputToggle(
-          `派发输入 · ${field.label}`,
+          t("派发输入 · {label}", "Dispatch input · {label}", { label: field.label }),
           () =>
             step.config.inputRefs.some(
               (ref) => ref.kind === "dispatch" && ref.fieldKey === field.key,
@@ -902,7 +1008,9 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
     for (const source of upstream) {
       inputSources.append(
         renderInputToggle(
-          `步骤输出 · ${source.config.outputLabel || source.title}`,
+          t("步骤输出 · {label}", "Step output · {label}", {
+            label: source.config.outputLabel || source.title,
+          }),
           () =>
             step.config.inputRefs.some((ref) => ref.kind === "step" && ref.stepId === source.id),
           (on) => {
@@ -921,26 +1029,29 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
     const outputs = el("div");
     const outputLabel = el("input");
     outputLabel.value = step.config.outputLabel;
-    outputLabel.placeholder = "例如：岗位标准";
+    outputLabel.placeholder = t("例如：岗位标准", "For example: Hiring criteria");
     outputLabel.addEventListener("input", () =>
       controller.updateStepConfig(step.id, { outputLabel: outputLabel.value }),
     );
-    outputs.append(labeled("输出", outputLabel));
+    outputs.append(labeled(t("输出", "Output"), outputLabel));
     const outputKey = el("input");
     outputKey.value = step.config.outputKey;
-    outputKey.placeholder = "输出标识（必填）";
+    outputKey.placeholder = t("输出标识（必填）", "Output ID (required)");
     outputKey.addEventListener("input", () =>
       controller.updateStepConfig(step.id, { outputKey: outputKey.value }),
     );
-    outputs.append(labeled("输出标识", outputKey));
+    outputs.append(labeled(t("输出标识", "Output ID"), outputKey));
     inputGrid.append(outputs);
     panel.append(inputGrid);
 
-    panel.append(el("h3", "wb-prompt-title", "本步骤提示词"));
+    panel.append(el("h3", "wb-prompt-title", t("本步骤提示词", "Step prompt")));
     const prompt = el("textarea", "wb-prompt-editor");
     prompt.setAttribute("aria-label", t("本步骤提示词", "Step prompt"));
     prompt.value = step.config.prompt;
-    prompt.placeholder = "根据岗位要求拆解可核对审核标准。";
+    prompt.placeholder = t(
+      "根据岗位要求拆解可核对审核标准。",
+      "Turn the job requirements into verifiable review criteria.",
+    );
     prompt.addEventListener("input", () =>
       controller.updateStepConfig(step.id, { prompt: prompt.value }),
     );
@@ -958,7 +1069,7 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
           ? [...new Set(["无工具", ...ownerNode.allowedTools, ownerNode.tools, step.config.tools])]
           : ["无工具", "读取文件", "读写文件"];
     for (const tool of toolOptions) {
-      const option = el("option", undefined, tool || "提供方默认（不限制工具）");
+      const option = el("option", undefined, toolLabel(tool));
       (option as HTMLOptionElement).value = tool;
       if (tool === step.config.tools) option.selected = true;
       tools.append(option);
@@ -966,7 +1077,7 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
     tools.addEventListener("change", () =>
       controller.updateStepConfig(step.id, { tools: tools.value }),
     );
-    runParams.append(labeled("工具", tools));
+    runParams.append(labeled(t("工具", "Tools"), tools));
 
     const tokens = el("input");
     tokens.type = "number";
@@ -988,11 +1099,11 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
 
     const model = el("input");
     model.value = step.config.model;
-    model.placeholder = ownerNode?.allowedModels?.join(", ") ?? "模型 ID";
+    model.placeholder = ownerNode?.allowedModels?.join(", ") ?? t("模型 ID", "Model ID");
     model.addEventListener("change", () =>
       controller.updateStepConfig(step.id, { model: model.value }),
     );
-    runParams.append(labeled("模型", model));
+    runParams.append(labeled(t("模型", "Model"), model));
     panel.append(runParams);
     return panel;
   }
@@ -1011,24 +1122,139 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
     return row;
   }
 
+  function problemLabel(
+    { draft, teamGraph }: ReturnType<WorkflowEditorController["getState"]>,
+    problem: WorkflowProblem,
+  ): string {
+    const { code, target } = problem;
+    const step = draft.steps.find((candidate) =>
+      target.kind === "edge"
+        ? candidate.dependsOn.some((id) => edgeId(id, candidate.id) === target.id)
+        : candidate.id === target.id,
+    );
+    const title = step?.title ?? "";
+    const name = title || step?.id || "";
+    const owner = step && teamGraph.nodes.find((node) => node.id === step.ownerId);
+    switch (code) {
+      case "organization.required":
+        return t(
+          "确认前请选择团队并保存组织架构。",
+          "Select a team and save its organization before confirming.",
+        );
+      case "workflow.name.required":
+        return t("请填写流程名称。", "Enter a workflow name.");
+      case "workflow.description.required":
+        return t("请填写这件事通常怎么做。", "Describe how the work is usually done.");
+      case "workflow.deliverable.required":
+        return t("请填写交付物。", "Enter a deliverable.");
+      case "workflow.inputFields.invalid":
+        return target.kind === "workflow"
+          ? t("请至少定义一个派发输入字段。", "Define at least one dispatch input field.")
+          : t(
+              "请填写字段名称。标识须以字母开头，可包含字母、数字、连字符和下划线。",
+              "Enter a field name. IDs must start with a letter and may contain letters, numbers, hyphens, and underscores.",
+            );
+      case "workflow.inputFields.duplicateKey":
+        return t("输入字段标识「{id}」重复。", "Input field ID {id} is already in use.", {
+          id: target.id ?? "",
+        });
+      case "workflow.steps.empty":
+        return t("请添加执行步骤。", "Add an execution step.");
+      case "graph.duplicateEdge":
+        return t("「{step}」存在重复依赖连线。", "{step} has duplicate dependencies.", {
+          step: name,
+        });
+      case "graph.danglingDependency":
+        return t("「{step}」依赖的步骤不存在。", "{step} depends on a missing step.", {
+          step: name,
+        });
+      case "graph.cycle":
+        return t("「{step}」存在成环的依赖。", "{step} has a circular dependency.", { step: name });
+      case "step.title.required":
+        return t("请填写步骤名称。", "Enter a step name.");
+      case "step.owner.notInPool":
+        return t(
+          "「{step}」的负责人不在参与成员范围内。",
+          "The assignee for {step} is outside the participating members.",
+          { step: name },
+        );
+      case "step.owner.unbound":
+        return t(
+          "「{step}」的负责人尚未绑定人员或 Agent，确认前需补齐。",
+          "Link a person or agent to the assignee for {step} before confirming.",
+          { step: title },
+        );
+      case "step.review.needsHuman":
+        return t(
+          "「{step}」是人工必审步骤，负责人必须绑定人员。",
+          "{step} requires human review. Link its assignee to a person.",
+          { step: title },
+        );
+      case "step.tokens.invalid":
+        return t(
+          "「{step}」的 Token 上限必须是正整数且不超过组织节点的 {limit}。",
+          "The token limit for {step} must be a positive integer no greater than the organization limit of {limit}.",
+          { step: title, limit: owner?.tokens ?? "" },
+        );
+      case "step.tools.exceedsOrg":
+        return t(
+          "「{step}」的工具超出组织节点允许范围（{tools}）。",
+          "The tools for {step} exceed those allowed by the organization ({tools}).",
+          { step: title, tools: owner?.tools ? toolLabel(owner.tools) : "" },
+        );
+      case "step.model.exceedsOrg":
+        return t(
+          "「{step}」的模型超出组织节点允许的 {model}。",
+          "The model for {step} is outside the organization policy ({model}).",
+          { step: title, model: owner?.model ?? "" },
+        );
+      case "step.output.required":
+        return t("「{step}」需要定义输出。", "Define an output for {step}.", { step: title });
+      case "step.input.unresolved":
+        return t(
+          "「{step}」存在无法解析的输入来源，须补齐。",
+          "Resolve the missing input sources for {step}.",
+          { step: title },
+        );
+      case "policy.review.unmet": {
+        const rule = applicableReviewRules(teamGraph, draft.name).find(
+          ({ ownerNodeId, reviewerNodeId }) => edgeId(ownerNodeId, reviewerNodeId) === target.id,
+        );
+        if (!rule) return problem.message;
+        const reviewer =
+          teamGraph.nodes.find((node) => node.id === rule.reviewerNodeId)?.name ?? rule.reviewerNodeId;
+        return t(
+          "「{reviewer}」的评审规则要求对这些步骤进行人工必审。",
+          "The review rule for {reviewer} requires human review of these steps.",
+          { reviewer },
+        );
+      }
+      default:
+        return problem.message;
+    }
+  }
+
   function renderFooter(state: ReturnType<WorkflowEditorController["getState"]>): HTMLElement {
     const footer = el("div", "wb-footer");
     const readOnly = state.draft.status === "confirmed";
-    const statusText = state.lastError
-      ? state.lastError
+    const error = state.lastError;
+    const statusText = error
+      ? error instanceof LocalizedError
+        ? error.messageFor(t)
+        : error
       : readOnly
         ? t(
             "正在查看已确认版本。要修改，请从此版本开始修订。",
             "This confirmed version is read-only. Start a revision to make changes.",
           )
         : state.problems.length
-          ? state.problems.map((problem) => problem.message).join(" ")
-          : "流程完整，可以确认或直接首次派发。";
+          ? state.problems.map((problem) => problemLabel(state, problem)).join(" ")
+          : t("流程完整，可以确认或直接首次派发。", "The workflow is ready to confirm or dispatch.");
     const status = el(
       "p",
       `wb-footer-status${(!readOnly && state.problems.length) || state.lastError ? " has-problem" : ""}`,
       !state.dirty && state.savedDraftRevision === state.draft.revision
-        ? `草稿已保存。${statusText}`
+        ? t("草稿已保存。{status}", "Draft saved. {status}", { status: statusText })
         : statusText,
     );
     status.setAttribute("role", "status");

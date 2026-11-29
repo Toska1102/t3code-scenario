@@ -1,6 +1,7 @@
 import { createServer, type ViteDevServer } from "vite-plus";
 import type { BrowserCommandContext } from "vite-plus/test/node";
 import * as NodeAssert from "node:assert/strict";
+import type { WorkflowDraft } from "../../../packages/workbench-contracts/src/workflow/types";
 
 declare module "vite-plus/test/browser" {
   interface BrowserCommands {
@@ -32,6 +33,13 @@ export const languageCommands = {
     await using _cleanup = { [Symbol.asyncDispose]: () => contextProfile.close() };
     const page = await contextProfile.newPage();
     let paired = false;
+    const { createNativeFixtures } = await import("./visual/nativeFixtures");
+    const fixture = await createNativeFixtures();
+    const project = { id: "example", name: "项目名称 *", workDirectory: null, teamId: "one" };
+    const draft: WorkflowDraft = { ...fixture.draft, status: "draft", deliverable: "" };
+    const workflowPath = `/api/workbench/projects/${project.id}/workflows/${draft.id}`;
+    let editorLoads = 0;
+    let savedDraft: WorkflowDraft | undefined;
     await contextProfile.route("**/api/**", async (route) => {
       const { pathname } = new URL(route.request().url());
       if (pathname === "/api/auth/session")
@@ -41,7 +49,16 @@ export const languageCommands = {
           json: { teams: [{ id: "one", name: "团队总览", description: null }] },
         });
       }
-      const project = { id: "example", name: "项目名称 *", workDirectory: null, teamId: "one" };
+      if (pathname === "/api/workbench/agents")
+        return route.fulfill({ json: { totalCount: 0, availableCount: 0 } });
+      if (pathname === workflowPath) {
+        if (route.request().method() === "PUT") {
+          savedDraft = (route.request().postDataJSON() as { draft: WorkflowDraft }).draft;
+          return route.fulfill({ json: { ok: true, value: { ...savedDraft, revision: 2 } } });
+        }
+        editorLoads++;
+        return route.fulfill({ json: { project, teamGraph: fixture.graph, draft, versions: [] } });
+      }
       if (pathname === "/api/workbench/projects") {
         return route.fulfill({
           json: { projects: [{ ...project, taskCount: 0, workflowCount: 0 }] },
@@ -97,5 +114,68 @@ export const languageCommands = {
       await page.getByRole("textbox", { name: "Project name *", exact: true }).inputValue(),
       "团队总览",
     );
+
+    await page.getByRole("textbox", { name: "Project name *", exact: true }).fill(project.name);
+    const workflowUrl = new URL(
+      `/index.html#/projects/${project.id}/workflows/${draft.id}/versions/draft`,
+      origin,
+    );
+    await page.goto(workflowUrl.href);
+    const editor = page.locator(".wb-workflow-editor");
+    await editor.getByRole("heading", { name: "Configure task workflow" }).waitFor();
+    await editor.getByRole("button", { name: "Edit dispatch input fields" }).click();
+    const field = editor.locator(".wb-field-row").first();
+    const fieldKind = field.getByRole("combobox").first();
+    NodeAssert.equal(await fieldKind.locator("option:checked").textContent(), "Short text");
+    await fieldKind.selectOption("longText");
+    const prompt = "团队总览 {step} · user-authored prompt";
+    await editor.getByRole("textbox", { name: "Step prompt" }).fill(prompt);
+    const fieldLabel = "任务名称 {label}";
+    await field.getByPlaceholder("Label", { exact: true }).fill(fieldLabel);
+    await secondTab.getByLabel("Language", { exact: true }).selectOption("fr");
+    const frenchLabel = field.getByPlaceholder("Libellé", { exact: true });
+    await frenchLabel.waitFor();
+    NodeAssert.equal(await fieldKind.locator("option:checked").textContent(), "Texte long");
+    NodeAssert.equal(await frenchLabel.inputValue(), fieldLabel);
+    NodeAssert.equal(await frenchLabel.evaluate((input) => input === document.activeElement), true);
+    await frenchLabel.press("Tab");
+    const stableId = field.locator("input").nth(1);
+    await stableId.fill("1-invalid");
+    await stableId.press("Tab");
+    NodeAssert.match((await field.getByRole("alert").textContent()) ?? "", /lettre/);
+    await secondTab.getByLabel("Langue", { exact: true }).selectOption("zh");
+    await editor.getByRole("heading", { name: "配置任务工作流" }).waitFor();
+    NodeAssert.equal(await fieldKind.locator("option:checked").textContent(), "长文本");
+    NodeAssert.equal(await stableId.inputValue(), "1-invalid");
+    NodeAssert.match((await field.getByRole("alert").textContent()) ?? "", /字段标识须以字母开头/);
+    await stableId.fill(draft.inputFields[0]!.key);
+    await stableId.press("Tab");
+    NodeAssert.equal(
+      await editor.getByRole("textbox", { name: "本步骤提示词" }).inputValue(),
+      prompt,
+    );
+    NodeAssert.match((await editor.getByRole("status").textContent()) ?? "", /请填写交付物。/);
+    await editor.getByRole("button", { name: "保存草稿" }).click();
+    await editor.getByText("草稿已保存。", { exact: false }).waitFor();
+    NodeAssert.deepEqual(savedDraft, {
+      ...draft,
+      inputFields: [
+        { ...draft.inputFields[0]!, label: fieldLabel, kind: "longText" },
+        ...draft.inputFields.slice(1),
+      ],
+      steps: [
+        { ...draft.steps[0]!, config: { ...draft.steps[0]!.config, prompt } },
+        ...draft.steps.slice(1),
+      ],
+    });
+    await page.getByLabel("语言", { exact: true }).selectOption("en");
+    await editor.getByText("Draft saved.", { exact: false }).waitFor();
+    NodeAssert.match((await editor.getByRole("status").textContent()) ?? "", /Enter a deliverable\./);
+    NodeAssert.equal(await fieldKind.locator("option:checked").textContent(), "Long text");
+    NodeAssert.deepEqual(
+      await page.evaluate((key) => JSON.parse(localStorage.getItem(key)!), storageKey),
+      { language: "en", timestampFormat: "12-hour" },
+    );
+    NodeAssert.equal(editorLoads, 1);
   },
 };

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { workbenchFetch } from "../http";
 import { useCopy } from "../i18n/LanguageProvider";
+import { LocalizedError } from "../i18n/copy";
 import { createWorkflowHttpClient } from "../workflows/workflowHttpClient";
 import { mountWorkflowEditor } from "../workflows/mountWorkflowEditor";
 import { browserAgentGateway } from "./agentClient";
@@ -68,7 +69,7 @@ function WorkflowEditorSession({
     translateRef.current = t;
     editorRef.current?.setTranslate(t);
   }, [t]);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<string | LocalizedError>();
   const originVersion = dispatchOrigin?.version;
   const originTaskId = dispatchOrigin?.taskId;
   useEffect(() => {
@@ -101,7 +102,7 @@ function WorkflowEditorSession({
       const operations = {
         ...client,
         startRevision: (id: string, version: number) =>
-          startWorkflowRevision(client, id, version, translateRef.current),
+          startWorkflowRevision(client, id, version, (...args) => translateRef.current(...args)),
       };
       const origin = originVersion
         ? {
@@ -199,12 +200,9 @@ function WorkflowEditorSession({
             .catch((cause: unknown) => {
               if (active)
                 setError(
-                  cause instanceof Error
-                    ? cause.message
-                    : translateRef.current(
-                        "无法打开派发表单，请重试。",
-                        "Could not open the dispatch form. Try again.",
-                      ),
+                  LocalizedError.from(cause, (t) =>
+                    t("无法打开派发表单，请重试。", "Could not open the dispatch form. Try again."),
+                  ),
                 );
             })
             .finally(() => {
@@ -218,7 +216,10 @@ function WorkflowEditorSession({
       editorRef.current = editor;
     }
     void open().catch((cause) => {
-      if (active) setError(cause instanceof Error ? cause.message : "无法读取工作流");
+      if (active)
+        setError(
+          LocalizedError.from(cause, (t) => t("无法读取工作流", "Could not load the workflow")),
+        );
     });
     return () => {
       active = false;
@@ -241,7 +242,8 @@ function WorkflowEditorSession({
       <div ref={container} />
       {error && (
         <section role="alert">
-          {error} <button onClick={onRetry}>{t("重试", "Retry")}</button>
+          {error instanceof LocalizedError ? error.messageFor(t) : error}{" "}
+          <button onClick={onRetry}>{t("重试", "Retry")}</button>
         </section>
       )}
     </>
