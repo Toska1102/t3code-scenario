@@ -1029,7 +1029,6 @@ it.each(["envelope", "legacy scalar", "legacy field bindings"])(
     );
     await act(() => {
       window.location.hash = `${base}/2/dispatch?fromVersion=1`;
-      window.dispatchEvent(new HashChangeEvent("hashchange"));
     });
     await vi.waitFor(() => expect(screen.container.textContent).toContain("重试本次派发"));
     expect(released).toEqual([]);
@@ -1043,7 +1042,6 @@ it.each(["envelope", "legacy scalar", "legacy field bindings"])(
     );
     await act(() => {
       window.location.hash = `${base}/1/dispatch`;
-      window.dispatchEvent(new HashChangeEvent("hashchange"));
     });
     await vi.waitFor(() => expect(screen.container.textContent).toContain("重试本次派发"));
     await act(() => screen.container.querySelector("form")!.requestSubmit());
