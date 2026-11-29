@@ -463,7 +463,9 @@ it("opens the pinned goal plan and retries the pending formal result from the re
   const button = (label: string) =>
     [...screen.container.querySelectorAll("button")].find((entry) => entry.textContent === label);
   await vi.waitFor(() => expect(button("重试保存结果")?.disabled).toBe(false));
-  expect(document.activeElement?.querySelector('[aria-label="任务结果"]')).not.toBeNull();
+  expect(document.activeElement).toBe(
+    screen.container.querySelector('section[aria-label="任务结果"]'),
+  );
   await act(() => button("查看原始计划")!.click());
   await vi.waitFor(() =>
     expect(
