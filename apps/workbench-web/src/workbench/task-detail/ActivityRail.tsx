@@ -32,7 +32,7 @@ export function ActivityRail({
       : activities;
 
   return (
-    <aside className="flex w-[360px] shrink-0 flex-col border-l border-[#2A384B] bg-[#0D1524]">
+    <aside className="flex w-full shrink-0 flex-col border-t border-[#2A384B] bg-[#0D1524] xl:w-[300px] xl:border-t-0 xl:border-l">
       <div className="flex items-center justify-between px-5 pt-5">
         <h3 className="text-sm font-medium text-[#F3F4F7]">
           {focusedStepId !== null ? "已聚焦步骤活动" : feedTitle}

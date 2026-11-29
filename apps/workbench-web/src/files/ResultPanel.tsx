@@ -10,6 +10,7 @@ export function ResultPanel(props: {
   readonly onOpenFile?: (materialId: string) => void;
   readonly onDownloadFile?: (materialId: string) => void;
   readonly onRetrySave?: (deliveryId: string, summary: string) => void;
+  readonly retryingSave?: boolean;
   readonly onRetryRead?: () => void;
 }) {
   const state = deriveResultPanelState(props.input);
@@ -47,10 +48,11 @@ export function ResultPanel(props: {
         </p>
         <button
           type="button"
+          disabled={props.retryingSave || !props.onRetrySave}
           className="text-foreground/75 text-xs hover:text-foreground"
           onClick={() => props.onRetrySave?.(state.retry.deliveryId, state.retry.summary)}
         >
-          重试保存结果
+          {props.retryingSave ? "正在保存结果…" : "重试保存结果"}
         </button>
       </section>
     );

@@ -1,0 +1,283 @@
+import { act } from "react";
+import { expect, it, vi } from "vite-plus/test";
+
+import { renderDom } from "../../test/renderDom";
+import { ProductApp } from "./ProductApp";
+
+const task = {
+  taskId: "manual-2",
+  title: "审核简历 #2",
+  status: "running",
+  workflowVersion: "hiring/v2",
+  completedSteps: 0,
+  totalSteps: 1,
+  agentTrail: { available: false, reason: "尚无活动" },
+  graph: {
+    steps: [{ id: "draft", title: "初审", agentName: "Codex", status: "running" }],
+    edges: [],
+  },
+  activities: [],
+  conversations: [
+    { label: "步骤记录", scope: { taskId: "manual-2", kind: "step-thread", stepId: "draft" } },
+  ],
+};
+
+it("mounts the real task detail with scoped reads, read-only history, pinned redispatch and event resync", async () => {
+  window.history.replaceState({}, "", "/#/projects/project-a/tasks/manual-2");
+  let reads = 0;
+  let historyReads = 0;
+  let events: ReadableStreamDefaultController<Uint8Array> | undefined;
+  let closed = false;
+  using transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const path = String(input);
+    if (path === "/api/workbench/projects/project-a")
+      return Response.json({ id: "project-a", name: "招聘", teamId: null, workDirectory: "/work" });
+    if (path === "/api/workbench/projects/project-a/tasks/manual-2") {
+      reads += 1;
+      return Response.json({
+        ...task,
+        completedSteps: reads > 2 ? 1 : 0,
+        status: reads > 2 ? "done" : "running",
+      });
+    }
+    if (path === "/api/workbench/projects/project-a/tasks") return Response.json([task]);
+    if (path.endsWith("/workflow-version"))
+      return Response.json({
+        workflowVersionId: "hiring/v2",
+        projectId: "project-a",
+        teamId: "team-a",
+        steps: [],
+      });
+    if (path.endsWith("/execution/result")) return Response.json(null);
+    if (path.endsWith("/result")) return Response.json({ taskStatus: "running" });
+    if (path.endsWith("/review"))
+      return Response.json({ error: { code: "unknown_task" } }, { status: 404 });
+    if (path.includes("/messages?")) {
+      historyReads += 1;
+      return Response.json({
+        messages: [
+          { id: "message-1", role: "assistant", text: `初审记录 ${historyReads}`, status: "sent" },
+        ],
+        nextCursor: null,
+      });
+    }
+    if (path.endsWith("/events"))
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            events = controller;
+          },
+          cancel() {
+            closed = true;
+          },
+        }),
+      );
+    throw new Error(`Unexpected request ${path}`);
+  });
+  {
+    await using screen = await renderDom(<ProductApp />);
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector("h1")?.textContent).toBe(task.title),
+    );
+    await vi.waitFor(() => expect(screen.container.textContent).toContain("初审记录 1"));
+    expect(screen.container.querySelector("textarea")).toBeNull();
+    expect(screen.container.textContent).not.toContain("建立时间");
+    expect(
+      screen.container.querySelector(
+        'a[href="#/projects/project-a/workflows/hiring/versions/2/dispatch"]',
+      ),
+    ).not.toBeNull();
+    const before = reads;
+    await act(() => events!.enqueue(new TextEncoder().encode("event: resync\ndata: {}\n\n")));
+    await vi.waitFor(() => expect(reads).toBeGreaterThan(before));
+    await vi.waitFor(() => expect(historyReads).toBeGreaterThan(1));
+    expect(transport.mock.calls.some(([path]) => String(path).includes("/goals/"))).toBe(false);
+    expect(transport.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
+  }
+  await vi.waitFor(() => expect(closed).toBe(true));
+});
+
+it("keeps older root-goal task links usable after an authoritative manual-task 404", async () => {
+  window.history.replaceState({}, "", "/#/projects/project-a/tasks/old-goal");
+  using _transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const path = String(input);
+    if (path.endsWith("/tasks/old-goal"))
+      return Response.json({ error: { message: "Not found" } }, { status: 404 });
+    if (path.endsWith("/goals/old-goal"))
+      return Response.json({
+        taskId: "old-goal",
+        goal: "历史目标",
+        status: "waiting_input",
+        message: "请补充信息",
+        result: null,
+        steps: [],
+      });
+    if (path.endsWith("/review"))
+      return Response.json({ error: { code: "unknown_task" } }, { status: 404 });
+    if (path.endsWith("/projects/project-a"))
+      return Response.json({ id: "project-a", name: "招聘", teamId: null, workDirectory: null });
+    throw new Error(`Unexpected request ${path}`);
+  });
+  await using screen = await renderDom(<ProductApp />);
+  await vi.waitFor(() => expect(screen.container.textContent).toContain("历史目标"));
+  expect(screen.container.querySelector("textarea")).not.toBeNull();
+  expect(window.location.hash).toBe("#/projects/project-a/tasks/old-goal");
+});
+
+it.each([401, 403, 503])(
+  "does not reinterpret an unavailable manual task as a goal (%s)",
+  async (status) => {
+    window.history.replaceState({}, "", "/#/projects/project-a/tasks/denied");
+    using transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      if (String(input).endsWith("/projects/project-a"))
+        return Response.json({ id: "project-a", name: "招聘", teamId: null, workDirectory: null });
+      return Response.json({ error: { message: "任务不可读取" } }, { status });
+    });
+    await using screen = await renderDom(<ProductApp />);
+    await vi.waitFor(() => expect(screen.container.textContent).toContain("任务不可读取"));
+    expect(transport.mock.calls.some(([path]) => String(path).includes("/goals/"))).toBe(false);
+    expect(screen.container.querySelector("textarea")).toBeNull();
+  },
+);
+
+it("keeps an uncertain review decision retryable while refreshing the mounted manual task", async () => {
+  window.history.replaceState({}, "", "/#/projects/project-a/tasks/manual-2");
+  const decisions: unknown[] = [];
+  using transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (path.endsWith("/projects/project-a"))
+      return Response.json({ id: "project-a", name: "招聘", teamId: null, workDirectory: null });
+    if (path.endsWith("/tasks/manual-2"))
+      return Response.json({ ...task, status: "awaiting-review" });
+    if (path.endsWith("/tasks")) return Response.json([task]);
+    if (path.endsWith("/workflow-version"))
+      return Response.json({ workflowVersionId: "hiring/v2", projectId: "project-a", steps: [] });
+    if (path.endsWith("/execution/result"))
+      return Response.json({
+        taskId: "manual-2",
+        summary: "初审产出",
+        text: "真实执行结果",
+        savedAt: "2026-11-29T08:00:00Z",
+      });
+    if (path.endsWith("/result")) return Response.json({ taskStatus: "awaiting-review" });
+    if (path.endsWith("/messages?kind=step-thread&stepId=draft"))
+      return Response.json({ messages: [], nextCursor: null });
+    if (path.endsWith("/events")) return new Response(new ReadableStream());
+    if (path.endsWith("/reviews/decide")) {
+      decisions.push(JSON.parse(String(init?.body)));
+      throw new TypeError("Review connection lost");
+    }
+    if (path.endsWith("/review"))
+      return Response.json({
+        currentUserId: "reviewer",
+        task: {
+          task: {
+            taskId: "manual-2",
+            steps: [
+              { stepId: "draft", executor: "人工评审", dependsOn: [], reviewerId: "reviewer" },
+            ],
+          },
+          stepRuns: { draft: { status: "waitingReview", attempt: 1 } },
+          reviews: [
+            {
+              taskId: "manual-2",
+              stepId: "draft",
+              attempt: 1,
+              status: "open",
+              assignedReviewerId: "reviewer",
+            },
+          ],
+        },
+      });
+    throw new Error(`Unexpected request ${path}`);
+  });
+  await using screen = await renderDom(<ProductApp />);
+  const approve = () => screen.container.querySelector<HTMLButtonElement>(".review-approve");
+  await vi.waitFor(() => expect(approve()).not.toBeNull());
+  await vi.waitFor(() => expect(screen.container.textContent).toContain("真实执行结果"));
+  await act(() => approve()!.click());
+  await vi.waitFor(() => expect(screen.container.textContent).toContain("Review connection lost"));
+  await act(() => approve()!.click());
+  await vi.waitFor(() => expect(decisions).toHaveLength(2));
+  expect(decisions[1]).toEqual(decisions[0]);
+  expect(transport.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(2);
+});
+
+it("retries durable delivery and opens the saved file read-only through scoped transport", async () => {
+  window.history.replaceState({}, "", "/#/projects/project-a/tasks/manual-2");
+  let saved = false;
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: { configurable: true, value() {} },
+    close: { configurable: true, value() {} },
+  });
+  using _dialogMethods = {
+    [Symbol.dispose]() {
+      Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
+      Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
+    },
+  };
+  using transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const path = String(input);
+    if (path.endsWith("/projects/project-a"))
+      return Response.json({ id: "project-a", name: "招聘", teamId: null, workDirectory: null });
+    if (path.endsWith("/tasks/manual-2"))
+      return Response.json({ ...task, status: saved ? "done" : "awaiting-review" });
+    if (path.endsWith("/tasks")) return Response.json([task]);
+    if (path.endsWith("/workflow-version"))
+      return Response.json({ workflowVersionId: "hiring/v2", projectId: "project-a", steps: [] });
+    if (path.endsWith("/execution/result")) return Response.json(null);
+    if (path.endsWith("/result/retry")) {
+      saved = true;
+      return Response.json({ committed: true });
+    }
+    if (path.endsWith("/result"))
+      return Response.json({
+        taskStatus: saved ? "completed" : "pending",
+        receipt: {
+          projectId: "project-a",
+          taskId: "manual-2",
+          deliveryId: "delivery-1",
+          state: saved ? "saved" : "pending-delivery",
+          summary: "正式初审报告",
+          failureReason: "暂时无法保存",
+          files: [
+            { materialId: "report-1", name: "初审.txt", mimeType: "text/plain", sizeBytes: 16 },
+          ],
+        },
+      });
+    if (path.endsWith("/materials/report-1"))
+      return new Response("已保存的正式报告", { headers: { "content-type": "text/plain" } });
+    if (path.includes("/messages?")) return Response.json({ messages: [], nextCursor: null });
+    if (path.endsWith("/events")) return new Response(new ReadableStream());
+    if (path.endsWith("/review"))
+      return Response.json({ error: { code: "unknown_task" } }, { status: 404 });
+    throw new Error(`Unexpected request ${path}`);
+  });
+  await using screen = await renderDom(<ProductApp />);
+  const button = (label: string) =>
+    [...screen.container.querySelectorAll<HTMLButtonElement>("button")].find(
+      (entry) => entry.textContent?.trim() === label,
+    );
+  await vi.waitFor(() =>
+    expect(button("重试保存结果"), screen.container.textContent ?? "").toBeDefined(),
+  );
+  await act(() => button("重试保存结果")!.click());
+  await vi.waitFor(() => expect(screen.container.textContent).toContain("正式初审报告"));
+  await act(() => button("打开")!.click());
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector('dialog[aria-label="初审.txt"]')?.textContent).toContain(
+      "已保存的正式报告",
+    ),
+  );
+  expect(
+    transport.mock.calls.some(
+      ([path, init]) =>
+        String(path).endsWith("/tasks/manual-2/result/retry") && init?.method === "POST",
+    ),
+  ).toBe(true);
+  expect(
+    transport.mock.calls.some(([path]) =>
+      String(path).endsWith("/tasks/manual-2/materials/report-1"),
+    ),
+  ).toBe(true);
+});

@@ -12,7 +12,7 @@ afterEach(() => {
 });
 
 it("handles exact open root reviews and reloads only persisted root-user conversation", async () => {
-  window.history.replaceState({}, "", "/#/projects/project-a/tasks/review-goal");
+  window.history.replaceState({}, "", "/#/projects/project-a/goals/review-goal");
   const requests: Record<string, unknown>[] = [];
   const records = ["review/evidence/root/sources", "review/evidence/root/quality"].map(
     (stepId) => ({
@@ -162,7 +162,7 @@ it("handles exact open root reviews and reloads only persisted root-user convers
 });
 
 it("isolates task drafts and late message responses, retrying only the original root message", async () => {
-  window.history.replaceState({}, "", "/#/projects/project-a/tasks/task-a");
+  window.history.replaceState({}, "", "/#/projects/project-a/goals/task-a");
   const late = Promise.withResolvers<Response>();
   const attempts: { path: string; body: unknown }[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -194,7 +194,7 @@ it("isolates task drafts and late message responses, retrying only the original 
   await fillText(screen.container, "发给根节点", "A 的补充材料");
   await act(() => screen.container.querySelector("form")!.requestSubmit());
   await act(() => {
-    window.location.hash = "#/projects/project-a/tasks/task-b";
+    window.location.hash = "#/projects/project-a/goals/task-b";
   });
   await vi.waitFor(() => expect(screen.container.textContent).toContain("task-b 的根节点问题"));
   expect(screen.container.querySelector<HTMLTextAreaElement>("textarea")!.value).toBe("");
@@ -203,7 +203,7 @@ it("isolates task drafts and late message responses, retrying only the original 
   expect(screen.container.querySelector<HTMLTextAreaElement>("textarea")!.value).toBe("B 的草稿");
   expect(screen.container.textContent).not.toContain("消息已交给根节点");
   await act(() => {
-    window.location.hash = "#/projects/project-a/tasks/task-a";
+    window.location.hash = "#/projects/project-a/goals/task-a";
   });
   await vi.waitFor(() => expect(screen.container.textContent).toContain("task-a 的根节点问题"));
   expect(screen.container.querySelector<HTMLTextAreaElement>("textarea")!.value).toBe(
@@ -245,7 +245,7 @@ it("does not let a late goal receipt navigate away from a different project", as
 it.each([403, 404, 200])(
   "does not expose a root message composer for a denied or mismatched task (%s)",
   async (status) => {
-    window.history.replaceState({}, "", "/#/projects/project-a/tasks/internal-thread");
+    window.history.replaceState({}, "", "/#/projects/project-a/goals/internal-thread");
     const transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       if (String(input).includes("/goals/"))
         return Response.json(
@@ -278,7 +278,7 @@ it.each([403, 404, 200])(
 
 it("refreshes server progress without overlapping reads and stops polling once delivery is saved", async () => {
   vi.useFakeTimers();
-  window.history.replaceState({}, "", "/#/projects/project-a/tasks/task-a");
+  window.history.replaceState({}, "", "/#/projects/project-a/goals/task-a");
   let reads = 0;
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
     if (String(input).includes("/goals/")) {
@@ -374,7 +374,7 @@ it("keeps an uncertain goal submission across remounts and retries the same scop
 it.each(["completed", "succeeded"])(
   "keeps progress read-only and requires a saved result before showing %s as complete",
   async (status) => {
-    window.history.replaceState({}, "", "/#/projects/project-a/tasks/task-a");
+    window.history.replaceState({}, "", "/#/projects/project-a/goals/task-a");
     const writes: unknown[] = [];
     let saved = false;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {

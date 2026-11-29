@@ -12,6 +12,7 @@ import { parseProductRoute, routeHref } from "./productRoutes";
 import { TeamHome } from "./TeamHome";
 import { workflowMounts } from "./workflowMounts";
 import { rootGoalMounts } from "./rootGoalMounts";
+import { ManualTask } from "./ManualTask";
 
 const defaultMounts: ProductMounts = {};
 
@@ -57,7 +58,19 @@ export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: Pro
   function closeAgents() {
     setDialog(undefined);
   }
-  const mounts = { ...rootGoalMounts, ...workflowMounts(openAgents), ...overrides };
+  const mounts: ProductMounts = {
+    ...rootGoalMounts,
+    ...workflowMounts(openAgents),
+    renderTask: (context) => (
+      <ManualTask
+        key={JSON.stringify([context.project.id, context.taskId])}
+        {...context}
+        openAgents={openAgents}
+        openOrganization={organization}
+      />
+    ),
+    ...overrides,
+  };
   const [revision, setRevision] = useState(0);
   const [agentStatus, setAgentStatus] = useState<string>();
   function organization(teamId: string) {

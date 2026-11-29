@@ -24,6 +24,16 @@ export interface TaskDetailPageProps {
   readonly reviewSlot?: ReactNode;
   /** Results area owned by the delivery flow; rendered next to the review slot. */
   readonly resultsSlot?: ReactNode;
+  readonly readOnly?: boolean;
+  readonly refreshToken?: number;
+  readonly onSnapshot?: (snapshot: import("./domain").TaskDetailSnapshot) => void;
+  readonly onViewWorkflow?: () => void;
+  readonly onRedispatch?: () => void;
+  readonly onOpenOrganization?: () => void;
+  readonly onDescribeGoal?: () => void;
+  readonly onOpenProjectSettings?: () => void;
+  readonly workflowHref?: string;
+  readonly redispatchHref?: string;
 }
 
 const shortTaskId = (title: string): string => /#\S+/.exec(title)?.[0] ?? "";
@@ -47,6 +57,16 @@ export function TaskDetailPage({
   onOpenAgentConnections,
   reviewSlot,
   resultsSlot,
+  readOnly = false,
+  refreshToken = 0,
+  onSnapshot,
+  onViewWorkflow,
+  onRedispatch,
+  onOpenOrganization,
+  onDescribeGoal,
+  onOpenProjectSettings,
+  workflowHref,
+  redispatchHref,
 }: TaskDetailPageProps) {
   const [runtimes, setRuntimes] = useState<ReadonlyMap<string, TaskRuntimeState>>(
     () => new Map([[selectedTaskId, initialTaskRuntime(selectedTaskId)]]),
@@ -65,7 +85,13 @@ export function TaskDetailPage({
   );
   const selectedStepId = stepFocusByTask.get(selectedTaskId) ?? null;
   const [scopeByTask, setScopeByTask] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const loadedScopes = useRef(new Set<string>());
+  const [historyError, setHistoryError] = useState<string>();
+  const [historyAttempt, setHistoryAttempt] = useState(0);
+  const [snapshotAttempt, setSnapshotAttempt] = useState(0);
+  const snapshotRequest = useMemo(
+    () => ({ taskId: selectedTaskId, refreshToken, attempt: snapshotAttempt }),
+    [selectedTaskId, refreshToken, snapshotAttempt],
+  );
   const sendSeq = useRef(0);
 
   const updateRuntime = useCallback(
@@ -78,27 +104,34 @@ export function TaskDetailPage({
     [setRuntimes],
   );
 
-  const fetchSnapshot = useCallback(
-    async (taskId: string) => {
-      updateRuntime(taskId, { type: "snapshot-loading" });
-      try {
-        const next = await ports.snapshot.fetchSnapshot(taskId);
-        updateRuntime(taskId, { type: "snapshot-loaded", snapshot: next });
-      } catch (error) {
-        updateRuntime(taskId, {
-          type: "transport-failed",
-          message: error instanceof Error ? error.message : "加载失败",
-        });
-      }
-    },
-    [ports, updateRuntime],
-  );
-
-  // Subscribe to this task's event stream; the first visit also loads its
-  // snapshot: the server owns task state, so the page synchronizes with that
-  // external system here. Later visits reuse the cached runtime instantly.
-  const fetchedTasks = useRef(new Set<string>());
   useEffect(() => {
+    const selectedTaskId = snapshotRequest.taskId;
+    let active = true;
+    let loading = false;
+    let queued = false;
+    async function fetchSnapshot() {
+      queued = true;
+      if (loading) return;
+      loading = true;
+      while (queued) {
+        if (!active) return;
+        queued = false;
+        updateRuntime(selectedTaskId, { type: "snapshot-loading" });
+        try {
+          const next = await ports.snapshot.fetchSnapshot(selectedTaskId);
+          if (!active) return;
+          updateRuntime(selectedTaskId, { type: "snapshot-loaded", snapshot: next });
+          onSnapshot?.(next);
+        } catch (error) {
+          if (!active) return;
+          updateRuntime(selectedTaskId, {
+            type: "transport-failed",
+            message: error instanceof Error ? error.message : "加载失败",
+          });
+        }
+      }
+      loading = false;
+    }
     const subscription = ports.events.subscribe(selectedTaskId, {
       onEvent: (event) => {
         if (event.type === "conversation-message") {
@@ -109,23 +142,20 @@ export function TaskDetailPage({
         updateRuntime(selectedTaskId, event);
       },
       onGap: () => {
-        // A missed stretch of the stream is recovered by refetching the snapshot.
         updateRuntime(selectedTaskId, { type: "stream-gap" });
-        void fetchSnapshot(selectedTaskId);
+        void fetchSnapshot();
       },
       onTransportError: (message) => {
         updateRuntime(selectedTaskId, { type: "transport-failed", message });
       },
     });
-    if (!fetchedTasks.current.has(selectedTaskId)) {
-      fetchedTasks.current.add(selectedTaskId);
-      void fetchSnapshot(selectedTaskId);
-    }
-    return () => subscription.close();
-  }, [selectedTaskId, ports, store, bumpStore, updateRuntime, fetchSnapshot]);
+    void fetchSnapshot();
+    return () => {
+      active = false;
+      subscription.close();
+    };
+  }, [snapshotRequest, ports, store, bumpStore, updateRuntime, onSnapshot]);
 
-  // Load conversation history the first time a scope becomes active; live
-  // messages arrive through events and are stored under their exact scope.
   const activeScopeKey = snapshot
     ? (scopeByTask.get(selectedTaskId) ??
       (snapshot.conversations[0] ? conversationScopeKey(snapshot.conversations[0].scope) : ""))
@@ -138,19 +168,34 @@ export function TaskDetailPage({
       null
     );
   }, [snapshot, activeScopeKey]);
+  const historyRequest = useMemo(
+    () => ({ scope: activeScope, attempt: historyAttempt }),
+    [activeScope, historyAttempt],
+  );
 
   useEffect(() => {
-    if (!activeScope || loadedScopes.current.has(conversationScopeKey(activeScope))) return;
-    loadedScopes.current.add(conversationScopeKey(activeScope));
-    void ports.conversations.listMessages(activeScope).then((messages) => {
-      store.replaceMessages(activeScope, messages);
-      bumpStore();
-    });
-  }, [activeScope, ports, store, bumpStore]);
+    const activeScope = historyRequest.scope;
+    if (!activeScope) return;
+    let active = true;
+    void ports.conversations.listMessages(activeScope).then(
+      (messages) => {
+        if (!active) return;
+        setHistoryError(undefined);
+        store.replaceMessages(activeScope, messages);
+        bumpStore();
+      },
+      (cause: unknown) => {
+        if (active) setHistoryError(cause instanceof Error ? cause.message : "无法读取会话记录。");
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [historyRequest, ports, store, bumpStore]);
 
   const handleSend = useCallback(
     (scope: ConversationScope, text: string) => {
-      if (!store.canSend(scope, text)) return;
+      if (readOnly || !store.canSend(scope, text)) return;
       sendSeq.current += 1;
       const messageId = `local-${sendSeq.current}`;
       store.setSending(scope, true);
@@ -171,12 +216,12 @@ export function TaskDetailPage({
           bumpStore();
         });
     },
-    [ports, store, bumpStore],
+    [ports, store, bumpStore, readOnly],
   );
 
   const handleRetrySend = useCallback(
     (scope: ConversationScope, messageId: string, text: string) => {
-      if (!store.canSend(scope, text)) return;
+      if (readOnly || !store.canSend(scope, text)) return;
       store.setSending(scope, true);
       store.setStatus(scope, messageId, "pending");
       bumpStore();
@@ -193,7 +238,7 @@ export function TaskDetailPage({
           bumpStore();
         });
     },
-    [ports, store, bumpStore],
+    [ports, store, bumpStore, readOnly],
   );
 
   const focusStep = useCallback(
@@ -217,7 +262,7 @@ export function TaskDetailPage({
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-[#0A0F1A] text-[#F3F4F7]">
-      <header className="flex items-center justify-between border-b border-[#2A384B] bg-[#101927] px-6 py-4">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#2A384B] bg-[#101927] px-4 py-4 sm:px-6">
         <div className="flex items-center gap-2 text-sm">
           <span className="flex h-8 w-8 items-center justify-center rounded-full border border-cyan-300/40 font-semibold text-cyan-300">
             A
@@ -227,6 +272,11 @@ export function TaskDetailPage({
           <span className="text-[#9AA8BC]">具体任务</span>
         </div>
         <div className="flex items-center gap-3">
+          {onOpenProjectSettings && (
+            <button type="button" onClick={onOpenProjectSettings}>
+              项目设置
+            </button>
+          )}
           <button
             type="button"
             onClick={onBackToProject}
@@ -247,7 +297,7 @@ export function TaskDetailPage({
         </div>
       </header>
       <div className="flex min-h-0 flex-1">
-        <aside className="flex w-[360px] shrink-0 flex-col border-r border-[#2A384B] bg-[#101A29]">
+        <aside className="hidden w-[300px] shrink-0 flex-col border-r border-[#2A384B] bg-[#101A29] lg:flex">
           <section className="border-b border-[#2A384B] p-5">
             <h2 className="text-sm font-semibold">团队管理</h2>
             <dl className="mt-4 space-y-2 text-sm">
@@ -259,15 +309,21 @@ export function TaskDetailPage({
                 <dt className="shrink-0 text-[#9AA8BC]">团队描述</dt>
                 <dd className="min-w-0">{team.description}</dd>
               </div>
-              <div className="flex gap-6">
-                <dt className="text-[#9AA8BC]">建立时间</dt>
-                <dd>{team.establishedAt}</dd>
-              </div>
+              {team.establishedAt && (
+                <div className="flex gap-6">
+                  <dt className="text-[#9AA8BC]">建立时间</dt>
+                  <dd>{team.establishedAt}</dd>
+                </div>
+              )}
               <div className="flex items-center justify-between">
-                <dt className="text-[#9AA8BC]">{team.nodeCount} 个节点</dt>
+                {team.nodeCount !== undefined && (
+                  <dt className="text-[#9AA8BC]">{team.nodeCount} 个节点</dt>
+                )}
                 <dd>
                   <button
                     type="button"
+                    onClick={onOpenOrganization}
+                    disabled={!onOpenOrganization}
                     className="rounded-lg border border-[#2A384B] px-3 py-1.5 text-xs hover:bg-[#16233A]"
                   >
                     组织架构
@@ -279,12 +335,18 @@ export function TaskDetailPage({
           <section className="flex min-h-0 flex-1 flex-col p-5">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-semibold">项目任务</h2>
-              <button type="button" className="text-xs text-cyan-300">
+              <button
+                type="button"
+                onClick={onDescribeGoal}
+                disabled={!onDescribeGoal}
+                className="text-xs text-cyan-300"
+              >
                 + 描述要做的事
               </button>
             </div>
             <ul className="mt-3 space-y-2 overflow-auto">
-              {tasks.map((task) => {
+              {tasks.map((summary) => {
+                const task = runtimes.get(summary.taskId)?.snapshot ?? summary;
                 const selected = task.taskId === selectedTaskId;
                 return (
                   <li key={task.taskId}>
@@ -320,29 +382,65 @@ export function TaskDetailPage({
             </ul>
           </section>
         </aside>
-        <main className="flex min-h-0 flex-1 flex-col px-6">
-          <div className="flex items-center justify-between border-b border-[#2A384B] py-4">
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-4 sm:px-6">
+          <label className="flex items-center gap-2 py-2 text-sm lg:hidden">
+            项目任务
+            <select
+              aria-label="项目任务"
+              value={selectedTaskId}
+              onChange={(event) => selectTask(event.target.value)}
+            >
+              {tasks.map((task) => (
+                <option key={task.taskId} value={task.taskId}>
+                  {task.title}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#2A384B] py-4">
             <h2 className="border-b-2 border-cyan-300 pb-4 text-sm font-medium text-cyan-300">
               运行进度 · AgentTrail
             </h2>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               {snapshot ? (
                 <span className="rounded-full border border-[#2A384B] px-3 py-1.5 text-xs text-[#9AA8BC]">
                   执行流程 · {snapshot.workflowVersion}
                 </span>
               ) : null}
-              <button
-                type="button"
-                className="rounded-lg border border-[#2A384B] px-4 py-2 text-sm hover:bg-[#16233A]"
-              >
-                查看流程
-              </button>
-              <button
-                type="button"
-                className="rounded-lg border border-[#2A384B] px-4 py-2 text-sm hover:bg-[#16233A]"
-              >
-                用此流程再派一单
-              </button>
+              {workflowHref ? (
+                <a
+                  href={workflowHref}
+                  className="rounded-lg border border-[#2A384B] px-4 py-2 text-sm hover:bg-[#16233A]"
+                >
+                  查看流程
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onViewWorkflow}
+                  disabled={!onViewWorkflow}
+                  className="rounded-lg border border-[#2A384B] px-4 py-2 text-sm hover:bg-[#16233A]"
+                >
+                  查看流程
+                </button>
+              )}
+              {redispatchHref ? (
+                <a
+                  href={redispatchHref}
+                  className="rounded-lg border border-[#2A384B] px-4 py-2 text-sm hover:bg-[#16233A]"
+                >
+                  用此流程再派一单
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onRedispatch}
+                  disabled={!onRedispatch}
+                  className="rounded-lg border border-[#2A384B] px-4 py-2 text-sm hover:bg-[#16233A]"
+                >
+                  用此流程再派一单
+                </button>
+              )}
             </div>
           </div>
           {runtime.phase === "failed" ? (
@@ -350,7 +448,7 @@ export function TaskDetailPage({
               <p>暂时无法加载任务：{runtime.transportError}</p>
               <button
                 type="button"
-                onClick={() => void fetchSnapshot(selectedTaskId)}
+                onClick={() => setSnapshotAttempt((attempt) => attempt + 1)}
                 className="mt-2 rounded-md border border-[#2A384B] px-3 py-1 text-xs hover:bg-[#16233A]"
               >
                 重试
@@ -366,8 +464,8 @@ export function TaskDetailPage({
                   {snapshot.totalSteps} 步完成
                 </span>
               </div>
-              <div className="flex min-h-0 flex-1">
-                <div className="flex min-w-0 flex-1 flex-col">
+              <div className="flex min-h-0 flex-1 flex-col xl:flex-row">
+                <div className="flex min-w-0 flex-1 flex-col overflow-y-auto xl:pr-4">
                   <p className="pb-2 text-xs text-[#9AA8BC]">本次任务步骤</p>
                   <StepGraph
                     graph={snapshot.graph}
@@ -414,7 +512,16 @@ export function TaskDetailPage({
                       {resultsSlot ? <section>{resultsSlot}</section> : null}
                     </div>
                   ) : null}
+                  {historyError && (
+                    <div role="alert">
+                      {historyError}
+                      <button type="button" onClick={() => setHistoryAttempt((value) => value + 1)}>
+                        重新读取会话
+                      </button>
+                    </div>
+                  )}
                   <ConversationPanel
+                    readOnly={readOnly}
                     conversations={snapshot.conversations}
                     activeScopeKey={activeScopeKey}
                     onScopeChange={(scope) => {
@@ -438,7 +545,7 @@ export function TaskDetailPage({
                   focusedStepId={selectedStepId}
                   onJumpToStep={(stepId) => focusStep(selectedTaskId, stepId)}
                   onClearStepFocus={() => focusStep(selectedTaskId, null)}
-                  onRetryAgentTrail={() => void fetchSnapshot(selectedTaskId)}
+                  onRetryAgentTrail={() => setSnapshotAttempt((attempt) => attempt + 1)}
                 />
               </div>
             </div>

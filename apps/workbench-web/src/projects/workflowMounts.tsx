@@ -7,6 +7,7 @@ import { browserAgentGateway } from "./agentClient";
 import { WorkflowComposer } from "./ProjectDetail";
 import { routeHref } from "./productRoutes";
 import type { ProductMounts, WorkflowLink } from "./productMounts";
+import { ManualDispatch } from "./ManualDispatch";
 
 const createWorkflow: NonNullable<ProductMounts["createWorkflow"]> = async ({
   projectId,
@@ -33,14 +34,31 @@ const createWorkflow: NonNullable<ProductMounts["createWorkflow"]> = async ({
   return { id: result.value.id, version: "draft" };
 };
 
-function WorkflowEditor({
+function WorkflowEditor(props: {
+  projectId: string;
+  workflow: WorkflowLink;
+  openAgents: () => void;
+}) {
+  const [attempt, setAttempt] = useState(0);
+  return (
+    <WorkflowEditorSession
+      key={JSON.stringify([props.projectId, props.workflow, attempt])}
+      {...props}
+      onRetry={() => setAttempt((value) => value + 1)}
+    />
+  );
+}
+
+function WorkflowEditorSession({
   projectId,
   workflow,
   openAgents,
+  onRetry,
 }: {
   projectId: string;
   workflow: WorkflowLink;
   openAgents: () => void;
+  onRetry: () => void;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const [error, setError] = useState("");
@@ -62,6 +80,7 @@ function WorkflowEditor({
         !pinned ||
         (snapshot.draft.status === "confirmed" &&
           snapshot.draft.lastConfirmedVersionNumber === pinned.versionNumber);
+      let dispatching = false;
       function requireEditable() {
         if (!editable) throw new Error("请先从历史版本开始修订，再保存或确认。");
       }
@@ -115,12 +134,35 @@ function WorkflowEditor({
           window.location.hash = routeHref({ page: "project", projectId });
         },
         onContinueDispatch: (current, version) => {
-          window.location.hash = routeHref({
-            page: "dispatch",
-            projectId,
-            workflowId: current.id,
-            version: String(version?.versionNumber ?? "draft"),
-          });
+          if (dispatching) return;
+          dispatching = true;
+          if (container.current) container.current.inert = true;
+          async function continueDispatch() {
+            const confirmed =
+              version ??
+              (await client.confirmDraft(current).then((result) => {
+                if (!result.ok)
+                  throw new Error(result.problems.map((problem) => problem.message).join("\n"));
+                return result.value;
+              }));
+            if (!confirmed) throw new Error("尚未生成已确认版本，请重新读取工作流。");
+            if (active)
+              window.location.hash = routeHref({
+                page: "dispatch",
+                projectId,
+                workflowId: current.id,
+                version: String(confirmed.versionNumber),
+              });
+          }
+          void continueDispatch()
+            .catch((cause: unknown) => {
+              if (active)
+                setError(cause instanceof Error ? cause.message : "无法确认工作流，请重试。");
+            })
+            .finally(() => {
+              dispatching = false;
+              if (active && container.current) container.current.inert = false;
+            });
         },
       });
     }
@@ -137,7 +179,7 @@ function WorkflowEditor({
       <div ref={container} />
       {error && (
         <section role="alert">
-          {error} <button onClick={() => window.location.reload()}>重试</button>
+          {error} <button onClick={onRetry}>重试</button>
         </section>
       )}
     </>
@@ -147,6 +189,7 @@ function WorkflowEditor({
 export function workflowMounts(openAgents: () => void): ProductMounts {
   return {
     createWorkflow,
+    renderDispatch: (context) => <ManualDispatch {...context} />,
     renderNewWorkflow: ({ project }) => (
       <WorkflowComposer
         projectId={project.id}

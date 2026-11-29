@@ -1,0 +1,262 @@
+import { useCallback, useMemo, useRef, useState, type FormEvent } from "react";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+
+import { MaterialsPanel } from "../files/MaterialsPanel";
+import { createMaterialsDraftController } from "../files/materialsDraftController";
+import { createWorkbenchFilesClient } from "../files/filesClient";
+import { ResourceMessage } from "../product-shell/ProductShell";
+import { workbenchFetch } from "../http";
+import { createWorkflowHttpClient } from "../workflows/workflowHttpClient";
+import { dispatchWorkflow, type ManualDispatchInput } from "../workflows/manualDispatchClient";
+import { productClient } from "./productClient";
+import type { ProductMountContext, WorkflowLink } from "./productMounts";
+import { routeHref } from "./productRoutes";
+import { useResource } from "./useResource";
+
+export function ManualDispatch({
+  project,
+  workflow,
+  navigate,
+  onClose,
+}: ProductMountContext & {
+  workflow: WorkflowLink;
+}) {
+  const load = useCallback(
+    async (signal: AbortSignal) => {
+      if (!/^[1-9]\d*$/.test(workflow.version) || !Number.isSafeInteger(Number(workflow.version)))
+        throw new Error("请先在工作流编辑器确认版本，再填写本次输入。");
+      const form = await createWorkflowHttpClient(project.id, {
+        fetch: workbenchFetch,
+      }).getDispatchForm(workflow.id, Number(workflow.version));
+      if (signal.aborted) throw new Error("读取已取消。");
+      return form;
+    },
+    [project.id, workflow.id, workflow.version],
+  );
+  const { resource, retry } = useResource(load);
+  return (
+    <main className="product-workspace">
+      <div className="product-title-row">
+        <h1>派发任务 · {project.name}</h1>
+        <button className="product-button" onClick={onClose}>
+          返回项目
+        </button>
+      </div>
+      {resource.status === "ready" ? (
+        <DispatchForm
+          key={JSON.stringify([project.id, workflow])}
+          projectId={project.id}
+          workflow={workflow}
+          form={resource.value}
+          navigate={navigate}
+          onClose={onClose}
+        />
+      ) : (
+        <ResourceMessage resource={resource} retry={retry} />
+      )}
+    </main>
+  );
+}
+
+function DispatchForm({
+  projectId,
+  workflow,
+  form,
+  navigate,
+  onClose,
+}: {
+  projectId: string;
+  workflow: WorkflowLink;
+  form: Awaited<ReturnType<ReturnType<typeof createWorkflowHttpClient>["getDispatchForm"]>>;
+  navigate: ProductMountContext["navigate"];
+  onClose: () => void;
+}) {
+  const files = useMemo(() => createWorkbenchFilesClient(projectId), [projectId]);
+  const materials = useMemo(
+    () =>
+      new Map(
+        form.fields
+          .filter((field) => field.kind === "file")
+          .map((field) => [field.id, createMaterialsDraftController()]),
+      ),
+    [form],
+  );
+  const loadActivity = useCallback(
+    (signal: AbortSignal) => productClient.projectActivity(projectId, signal),
+    [projectId],
+  );
+  const activity = useResource(loadActivity);
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const [locked, setLocked] = useState(false);
+  const [error, setError] = useState<string>();
+  const sending = useRef(false);
+  const submission = useRef<ManualDispatchInput>(undefined);
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (sending.current) return;
+    sending.current = true;
+    setBusy(true);
+    setError(undefined);
+    try {
+      if (!submission.current) {
+        await Promise.all(
+          [...materials.values()].map((controller) => controller.upload(files.upload)),
+        );
+        const input = { ...values };
+        const materialIds: string[] = [];
+        for (const field of form.fields) {
+          if (field.kind === "file") {
+            const items = materials.get(field.id)!.getState().items;
+            if (items.some((item) => item.status !== "uploaded" || !item.materialId))
+              throw new Error(`请完成「${field.label}」的文件上传后重试。`);
+            const ids = items.flatMap((item) => (item.materialId ? [item.materialId] : []));
+            input[field.id] = ids.join(",");
+            materialIds.push(...ids);
+          }
+          if (field.required && !input[field.id]?.trim())
+            throw new Error(`请填写「${field.label}」。`);
+        }
+        submission.current = {
+          requestId: SecureRandom.uuidV4Unsafe(),
+          input,
+          ...(materialIds.length ? { materialIds } : {}),
+        };
+      }
+      setLocked(true);
+      const receipt = await dispatchWorkflow(
+        projectId,
+        workflow.id,
+        workflow.version,
+        submission.current,
+      );
+      navigate({ page: "task", projectId, taskId: receipt.taskId });
+    } catch (cause) {
+      if (
+        cause &&
+        typeof cause === "object" &&
+        "status" in cause &&
+        [400, 403, 404, 422].includes(Number(cause.status))
+      ) {
+        submission.current = undefined;
+        setLocked(false);
+      }
+      setError(cause instanceof Error ? cause.message : "派发失败，请重试。");
+    } finally {
+      sending.current = false;
+      setBusy(false);
+    }
+  }
+  const sameVersion =
+    activity.resource.status === "ready"
+      ? activity.resource.value.tasks.filter(
+          (task) =>
+            task.kind === "manual" &&
+            task.workflow?.id === workflow.id &&
+            task.workflow.version === workflow.version,
+        )
+      : [];
+  return (
+    <div className="product-detail-grid">
+      <form
+        className="product-card product-composer"
+        aria-label={form.title}
+        onSubmit={(event) => void submit(event)}
+      >
+        <h2>{form.title}</h2>
+        <p>{form.description}</p>
+        <p>
+          使用工作流 {workflow.id} · v{workflow.version}。提交后创建独立任务。
+        </p>
+        <a
+          className="product-button"
+          href={routeHref({
+            page: "workflow",
+            projectId,
+            workflowId: workflow.id,
+            version: workflow.version,
+          })}
+        >
+          查看此版本
+        </a>
+        <fieldset disabled={busy || locked} className="flex flex-col gap-4 border-0 p-0">
+          <legend>本次输入</legend>
+          {form.fields.map((field) =>
+            field.kind === "file" ? (
+              <section key={field.id}>
+                <h3>
+                  {field.label}
+                  {field.required ? " *" : ""}
+                </h3>
+                <p className="product-muted">{field.help}</p>
+                <MaterialsPanel
+                  controller={materials.get(field.id)!}
+                  label={field.label}
+                  onUpload={files.upload}
+                  disabled={busy || locked}
+                />
+              </section>
+            ) : (
+              <label key={field.id} className="product-composer-label">
+                <span>
+                  {field.label}
+                  {field.required ? " *" : ""}
+                </span>
+                {field.kind === "longText" ? (
+                  <textarea
+                    name={field.id}
+                    value={values[field.id] ?? ""}
+                    required={field.required}
+                    onChange={(event) => setValues({ ...values, [field.id]: event.target.value })}
+                  />
+                ) : (
+                  <input
+                    name={field.id}
+                    value={values[field.id] ?? ""}
+                    required={field.required}
+                    onChange={(event) => setValues({ ...values, [field.id]: event.target.value })}
+                  />
+                )}
+                <small className="product-muted">{field.help}</small>
+              </label>
+            ),
+          )}
+        </fieldset>
+        {error && (
+          <p role="alert" className="product-error">
+            {error}
+          </p>
+        )}
+        {locked && error && (
+          <p role="status">提交结果尚未确认。重试会使用同一提交标识找回任务，不会再建一单。</p>
+        )}
+        <footer className="product-actions">
+          <button type="button" className="product-button" disabled={busy} onClick={onClose}>
+            取消
+          </button>
+          <button type="submit" className="product-button product-primary" disabled={busy}>
+            {busy ? "派发中…" : locked ? "重试本次派发" : "派发并运行"}
+          </button>
+        </footer>
+      </form>
+      <section className="product-card" aria-label="同一版本的已有任务">
+        <h2>同一版本的已有任务 · v{workflow.version}</h2>
+        {activity.resource.status !== "ready" ? (
+          <ResourceMessage resource={activity.resource} retry={activity.retry} />
+        ) : sameVersion.length ? (
+          <ul>
+            {sameVersion.map((task) => (
+              <li key={task.id}>
+                <a href={routeHref({ page: "task", projectId, taskId: task.id })}>
+                  {task.title} · {task.statusLabel}
+                </a>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="product-muted">此版本尚无任务。</p>
+        )}
+      </section>
+    </div>
+  );
+}

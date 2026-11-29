@@ -89,7 +89,7 @@ it("submits a project goal once and opens its scoped root conversation and saved
 });
 
 it("recovers a task read and retries a failed root message without changing its request or exposing leaf chat", async () => {
-  window.history.replaceState({}, "", "/#/projects/project-a/tasks/recover-task");
+  window.history.replaceState({}, "", "/#/projects/project-a/goals/recover-task");
   let reads = 0;
   const sends: unknown[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -139,7 +139,7 @@ it("recovers a task read and retries a failed root message without changing its 
 });
 
 it("reviews the current root goal with authenticated identity, exact requests, retries and reloaded conversation history", async () => {
-  window.history.replaceState({}, "", "/#/projects/project-a/tasks/reviewed-goal");
+  window.history.replaceState({}, "", "/#/projects/project-a/goals/reviewed-goal");
   const reviewIds = ["review/evidence/root/sources", "review/evidence/root/quality"];
   const decisions: Record<string, unknown>[] = [];
   const reviews = reviewIds.map((stepId) => ({

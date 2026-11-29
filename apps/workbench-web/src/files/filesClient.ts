@@ -40,7 +40,7 @@ export function createWorkbenchFilesClient(
     return response;
   };
   return {
-    async upload(item: MaterialsDraftItem & { readonly previousMaterialId?: string }) {
+    async upload(item: MaterialsDraftItem) {
       const headers = new Headers({
         "content-type": workbenchMaterialMimeType(item.name, item.file.type),
         "x-workbench-filename": encodeURIComponent(item.name),

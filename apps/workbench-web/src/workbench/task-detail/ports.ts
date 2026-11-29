@@ -11,8 +11,8 @@ export interface TaskSummary {
 export interface TeamInfo {
   readonly name: string;
   readonly description: string;
-  readonly establishedAt: string;
-  readonly nodeCount: number;
+  readonly establishedAt?: string;
+  readonly nodeCount?: number;
 }
 
 /**

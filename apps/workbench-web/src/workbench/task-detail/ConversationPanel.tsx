@@ -17,6 +17,7 @@ export function ConversationPanel({
   onDraftChange,
   onSend,
   onRetry,
+  readOnly = false,
 }: {
   conversations: readonly ConversationDescriptor[];
   activeScopeKey: string;
@@ -26,11 +27,12 @@ export function ConversationPanel({
   onDraftChange: () => void;
   onSend: (scope: ConversationScope, text: string) => void;
   onRetry: (scope: ConversationScope, messageId: string, text: string) => void;
+  readOnly?: boolean;
 }) {
   const active =
     conversations.find((c) => conversationScopeKey(c.scope) === activeScopeKey) ?? conversations[0];
   if (!active) return null;
-  const writable = isRootConversation(active.scope);
+  const writable = !readOnly && isRootConversation(active.scope);
   const messages = store.messages(active.scope);
   const draft = store.draft(active.scope);
   const sending = store.isSending(active.scope);
@@ -118,7 +120,11 @@ export function ConversationPanel({
           </button>
         </div>
       ) : (
-        <p className="py-4 text-sm text-[#9AA8BC]">只读记录。如需补充信息，请切换到根节点会话。</p>
+        <p className="py-4 text-sm text-[#9AA8BC]">
+          {readOnly
+            ? "只读运行记录。如需调整输入，请用此版本再派一单。"
+            : "只读记录。如需补充信息，请切换到根节点会话。"}
+        </p>
       )}
     </section>
   );

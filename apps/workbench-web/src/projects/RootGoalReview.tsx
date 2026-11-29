@@ -8,7 +8,7 @@ export function RootGoalReview({
   snapshot,
   onChanged,
 }: {
-  snapshot: RootGoalSnapshot;
+  snapshot: Pick<RootGoalSnapshot, "taskId" | "status">;
   onChanged: () => void;
 }) {
   const [review, setReview] = useState<Awaited<ReturnType<typeof fetchTaskReviewSnapshot>>>();
@@ -57,8 +57,9 @@ export function RootGoalReview({
         ),
     ) ?? [];
   const history = review?.reviews.filter((record) => record.status !== "open") ?? [];
-  if (!error && !open.length && !history.length && snapshot.status !== "waiting_review")
-    return null;
+  const awaitingReview =
+    snapshot.status === "waiting_review" || snapshot.status === "awaiting-review";
+  if (!error && !open.length && !history.length && !awaitingReview) return null;
   return (
     <section className="product-card root-goal-section" aria-label="人工评审">
       <h2>人工评审</h2>
@@ -71,9 +72,7 @@ export function RootGoalReview({
         </div>
       ) : (
         <>
-          {!open.length && snapshot.status === "waiting_review" && (
-            <p>正在同步当前评审，请刷新任务查看最新状态。</p>
-          )}
+          {!open.length && awaitingReview && <p>正在同步当前评审，请刷新任务查看最新状态。</p>}
           {review &&
             open.map((record) => (
               <ReviewDecisionForm

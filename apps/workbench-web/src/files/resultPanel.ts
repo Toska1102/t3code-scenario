@@ -18,10 +18,10 @@ export type WorkbenchDeliveryReceiptLike = {
   readonly deliveryId: string;
   readonly state: "saved" | "pending-delivery";
   readonly summary: string;
-  readonly text?: string;
+  readonly text?: string | undefined;
   readonly files: ReadonlyArray<ResultPanelFile>;
-  readonly savedAt?: string;
-  readonly failureReason?: string;
+  readonly savedAt?: string | undefined;
+  readonly failureReason?: string | undefined;
 };
 
 export type ResultPanelInput = {
