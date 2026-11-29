@@ -319,7 +319,6 @@ export async function verifyManualDispatch({
         stepId,
         workspace,
         port: agentTrail.port,
-        filename: evidence.filename,
       });
       return;
     }

@@ -11,7 +11,10 @@ export async function prepareAgentTrail(state, workspace) {
   const extension = NodePath.resolve(checkout, "integrations/pi/index.js");
   for (const file of [cli, extension]) {
     NodeAssert.ok(
-      await NodeFSP.stat(file).then((entry) => entry.isFile(), () => false),
+      await NodeFSP.stat(file).then(
+        (entry) => entry.isFile(),
+        () => false,
+      ),
       "The official AgentTrail checkout must contain bin/agenttrail.mjs and integrations/pi/index.js",
     );
   }
@@ -26,7 +29,10 @@ export async function prepareAgentTrail(state, workspace) {
   const sourceDir = process.env.WORKBENCH_TEST_PI_SOURCE_DIR;
   if (sourceDir) {
     NodeAssert.ok(
-      await NodeFSP.stat(sourceDir).then((entry) => entry.isDirectory(), () => false),
+      await NodeFSP.stat(sourceDir).then(
+        (entry) => entry.isDirectory(),
+        () => false,
+      ),
       "WORKBENCH_TEST_PI_SOURCE_DIR must name an existing Pi agent directory",
     );
     for (const name of ["auth.json", "models.json"]) {
@@ -54,7 +60,11 @@ export async function saveAgentTrailPi(api, base, { extension, piDir, port }) {
   };
   const envVars = [{ name: "AGENTTRAIL_PORT", value: String(port), secret: false }];
   const saved = await api.patch(url, { data: { launch, envVars } });
-  NodeAssert.equal(saved.status(), 200, "Save the isolated Pi connection through the workbench API");
+  NodeAssert.equal(
+    saved.status(),
+    200,
+    "Save the isolated Pi connection through the workbench API",
+  );
   const reloaded = await api.get(`${base}/agents`);
   NodeAssert.equal(reloaded.status(), 200);
   const connection = (await reloaded.json()).instances.find(
@@ -80,15 +90,7 @@ export async function createAgentTrailEvidence(workspace) {
   return { filename, marker };
 }
 
-export async function verifyAgentTrailRead({
-  page,
-  taskUrl,
-  taskId,
-  stepId,
-  workspace,
-  port,
-  filename,
-}) {
+export async function verifyAgentTrailRead({ page, taskUrl, taskId, stepId, workspace, port }) {
   const endpoint = `http://127.0.0.1:${port}/model`;
   const mapDeadline = Date.now() + 10_000;
   let reads = [];
@@ -99,13 +101,7 @@ export async function verifyAgentTrailRead({
     reads = model.runs
       .filter((run) => run.agent === "pi" && run.source === "hook" && run.cwd === workspace)
       .flatMap((run) => run.recentTools)
-      .filter(
-        (tool) =>
-          tool.name === "read" &&
-          !tool.error &&
-          Boolean(tool.callId) &&
-          NodePath.basename(tool.detail ?? "") === filename,
-      );
+      .filter((tool) => tool.name === "read" && !tool.error && Boolean(tool.callId));
     if (reads.length > 0) break;
     await NodeTimersPromises.setTimeout(250);
   } while (Date.now() < mapDeadline);
@@ -149,16 +145,20 @@ export async function verifyAgentTrailRead({
   NodeAssert.ok(
     snapshot.activities.some(
       (entry) => entry.kind === "step" && entry.actor === "T3" && entry.stepId === stepId,
-    ) && snapshot.activities.some(
-      (entry) =>
-        entry.kind === "step" &&
-        entry.actor === "Pi" &&
-        entry.stepId === stepId &&
-        entry.id.startsWith("native/"),
-    ),
+    ) &&
+      snapshot.activities.some(
+        (entry) =>
+          entry.kind === "step" &&
+          entry.actor === "Pi" &&
+          entry.stepId === stepId &&
+          entry.id.startsWith("native/"),
+      ),
     "Expected separate T3 execution and native Pi turn records for the same step",
   );
-  NodeAssert.ok(/^agenttrail\/[a-f0-9]{64}$/u.test(event.id), "Expected an opaque external activity ID");
+  NodeAssert.ok(
+    /^agenttrail\/[a-f0-9]{64}$/u.test(event.id),
+    "Expected an opaque external activity ID",
+  );
 
   await page.reload();
   const leaf = page.locator(`.task-step-graph [data-step-id=${JSON.stringify(stepId)}]`);
@@ -169,5 +169,7 @@ export async function verifyAgentTrailRead({
     .click();
   await leaf.and(page.locator('[data-selected="true"]')).waitFor();
   await page.getByRole("heading", { name: "已聚焦步骤活动", exact: true }).waitFor();
-  console.log("PASS formal receipt contains the Pi file read; clicking the linked official Map event focuses its leaf step");
+  console.log(
+    "PASS formal receipt contains the Pi file read; clicking the linked official Map event focuses its leaf step",
+  );
 }

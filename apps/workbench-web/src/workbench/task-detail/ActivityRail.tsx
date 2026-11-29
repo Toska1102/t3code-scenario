@@ -94,7 +94,9 @@ export function ActivityRail({
       ) : null}
       <ol className="m-0 mt-2 shrink-0 list-none px-5 pb-5">
         {focusedActivities.length === 0 ? (
-          <li className="pt-2 text-xs text-[#9AA8BC]">{t("该步骤暂无活动", "No activity for this step yet")}</li>
+          <li className="pt-2 text-xs text-[#9AA8BC]">
+            {t("该步骤暂无活动", "No activity for this step yet")}
+          </li>
         ) : null}
         {focusedActivities.map((activity) => {
           const linked = activity.stepId !== null && stepIds.has(activity.stepId);

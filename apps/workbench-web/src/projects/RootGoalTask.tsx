@@ -286,7 +286,11 @@ export function RootGoalTask({
         <ResourceMessage resource={activity.resource} retry={activity.retry} />
       </div>
       <p className="product-muted">
-        {t("任务 {task} · 仅与根节点对话，子任务进度只读。", "Task {task} · Chat with the root agent only. Subtask progress is read-only.", { task: taskId })}
+        {t(
+          "任务 {task} · 仅与根节点对话，子任务进度只读。",
+          "Task {task} · Chat with the root agent only. Subtask progress is read-only.",
+          { task: taskId },
+        )}
       </p>
       {error && (
         <div className="product-error" role="alert">
@@ -310,7 +314,10 @@ export function RootGoalTask({
                 : rootStatus(snapshot.status, t)}
             </p>
             <p className="product-muted">
-              {t("进度从服务端自动更新；子任务完成不等于团队正式交付。", "Progress updates automatically. Completing subtasks does not mean the team has delivered the final result.")}
+              {t(
+                "进度从服务端自动更新；子任务完成不等于团队正式交付。",
+                "Progress updates automatically. Completing subtasks does not mean the team has delivered the final result.",
+              )}
             </p>
           </section>
           <div className="product-detail-grid">
@@ -347,7 +354,12 @@ export function RootGoalTask({
                 ) : snapshot.message ? (
                   <RootGoalContent value={snapshot.message} />
                 ) : (
-                  <p>{t("根节点尚未回复。可以补充材料，或刷新查看进展。", "The root agent has not replied yet. Add materials or refresh to check progress.")}</p>
+                  <p>
+                    {t(
+                      "根节点尚未回复。可以补充材料，或刷新查看进展。",
+                      "The root agent has not replied yet. Add materials or refresh to check progress.",
+                    )}
+                  </p>
                 )}
                 {!snapshot.conversation?.some((entry) => entry.materialIds?.length) && (
                   <GoalMaterialLinks
@@ -407,7 +419,9 @@ export function RootGoalTask({
                       taskId={taskId}
                       stepId={selectedStepId}
                       title={String(
-                        selectedStep.title ?? selectedStep.name ?? t("子任务 {count}", "Subtask {count}", { count: selectedIndex + 1 }),
+                        selectedStep.title ??
+                          selectedStep.name ??
+                          t("子任务 {count}", "Subtask {count}", { count: selectedIndex + 1 }),
                       )}
                       step={selectedStep}
                       onClose={() => setSelectedStepId(undefined)}
@@ -415,7 +429,12 @@ export function RootGoalTask({
                     />
                   )}
                   <details>
-                    <summary>{t("查看子任务输入、依赖与产出", "View subtask inputs, dependencies, and outputs")}</summary>
+                    <summary>
+                      {t(
+                        "查看子任务输入、依赖与产出",
+                        "View subtask inputs, dependencies, and outputs",
+                      )}
+                    </summary>
                     <ol className="root-goal-steps">
                       {rootContentEntries(snapshot.steps).map((entry) => (
                         <li key={entry.key}>
@@ -427,7 +446,10 @@ export function RootGoalTask({
                 </>
               ) : (
                 <p>
-                  {t("根节点尚未派发子任务。目标已归当前任务，可在原会话补充信息，无需重新提交目标。", "The root agent has not assigned any subtasks yet. Your goal is already linked to this task. Add information in the existing conversation without resubmitting the goal.")}
+                  {t(
+                    "根节点尚未派发子任务。目标已归当前任务，可在原会话补充信息，无需重新提交目标。",
+                    "The root agent has not assigned any subtasks yet. Your goal is already linked to this task. Add information in the existing conversation without resubmitting the goal.",
+                  )}
                 </p>
               )}
             </section>

@@ -661,7 +661,10 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
               </span>
             ) : (
               <span style={{ color: COLORS.muted, fontSize: 15 }}>
-                {t("新节点会挂在当前选中节点下", "New nodes are added under the currently selected node")}
+                {t(
+                  "新节点会挂在当前选中节点下",
+                  "New nodes are added under the currently selected node",
+                )}
               </span>
             )}
             <span style={{ flex: 1 }} />
@@ -1733,10 +1736,7 @@ function NodeForm(props: {
           <label htmlFor={`parents-${node.id}`} style={labelStyle}>
             {isRoot
               ? t("汇报给（根节点）", "Reports to (root node)")
-              : t(
-                  "汇报给（可多选相邻上层）",
-                  "Reports to (multi-select the level above)",
-                )}
+              : t("汇报给（可多选相邻上层）", "Reports to (multi-select the level above)")}
           </label>
           {isRoot ? (
             <input

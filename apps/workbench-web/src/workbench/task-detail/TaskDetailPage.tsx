@@ -548,7 +548,9 @@ export function TaskDetailPage({
                 <div className="task-conversation-column flex min-w-0 flex-1 flex-col">
                   <div className="task-progress-panel">
                     <div className="task-step-canvas">
-                      <p className="pb-2 text-xs text-[#9AA8BC]">{t("本次任务步骤", "Task steps")}</p>
+                      <p className="pb-2 text-xs text-[#9AA8BC]">
+                        {t("本次任务步骤", "Task steps")}
+                      </p>
                       <StepGraph
                         graph={snapshot.graph}
                         selectedStepId={selectedStepId}
@@ -570,7 +572,9 @@ export function TaskDetailPage({
                   </div>
                   {selectedStepId ? (
                     <div className="flex items-center gap-3 pt-3">
-                      <span className="text-xs text-[#9AA8BC]">{t("已选中步骤", "Selected step")}</span>
+                      <span className="text-xs text-[#9AA8BC]">
+                        {t("已选中步骤", "Selected step")}
+                      </span>
                       <button
                         type="button"
                         data-testid="enter-step-conversation"

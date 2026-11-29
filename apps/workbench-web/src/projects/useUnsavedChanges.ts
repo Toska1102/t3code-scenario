@@ -64,6 +64,10 @@ export function useUnsavedChanges(dirty: boolean) {
     "You have unsaved changes. Leave and discard them?",
   );
   useEffect(() => {
-    if (dirty) return guardUnsavedChanges(() => true, () => message);
+    if (dirty)
+      return guardUnsavedChanges(
+        () => true,
+        () => message,
+      );
   }, [dirty, message]);
 }

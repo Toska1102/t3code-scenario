@@ -323,9 +323,13 @@ export function AgentConnectionsDialog({
           }}
         >
           <p>
-            {t("停用「{name}」将影响以下引用。", "Disabling “{name}” affects the references below.", {
-              name: disablePreview.label,
-            })}
+            {t(
+              "停用「{name}」将影响以下引用。",
+              "Disabling “{name}” affects the references below.",
+              {
+                name: disablePreview.label,
+              },
+            )}
           </p>
           <p>
             {t(
@@ -399,10 +403,7 @@ function close(vm: AgentConnectionsViewModel, onClose: () => void, t: Translate)
   if (
     vm.hasUnsavedChanges &&
     !window.confirm(
-      t(
-        "有未保存的修改。确定放弃修改并关闭？",
-        "You have unsaved edits. Close and discard them?",
-      ),
+      t("有未保存的修改。确定放弃修改并关闭？", "You have unsaved edits. Close and discard them?"),
     )
   )
     return;
@@ -506,7 +507,10 @@ function AgentSummaryList({
         ))}
       </ul>
       <p style={{ marginTop: "auto", fontSize: 15, color: P.muted }}>
-        {t("可在团队的组织架构中为岗位绑定 Agent。", "Bind agents to roles in the team's organization.")}
+        {t(
+          "可在团队的组织架构中为岗位绑定 Agent。",
+          "Bind agents to roles in the team's organization.",
+        )}
       </p>
     </nav>
   );
@@ -599,7 +603,9 @@ function AgentDetailHeader({
             disabled={!instance.available || instance.isDefault}
             style={ghostButtonStyle}
           >
-            {instance.isDefault ? t("当前默认", "Current default") : t("设为默认", "Set as default")}
+            {instance.isDefault
+              ? t("当前默认", "Current default")
+              : t("设为默认", "Set as default")}
           </button>
           <button onClick={onCheck} disabled={checking} style={ghostButtonStyle}>
             {checking ? t("检测中…", "Checking…") : t("⟳ 检查连接", "⟳ Check connection")}

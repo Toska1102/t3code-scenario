@@ -1,9 +1,12 @@
-import { readdirSync, readFileSync } from "node:fs";
+/// <reference types="vite/client" />
 import { expect, it } from "vite-plus/test";
 import gtConfig from "../../../web/gt.config.json";
 import { catalogs } from "./catalog";
 
-const sourceRoot = new URL("../../", import.meta.url);
+const sources = import.meta.glob<string>(
+  ["../**/*.{ts,tsx}", "../../features/**/*.{ts,tsx}", "!**/*.test.{ts,tsx}"],
+  { eager: true, query: "?raw", import: "default" },
+);
 const literal = String.raw`"(?:[^"\\]|\\.)*"`;
 const literalCall = new RegExp(
   String.raw`\b(?:t|translate|this\.copy|translateRef\.current)\(\s*(?:${literal}|instance\.statusBadge),\s*(${literal})`,
@@ -20,15 +23,10 @@ function placeholders(value: string) {
 
 it("covers workbench source copy with matching placeholders in every locale", () => {
   const sourceKeys = new Set<string>();
-  for (const folder of ["src", "features"]) {
-    const directory = new URL(`${folder}/`, sourceRoot);
-    for (const file of readdirSync(directory, { recursive: true, encoding: "utf8" })) {
-      if (!/\.tsx?$/.test(file) || /\.test\./.test(file)) continue;
-      const source = readFileSync(new URL(file, directory), "utf8");
-      for (const match of source.matchAll(literalCall)) sourceKeys.add(JSON.parse(match[1]!));
-      if (file.endsWith("/RootGoalContent.tsx")) {
-        for (const match of source.matchAll(goalCopyPair)) sourceKeys.add(JSON.parse(match[1]!));
-      }
+  for (const [file, source] of Object.entries(sources)) {
+    for (const match of source.matchAll(literalCall)) sourceKeys.add(JSON.parse(match[1]!));
+    if (file.endsWith("/RootGoalContent.tsx")) {
+      for (const match of source.matchAll(goalCopyPair)) sourceKeys.add(JSON.parse(match[1]!));
     }
   }
 
@@ -39,7 +37,9 @@ it("covers workbench source copy with matching placeholders in every locale", ()
   const referenceKeys = Object.keys(catalogs.fr!).sort();
   for (const [locale, catalog] of Object.entries(catalogs)) {
     expect(Object.keys(catalog).sort(), locale).toEqual(referenceKeys);
-    expect([...sourceKeys].filter((key) => !Object.hasOwn(catalog, key)).sort(), locale).toEqual([]);
+    expect([...sourceKeys].filter((key) => !Object.hasOwn(catalog, key)).sort(), locale).toEqual(
+      [],
+    );
     const invalid = Object.entries(catalog).flatMap(([source, translation]) =>
       translation?.trim() && placeholders(source).join() === placeholders(translation).join()
         ? []

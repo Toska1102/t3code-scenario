@@ -1,3 +1,4 @@
+import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -30,7 +31,17 @@ await NodeFSP.mkdir(out, { recursive: true });
 const report = {
   scope:
     "Unmodified ProductApp production mounts and CSS over isolated HTTP/application-service fixtures, including ManualDispatch and ManualTask. Not a live-server execution proof.",
-  date: "2026-11-29",
+  date: new Date().toISOString(),
+  revision: NodeChildProcess.execFileSync("git", ["rev-parse", "HEAD"], {
+    cwd: root,
+    encoding: "utf8",
+  }).trim(),
+  dirty: Boolean(
+    NodeChildProcess.execFileSync("git", ["status", "--porcelain"], {
+      cwd: root,
+      encoding: "utf8",
+    }).trim(),
+  ),
   status: "not-captured",
   thresholds: { channel: 24, changedRatio: 0.02, geometryPixels: 2 },
   intentionalDifferences: [

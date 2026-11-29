@@ -158,7 +158,12 @@ function ScopedRootComposer({
       selected.length >= materialsController.limits.maxMaterialsPerScope &&
       !item.previousMaterialId
     )
-      throw new Error(t("每次最多附上 20 个文件，请移除文件后重试。", "Attach up to 20 files at a time. Remove files and try again."));
+      throw new Error(
+        t(
+          "每次最多附上 20 个文件，请移除文件后重试。",
+          "Attach up to 20 files at a time. Remove files and try again.",
+        ),
+      );
     const { previousMaterialId, ...uploadItem } = item;
     const material = await filesClient.upload({
       ...uploadItem,
@@ -300,7 +305,12 @@ function ScopedRootComposer({
           </div>
         ))}
       {tooManyMaterials && (
-        <p role="alert">{t("每次最多附上 20 个文件，请移除文件后重试。", "Attach up to 20 files at a time. Remove files and try again.")}</p>
+        <p role="alert">
+          {t(
+            "每次最多附上 20 个文件，请移除文件后重试。",
+            "Attach up to 20 files at a time. Remove files and try again.",
+          )}
+        </p>
       )}
     </>
   );
@@ -339,7 +349,12 @@ function ScopedRootComposer({
       )}
       {taskId && materialControls}
       {!taskId && !project.teamId && (
-        <p role="status">{t("请先在项目设置选择团队，再向团队根节点提交目标。", "Choose a team in Project settings before submitting a goal to the root agent.")}</p>
+        <p role="status">
+          {t(
+            "请先在项目设置选择团队，再向团队根节点提交目标。",
+            "Choose a team in Project settings before submitting a goal to the root agent.",
+          )}
+        </p>
       )}
       <label className="product-composer-label">
         <span>{taskId ? t("发给根节点", "Message to the root agent") : t("目标", "Goal")}</span>
@@ -393,12 +408,18 @@ function ScopedRootComposer({
       )}
       {draft.pending && !busy && (
         <p role="status">
-          {t("发送结果尚未确认。重试沿用原内容和请求编号，不会另建任务或重复发送。", "Sending is unconfirmed. Retrying uses the same content and request ID without creating a duplicate task or message.")}
+          {t(
+            "发送结果尚未确认。重试沿用原内容和请求编号，不会另建任务或重复发送。",
+            "Sending is unconfirmed. Retrying uses the same content and request ID without creating a duplicate task or message.",
+          )}
         </p>
       )}
       {sent && (
         <p role="status">
-          {t("消息已交给根节点，正在重新读取任务；进度和结果以服务端记录为准。", "Message sent to the root agent. Reloading the task to show progress and results from the server.")}
+          {t(
+            "消息已交给根节点，正在重新读取任务；进度和结果以服务端记录为准。",
+            "Message sent to the root agent. Reloading the task to show progress and results from the server.",
+          )}
         </p>
       )}
       <footer className="product-title-row">

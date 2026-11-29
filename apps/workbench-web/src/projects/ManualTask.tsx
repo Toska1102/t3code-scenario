@@ -240,7 +240,9 @@ function TaskOutputs({
       onChanged();
     } catch (cause) {
       setFileError(
-        cause instanceof Error ? cause.message : t("无法保存结果，请重试。", "Could not save results. Try again."),
+        cause instanceof Error
+          ? cause.message
+          : t("无法保存结果，请重试。", "Could not save results. Try again."),
       );
     } finally {
       saving.current = false;

@@ -86,10 +86,7 @@ export function RootGoalStepDetails({
     return () => controller.abort();
   }, [projectId, taskId, stepId, attempt, activityRevision]);
   return (
-    <section
-      className="border-t border-[var(--product-border)]"
-      aria-label={attemptTitle}
-    >
+    <section className="border-t border-[var(--product-border)]" aria-label={attemptTitle}>
       <header className="product-title-row px-6 py-5">
         <div>
           <h3>{attemptTitle}</h3>

@@ -90,7 +90,9 @@ function ReviewDecisionFields(
         {record ? (
           <dl className="review-record">
             <dt>{t("状态", "Status")}</dt>
-            <dd>{record.status === "approved" ? t("已通过", "Approved") : t("已退回", "Returned")}</dd>
+            <dd>
+              {record.status === "approved" ? t("已通过", "Approved") : t("已退回", "Returned")}
+            </dd>
             <dt>{t("指定负责人", "Assigned reviewer")}</dt>
             <dd>{record.assignedReviewerId}</dd>
             <dt>{t("实际操作人", "Decided by")}</dt>
