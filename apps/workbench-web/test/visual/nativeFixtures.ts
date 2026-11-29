@@ -75,7 +75,8 @@ export async function createNativeFixtures() {
     launch: {
       executable: provider === "claude-code" ? "claude" : provider,
       args: "",
-      configDir: provider === "codex" ? "~/.codex" : provider === "claude-code" ? "~/.claude" : "",
+      configDir:
+        provider === "codex" ? "~/.codex" : provider === "claude-code" ? "~/.claude" : "~/pi",
     },
     envVars:
       provider === "claude-code"
@@ -109,7 +110,7 @@ export async function createNativeFixtures() {
       source: index === 2 ? ("custom" as const) : ("discovered" as const),
       verified: index !== 2,
       enabled: index === 0,
-      favorite: false,
+      favorite: provider === "claude-code" && index === 0,
     })),
   }));
   const agents = new AgentConnections({

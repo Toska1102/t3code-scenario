@@ -205,11 +205,9 @@ export function AgentConnectionsDialog({
             width: "100%",
             minWidth: 0,
             margin: 0,
-            padding: 0,
             height: "100%",
             background: P.pageBackground,
-            border: `2px solid ${P.border}`,
-            borderRadius: 14,
+            borderRadius: 15,
             display: "flex",
             flexDirection: "column",
             overflow: "hidden",
@@ -244,7 +242,7 @@ export function AgentConnectionsDialog({
                     }
                   }}
                 />
-                <div className="agent-connections-cards">
+                <div className="agent-connections-cards" data-provider={selected.provider}>
                   <LaunchConfigCard vm={vm} instance={selected} rerender={rerender} />
                   <EnvVarsCard
                     vm={vm}
@@ -433,9 +431,7 @@ function DialogTitle({ onClose }: { onClose: () => void }) {
         borderBottom: `1px solid ${P.border}`,
       }}
     >
-      <h2 style={{ margin: 0, fontSize: 17.5, fontWeight: 600 }}>
-        {t("Agent 连接", "Agent connections")}
-      </h2>
+      <h2 className="agent-dialog-title">{t("Agent 连接", "Agent connections")}</h2>
       <button aria-label={t("关闭", "Close")} onClick={onClose} className="agent-dialog-close">
         ✕
       </button>
@@ -506,7 +502,7 @@ function AgentSummaryList({
           </li>
         ))}
       </ul>
-      <p style={{ marginTop: "auto", fontSize: 15, color: P.muted }}>
+      <p className="agent-sidebar-hint">
         {t(
           "可在团队的组织架构中为岗位绑定 Agent。",
           "Bind agents to roles in the team's organization.",
@@ -535,7 +531,11 @@ function StatusBadge({ instance }: { instance: AgentInstanceView }) {
     <span
       data-status={instance.statusBadge}
       className="agent-status-badge"
-      style={{ color, background: `${color}1a`, borderColor: `${color}55` }}
+      style={{
+        color,
+        background: `${color}1a`,
+        borderColor: `${color}${color === P.amber ? "66" : "4d"}`,
+      }}
     >
       <span aria-hidden />
       {label}
@@ -568,7 +568,6 @@ function AgentDetailHeader({
     <div
       className="agent-detail-header"
       style={{
-        padding: "11px 20px",
         borderBottom: `1px solid ${P.border}`,
         display: "flex",
         alignItems: "center",
@@ -578,7 +577,7 @@ function AgentDetailHeader({
       }}
     >
       <div className="agent-header-summary">
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <div className="agent-header-name">
           <h3 style={{ margin: 0, fontSize: 22.5, lineHeight: "35px", fontWeight: 600 }}>
             {instance.displayName}
           </h3>
@@ -607,7 +606,12 @@ function AgentDetailHeader({
               ? t("当前默认", "Current default")
               : t("设为默认", "Set as default")}
           </button>
-          <button onClick={onCheck} disabled={checking} style={ghostButtonStyle}>
+          <button
+            className="agent-check-action"
+            onClick={onCheck}
+            disabled={checking}
+            style={ghostButtonStyle}
+          >
             {checking ? t("检测中…", "Checking…") : t("⟳ 检查连接", "⟳ Check connection")}
           </button>
         </div>
@@ -674,6 +678,7 @@ function LaunchConfigCard({
   return (
     <section
       aria-label={t("启动配置", "Launch configuration")}
+      className="agent-launch-card"
       data-provider={instance.provider}
       style={cardStyle}
     >
@@ -684,7 +689,7 @@ function LaunchConfigCard({
         {field(
           t("配置目录", "Configuration directory"),
           "configDir",
-          `~/${defaults.executablePlaceholder}`,
+          defaults.configDirPlaceholder,
           defaults.configDirEnv,
         )}
         {instance.provider === "claude-code" && (
@@ -763,6 +768,7 @@ function EnvVarsCard({
         <h4 style={cardTitleStyle}>{t("环境变量", "Environment variables")}</h4>
         <button
           onClick={() => setEnvVars([...envVars, { name: "", value: "", secret: false }])}
+          className="agent-env-add"
           style={ghostButtonStyle}
         >
           {t("＋ 添加", "＋ Add")}
@@ -939,7 +945,8 @@ function ModelsCard({
                     aria-label={`${model.favorite ? t("取消收藏", "Unfavorite") : t("收藏", "Favorite")} ${model.label}`}
                     aria-pressed={model.favorite}
                     onClick={() => onToggleFavorite(model.id, !model.favorite)}
-                    style={{ ...ghostButtonStyle, color: model.favorite ? P.amber : P.muted }}
+                    style={{ color: model.favorite ? P.amber : P.muted }}
+                    className="agent-model-favorite"
                   >
                     {model.favorite ? "★" : "☆"}
                   </button>
@@ -950,17 +957,19 @@ function ModelsCard({
                     ? t("自动发现", "Discovered")
                     : t("自定义", "Custom")}
                 </td>
-                <td style={{ color: modelStatusColor(model) }}>
-                  {modelStatusText(model, t)}
-                  {model.source === "custom" && !model.verified && (
-                    <button
-                      type="button"
-                      className="product-button"
-                      onClick={() => onVerifyModel(model.id)}
-                    >
-                      {t("验证模型", "Verify model")}
-                    </button>
-                  )}
+                <td>
+                  <div className="agent-model-status" style={{ color: modelStatusColor(model) }}>
+                    <span>{modelStatusText(model, t)}</span>
+                    {model.source === "custom" && !model.verified && (
+                      <button
+                        type="button"
+                        style={ghostButtonStyle}
+                        onClick={() => onVerifyModel(model.id)}
+                      >
+                        {t("验证模型", "Verify model")}
+                      </button>
+                    )}
+                  </div>
                 </td>
                 <td>
                   <Switch
@@ -975,7 +984,7 @@ function ModelsCard({
           </tbody>
         </table>
       </div>
-      <div style={{ display: "flex", gap: 8 }}>
+      <div className="agent-model-add">
         <input
           aria-label={t("添加自定义模型 ID", "Add a custom model ID")}
           placeholder={t("添加自定义模型 ID", "Add a custom model ID")}
@@ -983,7 +992,12 @@ function ModelsCard({
           onChange={(event) => setModelInput(event.target.value)}
           style={{ ...inputStyle, flex: 1 }}
         />
-        <button onClick={onAddModel} className="agent-form-action" style={ghostButtonStyle}>
+        <button
+          onClick={onAddModel}
+          disabled={!modelInput.trim()}
+          className="agent-form-action"
+          style={ghostButtonStyle}
+        >
           {t("添加模型", "Add model")}
         </button>
       </div>
@@ -1043,7 +1057,7 @@ function DialogFooter({
         display: "flex",
         alignItems: "center",
         justifyContent: "space-between",
-        padding: "16px 20px",
+        padding: "16.25px 20px 15px",
         borderTop: `1px solid ${P.border}`,
       }}
     >
@@ -1113,7 +1127,8 @@ function Switch({
           width: 25,
           height: 25,
           borderRadius: "50%",
-          background: checked ? P.pageBackground : P.text,
+          background: P.pageBackground,
+          boxShadow: "0 10px 12px #0000001a, 0 4px 2px #0000001a",
           transition: "left 120ms ease",
         }}
       />
@@ -1122,15 +1137,19 @@ function Switch({
 }
 
 function formatTime(iso: string): string {
-  const time = iso.slice(11, 16);
-  return time || iso;
+  const date = new Date(iso);
+  if (!Number.isFinite(date.getTime())) return iso;
+  return new Intl.DateTimeFormat(document.documentElement.lang || undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(date);
 }
 
 const cardStyle: CSSProperties = {
   background: P.card,
   border: `1px solid ${P.border}`,
   borderRadius: 20,
-  padding: 26.25,
+  padding: "26.25px 26.25px var(--agent-card-padding-end, 26.25px)",
   display: "flex",
   flexDirection: "column",
 };

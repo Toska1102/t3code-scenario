@@ -11,31 +11,31 @@ export const AGENT_DIALOG_PALETTE = {
   border: "#2a384b",
   text: "#f3f4f7",
   muted: "#9aa8bc",
-  accent: "#1ad5ff",
+  accent: "#1addff",
   green: "#1cca5b",
-  amber: "#e2b93b",
+  amber: "#ffcf66",
   red: "#e25b5b",
 } as const;
 
 /** Provider-specific launch defaults, shown when the field is empty. */
 export const PROVIDER_LAUNCH_DEFAULTS: Record<
   AgentInstanceView["provider"],
-  { executablePlaceholder: string; configDirEnv: string; argsPlaceholder: string }
+  { executablePlaceholder: string; configDirPlaceholder: string; configDirEnv: string }
 > = {
   pi: {
     executablePlaceholder: "pi",
+    configDirPlaceholder: "~/.pi/agent",
     configDirEnv: "PI_CODING_AGENT_DIR",
-    argsPlaceholder: "使用默认值",
   },
   codex: {
     executablePlaceholder: "codex",
+    configDirPlaceholder: "~/.codex",
     configDirEnv: "CODEX_HOME",
-    argsPlaceholder: "使用默认值",
   },
   "claude-code": {
     executablePlaceholder: "claude",
+    configDirPlaceholder: "~/.claude",
     configDirEnv: "CLAUDE_CONFIG_DIR",
-    argsPlaceholder: "使用默认值",
   },
 };
 
