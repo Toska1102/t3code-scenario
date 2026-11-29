@@ -1,3 +1,5 @@
+import { workbenchFetch } from "../http";
+
 export interface Team {
   id: string;
   name: string;
@@ -39,7 +41,7 @@ export async function readResponse<Body>(response: Response): Promise<Body> {
   return body as Body;
 }
 
-export function createProductClient(transport: typeof fetch = (...args) => fetch(...args)) {
+export function createProductClient(transport: typeof fetch = workbenchFetch) {
   async function request<Body>(path: string, options?: RequestInit): Promise<Body> {
     return readResponse<Body>(
       await transport(`/api/workbench${path}`, {

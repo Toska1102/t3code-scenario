@@ -1,6 +1,7 @@
 import type { ReviewDecision } from "./ReviewDecisionForm";
 import type { ReviewQueueEntry } from "./ReviewQueue";
 import type { TaskReviewSnapshot } from "./TaskReviewView";
+import { workbenchFetch } from "../http";
 
 /**
  * Thin HTTP client for the workbench review app port. Mount points:
@@ -9,7 +10,9 @@ import type { TaskReviewSnapshot } from "./TaskReviewView";
  * The server derives the actor from the session; the payload never carries it.
  */
 export async function fetchReviewQueue(baseUrl: string): Promise<ReviewQueueEntry[]> {
-  const response = await fetch(`${baseUrl}/workbench/review/queue`, { credentials: "include" });
+  const response = await workbenchFetch(`${baseUrl}/workbench/review/queue`, {
+    credentials: "include",
+  });
   const body = await response.json();
   if (!response.ok) throw new Error(body?.error?.message ?? "无法读取待办列表");
   return body.reviews;
@@ -19,7 +22,7 @@ export async function decideReview(
   baseUrl: string,
   input: ReviewDecision & { taskId: string; stepId: string; attempt: number },
 ): Promise<void> {
-  const response = await fetch(`${baseUrl}/workbench/review/decisions`, {
+  const response = await workbenchFetch(`${baseUrl}/workbench/review/decisions`, {
     method: "POST",
     credentials: "include",
     headers: { "content-type": "application/json" },
@@ -35,7 +38,7 @@ export async function fetchTaskReviewSnapshot(
   baseUrl: string,
   taskId: string,
 ): Promise<TaskReviewSnapshot> {
-  const response = await fetch(`${baseUrl}/workbench/review/tasks/${taskId}`, {
+  const response = await workbenchFetch(`${baseUrl}/workbench/review/tasks/${taskId}`, {
     credentials: "include",
   });
   const body = await response.json();

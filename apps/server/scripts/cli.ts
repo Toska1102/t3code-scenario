@@ -67,6 +67,22 @@ const applyDevelopmentIconOverrides = Effect.fn("applyDevelopmentIconOverrides")
   yield* Effect.log("[cli] Applied development icon overrides to dist/client");
 });
 
+export const bundleClient = Effect.fn("cli.bundleClient")(function* (
+  repoRoot: string,
+  serverDir: string,
+) {
+  const path = yield* Path.Path;
+  const fs = yield* FileSystem.FileSystem;
+  const webDist = path.join(repoRoot, "apps/workbench-web/dist");
+  const clientTarget = path.join(serverDir, "dist/client");
+  const entry = path.join(webDist, "index.html");
+  if (!(yield* fs.exists(entry))) {
+    return yield* new ServerCliBuildAssetMissingError({ assetPath: entry });
+  }
+  yield* fs.remove(clientTarget, { recursive: true, force: true });
+  yield* fs.copy(webDist, clientTarget);
+});
+
 const buildCmd = Command.make(
   "build",
   {
@@ -75,7 +91,6 @@ const buildCmd = Command.make(
   (config) =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
-      const fs = yield* FileSystem.FileSystem;
       const repoRoot = yield* RepoRoot;
       const serverDir = path.join(repoRoot, "apps/server");
 
@@ -89,16 +104,9 @@ const buildCmd = Command.make(
         }),
       );
 
-      const webDist = path.join(repoRoot, "apps/web/dist");
-      const clientTarget = path.join(serverDir, "dist/client");
-
-      if (yield* fs.exists(webDist)) {
-        yield* fs.copy(webDist, clientTarget);
-        yield* applyDevelopmentIconOverrides(repoRoot, serverDir);
-        yield* Effect.log("[cli] Bundled web app into dist/client");
-      } else {
-        yield* Effect.logWarning("[cli] Web dist not found. Skipping client bundle.");
-      }
+      yield* bundleClient(repoRoot, serverDir);
+      yield* applyDevelopmentIconOverrides(repoRoot, serverDir);
+      yield* Effect.log("[cli] Bundled workbench web app into dist/client");
     }),
 ).pipe(Command.withDescription("Build the server package (tsdown + bundle web client)."));
 
@@ -229,8 +237,10 @@ const cli = Command.make("cli").pipe(
   Command.withSubcommands([buildCmd, buildExeCmd, publishCmd]),
 );
 
-Command.run(cli, { version: "0.0.0" }).pipe(
-  Effect.scoped,
-  Effect.provide([Logger.layer([Logger.consolePretty()]), NodeServices.layer]),
-  NodeRuntime.runMain,
-);
+if (import.meta.main) {
+  Command.run(cli, { version: "0.0.0" }).pipe(
+    Effect.scoped,
+    Effect.provide([Logger.layer([Logger.consolePretty()]), NodeServices.layer]),
+    NodeRuntime.runMain,
+  );
+}

@@ -6,7 +6,7 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import { chromium } from "playwright";
 
-const distDir = NodeURL.fileURLToPath(new URL("../dist/", import.meta.url));
+const distDir = NodeURL.fileURLToPath(new URL("../../workbench-web/dist/", import.meta.url));
 const origin = "http://t3-boot.test";
 // With no server, the client retries its session for about 15s before it renders.
 const timeoutMs = 60_000;
@@ -40,6 +40,7 @@ try {
   });
 
   await page.goto(`${origin}/`);
+  await page.getByRole("heading", { name: "连接工作台" }).waitFor({ timeout: timeoutMs });
   // React replaces the static #boot-shell splash when it mounts; showBootError fills it instead.
   const settled = await page.waitForSelector("#root > :not(#boot-shell), #boot-error-reload", {
     timeout: timeoutMs,

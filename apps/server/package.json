@@ -63,6 +63,8 @@
     "@t3tools/source-control-github": "workspace:*",
     "@t3tools/source-control-gitlab": "workspace:*",
     "@t3tools/source-control-tanstack-source": "workspace:*",
+    "@t3tools/workbench-adapters": "workspace:*",
+    "@t3tools/workbench-core": "workspace:*",
     "character-entities": "2.0.2",
     "diff": "8.0.3",
     "effect": "catalog:",
@@ -77,9 +79,7 @@
     "undici": "catalog:",
     "yaml": "catalog:",
     "yauzl": "^3.4.0",
-    "zod": "^4.6.5",
-    "@t3tools/workbench-adapters": "workspace:*",
-    "@t3tools/workbench-core": "workspace:*"
+    "zod": "^4.6.5"
   },
   "devDependencies": {
     "@effect/graphql-generator": "catalog:",
@@ -95,7 +95,7 @@
     "@t3tools/source-control-testing": "workspace:*",
     "@t3tools/ssh": "workspace:*",
     "@t3tools/tailscale": "workspace:*",
-    "@t3tools/web": "workspace:*",
+    "@t3tools/workbench-web": "workspace:*",
     "@types/node": "catalog:",
     "@types/proper-lockfile": "^4.1.4",
     "@types/yauzl": "^3.4.0",

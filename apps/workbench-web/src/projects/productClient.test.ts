@@ -3,6 +3,33 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { createProductClient } from "./productClient";
 
 describe("product HTTP boundary", () => {
+  it("uses the desktop-managed backend and bearer session in the bundled renderer", async () => {
+    const transport = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ teams: [] }));
+    using _globals = {
+      [Symbol.dispose]: () => vi.unstubAllGlobals(),
+    };
+    vi.stubGlobal("fetch", transport);
+    vi.stubGlobal("window", {
+      desktopBridge: {
+        getLocalEnvironmentBootstraps: () => [
+          { id: "primary", httpBaseUrl: "http://127.0.0.1:4773/" },
+        ],
+        getLocalEnvironmentBearerToken: async () => "desktop-session",
+      },
+    });
+    await createProductClient().teams();
+    expect(transport).toHaveBeenCalledWith(
+      "http://127.0.0.1:4773/api/workbench/teams",
+      expect.objectContaining({
+        credentials: "omit",
+        headers: expect.any(Headers),
+      }),
+    );
+    expect(new Headers(transport.mock.calls[0]?.[1]?.headers).get("authorization")).toBe(
+      "Bearer desktop-session",
+    );
+  });
+
   it("reads live teams, project scope, detail and summary using the browser session", async () => {
     const transport = vi
       .fn<typeof fetch>()

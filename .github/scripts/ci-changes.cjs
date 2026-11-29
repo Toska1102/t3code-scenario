@@ -46,7 +46,7 @@ const TEST_ONLY_DEPS = {
   ],
 };
 // The server bundles the web build without importing it.
-const BUILD_ONLY_DEPS = { t3: ["@t3tools/web"] };
+const BUILD_ONLY_DEPS = { t3: ["@t3tools/workbench-web"] };
 
 const MOBILE_NATIVE =
   /^apps\/mobile\/.*\.(swift|kt|kts)$|^apps\/mobile\/(\.swiftlint\.yml|detekt\.yml|\.editorconfig|Brewfile)$|^scripts\/mobile-native-static-check\.ts$|^package\.json$|^\.github\/workflows\/ci\.yml$|^\.github\/scripts\/ci-changes\.cjs$|^\.github\/actions\/ci-changes\//;
@@ -58,6 +58,7 @@ const DESKTOP_LAUNCH = [
   /^apps\/desktop\/src\/((main|boot|compileCache|serverCompileCache)\.ts$|(app|backend|window)\/)/,
   /^apps\/desktop\/src\/electron\/(ElectronApp|ElectronProtocol|ElectronWindow)\.ts$/,
   /^apps\/web\/src\/((main|AppRoot|appInit)\.tsx|(bootstrap|router)\.ts)$/,
+  /^apps\/workbench-web\/src\/(main\.tsx|WorkbenchSession\.tsx|http\.ts)$/,
   /^apps\/web\/src\/.*sidebar/i,
   /^apps\/server\/src\/(bin|binMain|server|serverRuntimeStartup)\.ts$/,
   /^apps\/server\/src\/persistence\/Migrations/,
@@ -66,7 +67,7 @@ const DESKTOP_LAUNCH = [
   /^scripts\/(smoke-desktop-app\.ts|fixtures\/desktop-launch\/)/,
 ];
 
-const OWN_TEST_JOB = new Set(["t3", "@t3tools/web", "@t3tools/monorepo"]);
+const OWN_TEST_JOB = new Set(["t3", "@t3tools/web", "@t3tools/workbench-web", "@t3tools/monorepo"]);
 
 function readWorkspace() {
   const patterns = [];
@@ -176,12 +177,17 @@ function decide(files, packages, full) {
     affected: [...affected].sort(),
     outputs: {
       typecheck: affected.size > 0,
-      build: has("@t3tools/desktop") || has("t3") || has("@t3tools/web") || desktopLaunch,
+      build:
+        has("@t3tools/desktop") ||
+        has("t3") ||
+        has("@t3tools/web") ||
+        has("@t3tools/workbench-web") ||
+        desktopLaunch,
       desktop_launch: desktopLaunch,
       test: tested.length > 0,
       // Empty means every package the Test job covers.
       test_packages: everything ? "" : tested.map((pkg) => pkg.name).join(" "),
-      test_web: has("@t3tools/web"),
+      test_web: has("@t3tools/web") || has("@t3tools/workbench-web"),
       test_server: has("t3"),
       rust: everything || rust,
       release_smoke: scriptsChanged,

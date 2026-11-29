@@ -75,21 +75,21 @@ const MODE_ARGS = {
   dev: [
     "run",
     "--filter=@t3tools/contracts",
-    "--filter=@t3tools/web",
+    "--filter=@t3tools/workbench-web",
     "--filter=t3",
     "--parallel",
     "dev",
   ],
   "dev:server": ["run", "--filter=t3", "dev"],
-  "dev:web": ["run", "--filter=@t3tools/web", "dev"],
-  "dev:desktop": ["run", "--filter=@t3tools/desktop", "--filter=@t3tools/web", "dev"],
+  "dev:web": ["run", "--filter=@t3tools/workbench-web", "dev"],
+  "dev:desktop": ["run", "--filter=@t3tools/desktop", "--filter=@t3tools/workbench-web", "dev"],
 } as const satisfies Record<string, ReadonlyArray<string>>;
 
-// `--built`: the web package rebuilds into apps/web/dist and the backend serves
+// `--built`: the web package rebuilds into apps/workbench-web/dist and the backend serves
 // it, so no Vite dev server runs.
 const BUILT_DEV_ARGS = [
   "run",
-  "--filter=@t3tools/web",
+  "--filter=@t3tools/workbench-web",
   "--filter=t3",
   "--parallel",
   "dev:built",
@@ -350,7 +350,7 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
 
   if (!isDesktopMode) {
     output.T3CODE_PORT = String(serverPort);
-    // An inherited HOST pins Vite's HMR socket via explicitHost in apps/web/vite.config.ts.
+    // An inherited HOST pins Vite's HMR socket to the parent desktop app.
     // Only desktop mode should set it.
     delete output.HOST;
     if (mode === "dev" || mode === "dev:web") {
@@ -619,7 +619,7 @@ const runRepoScript = Effect.fn("dev-runner.runRepoScript")(function* (
 
 /**
  * The first start in a worktree seeds its empty database from a small live database,
- * builds the native resource monitor, and warms the web dependency cache. Each step
+ * builds the native resource monitor. Each step
  * checks for its own output, so later starts skip it.
  */
 const prepareFirstStart = Effect.fn("dev-runner.prepareFirstStart")(function* (input: {
@@ -705,13 +705,6 @@ const prepareFirstStart = Effect.fn("dev-runner.prepareFirstStart")(function* (i
         );
       }
     }
-  }
-
-  if (
-    input.mode !== "dev:server" &&
-    !(yield* exists(path.join(repoRoot, "apps/web/node_modules/.vite/deps/_metadata.json")))
-  ) {
-    yield* runRepoScript("apps/web/scripts/warm-dep-cache.ts", [], input.env);
   }
 });
 

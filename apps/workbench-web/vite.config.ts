@@ -4,6 +4,7 @@ import { playwright } from "vite-plus/test/browser-playwright";
 import { defineProject, type TestProjectInlineConfiguration } from "vite-plus/test/config";
 import "vite-plus/test/config";
 import { defineConfig } from "vite-plus";
+import { DEV_PROXIED_PATH_PREFIXES } from "@t3tools/shared/devProxy";
 
 const unitTestProject = {
   extends: true,
@@ -31,7 +32,7 @@ const domTestProject = {
 const browserTestProject = {
   extends: true,
   optimizeDeps: {
-    include: ["vite-plus/test/browser"],
+    include: ["vite-plus/test/browser", "@t3tools/contracts"],
   },
   test: {
     name: "browser",
@@ -49,15 +50,42 @@ const browserTestProject = {
   },
 } satisfies TestProjectInlineConfiguration;
 
-export default defineConfig({
+export default defineConfig(() => ({
   plugins: [react(), tailwindcss()],
-  server: { proxy: { "/api": `http://127.0.0.1:${process.env.T3CODE_PORT ?? "3773"}` } },
+  publicDir: "../web/public",
+  server: {
+    host: process.env.HOST || "localhost",
+    port: Number(process.env.PORT ?? 5733),
+    strictPort: true,
+    ...(process.env.HOST
+      ? {
+          hmr: {
+            protocol: "ws",
+            host: process.env.HOST,
+            clientPort: Number(process.env.PORT ?? 5733),
+          },
+        }
+      : {}),
+    allowedHosts: [
+      ".ts.net",
+      ...(process.env.T3CODE_DEV_ALLOWED_HOSTS ?? "")
+        .split(",")
+        .map((host) => host.trim())
+        .filter(Boolean),
+    ],
+    proxy: Object.fromEntries(
+      DEV_PROXIED_PATH_PREFIXES.map((prefix) => [
+        prefix,
+        {
+          target: `http://${process.env.T3CODE_HOST === "::1" || process.env.T3CODE_HOST === "[::1]" ? "[::1]" : "127.0.0.1"}:${process.env.T3CODE_PORT ?? "3773"}`,
+          changeOrigin: false,
+          ...(prefix === "/ws" || prefix === "/api" ? { ws: true } : {}),
+        },
+      ]),
+    ),
+  },
   resolve: { tsconfigPaths: true, dedupe: ["react", "react-dom"] },
   test: {
-    projects: [
-      defineProject(unitTestProject),
-      defineProject(domTestProject),
-      defineProject(browserTestProject),
-    ],
+    projects: [defineProject(unitTestProject), defineProject(domTestProject), defineProject(browserTestProject)],
   },
-});
+}));

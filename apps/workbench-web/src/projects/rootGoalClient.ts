@@ -1,3 +1,4 @@
+import { workbenchFetch } from "../http";
 import { readResponse } from "./productClient";
 
 export interface RootGoalSnapshot {
@@ -22,7 +23,7 @@ function taskPath(projectId: string, taskId: string) {
 }
 
 async function post(path: string, body: object, signal: AbortSignal) {
-  return fetch(path, {
+  return workbenchFetch(path, {
     method: "POST",
     credentials: "same-origin",
     cache: "no-store",
@@ -41,7 +42,7 @@ export const rootGoalClient = {
   },
   async read(projectId: string, taskId: string, signal: AbortSignal): Promise<RootGoalSnapshot> {
     const result = await readResponse<unknown>(
-      await fetch(taskPath(projectId, taskId), {
+      await workbenchFetch(taskPath(projectId, taskId), {
         credentials: "same-origin",
         cache: "no-store",
         signal,

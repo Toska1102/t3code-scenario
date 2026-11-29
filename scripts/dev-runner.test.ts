@@ -71,6 +71,40 @@ const devServerInput = {
 } as const;
 
 it.layer(NodeServices.layer)("dev-runner", (it) => {
+  it.effect.each(["dev", "dev:web", "dev:desktop"] as const)(
+    "%s starts the workbench frontend without the legacy frontend or warmup",
+    (mode) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const commands: Array<ReadonlyArray<string>> = [];
+        yield* runDevRunnerWithInput({
+          ...devServerInput,
+          mode,
+          seed: false,
+          runArgs: [],
+        }).pipe(
+          Effect.provide([
+            emptyConfigLayer,
+            netServiceLayer,
+            Layer.succeed(
+              ChildProcessSpawner.ChildProcessSpawner,
+              ChildProcessSpawner.make((command) => {
+                if (command._tag === "StandardCommand") commands.push(command.args.map(String));
+                return Effect.succeed(mockProcess(0));
+              }),
+            ),
+          ]),
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            exists: () => Effect.succeed(true),
+          }),
+        );
+        assert.ok(commands.some((args) => args.includes("--filter=@t3tools/workbench-web")));
+        assert.ok(!commands.some((args) => args.includes("--filter=@t3tools/web")));
+        assert.ok(!commands.some((args) => args.some((arg) => arg.includes("warm-dep-cache"))));
+      }),
+  );
+
   describe("createDevRunnerEnv", () => {
     it.effect("forwards the reusable auth token to web dev and removes it for desktop", () =>
       Effect.gen(function* () {

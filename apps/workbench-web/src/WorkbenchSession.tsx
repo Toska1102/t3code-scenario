@@ -2,6 +2,7 @@ import { getPairingTokenFromUrl, stripPairingTokenFromUrl } from "@t3tools/share
 import { createContext, useContext, useState, type FormEvent, type ReactNode } from "react";
 
 import type { ProductIdentity } from "./projects/productMounts";
+import { workbenchFetch } from "./http";
 
 const IdentityContext = createContext<ProductIdentity>({ authenticated: false });
 export function useWorkbenchIdentity() {
@@ -9,7 +10,7 @@ export function useWorkbenchIdentity() {
 }
 
 async function pair(credential: string) {
-  const response = await fetch("/api/auth/browser-session", {
+  const response = await workbenchFetch("/api/auth/browser-session", {
     method: "POST",
     credentials: "same-origin",
     headers: { "content-type": "application/json" },
@@ -28,7 +29,7 @@ export async function getInitialSession(): Promise<ProductIdentity & { message?:
       window.history.replaceState(window.history.state, "", clean);
       await pair(credential);
     }
-    const response = await fetch("/api/auth/session", {
+    const response = await workbenchFetch("/api/auth/session", {
       credentials: "same-origin",
       cache: "no-store",
     });
@@ -42,7 +43,7 @@ export async function getInitialSession(): Promise<ProductIdentity & { message?:
   } catch (error) {
     return {
       authenticated: false,
-      message: error instanceof Error ? error.message : "无法连接工作台。",
+      message: error instanceof Error && error.message ? error.message : "无法连接工作台。",
     };
   }
 }

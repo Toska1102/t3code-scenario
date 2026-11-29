@@ -1034,9 +1034,9 @@ importers:
       '@t3tools/tailscale':
         specifier: workspace:*
         version: link:../../packages/tailscale
-      '@t3tools/web':
+      '@t3tools/workbench-web':
         specifier: workspace:*
-        version: link:../web
+        version: link:../workbench-web
       '@types/node':
         specifier: 24.12.4
         version: 24.12.4

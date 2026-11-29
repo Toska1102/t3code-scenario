@@ -30,6 +30,14 @@ import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 const GiB = 1024 ** 3;
 
 describe("check:changed", () => {
+  it("builds and browser-tests the default workbench on an isolated web test runner", () => {
+    const { outputs } = decide(["apps/workbench-web/src/main.tsx"], readWorkspace(), false);
+    assert.isTrue(outputs.build);
+    assert.isTrue(outputs.test_web);
+    assert.isTrue(outputs.desktop_launch);
+    assert.notInclude(outputs.test_packages, "@t3tools/workbench-web");
+  });
+
   it("bounds the default concurrency by the scarcer of cores and available memory", () => {
     assert.strictEqual(defaultConcurrency(32, 128 * GiB), 16);
     assert.strictEqual(defaultConcurrency(32, 20 * GiB), 3);

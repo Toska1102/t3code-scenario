@@ -1,8 +1,9 @@
 import type { AgentConnectionsGateway } from "../../../../packages/workbench-core/src/agents/application/AgentConnectionsGateway";
 import { readResponse } from "./productClient";
+import { workbenchFetch } from "../http";
 
 export function createBrowserAgentGateway(
-  transport: typeof fetch = (...args) => fetch(...args),
+  transport: typeof fetch = workbenchFetch,
 ): AgentConnectionsGateway {
   async function call<Body>(method: string, path = "", body?: unknown): Promise<Body> {
     return readResponse<Body>(
