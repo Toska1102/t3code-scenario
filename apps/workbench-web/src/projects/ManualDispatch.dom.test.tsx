@@ -72,7 +72,7 @@ it("opens confirmed-version dispatch from the production editor and blocks closi
   );
   const editor = screen.container.querySelector(".wb-workflow-editor")!;
   const trigger = [...editor.querySelectorAll("button")].find(
-    (button) => button.textContent === "继续首次派发",
+    (button) => button.textContent === "用此流程派发",
   )!;
   expect(trigger).toBeDefined();
   trigger.focus();

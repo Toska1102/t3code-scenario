@@ -497,8 +497,11 @@ if (values["audit-only"]) {
         if (board.from) {
           await page.getByRole("link", { name: "用此流程再派一单", exact: true }).click();
         }
-        if (board.selectStep)
+        if (board.selectStep) {
+          await page.getByRole("button", { name: "编辑流程", exact: true }).click();
+          await page.getByRole("button", { name: "保存草稿", exact: true }).waitFor();
           await page.locator(".wb-node").filter({ hasText: "明确岗位审核标准" }).click();
+        }
         if (board.dialog === "organization") {
           await page
             .locator(".product-team-card")
@@ -783,7 +786,9 @@ if (values["audit-only"]) {
       "workflow-edit-focus-and-validation",
       "#/projects/recruiting/workflows/resume/versions/1",
       async (page) => {
+        await page.getByRole("button", { name: "编辑流程", exact: true }).click();
         const input = page.getByLabel("任务名称", { exact: false });
+        await page.getByRole("button", { name: "保存草稿", exact: true }).waitFor();
         await input.fill("");
         await input.pressSequentially("可持续编辑的流程");
         NodeAssert.equal(await input.inputValue(), "可持续编辑的流程");
@@ -859,7 +864,7 @@ if (values["audit-only"]) {
           await background.waitFor();
           const original = await background.elementHandle();
           const trigger = editor
-            ? page.getByRole("button", { name: "继续首次派发", exact: true })
+            ? page.getByRole("button", { name: "用此流程派发", exact: true })
             : page.getByRole("link", { name: "用此流程再派一单", exact: true });
           await trigger.focus();
           const opener = await trigger.elementHandle();

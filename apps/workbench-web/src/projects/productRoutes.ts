@@ -2,7 +2,7 @@ export type ProductRoute =
   | { page: "home" }
   | { page: "projects"; teamId: string | null }
   | { page: "create"; teamId: string | null }
-  | { page: "project"; projectId: string }
+  | { page: "project"; projectId: string; workflowSelection?: { id: string; version: string } }
   | { page: "settings"; projectId: string }
   | { page: "assistant" | "new-workflow"; projectId: string }
   | {
@@ -30,8 +30,13 @@ export function routeHref(route: ProductRoute): string {
       return route.teamId === null ? "#/projects" : `#/teams/${encode(route.teamId)}/projects`;
     case "create":
       return `${routeHref({ page: "projects", teamId: route.teamId })}/new`;
-    case "project":
-      return `#/projects/${encode(route.projectId)}`;
+    case "project": {
+      const selected = route.workflowSelection;
+      const query = selected
+        ? `?${new URLSearchParams({ workflow: selected.id, version: selected.version })}`
+        : "";
+      return `#/projects/${encode(route.projectId)}${query}`;
+    }
     case "settings":
     case "assistant":
     case "new-workflow":
@@ -67,7 +72,18 @@ export function parseProductRoute(hash: string): ProductRoute {
     }
     if (segments[0] === "projects" && segments[1]) {
       const projectId = segments[1];
-      if (segments.length === 2) return { page: "project", projectId };
+      if (segments.length === 2) {
+        const params = new URLSearchParams(query);
+        const id = params.get("workflow");
+        const version = params.get("version");
+        return {
+          page: "project",
+          projectId,
+          ...(id && version && (version === "draft" || /^[1-9]\d*$/.test(version))
+            ? { workflowSelection: { id, version } }
+            : {}),
+        };
+      }
       const action = segments[2];
       if (
         segments.length === 3 &&

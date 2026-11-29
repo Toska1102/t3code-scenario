@@ -1,3 +1,5 @@
+import type { Translate } from "./copy";
+export type { Translate } from "./copy";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts";
 import { readGTLocale, formatGTMessage } from "../../../web/src/i18n/clientCatalog";
 import {
@@ -16,11 +18,7 @@ import translations from "./translations.json";
 export { DEFAULT_LOCALE, SUPPORTED_LOCALES };
 
 const catalogs: Readonly<Record<string, Readonly<Record<string, string>>>> = translations;
-export type Translate = (
-  chinese: string,
-  english: string,
-  values?: Readonly<Record<string, string | number>>,
-) => string;
+
 
 export function translator(
   locale: string,

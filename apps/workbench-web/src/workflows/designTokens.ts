@@ -99,11 +99,15 @@ export function workflowEditorCss(): string {
 .wb-canvas-toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
 .wb-canvas-toolbar h2 { font-size: 22px; font-weight: 600; margin-right: 8px; }
 .wb-canvas-hint { color: ${t.textMuted}; font-size: 13px; margin-left: 8px; }
-.wb-canvas { position: relative; height: 490px; background: ${t.canvasBackground}; border-radius: 10px; overflow: auto;
+.wb-canvas { position: relative; height: 490px; background: ${t.canvasBackground}; border-radius: 10px; overflow: hidden;
   background-image: linear-gradient(#2a384b33 1px, transparent 1px), linear-gradient(90deg, #2a384b33 1px, transparent 1px);
   background-size: 48px 48px; background-position: top left; opacity: 1; }
 .wb-canvas-grid-dim { position: absolute; inset: 0; background: rgba(13, 23, 37, 0.35); pointer-events: none; }
-.wb-canvas-world { position: absolute; left: 50%; top: 50%; transform-origin: center center; }
+.wb-canvas-scroll { position: absolute; inset: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); padding: 32px; overflow: auto; }
+.wb-canvas-stage { position: relative; place-self: safe center; overflow: clip; overflow-clip-margin: 8px; }
+.wb-canvas-world { position: absolute; inset: 0 auto auto 0; transform-origin: top left; }
+.wb-canvas-empty { position: static; place-self: center; }
+.wb-canvas[data-readonly] .wb-node { cursor: pointer; }
 .wb-node { position: absolute; width: 332px; height: 104px; box-sizing: border-box; background: ${t.nodeBackground}; border: 1px solid ${t.nodeBorder}; border-radius: 14px; padding: 22px 24px; cursor: grab; user-select: none; }
 .wb-node.is-selected { background: ${t.nodeSelectedBackground}; border-color: ${t.nodeSelectedBorder}; }
 .wb-node strong { display: block; color: ${t.text}; font-size: 23px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

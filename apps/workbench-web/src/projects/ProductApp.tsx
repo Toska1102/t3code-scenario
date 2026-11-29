@@ -125,15 +125,21 @@ export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: Pro
   const back =
     route.page === "home" || route.page === "projects"
       ? undefined
-      : contentRoute.page === "task" || contentRoute.page === "goal-task"
-        ? { page: "project" as const, projectId: contentRoute.projectId }
-        : {
-            page: "projects" as const,
-            teamId:
-              route.page === "create"
-                ? route.teamId
-                : (window.history.state?.workbenchTeamRange ?? null),
-          };
+      : contentRoute.page === "workflow"
+        ? {
+            page: "project" as const,
+            projectId: contentRoute.projectId,
+            workflowSelection: { id: contentRoute.workflowId, version: contentRoute.version },
+          }
+        : contentRoute.page === "task" || contentRoute.page === "goal-task"
+          ? { page: "project" as const, projectId: contentRoute.projectId }
+          : {
+              page: "projects" as const,
+              teamId:
+                route.page === "create"
+                  ? route.teamId
+                  : (window.history.state?.workbenchTeamRange ?? null),
+            };
   return (
     <ProductShell
       onAgents={openAgents}
@@ -166,6 +172,7 @@ export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: Pro
         ) : contentRoute.page === "project" ? (
           <ProjectDetail
             projectId={contentRoute.projectId}
+            {...(contentRoute.workflowSelection ? { workflowSelection: contentRoute.workflowSelection } : {})}
             mounts={mounts}
             onOrganization={organization}
             onSettings={() => {

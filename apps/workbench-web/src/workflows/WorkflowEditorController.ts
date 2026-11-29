@@ -1,3 +1,4 @@
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import {
   type TeamGraphSnapshot,
   type WorkflowDraft,
@@ -16,8 +17,9 @@ import {
   findGraphProblems,
   removeStep,
 } from "../../../../packages/workbench-core/src/workflow/graph.ts";
-import { candidatePool } from "../../../../packages/workbench-core/src/workflow/members.ts";
-import { confirmProblems } from "../../../../packages/workbench-core/src/workflow/validation.ts";
+import { candidatePool, coveragePreview } from "../../../../packages/workbench-core/src/workflow/members.ts";
+import { confirmProblems, fieldKeyPattern } from "../../../../packages/workbench-core/src/workflow/validation.ts";
+import type { Translate } from "../i18n/copy.ts";
 
 export interface WorkflowEditorOperations {
   saveDraft(draft: WorkflowDraft): Promise<WorkflowResult<WorkflowDraft>>;
@@ -30,6 +32,8 @@ export interface WorkflowEditorOperations {
 }
 
 export type EditorStatus = "idle" | "saving" | "confirming" | "generating";
+
+type CanvasSize = { width: number; height: number };
 
 export interface WorkflowEditorState {
   draft: WorkflowDraft;
@@ -54,7 +58,9 @@ export interface WorkflowEditorState {
 export interface WorkflowEditorCallbacks {
   /** Delete confirmations and unsaved-changes guards route through here. */
   confirm(message: string): boolean | Promise<boolean>;
+  translate?: Translate;
   onBackToProject?(): void;
+  onRevisionStarted?(): void;
   onContinueDispatch?(draft: WorkflowDraft, version: WorkflowVersionRecord | null): void;
   onOpenAgentConnections?(): void;
 }
@@ -93,7 +99,6 @@ function initialState(
  */
 export class WorkflowEditorController {
   private state: WorkflowEditorState;
-  private stepCounter = 0;
   private readonly listeners = new Set<() => void>();
 
   private readonly operations: WorkflowEditorOperations;
@@ -125,7 +130,19 @@ export class WorkflowEditorController {
     for (const listener of this.listeners) listener();
   }
 
+  private get canEdit(): boolean {
+    return this.state.status === "idle" && this.state.draft.status === "draft";
+  }
+
+  private copy(...args: Parameters<Translate>): string {
+    return (
+      this.callbacks.translate?.(...args) ??
+      args[0].replace(/\{(\w+)\}/g, (match, key) => String(args[2]?.[key] ?? match))
+    );
+  }
+
   private setDraft(patch: Partial<WorkflowDraft>): void {
+    if (!this.canEdit) return;
     const draft = { ...this.state.draft, ...patch };
     this.set({ draft, dirty: true, problems: confirmProblems(draft, this.state.teamGraph) });
   }
@@ -152,12 +169,42 @@ export class WorkflowEditorController {
     this.setDraft({ inputFields });
   }
 
+  renameInputField(previous: string, next: string): string | null {
+    if (!this.canEdit || previous === next) return null;
+    if (!fieldKeyPattern.test(next))
+      return this.copy(
+        "字段标识须以字母开头，可包含字母、数字、连字符和下划线。",
+        "Field IDs must start with a letter and may contain letters, numbers, hyphens, and underscores.",
+      );
+    const { inputFields, steps } = this.state.draft;
+    if (inputFields.some((field) => field.key === next))
+      return this.copy("输入字段标识「{id}」重复。", "Input field ID {id} is already in use.", {
+        id: next,
+      });
+    this.setDraft({
+      inputFields: inputFields.map((field) =>
+        field.key === previous ? { ...field, key: next } : field,
+      ),
+      steps: steps.map((step) => ({
+        ...step,
+        config: {
+          ...step.config,
+          inputRefs: step.config.inputRefs.map((ref) =>
+            ref.kind === "dispatch" && ref.fieldKey === previous ? { ...ref, fieldKey: next } : ref,
+          ),
+        },
+      })),
+    });
+    return null;
+  }
+
   toggleFieldsOpen(): void {
     this.set({ fieldsOpen: !this.state.fieldsOpen });
   }
 
   /** Story 21: removing an input field warns with the affected steps first. */
   async removeInputField(fieldKey: string): Promise<void> {
+    if (!this.canEdit) return;
     const affected = this.state.draft.steps
       .filter((step) =>
         step.config.inputRefs.some((ref) => ref.kind === "dispatch" && ref.fieldKey === fieldKey),
@@ -233,11 +280,12 @@ export class WorkflowEditorController {
   // ── steps (stories 24/25) ─────────────────────────────────────────────
 
   addStep(): void {
+    if (!this.canEdit) return;
     const steps = this.state.draft.steps;
     const last = steps[steps.length - 1];
     const ownerId = this.state.draft.memberIds[0] ?? this.state.teamGraph.nodes[0]?.id ?? "";
     const step: WorkflowStep = {
-      id: `s-${(this.stepCounter += 1)}`,
+      id: `s-${SecureRandom.uuidV4Unsafe()}`,
       title: "新步骤",
       ownerId,
       mode: "execution",
@@ -284,6 +332,7 @@ export class WorkflowEditorController {
 
   /** Story 24: deletion shows its impact before removing. */
   async deleteStep(stepId: string): Promise<void> {
+    if (!this.canEdit) return;
     const impact = deleteStepImpact(this.state.draft.steps, stepId);
     const lines = [
       impact.directDependentTitles.length
@@ -323,16 +372,43 @@ export class WorkflowEditorController {
     this.set({ selectedEdge: edge, selectedStepId: null });
   }
 
-  deleteSelectedEdge(): void {
-    const edge = this.state.selectedEdge;
-    if (!edge) return;
-    this.setDraft({
-      steps: this.state.draft.steps.map((step) =>
-        step.id === edge.to
-          ? { ...step, dependsOn: step.dependsOn.filter((dependency) => dependency !== edge.from) }
-          : step,
-      ),
-    });
+  async deleteSelectedEdge(): Promise<void> {
+    const { selectedEdge: edge, draft } = this.state;
+    if (!this.canEdit || !edge) return;
+    const steps = draft.steps.map((step) =>
+      step.id === edge.to
+        ? { ...step, dependsOn: step.dependsOn.filter((dependency) => dependency !== edge.from) }
+        : step,
+    );
+    const unresolved = new Map<string, number>();
+    for (const { code, target } of this.state.problems) {
+      if (code === "step.input.unresolved" && target.id)
+        unresolved.set(target.id, (unresolved.get(target.id) ?? 0) + 1);
+    }
+    const affected = new Set<string>();
+    for (const { code, target } of confirmProblems({ ...draft, steps }, this.state.teamGraph)) {
+      if (code !== "step.input.unresolved" || !target.id) continue;
+      const count = unresolved.get(target.id) ?? 0;
+      if (count > 0) unresolved.set(target.id, count - 1);
+      else affected.add(this.stepTitle(target.id));
+    }
+    const values = {
+      from: this.stepTitle(edge.from),
+      to: this.stepTitle(edge.to),
+      steps: [...affected].join("、"),
+    };
+    const proceed = await this.guard(
+      affected.size
+        ? this.copy(
+            "删除依赖「{from} → {to}」后，这些步骤的输入来源须补齐：{steps}。确定删除吗？",
+            "Removing dependency {from} → {to} leaves inputs to repair in: {steps}. Remove it?",
+            values,
+          )
+        : this.copy("确定删除依赖「{from} → {to}」吗？", "Remove dependency {from} → {to}?", values),
+    );
+    if (!proceed || this.state.draft !== draft || this.state.selectedEdge !== edge || !this.canEdit)
+      return;
+    this.setDraft({ steps });
     this.set({ selectedEdge: null });
   }
 
@@ -361,11 +437,17 @@ export class WorkflowEditorController {
   }
 
   zoomOut(): void {
-    this.set({ zoom: Math.max(0.4, Math.round((this.state.zoom - 0.1) * 10) / 10) });
+    const { zoom } = this.state;
+    this.set({
+      zoom: zoom < 0.4 ? Math.min(zoom, Math.max(0.01, zoom / 1.2)) : Math.max(0.4, Math.round((zoom - 0.1) * 10) / 10),
+    });
   }
 
-  fitZoom(): void {
-    this.set({ zoom: 1 });
+  fitZoom(viewport: CanvasSize, graph: CanvasSize): void {
+    if (viewport.width <= 0 || viewport.height <= 0) return;
+    this.set({
+      zoom: Math.min(1, viewport.width / graph.width, viewport.height / graph.height),
+    });
   }
 
   structuralProblems(): WorkflowProblem[] {
@@ -376,11 +458,65 @@ export class WorkflowEditorController {
 
   /** 重新生成草稿 (story 23): failure keeps the previous draft and shows why. */
   async regenerate(): Promise<void> {
-    if (this.state.status !== "idle") return;
+    if (!this.canEdit) return;
+    const { draft, teamGraph } = this.state;
+    const coverage = coveragePreview(teamGraph, draft.memberIds, draft.name);
+    const byId = new Map(teamGraph.nodes.map((node) => [node.id, node]));
+    const name = (id: string) => byId.get(id)?.name ?? id;
+    const none = this.copy("无", "None");
+    const missingMembers = draft.memberIds.filter((id) => !byId.has(id));
+    const unbound = coverage.candidateIds.filter((id) => !byId.get(id)?.binding);
+    const candidates = new Set(coverage.candidateIds);
+    const reviewRules = coverage.appliedReviewRules.filter((rule) => candidates.has(rule.ownerNodeId));
+    const missingReviewers = new Set(
+      reviewRules.map(({ reviewerNodeId }) => reviewerNodeId).filter((id) => {
+        const node = byId.get(id);
+        return !candidates.has(id) || node?.type === "capability" || node?.binding?.kind !== "human";
+      }),
+    );
+    const join = (ids: Iterable<string>) => [...ids].map(name).join("、") || none;
+    const notes = [
+      this.copy(
+        "重新生成将替换现有 {count} 个步骤（含连线和步骤配置），保留派发输入和交付物。",
+        "Regenerating replaces all {count} existing steps, their connections and settings. Dispatch inputs and the deliverable are kept.",
+        { count: draft.steps.length },
+      ),
+      this.copy("匹配成员：{members}", "Matched members: {members}", {
+        members: join(coverage.candidateIds),
+      }),
+      this.copy("自动带入的上级：{members}", "Automatically included managers: {members}", {
+        members: join(coverage.autoIncludedIds),
+      }),
+      this.copy(
+        "匹配流程名称「{name}」的必审规则：{rules}",
+        "Required review rules matching workflow name {name}: {rules}",
+        {
+          name: draft.name,
+          rules: reviewRules.map(({ ownerNodeId, reviewerNodeId }) =>
+            `${name(ownerNodeId)} → ${name(reviewerNodeId)}`,
+          ).join("；") || none,
+        },
+      ),
+    ];
+    if (!coverage.candidateIds.length)
+      notes.push(this.copy("请先选择参与成员。", "Select participating members first."));
+    if (missingMembers.length)
+      notes.push(this.copy("缺少成员：{members}", "Missing members: {members}", {
+        members: join(missingMembers),
+      }));
+    if (unbound.length)
+      notes.push(this.copy("尚未绑定人员或 Agent：{members}", "Missing person or agent bindings: {members}", {
+        members: join(unbound),
+      }));
+    if (missingReviewers.size)
+      notes.push(this.copy("缺少参与的人工评审人：{members}", "Missing eligible human reviewers: {members}", {
+        members: join(missingReviewers),
+      }));
+    if (!(await this.guard(notes.join("\n"))) || this.state.draft !== draft || !this.canEdit) return;
     this.set({ status: "generating", lastError: null });
     let result: WorkflowResult<string[]>;
     try {
-      result = await this.operations.generateSteps({ ...this.state.draft });
+      result = await this.operations.generateSteps(draft);
     } catch (error) {
       this.set({
         status: "idle",
@@ -399,18 +535,20 @@ export class WorkflowEditorController {
     const latest = this.operations.loadDraft
       ? await this.operations.loadDraft(this.state.draft.id).catch(() => null)
       : null;
-    const draft = latest ?? this.state.draft;
+    const nextDraft = latest ?? draft;
     this.set({
       status: "idle",
-      draft,
-      problems: confirmProblems(draft, this.state.teamGraph),
-      dirty: true,
+      draft: nextDraft,
+      problems: confirmProblems(nextDraft, this.state.teamGraph),
+      dirty: latest ? false : this.state.dirty,
+      selectedStepId: nextDraft.steps.find((step) => step.id === this.state.selectedStepId)?.id ?? nextDraft.steps[0]?.id ?? null,
+      selectedEdge: null,
     });
   }
 
   /** 保存草稿: incomplete drafts are saveable (story 26). */
   async saveDraft(): Promise<boolean> {
-    if (this.state.status !== "idle") return false;
+    if (!this.canEdit) return false;
     this.set({ status: "saving", lastError: null });
     let result: WorkflowResult<WorkflowDraft>;
     try {
@@ -441,14 +579,16 @@ export class WorkflowEditorController {
 
   /** 只确认工作流 (story 26): gates only; health and materials never block. */
   async confirmOnly(): Promise<WorkflowResult<WorkflowVersionRecord>> {
-    if (this.state.status !== "idle") {
+    if (!this.canEdit) {
       return {
         ok: false,
         problems: [
           {
-            code: "workflow.steps.empty",
+            code: "workflow.request.failed",
             target: { kind: "workflow" },
-            message: "正在处理其他操作。",
+            message: this.state.draft.status === "confirmed"
+              ? this.copy("请先从已确认版本开始修订。", "Start a revision from the confirmed version first.")
+              : "正在处理其他操作。",
           },
         ],
       };
@@ -487,6 +627,7 @@ export class WorkflowEditorController {
         lastConfirmedVersionNumber: result.value.versionNumber,
       },
       confirmedVersion: result.value,
+      teamGraph: result.value.teamGraph ?? this.state.teamGraph,
       dirty: false,
       versions,
       historyOpen: false,
@@ -495,12 +636,9 @@ export class WorkflowEditorController {
   }
 
   continueToDispatch(): void {
-    if (this.state.problems.length || this.state.status !== "idle") return;
-    const version =
-      !this.state.dirty && this.state.draft.status === "confirmed"
-        ? this.state.confirmedVersion
-        : null;
-    this.callbacks.onContinueDispatch?.(this.state.draft, version);
+    const { status, draft, confirmedVersion, problems } = this.state;
+    if (status !== "idle" || (draft.status === "confirmed" ? !confirmedVersion : problems.length)) return;
+    this.callbacks.onContinueDispatch?.(draft, draft.status === "confirmed" ? confirmedVersion : null);
   }
 
   backToProject(): void {
@@ -510,7 +648,10 @@ export class WorkflowEditorController {
   /** Story 27: leaving with unsaved changes warns first. */
   async leave(): Promise<void> {
     if (this.state.dirty) {
-      const proceed = await this.guard("有未保存的修改，离开将丢失这些修改。确定离开吗？");
+      const proceed = await this.guard(this.copy(
+        "有未保存的修改，离开将丢失这些修改。确定离开吗？",
+        "You have unsaved changes. Leave and discard them?",
+      ));
       if (!proceed) return;
     }
     this.backToProject();
@@ -542,30 +683,35 @@ export class WorkflowEditorController {
   }
 
   async editVersion(versionNumber: number): Promise<void> {
+    if (this.state.status !== "idle") return;
     if (this.state.dirty) {
-      const proceed = await this.guard(
+      const proceed = await this.guard(this.copy(
         "有未保存的修改，从历史版本新建修订将丢失这些修改。确定继续吗？",
-      );
+        "Starting a revision from history discards your unsaved changes. Continue?",
+      ));
       if (!proceed) return;
     }
-    let draft: WorkflowDraft;
+    if (this.state.status !== "idle") return;
+    this.set({ status: "saving", lastError: null });
     try {
-      draft = await this.operations.startRevision(this.state.draft.id, versionNumber);
+      const draft = await this.operations.startRevision(this.state.draft.id, versionNumber);
+      this.set({
+        status: "idle",
+        draft,
+        dirty: false,
+        historyOpen: false,
+        confirmedVersion: null,
+        selectedStepId: draft.steps[0]?.id ?? null,
+        selectedEdge: null,
+        problems: confirmProblems(draft, this.state.teamGraph),
+      });
+      this.callbacks.onRevisionStarted?.();
     } catch (error) {
       this.set({
+        status: "idle",
         lastError: error instanceof Error ? error.message : "无法编辑历史版本，请重试。",
       });
-      return;
     }
-    this.set({
-      draft,
-      dirty: true,
-      historyOpen: false,
-      confirmedVersion: null,
-      selectedStepId: draft.steps[0]?.id ?? null,
-      selectedEdge: null,
-      problems: confirmProblems(draft, this.state.teamGraph),
-    });
   }
 
   subtitle(): string {

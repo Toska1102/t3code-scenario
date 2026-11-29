@@ -2,6 +2,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -14,7 +15,7 @@ import { createWorkbenchFilesClient } from "../files/filesClient";
 import { createMaterialsDraftController } from "../files/materialsDraftController";
 import type { WorkflowMaterial } from "../../../../packages/workbench-contracts/src/project/types";
 import { productClient } from "./productClient";
-import type { ProductMounts } from "./productMounts";
+import type { ProductMounts, WorkflowLink } from "./productMounts";
 import { routeHref } from "./productRoutes";
 import { useResource } from "./useResource";
 import { RootGoalComposer } from "./RootGoalComposer";
@@ -23,11 +24,13 @@ import { WorkflowRuntimeSetup } from "./WorkflowRuntimeSetup";
 
 export function ProjectDetail({
   projectId,
+  workflowSelection,
   mounts,
   onOrganization,
   onSettings,
 }: {
   projectId: string;
+  workflowSelection?: WorkflowLink;
   mounts: ProductMounts;
   onOrganization: (teamId: string) => void;
   onSettings: () => void;
@@ -54,6 +57,40 @@ export function ProjectDetail({
   const [reviewsOnly, setReviewsOnly] = useState(false);
   const taskSection = useRef<HTMLElement>(null);
   const workflowSection = useRef<HTMLElement>(null);
+  const selectedWorkflow = useRef<HTMLElement>(null);
+  const workflows = activity.resource.status === "ready" ? activity.resource.value.workflows : [];
+  const selected = workflowSelection && (
+    workflows.find((entry) =>
+      entry.id === workflowSelection.id && entry.version === workflowSelection.version,
+    ) ?? workflows.findLast((entry) => entry.id === workflowSelection.id)
+  );
+  useLayoutEffect(() => {
+    selectedWorkflow.current?.focus();
+  }, [selected, resource.status]);
+  const [revision, setRevision] = useState<{ busy: boolean; error?: string }>({ busy: false });
+  async function revise(workflow: WorkflowLink) {
+    if (revision.busy || !mounts.reviseWorkflow) return;
+    const startUrl = window.location.href;
+    setRevision({ busy: true });
+    try {
+      await mounts.reviseWorkflow(projectId, workflow, t);
+      if (window.location.href === startUrl)
+        window.location.hash = routeHref({
+          page: "workflow",
+          projectId,
+          workflowId: workflow.id,
+          version: "draft",
+        });
+      setRevision({ busy: false });
+    } catch (cause) {
+      setRevision({
+        busy: false,
+        error: cause instanceof Error
+          ? cause.message
+          : t("无法开始修订，请重试。", "Could not start a revision. Try again."),
+      });
+    }
+  }
   const tasks = activity.resource.status === "ready" ? activity.resource.value.tasks : [];
   const pending = tasks.filter((task) => task.needsReview);
   function taskLink(task: (typeof tasks)[number]) {
@@ -232,6 +269,7 @@ export function ProjectDetail({
             {activity.resource.status === "failed" && (
               <p className="product-muted">工作流列表不可用，可在项目任务区域重试。</p>
             )}
+            {revision.error && <p className="product-error" role="alert">{revision.error}</p>}
             {activity.resource.status === "ready" && (
               <div className="product-workflow-grid">
                 {activity.resource.value.workflows.map((workflow) => {
@@ -244,7 +282,13 @@ export function ProjectDetail({
                         )
                       : [];
                   return (
-                    <article key={`${workflow.id}:${workflow.version}`} className="product-card">
+                    <article
+                      key={`${workflow.id}:${workflow.version}`}
+                      className="product-card"
+                      ref={workflow === selected ? selectedWorkflow : undefined}
+                      tabIndex={workflow === selected ? -1 : undefined}
+                      aria-current={workflow === selected ? "true" : undefined}
+                    >
                       <div className="product-title-row">
                         <h3>{workflow.name}</h3>
                         <span
@@ -267,9 +311,19 @@ export function ProjectDetail({
                           })}
                         >
                           {workflow.state === "confirmed"
-                            ? t("编辑流程", "Edit workflow")
+                            ? t("查看流程", "View workflow")
                             : t("继续编辑", "Continue editing")}
                         </a>
+                        {workflow.state === "confirmed" && mounts.reviseWorkflow && (
+                          <button
+                            type="button"
+                            className="product-button"
+                            disabled={revision.busy}
+                            onClick={() => void revise(workflow)}
+                          >
+                            {t("编辑流程", "Edit workflow")}
+                          </button>
+                        )}
                         {workflow.state === "confirmed" && (
                           <a
                             className="product-button product-primary"

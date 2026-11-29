@@ -9,6 +9,7 @@ import { routeHref, type DispatchOrigin } from "./productRoutes";
 import { startWorkflowRevision } from "./workflowRevision";
 import type { ProductMounts, WorkflowLink } from "./productMounts";
 import { ManualDispatch } from "./ManualDispatch";
+import { guardUnsavedChanges } from "./useUnsavedChanges";
 
 const createWorkflow: NonNullable<ProductMounts["createWorkflow"]> = async ({
   projectId,
@@ -66,45 +67,48 @@ function WorkflowEditorSession({
   useEffect(() => {
     let active = true;
     let editor: ReturnType<typeof mountWorkflowEditor> | undefined;
+    const stopGuard = guardUnsavedChanges(
+      () => editor?.controller.getState().dirty ?? false,
+      () =>
+        translateRef.current(
+          "有未保存的修改，离开将丢失这些修改。确定离开吗？",
+          "You have unsaved changes. Leave and discard them?",
+        ),
+    );
     const client = createWorkflowHttpClient(projectId, { fetch: workbenchFetch });
     async function open() {
       const [snapshot, catalog] = await Promise.all([
         client.loadEditor(workflow.id),
         browserAgentGateway.getSnapshot(),
       ]);
-      const pinned =
+      const versionNumber =
         workflow.version === "draft"
-          ? undefined
-          : await client.getVersion(workflow.id, Number(workflow.version));
+          ? snapshot.draft.status === "confirmed"
+            ? snapshot.draft.lastConfirmedVersionNumber
+            : null
+          : Number(workflow.version);
+      const pinned =
+        versionNumber === null ? undefined : await client.getVersion(workflow.id, versionNumber);
       if (!active || !container.current) return;
-      let editable =
-        !pinned ||
-        (snapshot.draft.status === "confirmed" &&
-          snapshot.draft.lastConfirmedVersionNumber === pinned.versionNumber);
       let dispatching = false;
-      function requireEditable() {
-        if (!editable) throw new Error("请先从历史版本开始修订，再保存或确认。");
-      }
       const operations = {
         ...client,
-        saveDraft: (draft: typeof snapshot.draft) => {
-          requireEditable();
-          return client.saveDraft(draft);
-        },
-        confirmDraft: (draft: typeof snapshot.draft) => {
-          requireEditable();
-          return client.confirmDraft(draft);
-        },
-        startRevision: async (id: string, version: number) => {
-          const draft = await startWorkflowRevision(client, id, version);
-          editable = true;
-          return draft;
-        },
+        startRevision: (id: string, version: number) =>
+          startWorkflowRevision(client, id, version, translateRef.current),
       };
+      const origin = originVersion
+        ? {
+            dispatchOrigin: {
+              version: originVersion,
+              ...(originTaskId ? { taskId: originTaskId } : {}),
+            },
+          }
+        : {};
       const draft = pinned
         ? {
             ...snapshot.draft,
             ...pinned,
+            memberIds: pinned.memberIds ?? [...new Set(pinned.steps.map((step) => step.ownerId))],
             status: "confirmed" as const,
             baseVersionNumber: pinned.versionNumber,
             lastConfirmedVersionNumber: pinned.versionNumber,
@@ -113,6 +117,7 @@ function WorkflowEditorSession({
       editor = mountWorkflowEditor({
         container: container.current,
         showNavigation: false,
+        navigationGuarded: true,
         translate: translateRef.current,
         draft,
         versions: pinned
@@ -124,7 +129,35 @@ function WorkflowEditorSession({
         operations,
         onOpenAgentConnections: openAgents,
         onBackToProject: () => {
-          window.location.hash = routeHref({ page: "project", projectId });
+          const state = editor?.controller.getState();
+          const version =
+            state?.draft.status === "confirmed" && state.confirmedVersion
+              ? String(state.confirmedVersion.versionNumber)
+              : "draft";
+          window.location.hash = routeHref({
+            page: "project",
+            projectId,
+            workflowSelection: { id: workflow.id, version },
+          });
+        },
+        onViewVersion: (version) => {
+          window.location.hash = routeHref({
+            page: "workflow",
+            projectId,
+            workflowId: workflow.id,
+            version: String(version),
+            ...origin,
+          });
+        },
+        onRevisionStarted: () => {
+          if (!active) return;
+          window.location.hash = routeHref({
+            page: "workflow",
+            projectId,
+            workflowId: workflow.id,
+            version: "draft",
+            ...origin,
+          });
         },
         onContinueDispatch: (current, version) => {
           if (dispatching) return;
@@ -133,7 +166,7 @@ function WorkflowEditorSession({
           async function continueDispatch() {
             const confirmed =
               version ??
-              (await operations.confirmDraft(current).then((result) => {
+              (await editor!.controller.confirmOnly().then((result) => {
                 if (!result.ok)
                   throw new Error(result.problems.map((problem) => problem.message).join("\n"));
                 return result.value;
@@ -145,14 +178,7 @@ function WorkflowEditorSession({
                 projectId,
                 workflowId: current.id,
                 version: String(confirmed.versionNumber),
-                ...(originVersion
-                  ? {
-                      dispatchOrigin: {
-                        version: originVersion,
-                        ...(originTaskId ? { taskId: originTaskId } : {}),
-                      },
-                    }
-                  : {}),
+                ...origin,
               });
           }
           void continueDispatch()
@@ -173,6 +199,7 @@ function WorkflowEditorSession({
     });
     return () => {
       active = false;
+      stopGuard();
       editor?.destroy();
       editorRef.current = undefined;
     };
@@ -192,6 +219,14 @@ function WorkflowEditorSession({
 export function workflowMounts(openAgents: () => void): ProductMounts {
   return {
     createWorkflow,
+    reviseWorkflow: async (projectId, workflow, t) => {
+      await startWorkflowRevision(
+        createWorkflowHttpClient(projectId, { fetch: workbenchFetch }),
+        workflow.id,
+        Number(workflow.version),
+        t,
+      );
+    },
     renderDispatch: (context) => <ManualDispatch {...context} />,
     renderNewWorkflow: ({ project, identity }) => (
       <WorkflowComposer

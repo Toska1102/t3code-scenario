@@ -24,10 +24,13 @@ export interface WorkflowEditorMountOptions {
   project: { teamName: string; pageName?: string };
   agentSummary: { total: number; available: number };
   showNavigation?: boolean;
+  navigationGuarded?: boolean;
   translate?: Translate;
   operations: WorkflowEditorOperations;
   confirm?: (message: string) => boolean | Promise<boolean>;
   onBackToProject?(): void;
+  onViewVersion?(version: number): void;
+  onRevisionStarted?(): void;
   onContinueDispatch?(draft: WorkflowDraft, version: WorkflowVersionRecord | null): void;
   onOpenAgentConnections?(): void;
 }
@@ -79,9 +82,9 @@ function labeled(label: string, input: HTMLElement, required = false): HTMLDivEl
   return wrap;
 }
 
-function worldTransform(zoom: number): string {
-  return `translate(-50%, -50%) scale(${zoom})`;
-}
+const canvasNodeWidth = 332;
+const canvasNodeHeight = 104;
+const canvasColumnSpacing = 1.8;
 
 /**
  * Standalone browser component for 03.01 工作流编辑器 (stories 21–27).
@@ -92,6 +95,7 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
   const { container } = options;
   let t = options.translate ?? translator("zh");
   const callbacks: WorkflowEditorCallbacks = {
+    translate: (...args) => t(...args),
     confirm: (message) => {
       const handler =
         options.confirm ??
@@ -100,6 +104,7 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
     },
   };
   if (options.onBackToProject) callbacks.onBackToProject = options.onBackToProject;
+  if (options.onRevisionStarted) callbacks.onRevisionStarted = options.onRevisionStarted;
   if (options.onContinueDispatch) callbacks.onContinueDispatch = options.onContinueDispatch;
   const controller = new WorkflowEditorController(
     options.operations,
@@ -110,15 +115,27 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
   );
 
   let destroyed = false;
+  let gesture: AbortController | undefined;
+  function beginGesture() {
+    gesture?.abort();
+    const current = new AbortController();
+    gesture = current;
+    const end = () => current.abort();
+    window.addEventListener("pointerup", end, { signal: current.signal });
+    window.addEventListener("pointercancel", end, { signal: current.signal });
+    return current.signal;
+  }
   const onKeyDown = (event: KeyboardEvent) => {
     if (
       (event.key === "Delete" || event.key === "Backspace") &&
+      !container.closest("[inert]") &&
+      controller.getState().draft.status === "draft" &&
       controller.getState().selectedEdge
     ) {
       const target = event.target as HTMLElement | null;
       if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
       event.preventDefault();
-      controller.deleteSelectedEdge();
+      void controller.deleteSelectedEdge();
     }
   };
   document.addEventListener("keydown", onKeyDown);
@@ -134,8 +151,18 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
       active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement
         ? ([active.selectionStart, active.selectionEnd] as const)
         : undefined;
+    const previousCanvas = container.querySelector<HTMLElement>(".wb-canvas-scroll");
+    const previousScroll = previousCanvas && {
+      x: previousCanvas.scrollLeft,
+      y: previousCanvas.scrollTop,
+    };
     container.replaceChildren(renderEditor());
-    if (focusedIndex >= 0) {
+    const canvas = container.querySelector<HTMLElement>(".wb-canvas-scroll");
+    if (canvas && previousScroll) {
+      canvas.scrollLeft = previousScroll.x;
+      canvas.scrollTop = previousScroll.y;
+    }
+    if (focusedIndex >= 0 && document.activeElement !== active) {
       const next = container.querySelectorAll<HTMLElement>(
         "input, textarea, select, button, [tabindex='0']",
       )[focusedIndex];
@@ -145,7 +172,8 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
         selection?.[0] !== undefined &&
         selection[1] !== null &&
         next &&
-        (next instanceof HTMLInputElement || next instanceof HTMLTextAreaElement)
+        (next instanceof HTMLInputElement || next instanceof HTMLTextAreaElement) &&
+        next.selectionStart !== null
       )
         next.setSelectionRange(selection[0], selection[1]);
     }
@@ -163,6 +191,7 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
     },
     destroy() {
       destroyed = true;
+      gesture?.abort();
       unsubscribe();
       document.removeEventListener("keydown", onKeyDown);
       container.replaceChildren();
@@ -180,6 +209,12 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
     page.append(renderDescribePanel(state));
     page.append(renderCanvasPanel(state));
     page.append(renderStepConfigPanel(state));
+    for (const input of page.querySelectorAll("input, textarea, select")) {
+      if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement || input instanceof HTMLSelectElement)) continue;
+      if (state.draft.status === "confirmed" && (input instanceof HTMLTextAreaElement ||
+        (input instanceof HTMLInputElement && input.type !== "checkbox"))) input.readOnly = true;
+      else if (state.draft.status === "confirmed" || state.status !== "idle") input.disabled = true;
+    }
     page.append(renderFooter(state));
     root.append(page);
     return root;
@@ -211,7 +246,9 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
   function renderTitleRow(state: ReturnType<WorkflowEditorController["getState"]>): HTMLElement {
     const row = el("div", "wb-title-row");
     const left = el("div");
-    left.append(el("h1", undefined, t("配置任务工作流", "Configure task workflow")));
+    left.append(el("h1", undefined, state.draft.status === "confirmed"
+      ? t("查看流程", "View workflow")
+      : t("配置任务工作流", "Configure task workflow")));
     const subtitle = el("div", "wb-subtitle", controller.subtitle());
     const historyButton = button(
       "wb-btn wb-btn-ghost",
@@ -228,12 +265,18 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
         rowNode.append(
           el("span", "wb-history-name", `v${version.versionNumber} · ${version.name}`),
           el("span", "wb-history-meta", `${version.confirmedAt} · ${version.confirmedBy}`),
-          button(
-            "wb-btn wb-btn-outline",
-            "编辑流程",
-            () => void controller.editVersion(version.versionNumber),
-          ),
         );
+        if (options.onViewVersion) rowNode.append(button(
+          "wb-btn wb-btn-outline",
+          t("查看流程", "View workflow"),
+          () => options.onViewVersion?.(version.versionNumber),
+        ));
+        rowNode.append(button(
+          "wb-btn wb-btn-outline",
+          t("编辑流程", "Edit workflow"),
+          () => void controller.editVersion(version.versionNumber),
+          state.status !== "idle",
+        ));
         list.append(rowNode);
       }
       if ((state.versions[0]?.versionNumber ?? 1) > 1)
@@ -254,7 +297,9 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
     inputs.append(el("div", "wb-io-label", "派发输入"));
     const inputsBox = el("button", "wb-io-box", fieldSummary);
     inputsBox.type = "button";
-    inputsBox.setAttribute("aria-label", t("编辑派发输入字段", "Edit dispatch input fields"));
+    inputsBox.setAttribute("aria-label", state.draft.status === "confirmed"
+      ? t("查看派发输入字段", "View dispatch input fields")
+      : t("编辑派发输入字段", "Edit dispatch input fields"));
     inputsBox.addEventListener("click", () => controller.toggleFieldsOpen());
     inputs.append(inputsBox);
     const deliverable = el("div", "wb-io");
@@ -294,13 +339,13 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
       });
       const key = el("input");
       key.value = field.key;
-      key.placeholder = "稳定标识";
+      key.placeholder = t("稳定标识", "Stable ID");
+      const keyError = el("small", "wb-hint");
+      keyError.setAttribute("role", "alert");
       key.addEventListener("change", () => {
-        controller.setInputFields(
-          state.draft.inputFields.map((candidate) =>
-            candidate.key === field.key ? { ...candidate, key: key.value } : candidate,
-          ),
-        );
+        const error = controller.renameInputField(field.key, key.value);
+        keyError.textContent = error ?? "";
+        key.setAttribute("aria-invalid", String(Boolean(error)));
       });
       const kind = el("select");
       for (const [value, text] of Object.entries(DISPATCH_INPUT_FIELD_KIND_LABEL)) {
@@ -349,20 +394,19 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
           ),
         );
       });
-      row.append(
-        label,
-        key,
-        kind,
-        required,
-        description,
-        button("wb-btn wb-btn-danger", "删除", () => void controller.removeInputField(field.key)),
-      );
+      const keyControl = el("div");
+      keyControl.append(key, keyError);
+      row.append(label, keyControl, kind, required, description);
+      if (state.draft.status === "draft") row.append(button(
+        "wb-btn wb-btn-danger", t("删除", "Delete"), () => void controller.removeInputField(field.key),
+        state.status !== "idle",
+      ));
       editor.append(row);
     }
-    editor.append(
+    if (state.draft.status === "draft") editor.append(
       button(
         "wb-btn wb-btn-outline",
-        "添加输入字段",
+        t("添加输入字段", "Add input field"),
         () => {
           const keys = new Set(state.draft.inputFields.map((field) => field.key));
           let index = 1;
@@ -373,7 +417,7 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
             { key, label: "新字段", kind: "shortText", required: false, description: "" },
           ]);
         },
-        !state.fieldsOpen,
+        state.status !== "idle",
       ),
     );
     return editor;
@@ -389,15 +433,13 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
       el("h2", undefined, "描述工作并选择参与成员"),
       el("p", "wb-hint", "项目助手会根据描述和成员职责生成步骤草稿。"),
     );
-    head.append(
-      headText,
-      button(
-        "wb-btn wb-btn-outline",
-        state.status === "generating" ? "正在生成…" : "重新生成草稿",
-        () => void controller.regenerate(),
-        state.status !== "idle",
-      ),
-    );
+    head.append(headText);
+    if (state.draft.status === "draft") head.append(button(
+      "wb-btn wb-btn-outline",
+      state.status === "generating" ? t("正在生成…", "Generating…") : t("重新生成草稿", "Regenerate draft"),
+      () => void controller.regenerate(),
+      state.status !== "idle",
+    ));
     panel.append(head);
 
     const form = el("div", "wb-form-grid");
@@ -425,7 +467,7 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
         `wb-member-chip${chip.selected ? " is-selected" : ""}${chip.autoIncluded ? " is-auto" : ""}`,
       );
       node.type = "button";
-      node.disabled = chip.autoIncluded;
+      node.disabled = chip.autoIncluded || state.draft.status === "confirmed" || state.status !== "idle";
       const included = chip.selected || chip.autoIncluded;
       node.setAttribute("aria-pressed", included ? "true" : "false");
       node.append(
@@ -444,14 +486,14 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
   function renderCanvasPanel(state: ReturnType<WorkflowEditorController["getState"]>): HTMLElement {
     const panel = el("div", "wb-panel wb-canvas-panel");
     const toolbar = el("div", "wb-canvas-toolbar");
-    toolbar.append(
-      el("h2", undefined, t("执行流程", "Execution workflow")),
-      button("wb-btn wb-btn-outline", t("添加步骤", "Add step"), () => controller.addStep()),
+    toolbar.append(el("h2", undefined, t("执行流程", "Execution workflow")));
+    if (state.draft.status === "draft") toolbar.append(
+      button("wb-btn wb-btn-outline", t("添加步骤", "Add step"), () => controller.addStep(), state.status !== "idle"),
       button(
         "wb-btn wb-btn-outline",
-        "自动布局",
+        t("自动布局", "Auto layout"),
         () => controller.autoLayoutSteps(),
-        !state.draft.steps.length,
+        !state.draft.steps.length || state.status !== "idle",
       ),
       el("span", "wb-canvas-hint", "拖动右侧圆点连接步骤 · 选中连线按 Delete 删除"),
     );
@@ -463,9 +505,11 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
   function renderCanvas(state: ReturnType<WorkflowEditorController["getState"]>): HTMLElement {
     const canvas = el("div", "wb-canvas");
     canvas.setAttribute("aria-label", t("工作流依赖图", "Workflow dependency graph"));
+    canvas.toggleAttribute("data-readonly", state.draft.status === "confirmed");
     canvas.append(el("div", "wb-canvas-grid-dim"));
+    const scroll = el("div", "wb-canvas-scroll");
+    canvas.append(scroll);
     const world = el("div", "wb-canvas-world");
-    world.style.transform = worldTransform(state.zoom);
     if (!state.draft.steps.length) {
       world.append(
         el(
@@ -474,31 +518,37 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
           "填写上方描述并选择成员后，点击「重新生成草稿」，或手动「添加步骤」。",
         ),
       );
-      canvas.append(world);
+      world.classList.add("wb-canvas-empty");
+      scroll.append(world);
       return canvas;
     }
 
     const nodeById = new Map(state.draft.steps.map((step) => [step.id, step]));
-    const WIDTH = 332;
-    const HEIGHT = 104;
-    const spacing = 1.8;
     const minX = Math.min(...state.draft.steps.map((step) => step.position.x));
     const minY = Math.min(...state.draft.steps.map((step) => step.position.y));
-    const worldWidth =
-      (Math.max(...state.draft.steps.map((step) => step.position.x)) - minX) * spacing + WIDTH;
-    world.style.width = `${worldWidth}px`;
-    world.style.height = `${Math.max(...state.draft.steps.map((step) => step.position.y)) - minY + HEIGHT}px`;
-    world.style.left = `max(50%, ${(worldWidth * state.zoom) / 2 + 32}px)`;
+    const bounds = {
+      width: (Math.max(...state.draft.steps.map((step) => step.position.x)) - minX) * canvasColumnSpacing + canvasNodeWidth,
+      height: Math.max(...state.draft.steps.map((step) => step.position.y)) - minY + canvasNodeHeight,
+    };
+    const stage = el("div", "wb-canvas-stage");
+    stage.style.width = `${bounds.width * state.zoom}px`;
+    stage.style.height = `${bounds.height * state.zoom}px`;
+    world.style.width = `${bounds.width}px`;
+    world.style.height = `${bounds.height}px`;
+    world.style.transform = `scale(${state.zoom})`;
+    stage.append(world);
+    scroll.append(stage);
     const center = (stepId: string) => {
       const step = nodeById.get(stepId)!;
       return {
-        x: (step.position.x - minX) * spacing + WIDTH / 2,
-        y: step.position.y - minY + HEIGHT / 2,
+        x: (step.position.x - minX) * canvasColumnSpacing + canvasNodeWidth / 2,
+        y: step.position.y - minY + canvasNodeHeight / 2,
       };
     };
 
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("class", "wb-edges");
+    const canEdit = state.draft.status === "draft" && state.status === "idle";
     const selectedEdgeId = controller.selectedEdgeId();
     for (const step of state.draft.steps) {
       for (const dependency of step.dependsOn) {
@@ -542,7 +592,7 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
 
     for (const step of state.draft.steps) {
       const node = el("div", `wb-node${state.selectedStepId === step.id ? " is-selected" : ""}`);
-      node.style.left = `${(step.position.x - minX) * spacing}px`;
+      node.style.left = `${(step.position.x - minX) * canvasColumnSpacing}px`;
       node.style.top = `${step.position.y - minY}px`;
       node.tabIndex = 0;
       node.setAttribute("role", "button");
@@ -576,54 +626,42 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
         "aria-label",
         t("从「{step}」连出", "Connect from {step}", { step: step.title }),
       );
-      source.addEventListener("pointerdown", (event) => {
+      if (canEdit) source.addEventListener("pointerdown", (event) => {
         event.preventDefault();
         event.stopPropagation();
-        startConnect(step.id, event);
+        startConnect(step.id);
       });
       const target = el("div", "wb-port is-target");
       target.setAttribute(
         "aria-label",
         t("连入「{step}」", "Connect to {step}", { step: step.title }),
       );
-      target.addEventListener("pointerup", () => finishConnect(step.id));
-      node.append(target, source);
+      if (canEdit) {
+        target.addEventListener("pointerup", () => finishConnect(step.id));
+        node.append(target, source);
+      }
 
-      // Drag to move; layout changes never touch dependencies.
-      node.addEventListener("pointerdown", (event) => {
-        if (event.target !== node) return;
+      if (canEdit) node.addEventListener("pointerdown", (event) => {
+        if (event.button !== 0 || event.target === target) return;
         event.preventDefault();
         const start = { x: event.clientX, y: event.clientY };
         const origin = { ...step.position };
         const onMove = (move: PointerEvent) => {
           controller.moveStep(step.id, {
-            x: origin.x + (move.clientX - start.x) / (state.zoom * spacing),
+            x: origin.x + (move.clientX - start.x) / (state.zoom * canvasColumnSpacing),
             y: origin.y + (move.clientY - start.y) / state.zoom,
           });
         };
-        const onUp = () => {
-          window.removeEventListener("pointermove", onMove);
-          window.removeEventListener("pointerup", onUp);
-        };
-        window.addEventListener("pointermove", onMove);
-        window.addEventListener("pointerup", onUp);
+        window.addEventListener("pointermove", onMove, { signal: beginGesture() });
       });
       world.append(node);
     }
-    canvas.addEventListener("click", () => controller.selectStep(null));
+    scroll.addEventListener("click", () => controller.selectStep(null));
 
     let pendingFrom: string | null = null;
-    function startConnect(fromStepId: string, event: PointerEvent): void {
+    function startConnect(fromStepId: string): void {
       pendingFrom = fromStepId;
-      const onMove = () => {};
-      const onUp = () => {
-        pendingFrom = null;
-        window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", onUp);
-      };
-      void event;
-      window.addEventListener("pointermove", onMove);
-      window.addEventListener("pointerup", onUp);
+      beginGesture().addEventListener("abort", () => { pendingFrom = null; }, { once: true });
     }
     function finishConnect(toStepId: string): void {
       if (!pendingFrom) return;
@@ -635,12 +673,23 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
     }
 
     const zoomControls = el("div", "wb-zoom");
-    zoomControls.append(
-      button("wb-zoom-in", "+", () => controller.zoomIn()),
-      button("wb-zoom-out", "−", () => controller.zoomOut()),
-      button("wb-zoom-fit", "⤢", () => controller.fitZoom()),
-    );
-    canvas.append(world, zoomControls);
+    const zoomIn = button("wb-zoom-in", "+", () => controller.zoomIn());
+    zoomIn.setAttribute("aria-label", t("放大", "Zoom in"));
+    const zoomOut = button("wb-zoom-out", "−", () => controller.zoomOut());
+    zoomOut.setAttribute("aria-label", t("缩小", "Zoom out"));
+    const fit = button("wb-zoom-fit", "⤢", () => {
+      const padding = getComputedStyle(scroll);
+      controller.fitZoom({
+        width: canvas.clientWidth - parseFloat(padding.paddingLeft) - parseFloat(padding.paddingRight),
+        height: canvas.clientHeight - parseFloat(padding.paddingTop) - parseFloat(padding.paddingBottom),
+      }, bounds);
+      // A second fit at the same zoom still resets any manual scrolling.
+      const fitted = container.querySelector<HTMLElement>(".wb-canvas-scroll");
+      fitted?.scrollTo(0, 0);
+    });
+    fit.setAttribute("aria-label", t("适应画布", "Fit to canvas"));
+    zoomControls.append(zoomIn, zoomOut, fit);
+    canvas.append(zoomControls);
     return canvas;
   }
 
@@ -669,12 +718,11 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
           step: step.title || t("未命名步骤", "Untitled step"),
         }),
       ),
-      button(
-        "wb-btn wb-btn-danger",
-        t("删除步骤", "Delete step"),
-        () => void controller.deleteStep(step.id),
-      ),
     );
+    if (state.draft.status === "draft") head.append(button(
+      "wb-btn wb-btn-danger", t("删除步骤", "Delete step"),
+      () => void controller.deleteStep(step.id), state.status !== "idle",
+    ));
     panel.append(head);
 
     const grid = el("div", "wb-step-form-grid");
@@ -729,9 +777,28 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
     const inputGrid = el("div", "wb-form-grid wb-step-io");
     const inputSources = el("div");
     inputSources.append(el("div", "wb-field-label", "输入来源（勾选后缺失的须补齐）"));
-    const upstream = state.draft.steps.filter(
-      (candidate) => candidate.id !== step.id && step.dependsOn.includes(candidate.id),
-    );
+    const stepById = new Map(state.draft.steps.map((candidate) => [candidate.id, candidate]));
+    const upstreamIds = new Set<string>();
+    const pending = [...step.dependsOn];
+    for (const id of pending) {
+      const source = stepById.get(id);
+      if (!source || id === step.id || upstreamIds.has(id)) continue;
+      upstreamIds.add(id);
+      pending.push(...source.dependsOn);
+    }
+    const upstream = state.draft.steps.filter((candidate) => upstreamIds.has(candidate.id));
+    const fieldKeys = new Set(state.draft.inputFields.map((field) => field.key));
+    for (const ref of step.config.inputRefs) {
+      if (ref.kind === "dispatch" ? fieldKeys.has(ref.fieldKey) : upstreamIds.has(ref.stepId)) continue;
+      const source = ref.kind === "step" ? controller.stepTitle(ref.stepId) : ref.fieldKey;
+      inputSources.append(renderInputToggle(
+        t("缺失输入来源 · {source}", "Missing input source · {source}", { source }),
+        () => true,
+        (enabled) => {
+          if (!enabled) controller.updateStepConfig(step.id, { inputRefs: step.config.inputRefs.filter((entry) => entry !== ref) });
+        },
+      ));
+    }
     for (const field of state.draft.inputFields) {
       inputSources.append(
         renderInputToggle(
@@ -860,14 +927,17 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
 
   function renderFooter(state: ReturnType<WorkflowEditorController["getState"]>): HTMLElement {
     const footer = el("div", "wb-footer");
+    const readOnly = state.draft.status === "confirmed";
     const statusText = state.lastError
       ? state.lastError
-      : state.problems.length
-        ? state.problems.map((problem) => problem.message).join(" ")
-        : "流程完整，可以确认或直接首次派发。";
+      : readOnly
+        ? t("正在查看已确认版本。要修改，请从此版本开始修订。", "This confirmed version is read-only. Start a revision to make changes.")
+        : state.problems.length
+          ? state.problems.map((problem) => problem.message).join(" ")
+          : "流程完整，可以确认或直接首次派发。";
     const status = el(
       "p",
-      `wb-footer-status${state.problems.length || state.lastError ? " has-problem" : ""}`,
+      `wb-footer-status${(!readOnly && state.problems.length) || state.lastError ? " has-problem" : ""}`,
       !state.dirty && state.savedDraftRevision === state.draft.revision
         ? `草稿已保存。${statusText}`
         : statusText,
@@ -879,8 +949,20 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
       button(
         "wb-btn wb-btn-ghost",
         t("返回项目详情", "Back to project details"),
-        () => void controller.leave(),
+        () => {
+          if (options.navigationGuarded) controller.backToProject();
+          else void controller.leave();
+        },
       ),
+    );
+    if (readOnly && state.confirmedVersion) {
+      const version = state.confirmedVersion.versionNumber;
+      actions.append(button(
+        "wb-btn wb-btn-outline", t("编辑流程", "Edit workflow"),
+        () => void controller.editVersion(version), state.status !== "idle",
+      ));
+    }
+    if (!readOnly) actions.append(
       button(
         "wb-btn wb-btn-outline",
         state.status === "saving" ? t("正在保存…", "Saving…") : t("保存草稿", "Save draft"),
@@ -895,13 +977,13 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
         () => void controller.confirmOnly(),
         state.problems.length > 0 || state.status !== "idle",
       ),
-      button(
-        "wb-btn wb-btn-accent",
-        t("继续首次派发", "Continue to first dispatch"),
-        () => controller.continueToDispatch(),
-        state.problems.length > 0 || state.status !== "idle",
-      ),
     );
+    actions.append(button(
+      "wb-btn wb-btn-accent",
+      readOnly ? t("用此流程派发", "Dispatch using this workflow") : t("继续首次派发", "Continue to first dispatch"),
+      () => controller.continueToDispatch(),
+      (readOnly ? !state.confirmedVersion : state.problems.length > 0) || state.status !== "idle",
+    ));
     footer.append(actions);
     return footer;
   }

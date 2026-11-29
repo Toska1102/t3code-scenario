@@ -3,6 +3,7 @@ import type {
   ProjectResult,
   WorkflowMaterial,
 } from "../../../../packages/workbench-contracts/src/project/types";
+import type { Translate } from "../i18n/runtime";
 
 import type { AgentConnectionsGateway } from "../../../../packages/workbench-core/src/agents/application/AgentConnectionsGateway";
 import type { OrganizationDialogProps } from "../../features/teams/organization";
@@ -59,6 +60,7 @@ export interface ProductMounts {
     materials: WorkflowMaterial[];
     submissionKey: string;
   }) => Promise<ProjectResult<WorkflowLink>>;
+  reviseWorkflow?: (projectId: string, workflow: WorkflowLink, translate: Translate) => Promise<void>;
   renderAssistant?: (context: ProductMountContext) => ReactNode;
   renderNewWorkflow?: (context: ProductMountContext) => ReactNode;
   renderWorkflow?: (

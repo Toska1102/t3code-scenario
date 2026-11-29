@@ -112,7 +112,7 @@ function makeController(
 }
 
 describe("workflow editor controller", () => {
-  it("restores the confirmed pin but carries edited drafts to first dispatch without claiming the older version", async () => {
+  it("keeps the confirmed pin read-only until an explicit revision and dispatches the revision as a draft", async () => {
     const draft: WorkflowDraft = {
       ...newDraft(),
       name: "Review",
@@ -152,6 +152,7 @@ describe("workflow editor controller", () => {
     const dispatched: Array<WorkflowVersionRecord | null> = [];
     const controller = new WorkflowEditorController(
       operations({
+        startRevision: async () => ({ ...draft, status: "draft", baseVersionNumber: 2 }),
         saveDraft: async (edited) => ({
           ok: true,
           value: { ...edited, status: "draft", revision: edited.revision + 1 },
@@ -171,6 +172,10 @@ describe("workflow editor controller", () => {
     expect(controller.getState().problems).toEqual([]);
     controller.continueToDispatch();
     expect(dispatched).toEqual([version]);
+    controller.setName("Ignored edit");
+    expect(controller.getState().draft.name).toBe("Review");
+    expect(await controller.saveDraft()).toBe(false);
+    await controller.editVersion(2);
     controller.setName("Unsaved");
     controller.continueToDispatch();
     expect(dispatched).toEqual([version, null]);
@@ -200,19 +205,38 @@ describe("workflow editor controller", () => {
     expect(controller.getState().draft.memberIds).toEqual(["recruit"]);
   });
 
-  it("adds steps, blocks cycle-creating connections and deletes selected edges (story 25)", () => {
-    const controller = makeController();
-    controller.addStep();
+  it("adds unique steps after reopen, rejects cycles and previews dependency deletion", async () => {
+    const initial = makeController();
+    initial.addStep();
+    const messages: string[] = [];
+    let proceed = false;
+    const controller = new WorkflowEditorController(
+      operations(),
+      { confirm: (message) => (messages.push(message), proceed) },
+      initial.getState().draft,
+      graph,
+    );
     controller.addStep();
     const [a, b] = controller.getState().draft.steps;
+    expect(b!.id).not.toBe(a!.id);
     // New steps chain by default, so the edge already exists.
     expect(controller.connectSteps(a!.id, b!.id)).toBe("这条连线已存在。");
     expect(controller.connectSteps(b!.id, a!.id)).toBe("这条连线会形成执行环。");
     expect(controller.connectSteps(a!.id, a!.id)).toBe("步骤不能连接自身。");
+    controller.updateStep(a!.id, { title: "Source" });
+    controller.updateStep(b!.id, { title: "Consumer" });
+    controller.updateStepConfig(b!.id, { inputRefs: [{ kind: "step", stepId: a!.id }] });
     controller.selectEdge({ from: a!.id, to: b!.id });
-    controller.deleteSelectedEdge();
-    expect(controller.getState().draft.steps.find((step) => step.id === b!.id)?.dependsOn).toEqual(
-      [],
+    await controller.deleteSelectedEdge();
+    expect(messages[0]).toContain("Consumer");
+    expect(messages[0]).toContain("Source");
+    expect(messages[0]).toContain("输入来源");
+    expect(controller.getState().draft.steps[1]!.dependsOn).toEqual([a!.id]);
+    proceed = true;
+    await controller.deleteSelectedEdge();
+    expect(controller.getState().draft.steps[1]!.dependsOn).toEqual([]);
+    expect(controller.getState().problems.map((problem) => problem.code)).toContain(
+      "step.input.unresolved",
     );
   });
 
@@ -263,22 +287,40 @@ describe("workflow editor controller", () => {
     controller.zoomIn();
     controller.zoomIn();
     expect(controller.getState().zoom).toBeLessThanOrEqual(1.6);
-    controller.fitZoom();
-    expect(controller.getState().zoom).toBe(1);
+    controller.fitZoom({ width: 576, height: 300 }, { width: 4800, height: 400 });
+    expect(controller.getState().zoom).toBeCloseTo(0.12);
+    controller.zoomOut();
+    expect(controller.getState().zoom).toBeLessThan(0.12);
   });
 
   it("keeps the draft and reports the error when generation fails (story 23)", async () => {
-    const controller = makeController({
-      generateSteps: async () => ({
-        ok: false,
-        problems: [
-          { code: "generator.output.invalid", target: { kind: "workflow" }, message: "生成失败" },
-        ],
-      }),
-    });
+    let attempts = 0;
+    let proceed = false;
+    const messages: string[] = [];
+    const controller = makeController(
+      {
+        generateSteps: async () => {
+          attempts++;
+          return {
+            ok: false,
+            problems: [
+              { code: "generator.output.invalid", target: { kind: "workflow" }, message: "生成失败" },
+            ],
+          };
+        },
+      },
+      { confirm: (message) => (messages.push(message), proceed) },
+    );
     controller.addStep();
     const before = controller.getState().draft;
     await controller.regenerate();
+    expect(attempts).toBe(0);
+    expect(messages[0]).toContain("替换现有 1 个步骤");
+    expect(messages[0]).toContain("HR 总管");
+    expect(messages[0]).toContain("OD → HR 总管");
+    proceed = true;
+    await controller.regenerate();
+    expect(attempts).toBe(1);
     expect(controller.getState().lastError).toBe("生成失败");
     expect(controller.getState().status).toBe("idle");
     expect(controller.getState().draft.steps).toEqual(before.steps);
@@ -340,9 +382,24 @@ describe("workflow editor controller", () => {
     controller.updateStepConfig(step.id, {
       inputRefs: [{ kind: "dispatch", fieldKey: "position" }],
     });
-    await controller.removeInputField("position");
+    controller.setInputFields([
+      ...controller.getState().draft.inputFields,
+      { key: "duplicate", label: "Other", kind: "shortText", required: false, description: "" },
+    ]);
+    expect(controller.renameInputField("position", "duplicate")).not.toBeNull();
+    expect(controller.getState().draft.steps[0]!.config.inputRefs).toEqual([
+      { kind: "dispatch", fieldKey: "position" },
+    ]);
+    controller.renameInputField("position", "role");
+    expect(controller.getState().draft.steps[0]!.config.inputRefs).toEqual([
+      { kind: "dispatch", fieldKey: "role" },
+    ]);
+    expect(controller.getState().problems.map((problem) => problem.code)).not.toContain(
+      "step.input.unresolved",
+    );
+    await controller.removeInputField("role");
     expect(messages[0]).toContain("影响步骤");
-    expect(controller.getState().draft.inputFields).toEqual([]);
+    expect(controller.getState().draft.inputFields.map((field) => field.key)).toEqual(["duplicate"]);
     expect(controller.getState().draft.steps[0]!.config.inputRefs).toEqual([]);
   });
 

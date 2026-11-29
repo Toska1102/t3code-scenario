@@ -1,49 +1,53 @@
 import { useEffect } from "react";
 
+export function guardUnsavedChanges(isDirty: () => boolean, message: () => string) {
+  const currentUrl = window.location.href;
+  let confirmedUrl: string | undefined;
+  function beforeUnload(event: BeforeUnloadEvent) {
+    if (isDirty()) event.preventDefault();
+  }
+  function beforeLink(event: MouseEvent) {
+    if (
+      !isDirty() || event.defaultPrevented || event.button !== 0 || event.metaKey ||
+      event.ctrlKey || event.shiftKey || event.altKey
+    ) return;
+    const anchor =
+      event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
+    if (
+      !anchor || (anchor.target && anchor.target !== "_self") || anchor.hasAttribute("download") ||
+      anchor.href === currentUrl || anchor.href.split("#")[0] !== currentUrl.split("#")[0]
+    ) return;
+    if (!window.confirm(message())) {
+      event.preventDefault();
+      return;
+    }
+    const url = anchor.href;
+    confirmedUrl = url;
+    queueMicrotask(() => {
+      if (event.defaultPrevented && confirmedUrl === url) confirmedUrl = undefined;
+    });
+  }
+  function beforeRoute(event: HashChangeEvent) {
+    const accepted = confirmedUrl === window.location.href;
+    confirmedUrl = undefined;
+    if (window.location.href === currentUrl || !isDirty() || accepted || window.confirm(message()))
+      return;
+    window.history.replaceState(window.history.state, "", currentUrl);
+    event.stopImmediatePropagation();
+  }
+  window.addEventListener("beforeunload", beforeUnload);
+  document.addEventListener("click", beforeLink, true);
+  // Block a rejected route before the shell's hashchange subscriber sees it.
+  window.addEventListener("hashchange", beforeRoute, true);
+  return () => {
+    window.removeEventListener("beforeunload", beforeUnload);
+    document.removeEventListener("click", beforeLink, true);
+    window.removeEventListener("hashchange", beforeRoute, true);
+  };
+}
+
 export function useUnsavedChanges(dirty: boolean) {
   useEffect(() => {
-    if (!dirty) return;
-    const currentUrl = window.location.href;
-    let accepted = false;
-    function confirmExit() {
-      return window.confirm("项目尚未保存，确定放弃修改？");
-    }
-    function beforeUnload(event: BeforeUnloadEvent) {
-      event.preventDefault();
-    }
-    function beforeLink(event: MouseEvent) {
-      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
-        return;
-      const anchor =
-        event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
-      if (
-        !anchor ||
-        anchor.target === "_blank" ||
-        anchor.hasAttribute("download") ||
-        anchor.href === currentUrl
-      )
-        return;
-      if (!confirmExit()) {
-        event.preventDefault();
-        event.stopPropagation();
-      } else accepted = true;
-    }
-    function beforeRoute() {
-      if (window.location.href === currentUrl) return;
-      if (accepted || confirmExit()) {
-        accepted = false;
-        return;
-      }
-      window.history.replaceState(window.history.state, "", currentUrl);
-      window.dispatchEvent(new HashChangeEvent("hashchange"));
-    }
-    window.addEventListener("beforeunload", beforeUnload);
-    document.addEventListener("click", beforeLink, true);
-    window.addEventListener("hashchange", beforeRoute);
-    return () => {
-      window.removeEventListener("beforeunload", beforeUnload);
-      document.removeEventListener("click", beforeLink, true);
-      window.removeEventListener("hashchange", beforeRoute);
-    };
+    if (dirty) return guardUnsavedChanges(() => true, () => "项目尚未保存，确定放弃修改？");
   }, [dirty]);
 }
