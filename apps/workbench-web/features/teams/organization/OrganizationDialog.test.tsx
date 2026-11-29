@@ -55,6 +55,178 @@ afterEach(() => {
 });
 
 describe("OrganizationDialog (画板 01.02)", () => {
+  it.each(["malformed rule", "简历审核 → 不存在的岗位 必审", "面试 → OD 必审；malformed rule"])(
+    "blocks Save team rather than discarding an invalid rule edit: %s",
+    async (text) => {
+      const user = userEvent.setup();
+      const organization = boardOrganization();
+      organization.nodes.find((node) => node.id === "recruit")!.reviewRules = [
+        { id: "existing-rule", taskType: "简历审核", reviewerNodeId: "hr", required: true },
+      ];
+      const props = await renderDialog({ organization });
+      await user.click(getByTestIdInternal("recruit"));
+      const input = getByRole(container, "textbox", { name: "评审规则" });
+      await user.clear(input);
+      await user.type(input, text);
+      await user.tab();
+      expect(within(container).getByText(/评审规则需要形如/)).toBeTruthy();
+      await user.type(getByRole(container, "textbox", { name: "团队描述" }), " updated");
+      await user.click(getByRole(container, "button", { name: "保存团队" }));
+      expect(props.onSave).not.toHaveBeenCalled();
+      expect(props.onClose).not.toHaveBeenCalled();
+      expect(input).toHaveProperty("value", text);
+
+      await user.clear(input);
+      await user.type(input, "简历审核 → HR 总管 可选；面试 → OD 必审");
+      await user.click(getByRole(container, "button", { name: "保存团队" }));
+      expect(props.onSave).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          team: expect.objectContaining({ description: `${props.team.description} updated` }),
+          organization: expect.objectContaining({
+            nodes: expect.arrayContaining([
+              expect.objectContaining({
+                id: "recruit",
+                reviewRules: [
+                  expect.objectContaining({
+                    taskType: "简历审核",
+                    reviewerNodeId: "hr",
+                    required: false,
+                  }),
+                  expect.objectContaining({
+                    taskType: "面试",
+                    reviewerNodeId: "od",
+                    required: true,
+                  }),
+                ],
+              }),
+            ]),
+          }),
+        }),
+      );
+      expect(props.onClose).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("retains invalid rules across node selection and guards abandoning them", async () => {
+    const user = userEvent.setup();
+    const props = await renderDialog();
+    await user.click(getByTestIdInternal("recruit"));
+    await user.type(getByRole(container, "textbox", { name: "评审规则" }), "invalid");
+    await user.click(getByTestIdInternal("od"));
+    await user.click(getByRole(container, "button", { name: "保存团队" }));
+    expect(props.onSave).not.toHaveBeenCalled();
+    expect(getByRole(container, "textbox", { name: "评审规则" })).toHaveProperty(
+      "value",
+      "invalid",
+    );
+    await user.click(getByRole(container, "button", { name: "取消" }));
+    const guard = getByRole(container, "alertdialog");
+    expect(props.onClose).not.toHaveBeenCalled();
+    await user.click(getByRole(guard, "button", { name: "继续编辑" }));
+    expect(getByRole(container, "textbox", { name: "评审规则" })).toHaveProperty(
+      "value",
+      "invalid",
+    );
+    await user.clear(getByRole(container, "textbox", { name: "评审规则" }));
+    await user.click(getByRole(container, "button", { name: "取消" }));
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("validates current rule text even when Save team is invoked without blurring", async () => {
+    const user = userEvent.setup();
+    const props = await renderDialog();
+    await user.click(getByTestIdInternal("recruit"));
+    const input = getByRole(container, "textbox", { name: "评审规则" });
+    await user.type(input, "invalid");
+    await act(async () => fireEvent.click(getByRole(container, "button", { name: "保存团队" })));
+    expect(props.onSave).not.toHaveBeenCalled();
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    await user.clear(input);
+    await user.type(input, "简历审核 → HR 总管 必审");
+    await act(async () => fireEvent.click(getByRole(container, "button", { name: "保存团队" })));
+    expect(props.onSave).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        organization: expect.objectContaining({
+          nodes: expect.arrayContaining([
+            expect.objectContaining({
+              id: "recruit",
+              reviewRules: [
+                expect.objectContaining({
+                  taskType: "简历审核",
+                  reviewerNodeId: "hr",
+                  required: true,
+                }),
+              ],
+            }),
+          ]),
+        }),
+      }),
+    );
+  });
+
+  it("rejects ambiguous reviewer names and saves after the ambiguity is resolved", async () => {
+    const user = userEvent.setup();
+    const organization = boardOrganization();
+    organization.nodes.find((node) => node.id === "od")!.name = "HR 总管";
+    const props = await renderDialog({ organization });
+    await user.click(getByTestIdInternal("recruit"));
+    await user.type(
+      getByRole(container, "textbox", { name: "评审规则" }),
+      "简历审核 → HR 总管 必审",
+    );
+    await user.click(getByRole(container, "button", { name: "保存团队" }));
+    expect(props.onSave).not.toHaveBeenCalled();
+    await user.click(getByTestIdInternal("od"));
+    const name = getByRole(container, "textbox", { name: "名称" });
+    await user.clear(name);
+    await user.type(name, "OD");
+    await user.click(getByRole(container, "button", { name: "保存团队" }));
+    expect(props.onSave).toHaveBeenCalledTimes(1);
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps untouched rule identities and permits explicitly clearing the rules", async () => {
+    const user = userEvent.setup();
+    const organization = boardOrganization();
+    organization.nodes.find((node) => node.id === "recruit")!.reviewRules = [
+      { id: "existing-rule", taskType: "简历审核", reviewerNodeId: "hr", required: true },
+    ];
+    const props = await renderDialog({ organization });
+    await user.click(getByTestIdInternal("recruit"));
+    await user.click(getByRole(container, "textbox", { name: "评审规则" }));
+    await user.tab();
+    await user.click(getByRole(container, "button", { name: "取消" }));
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+    await user.click(getByRole(container, "button", { name: "保存团队" }));
+    expect(props.onSave).toHaveBeenLastCalledWith(expect.objectContaining({ organization }));
+    await user.clear(getByRole(container, "textbox", { name: "评审规则" }));
+    await user.click(getByRole(container, "button", { name: "保存团队" }));
+    expect(props.onSave).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        organization: expect.objectContaining({
+          nodes: expect.arrayContaining([
+            expect.objectContaining({ id: "recruit", reviewRules: [] }),
+          ]),
+        }),
+      }),
+    );
+  });
+
+  it("does not export the previous rules while invalid input is pending", async () => {
+    const user = userEvent.setup();
+    const onExportYaml = vi.fn();
+    await renderDialog({ onExportYaml });
+    await user.click(getByTestIdInternal("recruit"));
+    await user.type(getByRole(container, "textbox", { name: "评审规则" }), "invalid");
+    await user.click(getByTestIdInternal("od"));
+    await user.click(getByRole(container, "button", { name: "导出 YAML" }));
+    expect(onExportYaml).not.toHaveBeenCalled();
+    expect(getByRole(container, "textbox", { name: "评审规则" })).toHaveProperty(
+      "value",
+      "invalid",
+    );
+  });
+
   it("keeps legacy empty tools until an admin explicitly selects provider defaults, and can restore no tools", async () => {
     const user = userEvent.setup();
     const props = await renderDialog();

@@ -5,6 +5,82 @@ import { fillInput, renderDom } from "../../test/renderDom";
 import { createNativeFixtures } from "../../test/visual/nativeFixtures";
 import { ProductApp } from "./ProductApp";
 
+it("recovers committed generation through draft reload without repeating generation or accepting stale edits", async () => {
+  const fixture = await createNativeFixtures();
+  let draft = { ...fixture.draft, status: "draft" as const };
+  let generations = 0;
+  let reloads = 0;
+  let saves = 0;
+  const project = { id: "project-a", name: "招聘", teamId: null, workDirectory: null };
+  window.history.replaceState({}, "", "/#/projects/project-a/workflows/resume/versions/draft");
+  using _transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (path.endsWith("/projects/project-a")) return Response.json(project);
+    if (path.endsWith("/teams")) return Response.json({ teams: [] });
+    if (path.endsWith("/agents")) return Response.json(await fixture.agents.getSnapshot());
+    if (path.endsWith("/generate") && init?.method === "POST") {
+      generations++;
+      draft = {
+        ...draft,
+        revision: draft.revision + 1,
+        steps: draft.steps.map((step, index) =>
+          index === 0 ? { ...step, title: "已生成的新步骤" } : step,
+        ),
+      };
+      return Response.json({ ok: true, value: draft.steps.map((step) => step.id) });
+    }
+    if (path.endsWith("/workflows/resume")) {
+      if (init?.method === "PUT") {
+        saves++;
+        expect(JSON.parse(String(init.body)).draft.revision).toBe(draft.revision);
+        draft = { ...draft, revision: draft.revision + 1 };
+        return Response.json({ ok: true, value: draft });
+      }
+      if (generations && ++reloads <= 2)
+        return Response.json({ error: { message: "draft read unavailable" } }, { status: 503 });
+      return Response.json({
+        project,
+        draft,
+        teamGraph: fixture.graph,
+        versions: [fixture.version],
+      });
+    }
+    return Response.json({}, { status: 404 });
+  });
+  using _confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  try {
+    await using screen = await renderDom(<ProductApp />);
+    const editorButton = (label: string) =>
+      [...screen.container.querySelectorAll<HTMLButtonElement>(".wb-workflow-editor button")].find(
+        (button) => button.textContent === label,
+      );
+    const name = () => screen.container.querySelector<HTMLInputElement>(".wb-form-grid input");
+    await vi.waitFor(() => expect(editorButton("重新生成草稿")).toBeDefined());
+    await act(() => editorButton("重新生成草稿")!.click());
+    await vi.waitFor(() =>
+      expect(screen.container.textContent).toContain("步骤已生成，但未能读取最新草稿"),
+    );
+    expect(name()?.disabled).toBe(true);
+    for (const label of ["保存草稿", "只确认工作流", "继续首次派发", "重新生成草稿"])
+      expect(editorButton(label)?.disabled).toBe(true);
+    expect(screen.container.textContent).not.toContain("已生成的新步骤");
+    await act(() => editorButton("重新读取草稿")!.click());
+    await vi.waitFor(() => expect(reloads).toBe(2));
+    expect(name()?.disabled).toBe(true);
+    await act(() => editorButton("重新读取草稿")!.click());
+    await vi.waitFor(() => expect(screen.container.textContent).toContain("已生成的新步骤"));
+    expect(name()?.disabled).toBe(false);
+    expect(editorButton("重新读取草稿")).toBeUndefined();
+    expect(editorButton("保存草稿")?.disabled).toBe(false);
+    await act(() => editorButton("保存草稿")!.click());
+    await vi.waitFor(() => expect(saves).toBe(1));
+    expect(generations).toBe(1);
+    expect(reloads).toBe(3);
+  } finally {
+    window.history.replaceState({}, "", "/");
+  }
+});
+
 it("opens the pinned workflow without editing, and guards navigation from an explicit revision", async () => {
   const fixture = await createNativeFixtures();
   let draft = fixture.draft;

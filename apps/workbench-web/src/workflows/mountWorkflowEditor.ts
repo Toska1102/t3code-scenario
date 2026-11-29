@@ -1190,6 +1190,18 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
           "Link a person or agent to the assignee for {step} before confirming.",
           { step: title },
         );
+      case "step.owner.notRole":
+        return t(
+          "「{step}」的执行或评审成员必须是岗位，不能是能力节点。",
+          "The assignee for {step} must be a role, not a capability node.",
+          { step: title },
+        );
+      case "step.execution.needsAgent":
+        return t(
+          "「{step}」是执行步骤，负责人必须绑定 Agent 实例。",
+          "The execution step {step} needs an assignee linked to an agent instance.",
+          { step: title },
+        );
       case "step.review.needsHuman":
         return t(
           "「{step}」是人工必审步骤，负责人必须绑定人员。",
@@ -1249,17 +1261,19 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
       ? LocalizedError.is(error)
         ? error.messageFor(t)
         : error
-      : readOnly
-        ? t(
-            "正在查看已确认版本。要修改，请从此版本开始修订。",
-            "This confirmed version is read-only. Start a revision to make changes.",
-          )
-        : state.problems.length
-          ? state.problems.map((problem) => problemLabel(state, problem)).join(" ")
-          : t(
-              "流程完整，可以确认或直接首次派发。",
-              "The workflow is ready to confirm or dispatch.",
-            );
+      : state.status === "reloading"
+        ? t("正在读取最新草稿…", "Loading the saved draft…")
+        : readOnly
+          ? t(
+              "正在查看已确认版本。要修改，请从此版本开始修订。",
+              "This confirmed version is read-only. Start a revision to make changes.",
+            )
+          : state.problems.length
+            ? state.problems.map((problem) => problemLabel(state, problem)).join(" ")
+            : t(
+                "流程完整，可以确认或直接首次派发。",
+                "The workflow is ready to confirm or dispatch.",
+              );
     const status = el(
       "p",
       `wb-footer-status${(!readOnly && state.problems.length) || state.lastError ? " has-problem" : ""}`,
@@ -1276,6 +1290,17 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
         else void controller.leave();
       }),
     );
+    if (state.status === "reloadRequired" || state.status === "reloading")
+      actions.append(
+        button(
+          "wb-btn wb-btn-outline",
+          state.status === "reloading"
+            ? t("正在读取草稿…", "Reloading draft…")
+            : t("重新读取草稿", "Reload draft"),
+          () => void controller.retryDraftReload(),
+          state.status === "reloading",
+        ),
+      );
     if (readOnly && state.confirmedVersion) {
       const version = state.confirmedVersion.versionNumber;
       actions.append(

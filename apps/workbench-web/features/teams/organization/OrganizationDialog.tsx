@@ -82,6 +82,38 @@ const COLORS = {
 const DEFAULT_TOOLS = ["读取文件", "写入文件", "执行命令", "网络检索"];
 const DEFAULT_MODELS = ["GPT-5.4", "Claude Sonnet 5.5", "Luna"];
 
+function reviewRuleText(node: OrgNode, organization: OrganizationDraft) {
+  return node.reviewRules
+    .map(
+      (rule) =>
+        `${rule.taskType} → ${organization.nodes.find((reviewer) => reviewer.id === rule.reviewerNodeId)?.name ?? rule.reviewerNodeId}${rule.required ? " 必审" : ""}`,
+    )
+    .join("；");
+}
+
+function parseReviewRules(nodeId: string, organization: OrganizationDraft, text: string) {
+  const rules: ReviewRule[] = [];
+  for (const part of text
+    .split("；")
+    .map((part) => part.trim())
+    .filter(Boolean)) {
+    const match = part.match(/^(.+?)\s*→\s*(.+?)\s*(必审|可选)?$/);
+    const reviewerName = match?.[2];
+    const matches = reviewerName
+      ? organization.nodes.filter((node) => node.name === reviewerName)
+      : [];
+    const taskType = match?.[1]?.trim();
+    if (!match || !taskType || matches.length !== 1) return null;
+    rules.push({
+      id: `${nodeId}-rule-${rules.length + 1}`,
+      taskType,
+      reviewerNodeId: matches[0]!.id,
+      required: match[3] === "必审",
+    });
+  }
+  return rules;
+}
+
 function assigneeLabel(
   node: OrgNode,
   people: PersonRef[],
@@ -120,6 +152,9 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
     onClose,
   } = props;
   const [draft, setDraft] = useState<OrganizationDraft>(props.organization);
+  const [ruleDrafts, setRuleDrafts] = useState<Record<string, { text: string; error?: string }>>(
+    {},
+  );
   const [teamName, setTeamName] = useState(team.name);
   const [teamDescription, setTeamDescription] = useState(team.description);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -165,6 +200,10 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
   const dirty =
     teamName !== base.team.name ||
     teamDescription !== base.team.description ||
+    draft.nodes.some((node) => {
+      const pending = ruleDrafts[node.id];
+      return pending !== undefined && pending.text !== reviewRuleText(node, draft);
+    }) ||
     JSON.stringify(draft) !== JSON.stringify(base.organization);
   const recovery = latest ? rebaseOrganization(base, edited, latest, false) : undefined;
   const requestClose = useCallback(() => {
@@ -272,6 +311,56 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
     setIssues([]);
   };
 
+  function readRuleDrafts(onlyNodeId?: string) {
+    const found: OrganizationIssue[] = [];
+    const organization = {
+      ...draft,
+      nodes: draft.nodes.map((node) => {
+        const pending = ruleDrafts[node.id];
+        if (
+          !pending ||
+          (onlyNodeId !== undefined && node.id !== onlyNodeId) ||
+          pending.text === reviewRuleText(node, draft)
+        )
+          return node;
+        const reviewRules = parseReviewRules(node.id, draft, pending.text);
+        if (reviewRules === null) {
+          found.push({
+            code: "invalid_review_rule",
+            nodeId: node.id,
+            message: t(
+              "评审规则需要形如「简历审核 → HR 总管 必审」，且评审节点名称唯一存在",
+              "Review rules must look like “Resume screening → HR manager 必审”, and the reviewer node name must be unique",
+            ),
+          });
+          return node;
+        }
+        return { ...node, reviewRules };
+      }),
+    };
+    return { organization, issues: found };
+  }
+
+  function commitRuleDraft(nodeId: string) {
+    if (!ruleDrafts[nodeId]) return;
+    const next = readRuleDrafts(nodeId);
+    const issue = next.issues[0];
+    if (issue) {
+      setRuleDrafts((current) => ({
+        ...current,
+        [nodeId]: { ...current[nodeId]!, error: issue.message },
+      }));
+      return;
+    }
+    setDraft(next.organization);
+    setRuleDrafts((current) => {
+      const next = { ...current };
+      delete next[nodeId];
+      return next;
+    });
+    setIssues([]);
+  }
+
   const deletion = deletePreview?.ok ? deletePreview.preview : undefined;
   const removedIds = new Set(
     deletion
@@ -351,7 +440,8 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
 
   const save = async () => {
     if (saving || stale) return;
-    const found = validateOrganization(draft);
+    const next = readRuleDrafts();
+    const found = [...next.issues, ...validateOrganization(next.organization)];
     if (!teamName.trim()) {
       found.push({ code: "name_required", message: t("团队名称必填", "Team name is required") });
     }
@@ -362,12 +452,14 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
       setSaveMessage(null);
       return;
     }
+    setDraft(next.organization);
+    setRuleDrafts({});
     setSaveMessage(null);
     setSaving(true);
     try {
       const result = await onSave({
         team: { name: teamName.trim(), description: teamDescription },
-        organization: draft,
+        organization: next.organization,
         expectedRevision: base.revision,
       });
       if (result.ok) {
@@ -389,7 +481,8 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
 
   const exportYaml = () => {
     // 校验后导出；序列化复用服务端同构 YAML 适配器，凭据与私有绑定不随文件导出。
-    const found = validateOrganization(draft);
+    const next = readRuleDrafts();
+    const found = [...next.issues, ...validateOrganization(next.organization)];
     if (found.length > 0) {
       setIssues(found);
       setSaveMessage(
@@ -402,7 +495,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
       if (firstNode) setSelectedId(firstNode);
       return;
     }
-    const yaml = serializeOrganizationForExport(draft, {
+    const yaml = serializeOrganizationForExport(next.organization, {
       name: teamName.trim(),
       description: teamDescription,
     });
@@ -1058,6 +1151,18 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
               issues={issues.filter((i) => i.nodeId === selected.id)}
               inputStyle={inputStyle}
               labelStyle={labelStyle}
+              ruleDraft={ruleDrafts[selected.id]?.text ?? reviewRuleText(selected, draft)}
+              ruleError={
+                ruleDrafts[selected.id]?.error ??
+                issues.find(
+                  (issue) => issue.code === "invalid_review_rule" && issue.nodeId === selected.id,
+                )?.message
+              }
+              onRuleChange={(text) => {
+                setRuleDrafts((current) => ({ ...current, [selected.id]: { text } }));
+                setIssues([]);
+              }}
+              onRuleBlur={() => commitRuleDraft(selected.id)}
               onUpdate={(patch) => updateNode(selected.id, patch)}
               onDelete={() => {
                 setDeletePreview(previewNodeDeletion(draft, selected.id));
@@ -1457,6 +1562,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
                 type="button"
                 onClick={() => {
                   setDraft(importPreview.organization);
+                  setRuleDrafts({});
                   setTeamName(importPreview.team.name);
                   setTeamDescription(importPreview.team.description);
                   setSelectedId(null);
@@ -1567,6 +1673,10 @@ function NodeForm(props: {
   issues: OrganizationIssue[];
   inputStyle: React.CSSProperties;
   labelStyle: React.CSSProperties;
+  ruleDraft: string;
+  ruleError: string | undefined;
+  onRuleChange: (text: string) => void;
+  onRuleBlur: () => void;
   onUpdate: (patch: Partial<OrgNode>) => void;
   onDelete: () => void;
 }) {
@@ -1580,49 +1690,16 @@ function NodeForm(props: {
     issues,
     inputStyle,
     labelStyle,
+    ruleDraft,
+    ruleError,
+    onRuleChange,
+    onRuleBlur,
     onUpdate,
     onDelete,
   } = props;
   const isRoot = node.id === props.draft.rootNodeId;
   const t = useCopy();
-  const ruleText = node.reviewRules
-    .map(
-      (r) =>
-        `${r.taskType} → ${props.draft.nodes.find((n) => n.id === r.reviewerNodeId)?.name ?? r.reviewerNodeId}${r.required ? " 必审" : ""}`,
-    )
-    .join("；");
   const ruleInputId = `rule-${node.id}`;
-  const [ruleDraft, setRuleDraft] = useState(ruleText);
-  const [ruleError, setRuleError] = useState<string | null>(null);
-  const commitRules = () => {
-    const rules: ReviewRule[] = [];
-    for (const part of ruleDraft
-      .split("；")
-      .map((s) => s.trim())
-      .filter(Boolean)) {
-      const match = part.match(/^(.+?)\s*→\s*(.+?)\s*(必审|可选)?$/);
-      const reviewerName = match?.[2];
-      const matches = reviewerName ? props.draft.nodes.filter((n) => n.name === reviewerName) : [];
-      const taskType = match?.[1]?.trim();
-      if (!match || !taskType || matches.length !== 1) {
-        setRuleError(
-          t(
-            "评审规则需要形如「简历审核 → HR 总管 必审」，且评审节点名称唯一存在",
-            "Review rules must look like “Resume screening → HR manager 必审”, and the reviewer node name must be unique",
-          ),
-        );
-        return;
-      }
-      rules.push({
-        id: `${node.id}-rule-${rules.length + 1}`,
-        taskType,
-        reviewerNodeId: matches[0]!.id,
-        required: match[3] === "必审",
-      });
-    }
-    setRuleError(null);
-    onUpdate({ reviewRules: rules });
-  };
 
   return (
     <>
@@ -1784,19 +1861,23 @@ function NodeForm(props: {
           <input
             id={ruleInputId}
             aria-label={t("评审规则", "Review rules")}
+            aria-invalid={ruleError !== undefined}
+            aria-describedby={ruleError ? `${ruleInputId}-error` : undefined}
             value={ruleDraft}
-            onChange={(e) => {
-              setRuleDraft(e.target.value);
-              setRuleError(null);
-            }}
-            onBlur={commitRules}
+            onChange={(e) => onRuleChange(e.target.value)}
+            onBlur={onRuleBlur}
             style={inputStyle}
           />
           <p style={{ color: COLORS.muted, fontSize: 15, margin: "6px 0 0" }}>
             {t("例如：简历审核 → HR 总管 必审", "Example: Resume screening → HR manager 必审")}
           </p>
           {ruleError && (
-            <p style={{ color: COLORS.danger, fontSize: 15, margin: "6px 0 0" }}>{ruleError}</p>
+            <p
+              id={`${ruleInputId}-error`}
+              style={{ color: COLORS.danger, fontSize: 15, margin: "6px 0 0" }}
+            >
+              {ruleError}
+            </p>
           )}
         </div>
       </div>

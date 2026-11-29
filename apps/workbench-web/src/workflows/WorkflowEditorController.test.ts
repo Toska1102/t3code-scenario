@@ -112,6 +112,45 @@ function makeController(
 }
 
 describe("workflow editor controller", () => {
+  it.each(["missing", "null"])(
+    "blocks stale editing when generation succeeds but draft reload is %s",
+    async (reload) => {
+      let generations = 0;
+      let saves = 0;
+      let confirmations = 0;
+      const controller = makeController({
+        generateSteps: async () => ({ ok: true, value: [`generated-${++generations}`] }),
+        saveDraft: async (draft) => {
+          saves++;
+          return { ok: true, value: draft };
+        },
+        confirmDraft: async () => {
+          confirmations++;
+          return { ok: false, problems: [] };
+        },
+        ...(reload === "null" ? { loadDraft: async () => null } : {}),
+      });
+      controller.addStep();
+      const before = controller.getState().draft;
+      await controller.regenerate();
+      expect(controller.getState().status).toBe("reloadRequired");
+      expect(controller.getState().lastError).not.toBeNull();
+      expect(controller.getState().draft).toBe(before);
+      expect(controller.getState().dirty).toBe(true);
+      controller.setName("Must not overwrite the generated draft");
+      controller.addStep();
+      expect(await controller.saveDraft()).toBe(false);
+      expect((await controller.confirmOnly()).ok).toBe(false);
+      await controller.regenerate();
+      expect(controller.getState().draft).toBe(before);
+      expect({ generations, saves, confirmations }).toEqual({
+        generations: 1,
+        saves: 0,
+        confirmations: 0,
+      });
+    },
+  );
+
   it("keeps the confirmed pin read-only until an explicit revision and dispatches the revision as a draft", async () => {
     const draft: WorkflowDraft = {
       ...newDraft(),

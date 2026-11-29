@@ -168,6 +168,8 @@ export type WorkflowProblemCode =
   | "step.title.required"
   | "step.owner.notInPool"
   | "step.owner.unbound"
+  | "step.owner.notRole"
+  | "step.execution.needsAgent"
   | "step.review.needsHuman"
   | "step.tokens.invalid"
   | "step.tools.exceedsOrg"

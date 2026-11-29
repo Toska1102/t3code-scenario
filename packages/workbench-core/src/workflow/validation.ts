@@ -124,6 +124,13 @@ export function confirmProblems(draft: WorkflowDraft, graph: TeamGraphSnapshot):
       continue;
     }
     const owner = poolById.get(step.ownerId)!;
+    if (owner.type === "capability") {
+      problems.push({
+        code: "step.owner.notRole",
+        target: { kind: "step", id: step.id },
+        message: `「${step.title}」的执行或评审成员必须是岗位，不能是能力节点。`,
+      });
+    }
     if (!owner.binding) {
       problems.push({
         code: "step.owner.unbound",
@@ -131,7 +138,22 @@ export function confirmProblems(draft: WorkflowDraft, graph: TeamGraphSnapshot):
         message: `「${step.title}」的负责人尚未绑定人员或 Agent，确认前需补齐。`,
       });
     }
-    if (step.mode === "humanReview" && owner.binding?.kind !== "human") {
+    if (
+      step.mode === "execution" &&
+      owner.binding &&
+      (owner.binding.kind !== "agent" || !owner.binding.instanceId)
+    ) {
+      problems.push({
+        code: "step.execution.needsAgent",
+        target: { kind: "step", id: step.id },
+        message: `「${step.title}」是执行步骤，负责人必须绑定 Agent 实例。`,
+      });
+    }
+    if (
+      step.mode === "humanReview" &&
+      (owner.binding?.kind !== "human" ||
+        !(owner.binding.personId || owner.binding.personName.trim()))
+    ) {
       problems.push({
         code: "step.review.needsHuman",
         target: { kind: "step", id: step.id },

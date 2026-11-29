@@ -37,7 +37,13 @@ export interface WorkflowEditorOperations {
   loadDraft?(id: string): Promise<WorkflowDraft | null>;
 }
 
-export type EditorStatus = "idle" | "saving" | "confirming" | "generating";
+export type EditorStatus =
+  | "idle"
+  | "saving"
+  | "confirming"
+  | "generating"
+  | "reloading"
+  | "reloadRequired";
 
 type CanvasSize = { width: number; height: number };
 
@@ -614,19 +620,40 @@ export class WorkflowEditorController {
       });
       return;
     }
-    // Reload the persisted draft (the service bumped revision and steps).
+    await this.reloadGeneratedDraft();
+  }
+
+  async retryDraftReload(): Promise<void> {
+    if (this.state.status !== "reloadRequired") return;
+    await this.reloadGeneratedDraft();
+  }
+
+  private async reloadGeneratedDraft(): Promise<void> {
+    this.set({ status: "reloading", lastError: null });
     const latest = this.operations.loadDraft
       ? await this.operations.loadDraft(this.state.draft.id).catch(() => null)
       : null;
-    const nextDraft = latest ?? draft;
+    if (!latest) {
+      this.set({
+        status: "reloadRequired",
+        lastError: LocalizedError.make((t) =>
+          t(
+            "步骤已生成，但未能读取最新草稿。请重新读取草稿后再编辑。",
+            "Steps were generated, but the saved draft could not be loaded. Reload the draft before editing.",
+          ),
+        ),
+      });
+      return;
+    }
     this.set({
       status: "idle",
-      draft: nextDraft,
-      problems: confirmProblems(nextDraft, this.state.teamGraph),
-      dirty: latest ? false : this.state.dirty,
+      draft: latest,
+      savedDraftRevision: latest.revision,
+      problems: confirmProblems(latest, this.state.teamGraph),
+      dirty: false,
       selectedStepId:
-        nextDraft.steps.find((step) => step.id === this.state.selectedStepId)?.id ??
-        nextDraft.steps[0]?.id ??
+        latest.steps.find((step) => step.id === this.state.selectedStepId)?.id ??
+        latest.steps[0]?.id ??
         null,
       selectedEdge: null,
     });

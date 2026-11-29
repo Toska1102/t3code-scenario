@@ -1,5 +1,11 @@
 {
   "de": {
+    "Loading the saved draft…": "Gespeicherter Entwurf wird geladen…",
+    "Reload draft": "Entwurf neu laden",
+    "Reloading draft…": "Entwurf wird neu geladen…",
+    "Steps were generated, but the saved draft could not be loaded. Reload the draft before editing.": "Die Schritte wurden generiert. Der gespeicherte Entwurf konnte nicht geladen werden. Laden Sie ihn vor dem Bearbeiten erneut.",
+    "The assignee for {step} must be a role, not a capability node.": "Weisen Sie {step} einer Rolle statt einem Fähigkeitsknoten zu.",
+    "The execution step {step} needs an assignee linked to an agent instance.": "Der Ausführungsschritt {step} benötigt eine Rolle mit verknüpfter Agent-Instanz.",
     "Unmatched original inputs": "Nicht zugeordnete ursprüngliche Eingaben",
     "These inputs are kept for review and are not sent to this version. Switch back to a matching version to restore them.": "Diese Eingaben bleiben zur Prüfung erhalten und werden nicht an diese Version gesendet. Wechsle zu einer passenden Version zurück, um sie wiederherzustellen.",
     ", ": ", ",
@@ -674,6 +680,12 @@
     "{step} requires human review. Link its assignee to a person.": "{step} erfordert eine manuelle Prüfung. Verknüpfen Sie die zuständige Rolle mit einer Person."
   },
   "es": {
+    "Loading the saved draft…": "Cargando el borrador guardado…",
+    "Reload draft": "Volver a cargar el borrador",
+    "Reloading draft…": "Volviendo a cargar el borrador…",
+    "Steps were generated, but the saved draft could not be loaded. Reload the draft before editing.": "Se generaron los pasos, pero no se pudo cargar el borrador guardado. Vuelve a cargarlo antes de editarlo.",
+    "The assignee for {step} must be a role, not a capability node.": "Asigna {step} a un rol en lugar de a un nodo de capacidad.",
+    "The execution step {step} needs an assignee linked to an agent instance.": "El paso de ejecución {step} necesita un responsable vinculado a una instancia de agente.",
     "Unmatched original inputs": "Entradas originales sin correspondencia",
     "These inputs are kept for review and are not sent to this version. Switch back to a matching version to restore them.": "Estas entradas se conservan para revisarlas y no se envían a esta versión. Vuelve a una versión compatible para restaurarlas.",
     ", ": ", ",
@@ -1348,6 +1360,12 @@
     "{step} requires human review. Link its assignee to a person.": "{step} requiere revisión humana. Vincula a una persona con el rol responsable."
   },
   "fr": {
+    "Loading the saved draft…": "Chargement du brouillon enregistré…",
+    "Reload draft": "Recharger le brouillon",
+    "Reloading draft…": "Rechargement du brouillon…",
+    "Steps were generated, but the saved draft could not be loaded. Reload the draft before editing.": "Les étapes ont été générées, mais le brouillon enregistré n’a pas pu être chargé. Rechargez-le avant de le modifier.",
+    "The assignee for {step} must be a role, not a capability node.": "Attribuez {step} à un rôle plutôt qu’à un nœud de capacité.",
+    "The execution step {step} needs an assignee linked to an agent instance.": "L’étape d’exécution {step} nécessite un responsable lié à une instance d’agent.",
     "Unmatched original inputs": "Saisies d’origine sans correspondance",
     "These inputs are kept for review and are not sent to this version. Switch back to a matching version to restore them.": "Ces saisies sont conservées pour consultation et ne sont pas envoyées à cette version. Revenez à une version compatible pour les restaurer.",
     ", ": ", ",
@@ -2022,6 +2040,12 @@
     "{step} requires human review. Link its assignee to a person.": "{step} exige une revue humaine. Associez une personne au rôle chargé de cette étape."
   },
   "ja": {
+    "Loading the saved draft…": "保存済みの下書きを読み込み中…",
+    "Reload draft": "下書きを再読み込み",
+    "Reloading draft…": "下書きを再読み込み中…",
+    "Steps were generated, but the saved draft could not be loaded. Reload the draft before editing.": "ステップは生成されましたが、保存済みの下書きを読み込めませんでした。編集する前に下書きを再読み込みしてください。",
+    "The assignee for {step} must be a role, not a capability node.": "{step} の担当には機能ノードではなくロールを指定してください。",
+    "The execution step {step} needs an assignee linked to an agent instance.": "実行ステップ {step} にはエージェントインスタンスに紐づいた担当が必要です。",
     "Unmatched original inputs": "一致しない元の入力",
     "These inputs are kept for review and are not sent to this version. Switch back to a matching version to restore them.": "これらの入力は確認用に保持され、このバージョンには送信されません。対応するバージョンに戻すと復元できます。",
     ", ": "、",
@@ -2696,6 +2720,12 @@
     "{step} requires human review. Link its assignee to a person.": "「{step}」には人によるレビューが必要です。担当に人を紐付けてください。"
   },
   "ko": {
+    "Loading the saved draft…": "저장된 초안을 불러오는 중…",
+    "Reload draft": "초안 다시 불러오기",
+    "Reloading draft…": "초안을 다시 불러오는 중…",
+    "Steps were generated, but the saved draft could not be loaded. Reload the draft before editing.": "단계를 생성했지만 저장된 초안을 불러올 수 없습니다. 편집하기 전에 초안을 다시 불러오세요.",
+    "The assignee for {step} must be a role, not a capability node.": "{step}에는 기능 노드 대신 역할을 지정하세요.",
+    "The execution step {step} needs an assignee linked to an agent instance.": "실행 단계 {step}에는 에이전트 인스턴스와 연결된 담당자가 필요합니다.",
     "Unmatched original inputs": "일치하지 않는 기존 입력",
     "These inputs are kept for review and are not sent to this version. Switch back to a matching version to restore them.": "이 입력은 검토용으로 보관되며 현재 버전으로 전송되지 않습니다. 일치하는 버전으로 돌아가면 복원됩니다.",
     ", ": ", ",
@@ -3370,6 +3400,12 @@
     "{step} requires human review. Link its assignee to a person.": "{step}에는 사람의 검토가 필요합니다. 담당 역할에 사람을 연결하세요."
   },
   "pt-BR": {
+    "Loading the saved draft…": "Carregando o rascunho salvo…",
+    "Reload draft": "Recarregar rascunho",
+    "Reloading draft…": "Recarregando rascunho…",
+    "Steps were generated, but the saved draft could not be loaded. Reload the draft before editing.": "As etapas foram geradas, mas não foi possível carregar o rascunho salvo. Recarregue-o antes de editar.",
+    "The assignee for {step} must be a role, not a capability node.": "Atribua {step} a uma função em vez de um nó de capacidade.",
+    "The execution step {step} needs an assignee linked to an agent instance.": "A etapa de execução {step} precisa de um responsável vinculado a uma instância de agente.",
     "Unmatched original inputs": "Entradas originais sem correspondência",
     "These inputs are kept for review and are not sent to this version. Switch back to a matching version to restore them.": "Estas entradas são mantidas para revisão e não são enviadas para esta versão. Volte a uma versão compatível para restaurá-las.",
     ", ": ", ",
@@ -4044,6 +4080,12 @@
     "{step} requires human review. Link its assignee to a person.": "{step} exige revisão humana. Vincule uma pessoa ao papel responsável."
   },
   "ru": {
+    "Loading the saved draft…": "Загрузка сохранённого черновика…",
+    "Reload draft": "Загрузить черновик заново",
+    "Reloading draft…": "Повторная загрузка черновика…",
+    "Steps were generated, but the saved draft could not be loaded. Reload the draft before editing.": "Шаги созданы, но сохранённый черновик не загрузился. Загрузите его ещё раз перед редактированием.",
+    "The assignee for {step} must be a role, not a capability node.": "Назначьте для {step} роль вместо узла возможностей.",
+    "The execution step {step} needs an assignee linked to an agent instance.": "Для выполнения шага {step} нужен исполнитель, связанный с экземпляром агента.",
     "Unmatched original inputs": "Исходные данные без соответствия",
     "These inputs are kept for review and are not sent to this version. Switch back to a matching version to restore them.": "Эти данные сохранены для просмотра и не отправляются в эту версию. Вернитесь к совместимой версии, чтобы восстановить их.",
     ", ": ", ",
@@ -4718,6 +4760,12 @@
     "{step} requires human review. Link its assignee to a person.": "Шаг «{step}» должен проверить человек. Привяжите человека к роли исполнителя."
   },
   "sv": {
+    "Loading the saved draft…": "Läser in det sparade utkastet…",
+    "Reload draft": "Läs in utkastet igen",
+    "Reloading draft…": "Läser in utkastet igen…",
+    "Steps were generated, but the saved draft could not be loaded. Reload the draft before editing.": "Stegen har skapats men det sparade utkastet kunde inte läsas in. Läs in det igen innan du redigerar.",
+    "The assignee for {step} must be a role, not a capability node.": "Tilldela {step} en roll i stället för en förmågenod.",
+    "The execution step {step} needs an assignee linked to an agent instance.": "Körsteget {step} behöver en ansvarig som är kopplad till en agentinstans.",
     "Unmatched original inputs": "Ursprungliga indata utan matchning",
     "These inputs are kept for review and are not sent to this version. Switch back to a matching version to restore them.": "Dessa indata sparas för granskning och skickas inte till den här versionen. Byt tillbaka till en matchande version för att återställa dem.",
     ", ": ", ",

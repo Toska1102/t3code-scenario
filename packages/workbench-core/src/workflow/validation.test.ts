@@ -175,6 +175,66 @@ describe("confirm validation", () => {
   it("requires a human binding for 人工必审 steps", () => {
     const problems = confirmProblems(draft({}, [step({ mode: "humanReview" })]), graph);
     expect(problems.map((problem) => problem.code)).toEqual(["step.review.needsHuman"]);
+    expect(
+      confirmProblems(
+        draft({}, [
+          step({ ownerId: "hr", mode: "humanReview", config: { ...step().config, tokens: 3000 } }),
+        ]),
+        graph,
+      ),
+    ).toEqual([]);
+    for (const binding of [
+      { kind: "human", personName: " " } as const,
+      { kind: "human", personName: "", personId: "reviewer-id" } as const,
+    ]) {
+      const current = {
+        ...graph,
+        nodes: graph.nodes.map((candidate) =>
+          candidate.id === "od" ? { ...candidate, binding } : candidate,
+        ),
+      };
+      expect(
+        confirmProblems(draft({}, [step({ mode: "humanReview" })]), current).map(
+          (problem) => problem.code,
+        ),
+      ).toEqual(binding.personId ? [] : ["step.review.needsHuman"]);
+    }
+  });
+
+  it.each([
+    { kind: "human", personName: "Reviewer" } as const,
+    { kind: "agent", instanceId: "", agentName: "codex" } as const,
+  ])("requires an Agent instance for execution with binding $kind", (binding) => {
+    const current = {
+      ...graph,
+      nodes: graph.nodes.map((candidate) =>
+        candidate.id === "od" ? { ...candidate, binding } : candidate,
+      ),
+    };
+    expect(confirmProblems(draft(), current).map((problem) => problem.code)).toEqual([
+      "step.execution.needsAgent",
+    ]);
+  });
+
+  it.each(["execution", "humanReview"] as const)("rejects capability owners for %s", (mode) => {
+    const current: TeamGraphSnapshot = {
+      ...graph,
+      nodes: graph.nodes.map((candidate) =>
+        candidate.id === "od"
+          ? {
+              ...candidate,
+              type: "capability",
+              binding:
+                mode === "humanReview"
+                  ? { kind: "human", personName: "Reviewer" }
+                  : candidate.binding,
+            }
+          : candidate,
+      ),
+    };
+    expect(
+      confirmProblems(draft({}, [step({ mode })]), current).map((problem) => problem.code),
+    ).toEqual(["step.owner.notRole"]);
   });
 
   it("narrows tools, model and the positive token hard limit to the org node", () => {
