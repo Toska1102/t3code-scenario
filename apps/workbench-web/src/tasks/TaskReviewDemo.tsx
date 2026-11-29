@@ -12,10 +12,11 @@ import type { ReviewDecision } from "./ReviewDecisionForm";
  */
 const API_BASE = "/api";
 const TASK_ID = new URLSearchParams(window.location.search).get("task") ?? "task-025";
-const CURRENT_USER_ID = "user-hr";
 
 export function TaskReviewDemo() {
-  const [snapshot, setSnapshot] = useState<TaskReviewSnapshot | null>(null);
+  const [snapshot, setSnapshot] = useState<(TaskReviewSnapshot & { currentUserId: string }) | null>(
+    null,
+  );
   const [queue, setQueue] = useState<ReviewQueueEntry[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -44,11 +45,9 @@ export function TaskReviewDemo() {
   }, []);
 
   const onDecide = async (input: ReviewDecision) => {
-    const reviewStep = snapshot?.steps.find((step) => step.status === "waitingReview");
-    if (!snapshot || !reviewStep) return;
+    if (!snapshot) return;
     await decideReview(API_BASE, {
       taskId: snapshot.taskId,
-      stepId: reviewStep.stepId,
       ...input,
     });
     setSnapshot(await fetchTaskReviewSnapshot(API_BASE, TASK_ID));
@@ -60,7 +59,7 @@ export function TaskReviewDemo() {
   return (
     <TaskReviewView
       snapshot={{ ...snapshot, queue }}
-      currentUserId={CURRENT_USER_ID}
+      currentUserId={snapshot.currentUserId}
       onDecide={onDecide}
     />
   );

@@ -5,7 +5,10 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import type { WorkbenchGoalSnapshot } from "../../../../packages/contracts/src/workbenchGoals.ts";
+import type {
+  WorkbenchGoalMessage,
+  WorkbenchGoalSnapshot,
+} from "../../../../packages/contracts/src/workbenchGoals.ts";
 import { OrganizationDraft } from "@t3tools/contracts/workbenchOrganization";
 import { layerSchema } from "../../../../packages/workbench-adapters/src/sqlite/schema.ts";
 import { ServerConfig } from "../config.ts";
@@ -53,7 +56,15 @@ export interface GoalState extends Omit<Mutable<WorkbenchGoalSnapshot>, "steps">
   rootThread?: string;
   executionContext?: GoalContext;
   planSaved: boolean;
-  messages: Array<{ requestId: string; text: string; handled: boolean }>;
+  messages: Array<{ requestId: string; text: string; handled: boolean; actorId?: string }>;
+}
+
+export function recordGoalMessage(state: GoalState, entry: WorkbenchGoalMessage) {
+  const conversation = state.conversation ?? [
+    { id: "goal", role: "user", text: state.goal, actorId: state.actor } as const,
+  ];
+  if (!conversation.some((message) => message.id === entry.id))
+    state.conversation = [...conversation, entry];
 }
 
 export interface GoalActivity {
@@ -197,6 +208,7 @@ export function openGoalStore(database: DatabaseSync) {
           revision: 0,
           planSaved: false,
           messages: [],
+          conversation: [{ id: "goal", role: "user", text: input.goal, actorId: actor }],
         };
         database
           .prepare("INSERT INTO workbench_goals VALUES (?, ?, ?, ?, ?)")
@@ -235,18 +247,23 @@ export function openGoalStore(database: DatabaseSync) {
         if (rootThread !== undefined) write({ ...get(taskId), rootThread });
       });
     },
-    complete(taskId: string, text: string) {
+    complete(taskId: string, text: string, actorId: string) {
       return transaction(() => {
         const state = get(taskId);
-        const result = { id: `goal-result-${taskId}`, text };
+        const proposed = { id: `goal-result-${taskId}`, text };
         database
           .prepare(
             "INSERT INTO workbench_goal_results VALUES (?, ?, ?) ON CONFLICT(task_id) DO NOTHING",
           )
-          .run(taskId, result.id, text);
+          .run(taskId, proposed.id, text);
+        const saved = database
+          .prepare("SELECT result_id, text FROM workbench_goal_results WHERE task_id = ?")
+          .get(taskId) as { result_id: string; text: string };
+        const result = { id: saved.result_id, text: saved.text };
         state.result = result;
-        state.message = text;
+        state.message = result.text;
         state.status = "completed";
+        recordGoalMessage(state, { id: result.id, role: "assistant", text: result.text, actorId });
         return write(state);
       });
     },

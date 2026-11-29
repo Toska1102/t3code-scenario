@@ -21,6 +21,14 @@ export const WorkbenchGoalPlan = Schema.Struct({
 });
 export type WorkbenchGoalPlan = typeof WorkbenchGoalPlan.Type;
 
+export const WorkbenchGoalMessage = Schema.Struct({
+  id: Schema.String,
+  role: Schema.Literals(["user", "assistant"]),
+  text: Schema.String,
+  actorId: Schema.String,
+});
+export type WorkbenchGoalMessage = typeof WorkbenchGoalMessage.Type;
+
 export const WorkbenchGoalSnapshot = Schema.Struct({
   taskId: Schema.String,
   goal: Schema.String,
@@ -35,6 +43,8 @@ export const WorkbenchGoalSnapshot = Schema.Struct({
     "completed",
   ]),
   message: Schema.String,
+  replyPending: Schema.optional(Schema.Boolean),
+  conversation: Schema.optional(Schema.Array(WorkbenchGoalMessage)),
   result: Schema.NullOr(Schema.Struct({ id: Schema.String, text: Schema.String })),
   steps: Schema.Array(
     Schema.Struct({

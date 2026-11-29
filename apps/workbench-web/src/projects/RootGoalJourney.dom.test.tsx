@@ -11,6 +11,156 @@ afterEach(() => {
   sessionStorage.clear();
 });
 
+it("handles exact open root reviews and reloads only persisted root-user conversation", async () => {
+  window.history.replaceState({}, "", "/#/projects/project-a/tasks/review-goal");
+  const requests: Record<string, unknown>[] = [];
+  const records = ["review/evidence/root/sources", "review/evidence/root/quality"].map(
+    (stepId) => ({
+      taskId: "review-goal",
+      stepId,
+      attempt: 2,
+      status: "open",
+      assignedReviewerId: "owner",
+    }),
+  );
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (path === "/api/workbench/reviews/decide") {
+      const body = JSON.parse(String(init?.body));
+      requests.push(body);
+      if (requests.length === 1) throw new TypeError("Connection lost");
+      Object.assign(
+        records.find((record) => record.stepId === body.stepId)!,
+        {
+          status: body.decision === "approve" ? "approved" : "returned",
+          decidedByActorId: "actual-admin",
+          reason: body.reason,
+        },
+      );
+      return Response.json({ review: records.find((record) => record.stepId === body.stepId) });
+    }
+    if (path === "/api/workbench/tasks/review-goal/review")
+      return Response.json({
+        currentUserId: "actual-admin",
+        task: {
+          task: {
+            taskId: "review-goal",
+            steps: [
+              { stepId: "evidence", dependsOn: [], executor: "研究岗" },
+              ...records.map((record) => ({
+                stepId: record.stepId,
+                dependsOn: ["evidence"],
+                executor: "人工评审",
+                reviewerId: "owner",
+              })),
+            ],
+          },
+          stepRuns: Object.fromEntries([
+            ["evidence", { status: "succeeded", attempt: 2 }],
+            ...records.map((record) => [
+              record.stepId,
+              { status: record.status === "open" ? "waitingReview" : record.status, attempt: 2 },
+            ]),
+          ]),
+          reviews: records,
+        },
+      });
+    if (path.endsWith("/goals/review-goal"))
+      return Response.json({
+        taskId: "review-goal",
+        goal: "原始目标",
+        status: "waiting_review",
+        message: "等待评审",
+        result: null,
+        conversation: [
+          { id: "goal", role: "user", text: "原始目标", actorId: "original-author" },
+          { id: "question", role: "assistant", text: "请补充地区", actorId: "root" },
+          { id: "answer", role: "user", text: "上海", actorId: "answer-author" },
+        ],
+        steps: [{ id: "evidence", status: "succeeded", output: "Internal leaf output" }],
+      });
+    return Response.json({
+      id: "project-a",
+      name: "研究项目",
+      teamId: "team-a",
+      workDirectory: null,
+    });
+  });
+  {
+    await using screen = await renderDom(<ProductApp />);
+    const region = () =>
+      screen.container.querySelector<HTMLElement>(`[aria-label="评审 ${records[0]!.stepId}"]`)!;
+    await vi.waitFor(() => expect(region()).not.toBeNull());
+    expect(region().textContent).toContain("当前操作人 actual-admin");
+    expect(region().textContent).toContain("代办");
+    const approve = () => region().querySelector<HTMLButtonElement>("button")!;
+    await act(() => approve().click());
+    await vi.waitFor(() =>
+      expect(region().querySelector('[role="alert"]')?.textContent).toContain("Connection lost"),
+    );
+    await act(() => approve().click());
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector('[aria-label="评审历史"]')?.textContent).toContain(
+        "已通过",
+      ),
+    );
+    const second = screen.container.querySelector<HTMLElement>(
+      `[aria-label="评审 ${records[1]!.stepId}"]`,
+    )!;
+    const textarea = second.querySelector("textarea")!;
+    await act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
+        textarea,
+        "补充来源",
+      );
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(() => {
+      const select = second.querySelector("select")!;
+      select.value = "evidence";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await act(() => second.querySelectorAll<HTMLButtonElement>("button")[1]!.click());
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector('[aria-label="评审历史"]')?.textContent).toContain(
+        "补充来源",
+      ),
+    );
+    expect(requests[0]).toEqual(requests[1]);
+    expect(requests[1]).toMatchObject({
+      taskId: "review-goal",
+      stepId: records[0]!.stepId,
+      attempt: 2,
+      requestId: expect.any(String),
+    });
+    expect(requests[2]).toMatchObject({
+      stepId: records[1]!.stepId,
+      attempt: 2,
+      decision: "return",
+      returnToStepId: "evidence",
+      requestId: expect.any(String),
+    });
+    expect(requests.every((request) => !("actorId" in request))).toBe(true);
+  }
+  await using screen = await renderDom(<ProductApp />);
+  await vi.waitFor(() =>
+    expect(
+      screen.container.querySelector('[aria-label="根节点与用户对话历史"]')?.textContent,
+    ).toContain("上海"),
+  );
+  const transcript = screen.container.querySelector('[aria-label="根节点与用户对话历史"]')!;
+  expect(transcript.textContent).toContain("请补充地区");
+  expect(transcript.textContent).toContain("original-author");
+  expect(transcript.textContent).toContain("answer-author");
+  expect(transcript.textContent).not.toContain("Internal leaf output");
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector('[aria-label="评审历史"]')?.textContent).toContain(
+      "actual-admin",
+    ),
+  );
+  expect(screen.container.querySelector('[aria-label="子任务进度（只读）"] textarea')).toBeNull();
+});
+
 it("isolates task drafts and late message responses, retrying only the original root message", async () => {
   window.history.replaceState({}, "", "/#/projects/project-a/tasks/task-a");
   const late = Promise.withResolvers<Response>();
@@ -310,5 +460,5 @@ it("preserves a confirmed task receipt when returning to its project", async () 
   await vi.waitFor(() => expect(screen.container.querySelector("textarea")).not.toBeNull());
   expect(
     screen.container.querySelector<HTMLAnchorElement>('[aria-label="最近提交的目标任务"]')?.hash,
-  ).toBe("#/projects/project-a/tasks/confirmed-task");
+  ).toBe("#/projects/project-a/goals/confirmed-task");
 });

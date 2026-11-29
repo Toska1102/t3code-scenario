@@ -36,7 +36,7 @@ export interface WorkbenchReviewApp {
   ): WorkbenchReviewAppResponse<{ reviews: WorkbenchReviewQueueEntry[] }>;
   handleTaskSnapshot(
     request: WorkbenchReviewRequest & { taskId: string },
-  ): WorkbenchReviewAppResponse<{ task: WorkbenchTaskReviewState }>;
+  ): WorkbenchReviewAppResponse<{ task: WorkbenchTaskReviewState; currentUserId: string }>;
   handleDecide(
     request: WorkbenchReviewRequest,
   ): WorkbenchReviewAppResponse<{ review: WorkbenchReviewRecord }>;
@@ -96,7 +96,7 @@ export function createWorkbenchReviewApp(deps: {
           body: { error: { code: "unknown_task", message: `Unknown task: ${request.taskId}` } },
         };
       }
-      return { status: 200, body: { task: state } };
+      return { status: 200, body: { task: state, currentUserId: request.authenticatedUserId! } };
     },
 
     handleDecide(request) {

@@ -137,7 +137,7 @@ function ScopedRootComposer({
         );
         if (controller.signal.aborted) return;
         update({ text: "", materials: "", receipt: created });
-        window.location.hash = routeHref({ page: "task", projectId: project.id, taskId: created });
+        window.location.hash = routeHref({ page: "goal-task", projectId: project.id, taskId: created });
       }
     } catch (cause) {
       if (controller.signal.aborted) return;
@@ -170,7 +170,7 @@ function ScopedRootComposer({
         <a
           className="product-button"
           aria-label="最近提交的目标任务"
-          href={routeHref({ page: "task", projectId: project.id, taskId: draft.receipt })}
+          href={routeHref({ page: "goal-task", projectId: project.id, taskId: draft.receipt })}
         >
           查看最近提交的任务 · {draft.receipt}
         </a>

@@ -80,3 +80,4 @@ export * from "./settingsSecretValue.ts";
 export * from "./clientRpcPermissions.ts";
 export * from "./workbench.ts";
 export * from "./workbenchGoals.ts";
+export * from "./workbenchTaskDetail.ts";

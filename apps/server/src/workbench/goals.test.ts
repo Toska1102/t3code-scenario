@@ -20,12 +20,16 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
-import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
+import * as Schema from "effect/Schema";
+import { WorkbenchGoalSnapshot } from "../../../../packages/contracts/src/workbenchGoals.ts";
+import type { WorkbenchTaskReviewState } from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore.ts";
+import { WorkflowAgentError, WorkflowAgents } from "../workflows/WorkflowAgents.ts";
 import { layerSchema } from "../../../../packages/workbench-adapters/src/sqlite/schema.ts";
 import { GoalProject } from "./goalProjectLocation.ts";
 import * as Goals from "./WorkbenchGoals.ts";
 import * as GoalStore from "./WorkbenchGoalStore.ts";
 import * as GoalRoutes from "./goals.ts";
+import * as ReviewRoutes from "./reviewRoutes.ts";
 
 const credential = "goal-integration-test-credential";
 class AuthTestApi extends HttpApi.make("environment").add(EnvironmentHttpApi.groups.auth) {}
@@ -42,34 +46,57 @@ const config = Layer.effect(
   }),
 ).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-goal-http-" })));
 
-const fixtures = Layer.effectDiscard(
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    yield* sql`INSERT INTO workbench_teams VALUES ('team-1','team-request','Team','','','','admin','admin')`;
-    yield* sql`INSERT INTO workbench_projects VALUES ('project-1','project-request','team-1','Project','/tmp/goal-http','','','admin','admin')`;
-    yield* sql`CREATE TABLE workbench_organization_revisions (team_id TEXT, revision INTEGER, snapshot TEXT)`;
-    const role = (id: string, parentIds: string[]) => ({
-      id,
-      parentIds,
-      name: id,
-      type: "role",
-      responsibility: id,
-      assignee: { kind: "agent", instanceId: "instance-1" },
-      prompt: "",
-      tools: [],
-      tokenLimit: null,
-      models: ["model-1"],
-      reviewRules: [],
-    });
-    const snapshot = JSON.stringify({
-      organization: { rootNodeId: "root", nodes: [role("root", []), role("leaf", ["root"])] },
-    });
-    yield* sql`INSERT INTO workbench_organization_revisions VALUES ('team-1',1,${snapshot})`;
-  }),
-);
+const fixtures = (review: boolean) =>
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO workbench_teams VALUES ('team-1','team-request','Team','','','','admin','admin')`;
+      yield* sql`INSERT INTO workbench_projects VALUES ('project-1','project-request','team-1','Project','/tmp/goal-http','','','admin','admin')`;
+      yield* sql`CREATE TABLE workbench_organization_revisions (team_id TEXT, revision INTEGER, snapshot TEXT)`;
+      const role = (id: string, parentIds: string[]) => ({
+        id,
+        parentIds,
+        name: id,
+        type: "role",
+        responsibility: id,
+        assignee: { kind: "agent", instanceId: "instance-1" },
+        prompt: "",
+        tools: [],
+        tokenLimit: null,
+        models: ["model-1"],
+        reviewRules: [],
+      });
+      const snapshot = JSON.stringify({
+        organization: {
+          rootNodeId: "root",
+          nodes: [
+            role("root", []),
+            {
+              ...role("leaf", ["root"]),
+              reviewRules: review
+                ? ["sources", "quality"].map((id) => ({
+                    id,
+                    taskType: "research",
+                    reviewerNodeId: "human",
+                    required: true,
+                  }))
+                : [],
+            },
+            role("independent", ["root"]),
+            {
+              ...role("human", ["root"]),
+              assignee: { kind: "person", personId: "assigned-reviewer" },
+            },
+          ],
+        },
+      });
+      yield* sql`INSERT INTO workbench_organization_revisions VALUES ('team-1',1,${snapshot})`;
+    }),
+  );
 
 const withServer = <Value>(
   test: (handler: (request: Request) => Promise<Response>, calls: string[]) => Promise<Value>,
+  options: { question?: boolean; failFollowup?: boolean; review?: boolean } = {},
 ) => {
   const calls: string[] = [];
   const requests = new Map<string, string>();
@@ -83,28 +110,46 @@ const withServer = <Value>(
           return { threadId: input.thread ?? `thread-${input.origin.step}`, turnId: input.key };
         }),
       result: (turn) =>
-        Effect.succeed({
-          ending: "completed" as const,
-          detail: "",
-          reply: "",
-          output:
-            requests.get(turn.turnId) === "plan"
-              ? {
-                  message: "Delegate",
-                  needsInput: false,
-                  steps: [
-                    {
-                      id: "leaf",
-                      nodeId: "leaf",
-                      input: "Research",
-                      dependsOn: [],
-                      expectedOutput: "Evidence",
-                      taskType: "research",
-                    },
-                  ],
-                }
-              : "Formal team report",
-        }),
+        options.failFollowup && requests.get(turn.turnId) === "message"
+          ? Effect.fail(new WorkflowAgentError({ reason: "Follow-up provider unavailable" }))
+          : Effect.succeed({
+              ending: "completed" as const,
+              detail: "",
+              reply: "",
+              output:
+                requests.get(turn.turnId) === "plan"
+                  ? options.question && calls.filter((stage) => stage === "plan").length === 1
+                    ? { message: "Which region?", needsInput: true, steps: [] }
+                    : {
+                        message: "Delegate",
+                        needsInput: false,
+                        steps: [
+                          {
+                            id: "leaf",
+                            nodeId: "leaf",
+                            input: "Research",
+                            dependsOn: [],
+                            expectedOutput: "Evidence",
+                            taskType: "research",
+                          },
+                          ...(options.review
+                            ? [
+                                {
+                                  id: "independent",
+                                  nodeId: "independent",
+                                  input: "Separate research",
+                                  dependsOn: [],
+                                  expectedOutput: "Independent evidence",
+                                  taskType: "other",
+                                },
+                              ]
+                            : []),
+                        ],
+                      }
+                  : requests.get(turn.turnId) === "leaf"
+                    ? "Internal leaf evidence"
+                    : "Formal team report",
+            }),
       interrupt: () => Effect.succeed("ended" as const),
     }),
   );
@@ -137,12 +182,15 @@ const withServer = <Value>(
     Layer.provide(ServerEnvironment.layerIdentity),
   );
   const routes = Layer.mergeAll(
-    Layer.unwrap(
-      Effect.map(Goals.WorkbenchGoals, (service) =>
-        GoalRoutes.layer.pipe(
-          HttpRouter.provideRequest(Layer.succeed(Goals.WorkbenchGoals, service)),
+    Layer.mergeAll(
+      Layer.unwrap(
+        Effect.map(Goals.WorkbenchGoals, (service) =>
+          GoalRoutes.layer.pipe(
+            HttpRouter.provideRequest(Layer.succeed(Goals.WorkbenchGoals, service)),
+          ),
         ),
       ),
+      ReviewRoutes.layer,
     ).pipe(Layer.provide(goalLayer)),
     HttpApiBuilder.layer(AuthTestApi).pipe(
       Layer.provide(AuthHttp.layer),
@@ -151,7 +199,7 @@ const withServer = <Value>(
   ).pipe(
     Layer.provideMerge(auth),
     Layer.provideMerge(ServerSecretStore.layer),
-    Layer.provide(fixtures.pipe(Layer.provide(layerSchema))),
+    Layer.provide(fixtures(options.review ?? false).pipe(Layer.provide(layerSchema))),
     Layer.provideMerge(SqlitePersistence.layerConfig),
     Layer.provide(config),
     Layer.provide(HttpPlatform.layer.pipe(Layer.provideMerge(Etag.layerWeak))),
@@ -261,7 +309,7 @@ it.effect(
       const task = await snapshot.json();
       if (typeof task !== "object" || !task) throw new Error("Expected a goal snapshot");
       expect(Object.keys(task).sort()).toEqual(
-        ["taskId", "goal", "status", "message", "result", "steps"].sort(),
+        ["taskId", "goal", "status", "message", "result", "steps", "conversation"].sort(),
       );
       expect(task).toMatchObject({ status: "completed", result: { text: "Formal team report" } });
       expect(
@@ -306,4 +354,178 @@ it.effect(
       ).toBe(200);
       await vi.waitFor(() => expect(calls.at(-1)).toBe("message"));
     }),
+);
+
+it.effect(
+  "persists only root-user conversation and keeps the formal result after a failed follow-up",
+  () =>
+    withServer(
+      async (handler) => {
+        const admin = await signIn(handler);
+        const { taskId } = (await (
+          await send(handler, "POST", path, admin, {
+            goal: "Original goal",
+            requestId: "conversation-goal",
+          })
+        ).json()) as { taskId: string };
+        const read = async () => {
+          const snapshot = Schema.decodeUnknownSync(WorkbenchGoalSnapshot)(
+            await (await send(handler, "GET", `${path}/${taskId}`, admin)).json(),
+          );
+          return { ...snapshot, conversation: snapshot.conversation ?? [] };
+        };
+        await vi.waitFor(async () => expect((await read()).status).toBe("waiting_input"));
+        const pairing = await send(handler, "POST", "/api/auth/pairing-token", admin, {
+          scopes: ["settings:write"],
+        });
+        expect(pairing.status).toBe(200);
+        const respondent = await signIn(
+          handler,
+          ((await pairing.json()) as { credential: string }).credential,
+        );
+        const answer = { text: "Shanghai", requestId: "answer-1" };
+        expect(
+          (await send(handler, "POST", `${path}/${taskId}/messages`, respondent, answer)).status,
+        ).toBe(200);
+        await vi.waitFor(async () => expect((await read()).status).toBe("completed"));
+        const saved = await read();
+        expect(
+          saved.conversation.map((entry: { role: string; text: string }) => [
+            entry.role,
+            entry.text,
+          ]),
+        ).toEqual([
+          ["user", "Original goal"],
+          ["assistant", "Which region?"],
+          ["user", "Shanghai"],
+          ["assistant", "Delegate"],
+          ["assistant", "Formal team report"],
+        ]);
+        expect(saved.conversation[0]?.actorId).toBeTruthy();
+        const respondentReview = await send(
+          handler,
+          "GET",
+          `/api/workbench/tasks/${taskId}/review`,
+          respondent,
+        );
+        const respondentActor = ((await respondentReview.json()) as { currentUserId: string })
+          .currentUserId;
+        expect(saved.conversation[2]?.actorId).toBe(respondentActor);
+        expect(respondentActor).not.toBe(saved.conversation[0]?.actorId);
+        expect(JSON.stringify(saved.conversation)).not.toContain("Internal leaf evidence");
+        expect(
+          (await send(handler, "POST", `${path}/${taskId}/messages`, respondent, answer)).status,
+        ).toBe(200);
+        expect(
+          (await send(handler, "POST", `${path}/${taskId}/messages`, admin, answer)).status,
+        ).toBe(409);
+        const followup = { text: "Explain the conclusion", requestId: "followup-failure" };
+        expect(
+          (await send(handler, "POST", `${path}/${taskId}/messages`, admin, followup)).status,
+        ).toBe(200);
+        await vi.waitFor(async () => expect((await read()).message).toContain("could not be read"));
+        const after = await read();
+        expect(after.status).toBe("completed");
+        expect(after.result).toEqual(saved.result);
+        expect(after.conversation.slice(0, -1)).toEqual(saved.conversation);
+        expect(after.conversation.at(-1)).toMatchObject({
+          role: "user",
+          text: followup.text,
+          actorId: saved.conversation[0]?.actorId,
+        });
+        expect((await read()).conversation).toEqual(after.conversation);
+      },
+      { question: true, failFollowup: true },
+    ),
+);
+
+it.effect(
+  "reviews a real root goal through authenticated HTTP, reworks only the returned branch and resumes after every required approval",
+  () =>
+    withServer(
+      async (handler) => {
+        const admin = await signIn(handler);
+        const { taskId } = (await (
+          await send(handler, "POST", path, admin, {
+            goal: "Reviewed goal",
+            requestId: "review-goal",
+          })
+        ).json()) as { taskId: string };
+        const read = async () => {
+          const snapshot = Schema.decodeUnknownSync(WorkbenchGoalSnapshot)(
+            await (await send(handler, "GET", `${path}/${taskId}`, admin)).json(),
+          );
+          return { ...snapshot, conversation: snapshot.conversation ?? [] };
+        };
+        const reviews = async () =>
+          (
+            await send(handler, "GET", `/api/workbench/tasks/${taskId}/review`, admin)
+          ).json() as Promise<{ currentUserId: string; task: WorkbenchTaskReviewState }>;
+        await vi.waitFor(async () => expect((await read()).status).toBe("waiting_review"));
+        const original = await read();
+        const pending = await reviews();
+        expect(pending.currentUserId).toBe("reusable-dev-token");
+        expect(
+          pending.task.reviews.filter((entry: { status: string }) => entry.status === "open"),
+        ).toHaveLength(2);
+        const first = pending.task.reviews[0];
+        if (!first) throw new Error("Expected an open review");
+        const returned = {
+          taskId,
+          stepId: first.stepId,
+          attempt: first.attempt,
+          decision: "return",
+          reason: "Verify sources",
+          returnToStepId: "leaf",
+          requestId: "return-1",
+          actorId: "forged",
+        };
+        const decide = (input: object) =>
+          send(handler, "POST", "/api/workbench/reviews/decide", admin, input);
+        expect((await decide(returned)).status).toBe(200);
+        expect((await decide(returned)).status).toBe(200);
+        await vi.waitFor(async () =>
+          expect(
+            (await reviews()).task.reviews.filter(
+              (entry: { status: string; attempt: number }) =>
+                entry.status === "open" && entry.attempt === 2,
+            ),
+          ).toHaveLength(2),
+        );
+        const reworked = await read();
+        expect(reworked.steps.find((step: { id: string }) => step.id === "independent")).toEqual(
+          original.steps.find((step: { id: string }) => step.id === "independent"),
+        );
+        const next = await reviews();
+        for (const entry of next.task.reviews.filter(
+          (entry: { status: string }) => entry.status === "open",
+        )) {
+          expect(
+            (
+              await decide({
+                taskId,
+                stepId: entry.stepId,
+                attempt: entry.attempt,
+                decision: "approve",
+                requestId: `approve-${entry.stepId}`,
+              })
+            ).status,
+          ).toBe(200);
+        }
+        await vi.waitFor(async () => expect((await read()).status).toBe("completed"));
+        const history = (await reviews()).task.reviews;
+        expect(
+          history.filter((entry: { status: string }) =>
+            ["approved", "returned"].includes(entry.status),
+          ),
+        ).toHaveLength(3);
+        expect(
+          history
+            .filter((entry: { decidedByActorId?: string }) => entry.decidedByActorId)
+            .every((entry) => entry.decidedByActorId === pending.currentUserId),
+        ).toBe(true);
+        expect((await read()).result).toMatchObject({ text: "Formal team report" });
+      },
+      { review: true },
+    ),
 );

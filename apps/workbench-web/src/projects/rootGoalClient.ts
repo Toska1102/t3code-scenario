@@ -1,5 +1,6 @@
 import { workbenchFetch } from "../http";
 import { readResponse } from "./productClient";
+import type { WorkbenchGoalMessage } from "../../../../packages/contracts/src/workbenchGoals";
 
 export interface RootGoalSnapshot {
   taskId: string;
@@ -8,6 +9,8 @@ export interface RootGoalSnapshot {
   message: unknown;
   result: unknown;
   steps: Record<string, unknown>[];
+  replyPending?: boolean;
+  conversation?: readonly WorkbenchGoalMessage[];
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -66,6 +69,18 @@ export const rootGoalClient = {
       message: result.message,
       result: result.result,
       steps: result.steps,
+      ...(result.replyPending === true && { replyPending: true }),
+      ...(Array.isArray(result.conversation) &&
+      result.conversation.every(
+        (entry: unknown) =>
+          isRecord(entry) &&
+          typeof entry.id === "string" &&
+          (entry.role === "user" || entry.role === "assistant") &&
+          typeof entry.text === "string" &&
+          typeof entry.actorId === "string",
+      )
+        ? { conversation: result.conversation as WorkbenchGoalMessage[] }
+        : {}),
     };
   },
   async message(

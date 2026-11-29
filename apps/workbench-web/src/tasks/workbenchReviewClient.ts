@@ -1,17 +1,19 @@
+import { workbenchFetch } from "../http";
 import type { ReviewDecision } from "./ReviewDecisionForm";
 import type { ReviewQueueEntry } from "./ReviewQueue";
 import type { TaskReviewSnapshot } from "./TaskReviewView";
-import { workbenchFetch } from "../http";
+import type { WorkbenchTaskReviewState } from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore";
 
 /**
  * Thin HTTP client for the workbench review app port. Mount points:
- * - `GET  /workbench/review/queue`    → personal pending queue
- * - `POST /workbench/review/decisions` → compare-and-set review decision
+ * - `GET  /api/workbench/reviews` → personal pending queue
+ * - `POST /api/workbench/reviews/decide` → compare-and-set review decision
  * The server derives the actor from the session; the payload never carries it.
  */
 export async function fetchReviewQueue(baseUrl: string): Promise<ReviewQueueEntry[]> {
-  const response = await workbenchFetch(`${baseUrl}/workbench/review/queue`, {
+  const response = await workbenchFetch(`${baseUrl}/workbench/reviews`, {
     credentials: "include",
+    cache: "no-store",
   });
   const body = await response.json();
   if (!response.ok) throw new Error(body?.error?.message ?? "无法读取待办列表");
@@ -22,7 +24,7 @@ export async function decideReview(
   baseUrl: string,
   input: ReviewDecision & { taskId: string; stepId: string; attempt: number },
 ): Promise<void> {
-  const response = await workbenchFetch(`${baseUrl}/workbench/review/decisions`, {
+  const response = await workbenchFetch(`${baseUrl}/workbench/reviews/decide`, {
     method: "POST",
     credentials: "include",
     headers: { "content-type": "application/json" },
@@ -37,22 +39,41 @@ export async function decideReview(
 export async function fetchTaskReviewSnapshot(
   baseUrl: string,
   taskId: string,
-): Promise<TaskReviewSnapshot> {
-  const response = await workbenchFetch(`${baseUrl}/workbench/review/tasks/${taskId}`, {
-    credentials: "include",
-  });
+  signal?: AbortSignal,
+): Promise<TaskReviewSnapshot & { currentUserId: string }> {
+  const response = await workbenchFetch(
+    `${baseUrl}/workbench/tasks/${encodeURIComponent(taskId)}/review`,
+    {
+      credentials: "include",
+      cache: "no-store",
+      ...(signal ? { signal } : {}),
+    },
+  );
   const body = await response.json();
-  if (!response.ok) throw new Error(body?.error?.message ?? "无法读取任务");
-  const task = body.task;
+  if (!response.ok)
+    throw Object.assign(new Error(body?.error?.message ?? "无法读取任务评审"), {
+      code: body?.error?.code,
+    });
+  if (
+    typeof body.currentUserId !== "string" ||
+    !body.currentUserId ||
+    body.task?.task?.taskId !== taskId
+  )
+    throw new Error("评审身份或任务数据不完整，请重新读取。");
+  const task: WorkbenchTaskReviewState = body.task;
   return {
     taskId,
+    currentUserId: body.currentUserId,
     title: `${taskId} 运行进度`,
-    steps: task.task.steps.map(
-      (step: { stepId: string; dependsOn: string[]; executor: string }) => ({
+    steps: task.task.steps.map((step) => {
+      const run = task.stepRuns[step.stepId];
+      if (!run) throw new Error("评审步骤状态不完整，请重新读取。");
+      return {
         ...step,
-        status: task.stepRuns[step.stepId].status,
-      }),
-    ),
+        status: run.status,
+        attempt: run.attempt,
+      };
+    }),
     reviews: task.reviews,
     queue: [],
   };

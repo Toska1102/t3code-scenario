@@ -1,0 +1,117 @@
+import * as Schema from "effect/Schema";
+
+export const TaskDetailScope = Schema.Struct({
+  taskId: Schema.String,
+  projectId: Schema.optional(Schema.String),
+  kind: Schema.Literals(["project-assistant", "step-thread", "observer"]),
+  stepId: Schema.NullOr(Schema.String),
+});
+export type TaskDetailScope = typeof TaskDetailScope.Type;
+
+export const TaskDetailMessage = Schema.Struct({
+  id: Schema.String,
+  role: Schema.Literals(["user", "assistant"]),
+  text: Schema.String,
+  status: Schema.Literals(["sent", "pending", "failed"]),
+  textTruncated: Schema.optional(Schema.Boolean),
+});
+export type TaskDetailMessage = typeof TaskDetailMessage.Type;
+
+export const TaskDetailHistoryCursor = Schema.Struct({
+  stepIndex: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  afterPosition: Schema.Int.check(Schema.isGreaterThanOrEqualTo(-1)),
+  binding: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1000)),
+});
+export type TaskDetailHistoryCursor = typeof TaskDetailHistoryCursor.Type;
+export interface TaskDetailHistoryPage {
+  readonly messages: ReadonlyArray<TaskDetailMessage>;
+  readonly nextCursor: TaskDetailHistoryCursor | null;
+}
+
+export const TaskDetailSend = Schema.Struct({
+  scope: TaskDetailScope,
+  text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(100_000)),
+  requestId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
+});
+
+export const TaskDetailExecutionSnapshot = Schema.Struct({
+  workflowVersionId: Schema.String,
+  projectId: Schema.String,
+  teamId: Schema.String,
+  steps: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      name: Schema.String,
+      agentInstanceId: Schema.String,
+      model: Schema.String,
+      brief: Schema.String,
+      dependsOn: Schema.optional(Schema.Array(Schema.String)),
+    }),
+  ),
+  review: Schema.optional(Schema.Struct({ stepId: Schema.String, title: Schema.String })),
+  hardLimits: Schema.optional(
+    Schema.Array(
+      Schema.Struct({ kind: Schema.String, value: Schema.String, stepId: Schema.String }),
+    ),
+  ),
+});
+
+export const TaskDetailTaskRecord = Schema.Struct({
+  taskId: Schema.String,
+  projectId: Schema.String,
+  teamId: Schema.String,
+  dispatchKey: Schema.String,
+  workflowVersionId: Schema.String,
+  executorName: Schema.String,
+  executorVersion: Schema.Number,
+  input: Schema.Record(Schema.String, Schema.String),
+  snapshot: TaskDetailExecutionSnapshot,
+  status: Schema.Literals(["registered", "launched", "completed", "failed"]),
+  runId: Schema.optional(Schema.String),
+  failureReason: Schema.optional(Schema.String),
+  createdAt: Schema.String,
+  updatedAt: Schema.String,
+});
+export type TaskDetailTaskRecord = typeof TaskDetailTaskRecord.Type;
+
+export const TaskDetailResult = Schema.Struct({
+  resultId: Schema.String,
+  taskId: Schema.String,
+  summary: Schema.String,
+  text: Schema.String,
+  savedAt: Schema.String,
+});
+export type TaskDetailResult = typeof TaskDetailResult.Type;
+
+export type TaskDetailStepStatus = "pending" | "running" | "done" | "failed" | "blocked";
+export type TaskDetailStatus = "running" | "awaiting-review" | "done" | "failed";
+export interface TaskDetailSnapshot {
+  readonly taskId: string;
+  readonly title: string;
+  readonly status: TaskDetailStatus;
+  readonly workflowVersion: string;
+  readonly completedSteps: number;
+  readonly totalSteps: number;
+  readonly agentTrail: { readonly available: boolean; readonly reason?: string };
+  readonly graph: {
+    readonly steps: ReadonlyArray<{
+      readonly id: string;
+      readonly title: string;
+      readonly agentName: string;
+      readonly status: TaskDetailStepStatus;
+    }>;
+    readonly edges: ReadonlyArray<{ readonly from: string; readonly to: string }>;
+  };
+  readonly activities: ReadonlyArray<{
+    readonly id: string;
+    readonly kind: "step" | "review" | "dispatch" | "conversation";
+    readonly title: string;
+    readonly time: string;
+    readonly actor: string;
+    readonly stepId: string | null;
+  }>;
+  readonly conversations: ReadonlyArray<{
+    readonly scope: TaskDetailScope;
+    readonly label: string;
+  }>;
+}

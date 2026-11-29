@@ -144,8 +144,29 @@ try {
   await page.getByRole("link", { name: "打开正式交付物" }).click();
   const dialog = page.getByRole("dialog", { name: "正式交付物" });
   for (const value of Object.values(marker)) assert.ok((await dialog.innerText()).includes(value));
+  await dialog.getByRole("button", { name: "关闭" }).click();
+  const followupUrl = `${taskUrl}/messages`;
+  const sent = page.waitForResponse(
+    (reply) => reply.url() === followupUrl && reply.request().method() === "POST",
+  );
+  await page
+    .getByRole("textbox", { name: "发给根节点" })
+    .fill("请从刚才的正式结论中复述两项证据编号，保留完整编号。");
+  await page.getByRole("button", { name: "发送给根节点" }).click();
+  assert.equal((await sent).status(), 200);
+  const history = page.getByRole("list", { name: "根节点与用户对话历史" });
+  await history
+    .getByText("请从刚才的正式结论中复述两项证据编号，保留完整编号。", { exact: true })
+    .waitFor();
+  const lastReply = history.getByRole("listitem").last();
+  for (const value of Object.values(marker))
+    await lastReply.getByText(value, { exact: false }).waitFor({ timeout: 180_000 });
+  const continued = await (await api.get(taskUrl)).json();
+  assert.match(continued.conversation.at(-1).id, /^reply\//);
+  assert.deepEqual(continued.result, task.result);
+  assert.deepEqual(continued.steps, task.steps);
   console.log(
-    `PASS ${selected.provider}: one browser goal, two leaf outputs, root synthesis and durable delivery`,
+    `PASS ${selected.provider}: browser goal, two leaf outputs, durable delivery and root follow-up recalling both outputs`,
   );
 } finally {
   await browser.close();

@@ -62,7 +62,7 @@ it("submits a project goal once and opens its scoped root conversation and saved
   await userEvent.fill(screen.getByRole("textbox", { name: "补充材料（可选）" }), "预算为十万元");
   await userEvent.click(screen.getByRole("button", { name: "交给根节点" }));
   await expect.element(screen.getByRole("heading", { name: "根节点会话" })).toBeVisible();
-  expect(window.location.hash).toBe("#/projects/project-a/tasks/root-task");
+  expect(window.location.hash).toBe("#/projects/project-a/goals/root-task");
   await expect.element(screen.getByText("请补充招聘地区。", { exact: true })).toBeVisible();
   await expect.element(screen.getByRole("region", { name: "子任务进度（只读）" })).toBeVisible();
   expect(screen.container.querySelector('[aria-label="子任务进度（只读）"] textarea')).toBeNull();
@@ -135,4 +135,116 @@ it("recovers a task read and retries a failed root message without changing its 
     requestId: expect.any(String),
   });
   expect(screen.container.querySelector('[aria-label="子任务进度（只读）"] textarea')).toBeNull();
+});
+
+it("reviews the current root goal with authenticated identity, exact requests, retries and reloaded conversation history", async () => {
+  window.history.replaceState({}, "", "/#/projects/project-a/tasks/reviewed-goal");
+  const reviewIds = ["review/evidence/root/sources", "review/evidence/root/quality"];
+  const decisions: Record<string, unknown>[] = [];
+  const reviews = reviewIds.map((stepId) => ({
+    taskId: "reviewed-goal",
+    stepId,
+    attempt: 2,
+    status: "open",
+    assignedReviewerId: "review-owner",
+  }));
+  const conversation = [
+    { id: "goal", role: "user", text: "研究招聘方案", actorId: "goal-author" },
+    { id: "plan/0", role: "assistant", text: "请补充招聘地区。", actorId: "root" },
+    { id: "user/answer", role: "user", text: "上海", actorId: "answer-author" },
+  ];
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (path === "/api/workbench/reviews/decide") {
+      const decision = JSON.parse(String(init?.body));
+      decisions.push(decision);
+      if (decisions.length === 1) throw new TypeError("Connection lost");
+      const record = reviews.find((entry) => entry.stepId === decision.stepId)!;
+      Object.assign(record, {
+        status: decision.decision === "approve" ? "approved" : "returned",
+        decidedByActorId: "signed-in-deputy",
+        reason: decision.reason,
+      });
+      return Response.json({ review: record });
+    }
+    if (path === "/api/workbench/tasks/reviewed-goal/review")
+      return Response.json({
+        currentUserId: "signed-in-deputy",
+        task: {
+          task: {
+            taskId: "reviewed-goal",
+            steps: [
+              { stepId: "evidence", dependsOn: [], executor: "研究岗位" },
+              ...reviewIds.map((stepId) => ({
+                stepId,
+                dependsOn: ["evidence"],
+                executor: "人工审核",
+                reviewerId: "review-owner",
+              })),
+            ],
+          },
+          stepRuns: Object.fromEntries([
+            ["evidence", { status: "succeeded", attempt: 2 }],
+            ...reviews.map((entry) => [
+              entry.stepId,
+              { status: entry.status === "open" ? "waitingReview" : entry.status, attempt: 2 },
+            ]),
+          ]),
+          reviews,
+        },
+      });
+    if (path.endsWith("/goals/reviewed-goal"))
+      return Response.json({
+        taskId: "reviewed-goal",
+        goal: "研究招聘方案",
+        status: "waiting_review",
+        message: "Required review is pending.",
+        result: null,
+        conversation,
+        steps: [{ id: "evidence", status: "succeeded", output: "Internal leaf evidence" }],
+      });
+    return Response.json(project);
+  });
+  {
+    await using screen = await render(<ProductApp />);
+    const first = screen.getByRole("region", { name: `评审 ${reviewIds[0]}`, exact: true });
+    await expect.element(first.getByText(/代办/)).toBeVisible();
+    await userEvent.click(first.getByRole("button", { name: "通过", exact: true }));
+    await expect.element(first.getByRole("alert")).toBeVisible();
+    await userEvent.click(first.getByRole("button", { name: "通过", exact: true }));
+    await expect.element(screen.getByRole("region", { name: "评审历史" })).toBeVisible();
+    const second = screen.getByRole("region", { name: `评审 ${reviewIds[1]}`, exact: true });
+    await userEvent.fill(second.getByRole("textbox", { name: "退回原因（必填）" }), "核实来源");
+    await userEvent.selectOptions(second.getByRole("combobox", { name: "返工目标" }), "evidence");
+    await userEvent.click(second.getByRole("button", { name: "退回", exact: true }));
+    await expect.element(screen.getByText("核实来源", { exact: true })).toBeVisible();
+    expect(decisions[0]).toEqual(decisions[1]);
+    expect(decisions[1]).toMatchObject({
+      taskId: "reviewed-goal",
+      stepId: reviewIds[0],
+      attempt: 2,
+      requestId: expect.any(String),
+    });
+    expect(decisions[2]).toMatchObject({
+      stepId: reviewIds[1],
+      attempt: 2,
+      decision: "return",
+      returnToStepId: "evidence",
+      requestId: expect.any(String),
+    });
+    expect(decisions[2]!.requestId).not.toBe(decisions[1]!.requestId);
+    expect(decisions.every((entry) => !("actorId" in entry))).toBe(true);
+  }
+  await using screen = await render(<ProductApp />);
+  const rootConversation = screen.getByRole("region", { name: "根节点会话" });
+  await expect
+    .element(rootConversation.getByText("请补充招聘地区。", { exact: true }))
+    .toBeVisible();
+  await expect.element(rootConversation.getByText("上海", { exact: true })).toBeVisible();
+  expect((await rootConversation.element()).textContent).not.toContain("Internal leaf evidence");
+  await expect
+    .element(
+      screen.getByRole("region", { name: "评审历史" }).getByText("核实来源", { exact: true }),
+    )
+    .toBeVisible();
 });

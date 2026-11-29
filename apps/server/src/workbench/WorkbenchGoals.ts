@@ -28,6 +28,7 @@ import {
   GoalError,
   goalKey,
   openGoalStore,
+  recordGoalMessage,
   type GoalState,
 } from "./WorkbenchGoalStore.ts";
 
@@ -269,6 +270,12 @@ const make = Effect.gen(function* () {
       task = yield* change(taskId, (state) => {
         state.messages.find((item) => item.requestId === message.requestId)!.handled = true;
         state.message = response;
+        recordGoalMessage(state, {
+          id: `reply/${message.requestId}`,
+          role: "assistant",
+          text: response,
+          actorId: root.id,
+        });
       });
     }
     if (task.status === "completed") return;
@@ -315,6 +322,12 @@ const make = Effect.gen(function* () {
         }));
         state.revision = context.revision;
         state.message = plan.message;
+        recordGoalMessage(state, {
+          id: `plan/${state.round}`,
+          role: "assistant",
+          text: plan.message,
+          actorId: root.id,
+        });
         state.planSaved = !plan.needsInput;
         state.status = plan.needsInput ? "waiting_input" : "running";
         for (const item of state.messages)
@@ -521,7 +534,7 @@ const make = Effect.gen(function* () {
       state.status = "saving";
       state.message = "Saving the formal result. Reply here to retry if saving fails.";
     });
-    yield* io(() => store.complete(taskId, result));
+    yield* io(() => store.complete(taskId, result, root.id));
   });
 
   const wake = Effect.fn("WorkbenchGoals.wake")(function* (taskId: string) {
@@ -539,9 +552,9 @@ const make = Effect.gen(function* () {
             Effect.gen(function* () {
               const needsPlan = yield* io(() => !review.getTask(taskId));
               yield* change(taskId, (state) => {
-                state.status = "failed";
+                state.status = state.result ? "completed" : "failed";
                 state.message = error.message;
-                if (needsPlan) {
+                if (needsPlan && !state.result) {
                   state.planSaved = false;
                   delete state.executionContext;
                 }
@@ -590,22 +603,44 @@ const make = Effect.gen(function* () {
     }),
     get: Effect.fn("WorkbenchGoals.get")(function* (projectId, taskId) {
       const task = yield* scopedTask(projectId, taskId);
-      const { taskId: id, goal, status, message, result, steps } = task;
-      return { taskId: id, goal, status, message, result, steps };
+      const { taskId: id, goal, status, message, result, steps, conversation } = task;
+      return {
+        taskId: id,
+        goal,
+        status,
+        message,
+        result,
+        steps,
+        ...(conversation && { conversation }),
+        ...(active.has(taskId) &&
+          task.messages.some((entry) => !entry.handled) && { replyPending: true }),
+      };
     }),
-    message: Effect.fn("WorkbenchGoals.message")(function* (projectId, taskId, _actor, input) {
+    message: Effect.fn("WorkbenchGoals.message")(function* (projectId, taskId, actor, input) {
       yield* scopedTask(projectId, taskId);
       if (!input.text.trim() || !input.requestId.trim())
         return yield* invalid("A nonblank message and requestId are required.");
       yield* change(taskId, (state) => {
         const existing = state.messages.find((item) => item.requestId === input.requestId);
-        if (existing && existing.text !== input.text)
+        if (
+          existing &&
+          (existing.text !== input.text ||
+            (existing.actorId !== undefined && existing.actorId !== actor))
+        )
           throw new GoalError({
             status: 409,
             code: "idempotency_conflict",
             message: "This requestId already belongs to a different message.",
           });
-        if (!existing) state.messages.push({ ...input, handled: false });
+        if (!existing) {
+          state.messages.push({ ...input, handled: false, actorId: actor });
+          recordGoalMessage(state, {
+            id: `user/${input.requestId}`,
+            role: "user",
+            text: input.text,
+            actorId: actor,
+          });
+        }
       });
       yield* wake(taskId);
       return { taskId };

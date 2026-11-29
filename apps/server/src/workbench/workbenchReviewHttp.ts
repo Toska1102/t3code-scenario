@@ -37,14 +37,17 @@ const authenticateAdmin = Effect.gen(function* () {
 
 const respond = Effect.fn("WorkbenchReviewHttp.respond")(
   (action: () => WorkbenchReviewAppResponse<unknown>) =>
-    Effect.try({ try: action, catch: (error) => error }).pipe(
+    Effect.try({
+      try: action,
+      catch: (cause) => ({ _tag: "ReviewOperationFailed" as const, cause }),
+    }).pipe(
       Effect.map((response) =>
         HttpServerResponse.jsonUnsafe(response.body, {
           status: response.status,
           headers: { "cache-control": "no-store" },
         }),
       ),
-      Effect.catch((error) => failEnvironmentInternal("internal_error", error)),
+      Effect.catch((error) => failEnvironmentInternal("internal_error", error.cause)),
     ),
 );
 

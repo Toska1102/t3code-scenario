@@ -251,6 +251,7 @@ import * as Workbench from "./workbench/bootstrap.ts";
 import { layerWorkbenchAgentConnections } from "./workbench/workbenchAgentConnections.ts";
 import * as WorkbenchOrganization from "./workbench/organization.ts";
 import * as WorkbenchReview from "./workbench/reviewRoutes.ts";
+import * as WorkbenchTaskDetail from "./workbench/taskDetailRoutes.ts";
 import * as WorkbenchGoals from "./workbench/goals.ts";
 import * as NetService from "@t3tools/shared/Net";
 import * as RelayClient from "@t3tools/shared/relayClient";
@@ -921,6 +922,7 @@ const layerMakeRoutes = Layer.mergeAll(
     layerWorkbenchAgentConnections,
     WorkbenchOrganization.layer.pipe(Layer.provide(SqlitePersistence.layerConfig)),
     WorkbenchReview.layer,
+    WorkbenchTaskDetail.layer,
     WorkbenchGoals.layer,
     ServerHttp.layerOtlpTracesProxyRoute,
     ServerHttp.layerDesktopReadinessProofRoute,

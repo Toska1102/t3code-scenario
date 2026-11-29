@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import { ProductModal } from "../product-shell/ProductModal";
 import type { Project } from "./productClient";
 import { RootGoalComposer } from "./RootGoalComposer";
+import { RootGoalReview } from "./RootGoalReview";
 import {
   hasSavedResult,
   isRootSuccess,
@@ -38,7 +39,7 @@ export function RootGoalTask({ project, taskId }: { project: Project; taskId: st
         if (controller.signal.aborted) return;
         setSnapshot(value);
         setError(undefined);
-        complete = isRootSuccess(value.status) && hasSavedResult(value.result);
+        complete = isRootSuccess(value.status) && hasSavedResult(value.result) && !value.replyPending;
       } catch (cause) {
         if (!controller.signal.aborted)
           setError(cause instanceof Error ? cause.message : "无法读取任务，请重试。");
@@ -115,19 +116,36 @@ export function RootGoalTask({ project, taskId }: { project: Project; taskId: st
           </section>
           <div className="product-detail-grid">
             <div className="root-goal-section">
-              <section className="product-card root-goal-section">
+              <section className="product-card root-goal-section" aria-label="根节点会话">
                 <h2>根节点会话</h2>
-                <p className="product-muted">根节点最新回复</p>
-                {snapshot.message ? (
+                {snapshot.conversation?.length ? (
+                  <ol className="root-goal-steps" aria-label="根节点与用户对话历史">
+                    {snapshot.conversation.map((entry) => (
+                      <li key={entry.id}>
+                        <p className="product-muted">
+                          {entry.role === "user" ? "用户" : "根节点"} · {entry.actorId}
+                        </p>
+                        <p className="root-goal-copy">{entry.text}</p>
+                      </li>
+                    ))}
+                  </ol>
+                ) : snapshot.message ? (
                   <RootGoalContent value={snapshot.message} />
                 ) : (
                   <p>根节点尚未回复。可以补充材料，或刷新查看进展。</p>
                 )}
+                {snapshot.conversation?.length &&
+                snapshot.message !== snapshot.conversation.at(-1)?.text ? (
+                  <div className="product-muted" role="status">
+                    <RootGoalContent value={snapshot.message} />
+                  </div>
+                ) : null}
                 <p className="product-muted">
                   缺材料、岗位不可执行、分支失败或保存失败时，请在下方向根节点补充信息或请求恢复当前任务，复用仍有效的产出。人工评审须由指定评审人在评审面板处理，对话消息不能代替评审记录。
                 </p>
               </section>
               {!error && <RootGoalComposer project={project} taskId={taskId} onSent={refresh} />}
+              <RootGoalReview snapshot={snapshot} onChanged={refresh} />
             </div>
             <section className="product-card root-goal-section" aria-label="子任务进度（只读）">
               <h2>子任务进度（只读）</h2>

@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useId, useState } from "react";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import type { WorkbenchReviewRecord } from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore";
 import { affectedDownstream, findOpenReview, statusLabel } from "./workbenchReviewUi.logic";
@@ -6,7 +7,9 @@ import type { ReviewDiagramStep } from "./workbenchReviewUi.logic";
 import "./workbenchReview.css";
 
 export interface ReviewDecision {
+  stepId: string;
   attempt: number;
+  requestId: string;
   decision: "approve" | "return";
   reason: string;
   returnToStepId?: string;
@@ -14,21 +17,51 @@ export interface ReviewDecision {
 
 export type ReviewActionError = { code: string; message: string };
 
-export function ReviewDecisionForm(props: {
+interface ReviewDecisionFormProps {
   taskId: string;
+  stepId?: string;
   steps: readonly ReviewDiagramStep[];
   reviews: readonly WorkbenchReviewRecord[];
   currentUserId: string;
   onDecide: (input: ReviewDecision) => Promise<void>;
-}) {
-  const reviewStep =
-    props.steps.find((step) => step.status === "waitingReview") ??
-    props.steps.find((step) => step.reviewerId !== undefined);
-  const openReview = reviewStep ? findOpenReview(props.reviews, reviewStep.stepId) : undefined;
+}
+
+export function ReviewDecisionForm(props: ReviewDecisionFormProps) {
+  const reviewStep = props.stepId
+    ? props.steps.find((step) => step.stepId === props.stepId)
+    : (props.steps.find((step) => step.status === "waitingReview") ??
+      props.steps.find((step) => step.reviewerId !== undefined));
+  const openReview = reviewStep
+    ? findOpenReview(props.reviews, reviewStep.stepId, reviewStep.attempt)
+    : undefined;
+  return (
+    <ReviewDecisionFields
+      key={JSON.stringify([
+        props.taskId,
+        reviewStep?.stepId,
+        openReview?.attempt,
+        props.currentUserId,
+      ])}
+      {...props}
+      reviewStep={reviewStep}
+    />
+  );
+}
+
+function ReviewDecisionFields(
+  props: ReviewDecisionFormProps & { reviewStep: ReviewDiagramStep | undefined },
+) {
+  const { reviewStep } = props;
+  const openReview = reviewStep
+    ? findOpenReview(props.reviews, reviewStep.stepId, reviewStep.attempt)
+    : undefined;
   const [reason, setReason] = useState("");
   const [target, setTarget] = useState("");
   const [error, setError] = useState<ReviewActionError | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
+  const [pending, setPending] = useState<ReviewDecision | null>(null);
+  const fieldId = useId();
 
   if (!reviewStep) {
     return (
@@ -44,7 +77,9 @@ export function ReviewDecisionForm(props: {
       .sort((a, b) => b.attempt - a.attempt)[0];
     return (
       <section className="review-decision" aria-label="评审">
-        <h3>复核审核建议</h3>
+        <h3>
+          {reviewStep.executor} · {reviewStep.stepId}
+        </h3>
         {record ? (
           <dl className="review-record">
             <dt>状态</dt>
@@ -86,35 +121,60 @@ export function ReviewDecisionForm(props: {
   const isDeputy = openReview.assignedReviewerId !== props.currentUserId;
 
   const submit = async (decision: "approve" | "return") => {
+    if (submitting || submitted) return;
     setError(null);
     setSubmitting(true);
     try {
-      await props.onDecide({
+      const input = pending ?? {
+        stepId: openReview.stepId,
         attempt: openReview.attempt,
+        requestId: SecureRandom.uuidV4Unsafe(),
         decision,
         reason,
         ...(decision === "return" ? { returnToStepId: target } : {}),
-      });
+      };
+      setPending(input);
+      await props.onDecide(input);
+      setSubmitted(true);
     } catch (caught) {
-      setError(caught as ReviewActionError);
+      const failure =
+        caught && typeof caught === "object" && "code" in caught && "message" in caught
+          ? (caught as ReviewActionError)
+          : {
+              code: "network_error",
+              message: caught instanceof Error ? caught.message : "连接中断，请重试原操作。",
+            };
+      if (
+        [
+          "invalid_request",
+          "blank_reason",
+          "invalid_return_target",
+          "review_not_open",
+          "idempotency_conflict",
+        ].includes(failure.code)
+      )
+        setPending(null);
+      setError(failure);
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <section className="review-decision" aria-label="评审">
+    <section className="review-decision" aria-label={`评审 ${reviewStep.stepId}`}>
       <h3>
-        复核审核建议 <span className="review-attempt">#{openReview.attempt}</span>
+        {reviewStep.executor} · {reviewStep.stepId}{" "}
+        <span className="review-attempt">#{openReview.attempt}</span>
         {isDeputy ? (
           <span className="review-deputy">代办 · 指定负责人 {openReview.assignedReviewerId}</span>
         ) : null}
       </h3>
+      <p className="review-note">当前操作人 {props.currentUserId}</p>
       <div className="review-actions">
         <button
           type="button"
           className="review-approve"
-          disabled={submitting}
+          disabled={submitting || submitted || pending?.decision === "return"}
           onClick={() => submit("approve")}
         >
           通过
@@ -122,24 +182,32 @@ export function ReviewDecisionForm(props: {
         <button
           type="button"
           className="review-return"
-          disabled={submitting || reason.trim().length === 0 || target.length === 0}
+          disabled={
+            submitting ||
+            submitted ||
+            pending?.decision === "approve" ||
+            reason.trim().length === 0 ||
+            target.length === 0
+          }
           onClick={() => submit("return")}
         >
           退回
         </button>
       </div>
       <div className="review-fields">
-        <label htmlFor="review-reason">退回原因（必填）</label>
+        <label htmlFor={`${fieldId}-reason`}>退回原因（必填）</label>
         <textarea
-          id="review-reason"
+          id={`${fieldId}-reason`}
+          disabled={submitting || submitted || pending !== null}
           value={reason}
           required
           onChange={(event) => setReason(event.target.value)}
           placeholder="说明这条产出为什么需要返工"
         />
-        <label htmlFor="review-target">返工目标</label>
+        <label htmlFor={`${fieldId}-target`}>返工目标</label>
         <select
-          id="review-target"
+          id={`${fieldId}-target`}
+          disabled={submitting || submitted || pending !== null}
           value={target}
           required
           onChange={(event) => setTarget(event.target.value)}

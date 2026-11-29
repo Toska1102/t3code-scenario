@@ -8,6 +8,7 @@ export interface ReviewDiagramStep {
   dependsOn: readonly string[];
   executor: string;
   status: WorkbenchStepStatus;
+  attempt?: number;
   /** Set on review steps; the decision form anchors on it. */
   reviewerId?: string;
 }
@@ -114,6 +115,12 @@ export function affectedDownstream(
 export function findOpenReview(
   reviews: readonly WorkbenchReviewRecord[],
   stepId: string,
+  attempt?: number,
 ): WorkbenchReviewRecord | undefined {
-  return reviews.find((record) => record.stepId === stepId && record.status === "open");
+  return reviews.find(
+    (record) =>
+      record.stepId === stepId &&
+      record.status === "open" &&
+      (attempt === undefined || record.attempt === attempt),
+  );
 }
