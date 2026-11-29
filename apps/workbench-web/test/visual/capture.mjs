@@ -881,48 +881,55 @@ if (values["audit-only"]) {
       await leafProgress.waitFor();
       NodeAssert.equal(await leafProgress.locator("textarea,form").count(), 0);
     });
-    await check("manual-task-result-and-root-conversation", "#/projects/recruiting", async (page) => {
-      await page
-        .getByRole("link", { name: "查看结果", exact: true })
-        .and(page.locator('[href="#/projects/recruiting/tasks/task-1?section=results"]'))
-        .click();
-      NodeAssert.equal(new URL(page.url()).hash, "#/projects/recruiting/tasks/task-1?section=results");
-      await waitForTaskDetail(page);
+    await check(
+      "manual-task-result-and-root-conversation",
+      "#/projects/recruiting",
+      async (page) => {
+        await page
+          .getByRole("link", { name: "查看结果", exact: true })
+          .and(page.locator('[href="#/projects/recruiting/tasks/task-1?section=results"]'))
+          .click();
+        NodeAssert.equal(
+          new URL(page.url()).hash,
+          "#/projects/recruiting/tasks/task-1?section=results",
+        );
+        await waitForTaskDetail(page);
 
-      const results = page.getByRole("region", { name: "任务结果", exact: true });
-      await results.getByRole("button", { name: "打开", exact: true }).click();
-      const preview = page.getByRole("dialog", { name: resultFileName, exact: true });
-      await preview.getByText(resultText, { exact: false }).waitFor();
-      await preview.getByRole("button", { name: "关闭", exact: true }).click();
-      const downloadEvent = page.waitForEvent("download");
-      await results.getByRole("button", { name: "下载", exact: true }).click();
-      const download = await downloadEvent;
-      NodeAssert.equal(download.suggestedFilename(), resultFileName);
-      NodeAssert.deepEqual(await NodeFSP.readFile(await download.path()), resultFile);
+        const results = page.getByRole("region", { name: "任务结果", exact: true });
+        await results.getByRole("button", { name: "打开", exact: true }).click();
+        const preview = page.getByRole("dialog", { name: resultFileName, exact: true });
+        await preview.getByText(resultText, { exact: false }).waitFor();
+        await preview.getByRole("button", { name: "关闭", exact: true }).click();
+        const downloadEvent = page.waitForEvent("download");
+        await results.getByRole("button", { name: "下载", exact: true }).click();
+        const download = await downloadEvent;
+        NodeAssert.equal(download.suggestedFilename(), resultFileName);
+        NodeAssert.deepEqual(await NodeFSP.readFile(await download.path()), resultFile);
 
-      const conversations = page.locator(".task-conversations");
-      await page.locator('[data-step-id="step-review"]').click();
-      await page.getByRole("button", { name: "查看步骤记录", exact: true }).click();
-      await conversations.getByText(leafMessage, { exact: true }).waitFor();
-      NodeAssert.equal(await conversations.locator("input,textarea,form").count(), 0);
-      await conversations
-        .getByRole("combobox", { name: "切换会话", exact: true })
-        .selectOption({ label: "根节点会话" });
-      const composer = conversations.getByRole("form", { name: "根节点消息", exact: true });
-      await composer.getByRole("textbox", { name: "发给根节点", exact: true }).fill(followUpText);
-      const responseEvent = page.waitForResponse(
-        (response) =>
-          new URL(response.url()).pathname.endsWith("/tasks/task-1/root-conversation/messages") &&
-          response.request().method() === "POST",
-      );
-      await composer.getByRole("button", { name: "发送给根节点", exact: true }).click();
-      const response = await responseEvent;
-      NodeAssert.equal(response.status(), 202);
-      const input = response.request().postDataJSON();
-      NodeAssert.ok(input.requestId);
-      NodeAssert.deepEqual(input, { requestId: input.requestId, text: followUpText });
-      await conversations.getByText(followUpText, { exact: true }).waitFor();
-    });
+        const conversations = page.locator(".task-conversations");
+        await page.locator('[data-step-id="step-review"]').click();
+        await page.getByRole("button", { name: "查看步骤记录", exact: true }).click();
+        await conversations.getByText(leafMessage, { exact: true }).waitFor();
+        NodeAssert.equal(await conversations.locator("input,textarea,form").count(), 0);
+        await conversations
+          .getByRole("combobox", { name: "切换会话", exact: true })
+          .selectOption({ label: "根节点会话" });
+        const composer = conversations.getByRole("form", { name: "根节点消息", exact: true });
+        await composer.getByRole("textbox", { name: "发给根节点", exact: true }).fill(followUpText);
+        const responseEvent = page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname.endsWith("/tasks/task-1/root-conversation/messages") &&
+            response.request().method() === "POST",
+        );
+        await composer.getByRole("button", { name: "发送给根节点", exact: true }).click();
+        const response = await responseEvent;
+        NodeAssert.equal(response.status(), 202);
+        const input = response.request().postDataJSON();
+        NodeAssert.ok(input.requestId);
+        NodeAssert.deepEqual(input, { requestId: input.requestId, text: followUpText });
+        await conversations.getByText(followUpText, { exact: true }).waitFor();
+      },
+    );
     await check(
       "workflow-edit-focus-and-validation",
       "#/projects/recruiting/workflows/resume/versions/1",

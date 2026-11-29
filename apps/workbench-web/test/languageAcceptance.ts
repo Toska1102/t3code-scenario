@@ -1,15 +1,32 @@
+import { createServer, type ViteDevServer } from "vite-plus";
 import type { BrowserCommandContext } from "vite-plus/test/node";
 import * as NodeAssert from "node:assert/strict";
 
 declare module "vite-plus/test/browser" {
   interface BrowserCommands {
-    verifyWorkbenchLanguage(): Promise<void>;
+    startWorkbenchLanguageServer(): Promise<string>;
+    stopWorkbenchLanguageServer(): Promise<void>;
+    verifyWorkbenchLanguage(origin: string): Promise<void>;
   }
 }
 
+let server: ViteDevServer | undefined;
+
 export const languageCommands = {
-  async verifyWorkbenchLanguage(context: BrowserCommandContext) {
-    const origin = new URL(context.page.url()).origin;
+  async startWorkbenchLanguageServer() {
+    server = await createServer({
+      root: new URL("../", import.meta.url).pathname,
+      server: { host: "127.0.0.1", port: 0, hmr: false },
+      logLevel: "error",
+    });
+    await server.listen();
+    return server.resolvedUrls!.local[0]!;
+  },
+  async stopWorkbenchLanguageServer() {
+    await server?.close();
+    server = undefined;
+  },
+  async verifyWorkbenchLanguage(context: BrowserCommandContext, origin: string) {
     const browser = context.context.browser()!;
     const contextProfile = await browser.newContext({ locale: "zh-CN" });
     await using _cleanup = { [Symbol.asyncDispose]: () => contextProfile.close() };

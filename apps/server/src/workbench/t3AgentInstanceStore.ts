@@ -203,7 +203,9 @@ async function mergeEnvironment(
     environment.push({ name, value, sensitive: secret });
   }
   return environment.concat(
-    current.filter((variable) => !baselineByName.has(variable.name) && !draftNames.has(variable.name)),
+    current.filter(
+      (variable) => !baselineByName.has(variable.name) && !draftNames.has(variable.name),
+    ),
   );
 }
 
@@ -363,7 +365,9 @@ export function createT3AgentInstanceStore(deps: T3AgentInstanceStoreDeps): Agen
               driver: driverKind,
               ...(enabledChanged ? { enabled: instance.enabled } : {}),
               ...(launchChanged
-                ? { config: launchToConfig(driver, current?.config, instance.launch, before.launch) }
+                ? {
+                    config: launchToConfig(driver, current?.config, instance.launch, before.launch),
+                  }
                 : {}),
               ...(environmentChanged
                 ? {

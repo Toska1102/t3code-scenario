@@ -199,6 +199,7 @@ it.effect("preserves a Settings write that commits while Workbench is preparing 
         secretProviders: {
           [oldReference.provider]: {
             kind: SecretProviderKind.make("one_password"),
+            label: "Fixture vault",
             config: { account: "fixture" },
           },
         },
@@ -223,7 +224,7 @@ it.effect("preserves a Settings write that commits while Workbench is preparing 
         deltas: { read: async () => emptyWorkbenchAgentDeltas(), write: async () => {} },
       }),
     });
-    const workbenchSave = yield* Effect.tryPromise(() =>
+    const workbenchSave = yield* Effect.promise(() =>
       service.saveInstance(instanceId, {
         launch: { executable: "workbench-codex", args: "--profile original" },
         envVars: [
@@ -239,7 +240,9 @@ it.effect("preserves a Settings write that commits while Workbench is preparing 
       yield* Effect.raceFirst(
         Effect.promise(() => reachedWrite.promise),
         Fiber.join(workbenchSave).pipe(
-          Effect.andThen(Effect.die("Workbench save completed before reaching the settings write.")),
+          Effect.andThen(
+            Effect.die("Workbench save completed before reaching the settings write."),
+          ),
         ),
       );
       yield* settings.updateProviderInstance(

@@ -267,123 +267,135 @@ it.effect("a broken formal delivery does not block recovery of unrelated complet
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect("the dispatch watcher retries a busy result save and a busy task commit on the same run", () =>
-  Effect.gen(function* () {
-    const { store, directory } = yield* harness();
-    const path = yield* Path.Path;
-    const ended = yield* Deferred.make<WorkflowRun>();
-    const saveBlocked = yield* Deferred.make<void>();
-    const commitBlocked = yield* Deferred.make<WorkbenchSavedReceipt>();
-    const completed = yield* Deferred.make<WorkbenchSavedReceipt>();
-    const busy = new SqlError({ reason: new LockTimeoutError({ cause: new Error("SQLite busy") }) });
-    let blockSave = false;
-    let blockCommit = true;
-    let starts = 0;
-    let finalizations = 0;
-    const storeLayer = Layer.succeed(WorkbenchDispatchStore, store);
-    const files = WorkbenchFiles.layerAt({ storageRoot: path.join(directory, "files") }).pipe(
-      Layer.updateService(WorkbenchFiles.WorkbenchFileTasks, (tasks) => ({
-        ...tasks,
-        complete: (receipt) =>
-          Effect.suspend(() => {
-            if (!blockCommit) return tasks.complete(receipt);
-            blockCommit = false;
-            return Effect.die(busy);
-          }),
-      })),
-      Layer.provide(layerTasks),
-      Layer.provide(storeLayer),
-      Layer.provide(
-        Layer.mock(ProjectRepository.ProjectRepository)({
-          findById: () =>
+it.effect(
+  "the dispatch watcher retries a busy result save and a busy task commit on the same run",
+  () =>
+    Effect.gen(function* () {
+      const { store, directory } = yield* harness();
+      const path = yield* Path.Path;
+      const ended = yield* Deferred.make<WorkflowRun>();
+      const saveBlocked = yield* Deferred.make<void>();
+      const commitBlocked = yield* Deferred.make<WorkbenchSavedReceipt>();
+      const completed = yield* Deferred.make<WorkbenchSavedReceipt>();
+      const busy = new SqlError({
+        reason: new LockTimeoutError({ cause: new Error("SQLite busy") }),
+      });
+      let blockSave = false;
+      let blockCommit = true;
+      let starts = 0;
+      let finalizations = 0;
+      const storeLayer = Layer.succeed(WorkbenchDispatchStore, store);
+      const files = WorkbenchFiles.layerAt({ storageRoot: path.join(directory, "files") }).pipe(
+        Layer.updateService(WorkbenchFiles.WorkbenchFileTasks, (tasks) => ({
+          ...tasks,
+          complete: (receipt) =>
             Effect.suspend(() => {
-              if (!blockSave) return Effect.succeed({ id: "proj-1" } as never);
-              blockSave = false;
-              return Effect.fail(
-                new ProjectRepository.ProjectRepositoryError({ operation: "findById", cause: busy }),
-              );
+              if (!blockCommit) return tasks.complete(receipt);
+              blockCommit = false;
+              return Effect.die(busy);
             }),
-        }),
-      ),
-    );
-    const observedFiles = Layer.effect(
-      WorkbenchFiles.WorkbenchFiles,
-      Effect.map(WorkbenchFiles.WorkbenchFiles, (service) => ({
-        ...service,
-        finalize: (command) =>
-          Effect.suspend(() => {
-            finalizations++;
-            return service.finalize(command);
-          }).pipe(
-            Effect.tapError((error) => {
-              assert.isTrue(error.retryable);
-              return Deferred.succeed(saveBlocked, undefined);
-            }),
-            Effect.tap((outcome) => {
-              assert.equal(outcome.receipt.state, "saved");
-              if (outcome.committed) return Deferred.succeed(completed, outcome.receipt);
-              assert.isTrue(outcome.retryable);
-              return Deferred.succeed(commitBlocked, outcome.receipt);
-            }),
-          ),
-      } satisfies WorkbenchFiles.WorkbenchFiles["Service"])),
-    ).pipe(Layer.provide(files));
-    const context = yield* Layer.build(
-      workbenchDispatchLayer.pipe(
+        })),
+        Layer.provide(layerTasks),
         Layer.provide(storeLayer),
-        Layer.provide(everyCapabilityHolds),
-        Layer.provide(observedFiles),
         Layer.provide(
-          Layer.succeed(Workflows.Workflows, {
-            ...Workflows.off,
-            start: () => Effect.sync(() => {
-              starts++;
-              return { runId: "run" };
-            }),
-            waitFor: () => Deferred.await(ended),
+          Layer.mock(ProjectRepository.ProjectRepository)({
+            findById: () =>
+              Effect.suspend(() => {
+                if (!blockSave) return Effect.succeed({ id: "proj-1" } as never);
+                blockSave = false;
+                return Effect.fail(
+                  new ProjectRepository.ProjectRepositoryError({
+                    operation: "findById",
+                    cause: busy,
+                  }),
+                );
+              }),
           }),
         ),
-      ),
-    );
-    const dispatch = Context.get(context, WorkbenchDispatch);
-    const { task } = yield* dispatch.dispatch({
-      dispatchKey: "retry-delivery",
-      form: [],
-      input,
-      snapshot: snapshot(),
-      submittedBy: "owner",
-    });
-    blockSave = true;
-    yield* Deferred.succeed(ended, {
-      runId: "run",
-      workflow: task.executorName,
-      version: task.executorVersion,
-      title: "Result",
-      status: "completed",
-      detail: null,
-      result: { summary: "Report", text: "Generated output" },
-      pauses: 0,
-      retired: false,
-      resumesAt: null,
-      parentRunId: null,
-      parentStep: null,
-      startedAt: task.createdAt,
-      updatedAt: task.updatedAt,
-      endedAt: task.updatedAt,
-    });
-    yield* Deferred.await(saveBlocked);
-    assert.equal((yield* store.get(task.taskId)).status, "launched");
-    yield* TestClock.adjust("100 millis");
-    const saved = yield* Deferred.await(commitBlocked);
-    assert.equal((yield* store.get(task.taskId)).status, "launched");
-    assert.isUndefined(yield* store.result(task.taskId));
-    yield* TestClock.adjust("200 millis");
-    assert.deepEqual(yield* Deferred.await(completed), saved);
-    assert.equal((yield* store.get(task.taskId)).status, "completed");
-    assert.equal((yield* store.result(task.taskId))?.text, "Generated output");
-    assert.equal(starts, 1);
-    assert.equal(finalizations, 3);
-  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+      );
+      const observedFiles = Layer.effect(
+        WorkbenchFiles.WorkbenchFiles,
+        Effect.map(
+          WorkbenchFiles.WorkbenchFiles,
+          (service) =>
+            ({
+              ...service,
+              finalize: (command) =>
+                Effect.suspend(() => {
+                  finalizations++;
+                  return service.finalize(command);
+                }).pipe(
+                  Effect.tapError((error) => {
+                    assert.isTrue(error.retryable);
+                    return Deferred.succeed(saveBlocked, undefined);
+                  }),
+                  Effect.tap((outcome) => {
+                    assert.equal(outcome.receipt.state, "saved");
+                    if (outcome.committed) return Deferred.succeed(completed, outcome.receipt);
+                    assert.isTrue(outcome.retryable);
+                    return Deferred.succeed(commitBlocked, outcome.receipt);
+                  }),
+                ),
+            }) satisfies WorkbenchFiles.WorkbenchFiles["Service"],
+        ),
+      ).pipe(Layer.provide(files));
+      const context = yield* Layer.build(
+        workbenchDispatchLayer.pipe(
+          Layer.provide(storeLayer),
+          Layer.provide(everyCapabilityHolds),
+          Layer.provide(observedFiles),
+          Layer.provide(
+            Layer.succeed(Workflows.Workflows, {
+              ...Workflows.off,
+              start: () =>
+                Effect.sync(() => {
+                  starts++;
+                  return { runId: "run" };
+                }),
+              waitFor: () => Deferred.await(ended),
+            }),
+          ),
+        ),
+      );
+      const dispatch = Context.get(context, WorkbenchDispatch);
+      const { task } = yield* dispatch.dispatch({
+        dispatchKey: "retry-delivery",
+        form: [],
+        input,
+        snapshot: snapshot(),
+        submittedBy: "owner",
+      });
+      blockSave = true;
+      yield* Deferred.succeed(ended, {
+        runId: "run",
+        workflow: task.executorName,
+        version: task.executorVersion,
+        title: "Result",
+        status: "completed",
+        detail: null,
+        result: { summary: "Report", text: "Generated output" },
+        pauses: 0,
+        retired: false,
+        resumesAt: null,
+        parentRunId: null,
+        parentStep: null,
+        startedAt: task.createdAt,
+        updatedAt: task.updatedAt,
+        endedAt: task.updatedAt,
+      });
+      yield* Deferred.await(saveBlocked);
+      assert.equal((yield* store.get(task.taskId)).status, "launched");
+      yield* TestClock.adjust("100 millis");
+      const saved = yield* Deferred.await(commitBlocked);
+      assert.equal((yield* store.get(task.taskId)).status, "launched");
+      assert.isUndefined(yield* store.result(task.taskId));
+      yield* TestClock.adjust("200 millis");
+      assert.deepEqual(yield* Deferred.await(completed), saved);
+      assert.equal((yield* store.get(task.taskId)).status, "completed");
+      assert.equal((yield* store.result(task.taskId))?.text, "Generated output");
+      assert.equal(starts, 1);
+      assert.equal(finalizations, 3);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
 it.effect("a paused provider step stays recoverable and completes after resume", () =>

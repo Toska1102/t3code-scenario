@@ -66,9 +66,7 @@ export function ProductShell({
           )}
         </div>
       </header>
-      <BreadcrumbTarget.Provider value={breadcrumbTarget}>
-        {children}
-      </BreadcrumbTarget.Provider>
+      <BreadcrumbTarget.Provider value={breadcrumbTarget}>{children}</BreadcrumbTarget.Provider>
       {bridge && <DesktopQuitHint />}
       {settingsOpen && <DesktopSettings onClose={() => setSettingsOpen(false)} />}
     </div>

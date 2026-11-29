@@ -50,7 +50,8 @@ export function settingsFixture(
     },
     async updateProviderInstanceConfigs(edits, beforePersist) {
       const next: Record<string, ProviderInstanceConfig> = {};
-      for (const { instanceId, update } of edits) next[instanceId] = await update(current[instanceId]);
+      for (const { instanceId, update } of edits)
+        next[instanceId] = await update(current[instanceId]);
       await beforePersist();
       Object.assign(current, next);
     },
