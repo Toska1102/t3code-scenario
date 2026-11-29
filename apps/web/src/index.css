@@ -3,6 +3,14 @@
 @import "tailwindcss";
 @source "../../workbench-web/src";
 
+.hosted-workbench {
+  --contrast-foreground: #f3f4f7;
+  --contrast-muted-foreground: #9aa8bc;
+  --destructive: #f87171;
+  --success: #6ee7b7;
+  --warning: #fcd34d;
+}
+
 @custom-variant dark (&:is(.dark, .dark *));
 @custom-variant light (&:not(.dark, .dark *));
 /* Window Controls Overlay: active when Electron exposes native titlebar control geometry. */

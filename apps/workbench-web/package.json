@@ -17,6 +17,9 @@
   "dependencies": {
     "@t3tools/contracts": "workspace:*",
     "@t3tools/shared": "workspace:*",
+    "@t3tools/workbench-adapters": "workspace:*",
+    "@t3tools/workbench-contracts": "workspace:*",
+    "@t3tools/workbench-core": "workspace:*",
     "effect": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:"

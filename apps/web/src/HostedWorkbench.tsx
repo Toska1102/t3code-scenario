@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { connectionErrorText } from "@t3tools/client-runtime/connection";
-
 import { EmbeddedWorkbench } from "@t3tools/workbench-web/embedded";
+
+import { HostedEmptyState } from "./components/HostedEmptyState";
 import { Button } from "./components/ui/button";
 import {
   Select,
@@ -19,6 +20,7 @@ const SELECTION_KEY = "t3code:workbench-environment";
 
 export default function HostedWorkbench() {
   const gt = useGT();
+  const messages = useMessages();
   const { isReady, environments } = useEnvironments();
   const [requestedId] = useState(() => window.sessionStorage.getItem(SELECTION_KEY));
   const enabled = environments.filter((environment) => environment.entry.enabled);
@@ -77,9 +79,15 @@ export default function HostedWorkbench() {
           <T>Loading...</T>
         </p>
       ) : selected && binding?.environmentId === selected.environmentId ? (
-        <EmbeddedWorkbench key={selected.environmentId} transport={binding.transport} />
+        <div className="hosted-workbench">
+          <EmbeddedWorkbench key={selected.environmentId} transport={binding.transport} />
+        </div>
       ) : selected ? (
-        <p role="status">{connectionErrorText(selected.connection) ?? gt("Connecting...")}</p>
+        <p role="status">
+          {connectionErrorText(selected.connection, messages) ?? gt("Connecting...")}
+        </p>
+      ) : requestedId === null ? (
+        <HostedEmptyState />
       ) : (
         <p role="status">
           <T>No environments connected.</T>
