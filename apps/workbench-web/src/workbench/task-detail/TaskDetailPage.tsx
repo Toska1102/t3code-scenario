@@ -27,7 +27,8 @@ export interface TaskDetailPageProps {
   readonly reviewSlot?: ReactNode;
   /** Results area owned by the delivery flow; rendered next to the review slot. */
   readonly resultsSlot?: ReactNode;
-  readonly rootConversation?: (snapshot: import("./domain").TaskDetailSnapshot) => ReactNode;
+  readonly rootConversation?: ReactNode;
+  readonly taskListNotice?: ReactNode;
   readonly readOnly?: boolean;
   readonly showNavigation?: boolean;
   readonly refreshToken?: number;
@@ -64,6 +65,7 @@ export function TaskDetailPage({
   reviewSlot,
   resultsSlot,
   rootConversation,
+  taskListNotice,
   readOnly = false,
   showNavigation = true,
   refreshToken = 0,
@@ -366,7 +368,7 @@ export function TaskDetailPage({
                     disabled={!onOpenOrganization}
                     className="rounded-lg border border-[#2A384B] px-3 py-1.5 text-xs hover:bg-[#16233A]"
                   >
-                    组织架构
+                    {t("组织架构", "Organization")}
                   </button>
                 </dd>
               </div>
@@ -383,7 +385,7 @@ export function TaskDetailPage({
           </section>
           <section className="flex min-h-0 flex-1 flex-col p-5">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold">项目任务</h2>
+              <h2 className="text-sm font-semibold">{t("项目任务", "Project tasks")}</h2>
               <button
                 type="button"
                 onClick={onDescribeGoal}
@@ -393,6 +395,7 @@ export function TaskDetailPage({
                 + 描述要做的事
               </button>
             </div>
+            {taskListNotice}
             <ul className="m-0 mt-3 list-none space-y-2 overflow-auto p-0">
               {tasks.map((summary) => {
                 const task = runtimes.get(summary.taskId)?.snapshot ?? summary;
@@ -402,6 +405,7 @@ export function TaskDetailPage({
                     <button
                       type="button"
                       data-task-id={task.taskId}
+                      aria-current={selected ? "true" : undefined}
                       onClick={() => selectTask(task.taskId)}
                       className={cn(
                         "flex w-full items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left",
@@ -413,7 +417,7 @@ export function TaskDetailPage({
                       <span className="min-w-0">
                         <span className="block truncate text-sm font-medium">{task.title}</span>
                         <span className="mt-0.5 block text-xs text-[#9AA8BC]">
-                          {shortTaskId(task.title)}
+                          {shortTaskId(task.title) || `#${task.taskId}`}
                         </span>
                       </span>
                       <span
@@ -435,7 +439,7 @@ export function TaskDetailPage({
         </aside>
         <main className="task-main flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-4 sm:px-6">
           <label className="flex items-center gap-2 py-2 text-sm lg:hidden">
-            项目任务
+            {t("项目任务", "Project tasks")}
             <select
               aria-label={t("项目任务", "Project tasks")}
               value={selectedTaskId}
@@ -443,11 +447,21 @@ export function TaskDetailPage({
             >
               {tasks.map((task) => (
                 <option key={task.taskId} value={task.taskId}>
-                  {task.title}
+                  {task.title} {shortTaskId(task.title) ? "" : `#${task.taskId}`}
                 </option>
               ))}
             </select>
           </label>
+          {taskListNotice && <div className="lg:hidden">{taskListNotice}</div>}
+          {onOpenOrganization && (
+            <button
+              type="button"
+              className="task-project-settings self-start lg:hidden"
+              onClick={onOpenOrganization}
+            >
+              {t("组织架构", "Organization")}
+            </button>
+          )}
           <div className="task-toolbar flex flex-wrap items-center justify-between gap-3 border-b border-[#2A384B] py-4">
             <h2 className="border-b-2 border-cyan-300 pb-4 text-sm font-medium text-cyan-300">
               运行进度 · AgentTrail
@@ -513,8 +527,8 @@ export function TaskDetailPage({
                 <span className="rounded-full border border-emerald-400/60 px-3 py-1 text-xs text-emerald-300">
                   {snapshot.status === "pending-delivery"
                     ? t("待保存正式结果", "Waiting to save formal results")
-                    : TASK_STATUS_LABEL[snapshot.status]} · {snapshot.completedSteps} /{" "}
-                  {snapshot.totalSteps} 步完成
+                    : TASK_STATUS_LABEL[snapshot.status]}{" "}
+                  · {snapshot.completedSteps} / {snapshot.totalSteps} 步完成
                 </span>
               </div>
               <div className="flex min-h-0 flex-1 flex-col">
@@ -648,7 +662,7 @@ export function TaskDetailPage({
                     </nav>
                   )}
                   <ConversationPanel
-                    rootConversation={showRoot && rootConversation ? rootConversation(snapshot) : undefined}
+                    rootConversation={showRoot ? rootConversation : undefined}
                     readOnly={readOnly}
                     conversations={snapshot.conversations}
                     activeScopeKey={activeScopeKey}

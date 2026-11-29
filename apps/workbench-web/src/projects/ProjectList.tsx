@@ -3,37 +3,45 @@ import { useCopy } from "../i18n/LanguageProvider";
 
 import { ResourceMessage } from "../product-shell/ProductShell";
 import { productClient } from "./productClient";
-import { routeHref } from "./productRoutes";
+import { routeHref, type ProjectScope } from "./productRoutes";
 import { useResource } from "./useResource";
 
 export function ProjectList({
-  teamId,
+  scope: { teamId, unassigned },
   onOrganization,
+  refresh,
 }: {
-  teamId: string | null;
+  scope: ProjectScope;
   onOrganization: (teamId: string) => void;
+  refresh: number;
 }) {
   const t = useCopy();
+  const sourceScope = { teamId, ...(unassigned && { unassigned }) };
   const load = useCallback(
     async (signal: AbortSignal) => {
       const [teams, projects] = await Promise.all([
         productClient.teams(signal),
-        productClient.projects(teamId === null ? {} : { teamId }, signal),
+        productClient.projects(
+          teamId === null ? { unassigned: unassigned === true } : { teamId },
+          signal,
+        ),
       ]);
       const team = teams.teams.find((candidate) => candidate.id === teamId);
       if (teamId !== null && !team) throw new Error("此团队不存在，请返回团队首页。");
       return { team, projects: projects.projects };
     },
-    [teamId],
+    [teamId, unassigned],
   );
-  const { resource, retry } = useResource(load);
+  const { resource, retry } = useResource(load, refresh);
   return (
     <main className="product-workspace">
       <div className="product-title-row">
         <h1>
           {resource.status === "ready" && resource.value.team
             ? t("{team}的项目", "Projects for {team}", { team: resource.value.team.name })
-            : t("项目列表", "Projects")}
+            : unassigned
+              ? t("未分配团队的项目", "Projects without a team")
+              : t("项目列表", "Projects")}
         </h1>
         <div className="product-actions">
           {teamId && (
@@ -43,7 +51,7 @@ export function ProjectList({
           )}
           <a
             className="product-button product-primary"
-            href={routeHref({ page: "create", teamId })}
+            href={routeHref({ page: "create", ...sourceScope })}
           >
             {t("新建项目", "New project")}
           </a>
@@ -55,7 +63,9 @@ export function ProjectList({
           {resource.value.projects.map((project) => (
             <article key={project.id} className="product-card">
               <h2>
-                <a href={routeHref({ page: "project", projectId: project.id })}>{project.name}</a>
+                <a href={routeHref({ page: "project", projectId: project.id, sourceScope })}>
+                  {project.name}
+                </a>
               </h2>
               <p className="product-muted">
                 {project.workDirectory ?? t("本地工作目录未设置", "No local working directory")}

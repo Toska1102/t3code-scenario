@@ -758,54 +758,51 @@ it.effect.each([
   "workbench-goal",
   "workbench-root-goal",
   MANUAL_ROOT_CONVERSATION_ORIGIN,
-])(
-  "keeps system workflow sends and internal continuations working for %s",
-  (workflow) => {
-    const harness = makeHarness();
-    return Effect.gen(function* () {
-      const launches = yield* ThreadLaunch.ThreadLaunchService;
-      const threads = yield* ThreadManagement.ThreadManagementService;
-      const launched = yield* launches.launch({
-        ...launchInput({
-          command: "command:system",
-          thread: "thread:system",
-          message: "Initial goal",
-        }),
-        createdBy: "system",
-        creationSource: "server",
-        workflowRun: {
-          environmentId: EnvironmentId.make("environment:local"),
-          runId: "run:workbench",
-          workflow,
-          step: "root",
-        },
-      });
-      const sent = yield* threads.sendToThread({
-        projectId,
-        threadId: launched.threadId,
-        commandId: CommandId.make("command:system-continuation"),
-        messageId: MessageId.make("message:system-continuation"),
-        text: "Continue the workflow",
-        attachments: [],
-        mode: "queue",
-        createdBy: "system",
-        creationSource: "server",
-      });
-      assert.equal(sent.message.createdBy, "system");
-      assert.equal(sent.message.text, "Continue the workflow");
-      assert.equal(
-        (yield* threads.getThreadSnapshot(launched.threadId)).projection.messages.length,
-        2,
-      );
-      yield* threads.dispatch({
-        type: "queue.resume",
-        commandId: CommandId.make("command:system-resume"),
-        threadId: launched.threadId,
-      });
-      assert.isTrue(yield* threads.hasReceipt(CommandId.make("command:system-resume")));
-    }).pipe(Effect.provide(harness.layer));
-  },
-);
+])("keeps system workflow sends and internal continuations working for %s", (workflow) => {
+  const harness = makeHarness();
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const launched = yield* launches.launch({
+      ...launchInput({
+        command: "command:system",
+        thread: "thread:system",
+        message: "Initial goal",
+      }),
+      createdBy: "system",
+      creationSource: "server",
+      workflowRun: {
+        environmentId: EnvironmentId.make("environment:local"),
+        runId: "run:workbench",
+        workflow,
+        step: "root",
+      },
+    });
+    const sent = yield* threads.sendToThread({
+      projectId,
+      threadId: launched.threadId,
+      commandId: CommandId.make("command:system-continuation"),
+      messageId: MessageId.make("message:system-continuation"),
+      text: "Continue the workflow",
+      attachments: [],
+      mode: "queue",
+      createdBy: "system",
+      creationSource: "server",
+    });
+    assert.equal(sent.message.createdBy, "system");
+    assert.equal(sent.message.text, "Continue the workflow");
+    assert.equal(
+      (yield* threads.getThreadSnapshot(launched.threadId)).projection.messages.length,
+      2,
+    );
+    yield* threads.dispatch({
+      type: "queue.resume",
+      commandId: CommandId.make("command:system-resume"),
+      threadId: launched.threadId,
+    });
+    assert.isTrue(yield* threads.hasReceipt(CommandId.make("command:system-resume")));
+  }).pipe(Effect.provide(harness.layer));
+});
 
 it.effect.each([undefined, "review", "t3-workbench/other", "workbench-goal-other"])(
   "allows native sends and queue resumes outside the workbench workflows (%s)",

@@ -3,15 +3,17 @@ import { useCopy } from "../i18n/LanguageProvider";
 
 import { ResourceMessage } from "../product-shell/ProductShell";
 import { productClient, type Project } from "./productClient";
-import { routeHref } from "./productRoutes";
+import { routeHref, type ProjectScope } from "./productRoutes";
 import { useResource } from "./useResource";
 
 export function TeamHome({
   onOrganization,
   onCreateTeam,
+  refresh,
 }: {
   onOrganization: (teamId: string) => void;
   onCreateTeam: () => void;
+  refresh: number;
 }) {
   const t = useCopy();
   const load = useCallback(async (signal: AbortSignal) => {
@@ -22,7 +24,7 @@ export function TeamHome({
     ]);
     return { teams: teams.teams, projects: projects.projects, summary };
   }, []);
-  const { resource, retry } = useResource(load);
+  const { resource, retry } = useResource(load, refresh);
   return (
     <main className="product-home">
       <div className="product-title-row">
@@ -81,7 +83,7 @@ export function TeamHome({
                   <p className="product-muted">
                     {team.description || t("暂无团队说明。", "No team description.")}
                   </p>
-                  <ProjectLinks projects={projects} />
+                  <ProjectLinks projects={projects} scope={{ teamId: team.id }} />
                   <footer className="product-actions">
                     <a
                       className="product-button product-primary"
@@ -119,7 +121,14 @@ export function TeamHome({
               <h2>{t("未分配团队的项目", "Projects without a team")}</h2>
               <ProjectLinks
                 projects={resource.value.projects.filter((project) => project.teamId === null)}
+                scope={{ teamId: null, unassigned: true }}
               />
+              <a
+                className="product-button"
+                href={routeHref({ page: "projects", teamId: null, unassigned: true })}
+              >
+                {t("查看未分配项目", "View unassigned projects")}
+              </a>
             </section>
           )}
           <a className="product-all-projects" href={routeHref({ page: "projects", teamId: null })}>
@@ -131,13 +140,13 @@ export function TeamHome({
   );
 }
 
-function ProjectLinks({ projects }: { projects: Project[] }) {
+function ProjectLinks({ projects, scope }: { projects: Project[]; scope: ProjectScope }) {
   const t = useCopy();
   return projects.length ? (
     <ul className="product-project-links">
       {projects.map((project) => (
         <li key={project.id}>
-          <a href={routeHref({ page: "project", projectId: project.id })}>
+          <a href={routeHref({ page: "project", projectId: project.id, sourceScope: scope })}>
             <span aria-hidden="true">▱</span>
             {project.name}
           </a>

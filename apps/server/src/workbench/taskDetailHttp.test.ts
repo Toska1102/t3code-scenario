@@ -108,14 +108,17 @@ it.effect(
           key: undefined,
           token: "review-wait",
           schemaJson: "{}",
-          requestJson: JSON.stringify({ kind: "review", data: {
-            reviewId: "approval",
-            stepId: "draft",
-            taskId: "task-025",
-            attempt: 2,
-            output: "Second attempt output",
-            files: [{ materialId: "report-id", name: "Report.txt" }],
-          } }),
+          requestJson: JSON.stringify({
+            kind: "review",
+            data: {
+              reviewId: "approval",
+              stepId: "draft",
+              taskId: "task-025",
+              attempt: 2,
+              output: "Second attempt output",
+              files: [{ materialId: "report-id", name: "Report.txt" }],
+            },
+          }),
           watchJson: null,
           deadline: null,
         });
@@ -347,7 +350,10 @@ it.effect(
           },
         });
         expect(snapshot.activities.map((activity) => activity.stepId)).toEqual([
-          "draft", "publish", null, null,
+          "draft",
+          "publish",
+          null,
+          null,
         ]);
         expect(
           snapshot.conversations.map(
@@ -580,7 +586,9 @@ it.effect(
           status: "completed",
         });
         const unsaved = yield* get("project-a");
-        expect(yield* Effect.promise(() => unsaved.json())).toMatchObject({ status: "pending-delivery" });
+        expect(yield* Effect.promise(() => unsaved.json())).toMatchObject({
+          status: "pending-delivery",
+        });
         const formalResult = {
           resultId: "result/task-025",
           taskId: "task-025",

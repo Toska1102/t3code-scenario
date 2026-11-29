@@ -10,8 +10,10 @@ export const ProjectActivityTask = Schema.Struct({
   kind: Schema.Literals(["goal", "manual"]),
   id: Schema.String,
   title: Schema.String,
+  status: Schema.String,
   statusLabel: Schema.String,
-  needsReview: Schema.Boolean,
+  hasOpenReview: Schema.Boolean,
+  pendingReviews: Schema.Array(Schema.Struct({ stepId: Schema.String, attempt: Schema.Number })),
   workflow: Schema.NullOr(WorkflowLink),
   plan: Schema.NullOr(Schema.Struct({ stepCount: Schema.Number })),
 });

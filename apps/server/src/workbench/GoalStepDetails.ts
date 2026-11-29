@@ -87,18 +87,23 @@ const make = Effect.gen(function* () {
         const startedAt = turn?.startedAt;
         const nativeActivity = threads.nativeActivity;
         const native =
-          turn?.threadId && turn.turnId && turn.environment === undefined &&
-          goal.executionContext && nativeActivity
+          turn?.threadId &&
+          turn.turnId &&
+          turn.environment === undefined &&
+          goal.executionContext &&
+          nativeActivity
             ? yield* projects.find(goal.projectId, goal.executionContext.project).pipe(
-                Effect.flatMap((nativeProjectId) => nativeProjectId
-                  ? nativeActivity({
-                      projectId: nativeProjectId,
-                      threadId: turn.threadId,
-                      turnId: turn.turnId,
-                      environmentId: null,
-                      stepId,
-                    })
-                  : Effect.succeed([])),
+                Effect.flatMap((nativeProjectId) =>
+                  nativeProjectId
+                    ? nativeActivity({
+                        projectId: nativeProjectId,
+                        threadId: turn.threadId,
+                        turnId: turn.turnId,
+                        environmentId: null,
+                        stepId,
+                      })
+                    : Effect.succeed([]),
+                ),
                 Effect.orElseSucceed(() => []),
               )
             : [];
@@ -115,17 +120,17 @@ const make = Effect.gen(function* () {
           activities: [
             ...(saved && turn?.threadId
               ? [
-                {
-                  id: `${saved.key}/${saved.activity.attempt}/${step.status}`,
-                  kind: "step" as const,
-                  title: step.message ?? `内部线程运行 · ${step.status}`,
-                  time:
-                    startedAt === undefined
-                      ? "时间未记录"
-                      : DateTime.formatIso(DateTime.makeUnsafe(startedAt)),
-                  actor: "T3",
-                  stepId,
-                },
+                  {
+                    id: `${saved.key}/${saved.activity.attempt}/${step.status}`,
+                    kind: "step" as const,
+                    title: step.message ?? `内部线程运行 · ${step.status}`,
+                    time:
+                      startedAt === undefined
+                        ? "时间未记录"
+                        : DateTime.formatIso(DateTime.makeUnsafe(startedAt)),
+                    actor: "T3",
+                    stepId,
+                  },
                 ]
               : []),
             ...native,

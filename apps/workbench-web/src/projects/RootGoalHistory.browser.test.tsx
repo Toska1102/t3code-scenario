@@ -25,8 +25,10 @@ it("opens selectable step history from the real project task entry", async () =>
             kind: "goal",
             id: "goal-history",
             title: "验证历史的目标",
+            status: "completed",
             statusLabel: "已完成",
-            needsReview: false,
+            hasOpenReview: false,
+            pendingReviews: [],
             workflow: null,
             plan: { stepCount: 2 },
           },
@@ -88,8 +90,8 @@ it("opens selectable step history from the real project task entry", async () =>
     throw new Error(`Unexpected request: ${path}`);
   });
   await using screen = await render(<ProductApp />);
-  await expect.element(screen.getByRole("link", { name: /验证历史的目标/ })).toBeVisible();
-  await userEvent.click(screen.getByRole("link", { name: /验证历史的目标/ }));
+  await userEvent.click(screen.getByRole("link", { name: /查看结果/ }));
+  await expect.element(screen.getByRole("region", { name: "任务结果" })).toHaveFocus();
   await expect.element(screen.getByRole("heading", { name: "任务详情 · 研究项目" })).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "查看子任务 1" }));
   const detail = screen.getByRole("region", { name: "子任务 1 · 第 2 次尝试" });

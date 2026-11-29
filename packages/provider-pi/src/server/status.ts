@@ -276,12 +276,15 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
   const { slashCommands, skills } = parsePiDiscoveredCommands(commandsData);
   const commands = recordField(commandsData, "commands");
   const agentTrail = launchArgs.some((arg) => arg === "--no-extensions" || arg === "-ne")
-    ? "extensions_disabled" as const
+    ? ("extensions_disabled" as const)
     : Array.isArray(commands)
-      ? commands.some((command) =>
-          recordString(command, "source") === "extension" &&
-          /^agent-?trail$/i.test(recordString(command, "name") ?? ""),
-        ) ? "reported" as const : "not_reported" as const
+      ? commands.some(
+          (command) =>
+            recordString(command, "source") === "extension" &&
+            /^agent-?trail$/i.test(recordString(command, "name") ?? ""),
+        )
+        ? ("reported" as const)
+        : ("not_reported" as const)
       : undefined;
   const textGenerationModelSlugs = yield* Fiber.join(textGenerationModelSlugsFiber);
   // Pi lists only models of providers it holds credentials for, including extension, virtual and

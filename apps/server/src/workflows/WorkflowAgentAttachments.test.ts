@@ -106,7 +106,10 @@ it.effect(
           });
         yield* files.remove({ projectId: "project", actor, materialId: material.materialId });
         const received: (readonly ChatAttachment[])[] = [];
-        const origins = new Map<string, NonNullable<Parameters<ThreadLaunchService["Service"]["launch"]>[0]["workflowRun"]>>();
+        const origins = new Map<
+          string,
+          NonNullable<Parameters<ThreadLaunchService["Service"]["launch"]>[0]["workflowRun"]>
+        >();
         const threads = WorkflowAgentThreads.layer.pipe(
           Layer.provide(
             Layer.mergeAll(
@@ -117,12 +120,15 @@ it.effect(
               }),
               Layer.mock(ThreadManagementService)({
                 getThreadShell: (threadId) =>
-                  Effect.sync(() => ({
-                    projectId: "runtime-project",
-                    deletedAt: null,
-                    workflowRun: origins.get(threadId),
-                    modelSelection: { instanceId: "provider", model: "test" },
-                  }) as never),
+                  Effect.sync(
+                    () =>
+                      ({
+                        projectId: "runtime-project",
+                        deletedAt: null,
+                        workflowRun: origins.get(threadId),
+                        modelSelection: { instanceId: "provider", model: "test" },
+                      }) as never,
+                  ),
                 sendToThread: (request) =>
                   Effect.sync(() => {
                     received.push(request.attachments ?? []);
@@ -164,11 +170,19 @@ it.effect(
           const agents = yield* WorkflowAgents;
           let dispatchThread: string | undefined;
           for (const taskId of ["dispatch-task", "goal-task", "manual-root-task"]) {
-            const workflow = taskId === "manual-root-task" ? MANUAL_ROOT_CONVERSATION_ORIGIN :
-              taskId === "dispatch-task" ? WORKBENCH_EXECUTOR_NAME : "workbench";
+            const workflow =
+              taskId === "manual-root-task"
+                ? MANUAL_ROOT_CONVERSATION_ORIGIN
+                : taskId === "dispatch-task"
+                  ? WORKBENCH_EXECUTOR_NAME
+                  : "workbench";
             const input = {
               key: taskId,
-              origin: { runId: taskId, workflow, step: taskId === "manual-root-task" ? "root" : "execute" },
+              origin: {
+                runId: taskId,
+                workflow,
+                step: taskId === "manual-root-task" ? "root" : "execute",
+              },
               title: taskId,
               prompt: "Read the attachment",
               outputSchema: undefined,
@@ -194,7 +208,9 @@ it.effect(
             if (taskId === "manual-root-task") {
               assert.notEqual(turn.threadId, dispatchThread);
               const followup = { ...input, key: `${taskId}/followup`, thread: turn.threadId };
-              const refusal = yield* agents.start({ ...followup, thread: dispatchThread }).pipe(Effect.flip);
+              const refusal = yield* agents
+                .start({ ...followup, thread: dispatchThread })
+                .pipe(Effect.flip);
               assert.include(refusal.reason, "Internal workbench threads");
               const continued = yield* agents.start(followup);
               assert.equal(continued.threadId, turn.threadId);

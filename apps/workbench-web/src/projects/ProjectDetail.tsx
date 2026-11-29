@@ -2,6 +2,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -14,10 +15,11 @@ import { createWorkbenchFilesClient } from "../files/filesClient";
 import { createMaterialsDraftController } from "../files/materialsDraftController";
 import type { WorkflowMaterial } from "../../../../packages/workbench-contracts/src/project/types";
 import { productClient } from "./productClient";
-import type { ProductMounts, WorkflowLink } from "./productMounts";
-import { routeHref, type TaskSection } from "./productRoutes";
+import type { ProductMounts, ProjectTask, WorkflowLink } from "./productMounts";
+import { routeHref, type TaskDestination } from "./productRoutes";
 import { useResource } from "./useResource";
 import { RootGoalComposer } from "./RootGoalComposer";
+import { projectTaskRoute, useProjectTasks } from "./useProjectTasks";
 
 import { WorkflowRuntimeSetup } from "./WorkflowRuntimeSetup";
 
@@ -31,9 +33,15 @@ export function ProjectDetail({
   mounts,
   onOrganization,
   onSettings,
+  focusTasks,
+  focusTaskId,
+  refresh,
 }: {
   projectId: string;
   workflowSelection?: WorkflowLink;
+  focusTasks?: boolean;
+  focusTaskId?: string | undefined;
+  refresh: number;
   mounts: ProductMounts;
   onOrganization: (teamId: string) => void;
   onSettings: () => void;
@@ -49,16 +57,11 @@ export function ProjectDetail({
     },
     [projectId],
   );
-  const { resource, retry } = useResource(load);
-  const loadActivity = useCallback(
-    async (signal: AbortSignal) => {
-      return (mounts.loadProjectActivity ?? productClient.projectActivity)(projectId, signal);
-    },
-    [projectId, mounts.loadProjectActivity],
-  );
-  const activity = useResource(loadActivity);
+  const { resource, retry } = useResource(load, refresh);
+  const activity = useProjectTasks(projectId, mounts.loadProjectActivity);
   const [reviewsOnly, setReviewsOnly] = useState(false);
   const taskSection = useRef<HTMLElement>(null);
+  const taskToFocus = useRef<HTMLAnchorElement>(null);
   const workflowSection = useRef<HTMLElement>(null);
   const workflows = activity.resource.status === "ready" ? activity.resource.value.workflows : [];
   const selected =
@@ -92,14 +95,30 @@ export function ProjectDetail({
       });
     }
   }
+  const pendingList = useRef<HTMLUListElement>(null);
+  const ready = resource.status === "ready" && activity.resource.status === "ready";
+  useLayoutEffect(() => {
+    if (focusTasks && ready) ((focusTaskId && taskToFocus.current) || taskSection.current)?.focus();
+  }, [focusTasks, focusTaskId, ready]);
+  useLayoutEffect(() => {
+    if (reviewsOnly) pendingList.current?.focus();
+  }, [reviewsOnly]);
   const tasks = activity.resource.status === "ready" ? activity.resource.value.tasks : [];
-  const pending = tasks.filter((task) => task.needsReview);
-  function taskLink(task: (typeof tasks)[number], section?: TaskSection) {
+  const pending = tasks.flatMap((task) =>
+    (task.pendingReviews ?? []).map((review) => ({ task, ...review })),
+  );
+  const tasksByVersion = new Map<string, ProjectTask[]>();
+  for (const task of tasks) {
+    if (!task.workflow) continue;
+    const key = JSON.stringify([task.workflow.id, task.workflow.version]);
+    const calls = tasksByVersion.get(key) ?? [];
+    calls.push(task);
+    tasksByVersion.set(key, calls);
+  }
+  function taskLink(task: ProjectTask, destination?: TaskDestination) {
     return routeHref({
-      page: task.kind === "goal" ? "goal-task" : "task",
-      projectId,
-      taskId: task.id,
-      ...(section ? { section } : {}),
+      ...projectTaskRoute(projectId, task),
+      ...(destination ? { destination } : {}),
     });
   }
   return (
@@ -156,8 +175,10 @@ export function ProjectDetail({
                   className="product-badge"
                   onClick={() => workflowSection.current?.focus()}
                 >
-                  {new Set(activity.resource.value.workflows.map((workflow) => workflow.id)).size}{" "}
-                  个任务工作流
+                  {t("{count} 个任务工作流", "Workflows: {count}", {
+                    count: new Set(activity.resource.value.workflows.map((workflow) => workflow.id))
+                      .size,
+                  })}
                 </button>
               </>
             ) : (
@@ -176,7 +197,14 @@ export function ProjectDetail({
                 <h2>{t("项目任务", "Project tasks")}</h2>
                 {activity.resource.status === "ready" &&
                   (pending.length === 1 ? (
-                    <a className="product-pending" href={taskLink(pending[0]!, "review")}>
+                    <a
+                      className="product-pending"
+                      href={taskLink(pending[0]!.task, {
+                        section: "review",
+                        stepId: pending[0]!.stepId,
+                        attempt: pending[0]!.attempt,
+                      })}
+                    >
                       {t("待我处理 · {count} 条", "Needs my attention · {count}", { count: 1 })}
                     </a>
                   ) : (
@@ -196,25 +224,55 @@ export function ProjectDetail({
                   ))}
               </div>
               <ResourceMessage resource={activity.resource} retry={activity.retry} />
-              {activity.resource.status === "ready" && (
+              {activity.resource.status === "ready" && reviewsOnly && (
+                <ul
+                  ref={pendingList}
+                  tabIndex={-1}
+                  className="product-task-list"
+                  aria-label={t("待我处理 · {count} 条", "Needs my attention · {count}", {
+                    count: pending.length,
+                  })}
+                >
+                  {pending.map(({ task, stepId, attempt }) => (
+                    <li key={JSON.stringify([task.kind, task.id, stepId, attempt])}>
+                      <a href={taskLink(task, { section: "review", stepId, attempt })}>
+                        #{task.id} {task.title} · {stepId} ·{" "}
+                        {t("尝试 {attempt}", "Attempt {attempt}", { attempt })}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {activity.resource.status === "ready" && !reviewsOnly && tasks.length > 0 && (
                 <ul className="product-task-list">
-                  {(reviewsOnly ? pending : tasks).map((task) => {
+                  {tasks.map((task) => {
                     const taskHref = taskLink(task);
+                    const review =
+                      task.pendingReviews?.length === 1 ? task.pendingReviews[0] : undefined;
+                    const reviewDestination = task.hasOpenReview
+                      ? taskLink(task, { section: "review", ...review })
+                      : undefined;
                     return (
                       <li key={`${task.kind}:${task.id}`}>
                         <div className="product-title-row">
-                          <a href={taskHref}>
+                          <a
+                            ref={task.id === focusTaskId ? taskToFocus : undefined}
+                            href={taskHref}
+                          >
                             <small>#{task.id}</small> {task.title}{" "}
                             <span
-                              className={`product-badge ${task.needsReview ? "product-pending" : ""}`}
+                              className={`product-badge ${task.hasOpenReview ? "product-pending" : ""}`}
                             >
                               {task.statusLabel === "待保存正式结果"
                                 ? t("待保存正式结果", "Waiting to save formal results")
                                 : task.statusLabel}
                             </span>
                           </a>
-                          <a className="product-task-action" href={taskLink(task, task.needsReview ? "review" : "results")}>
-                            {task.needsReview
+                          <a
+                            className="product-task-action"
+                            href={reviewDestination ?? taskLink(task, { section: "results" })}
+                          >
+                            {reviewDestination
                               ? t("处理评审", "Open review")
                               : t("查看结果", "View results")}{" "}
                             →
@@ -247,9 +305,21 @@ export function ProjectDetail({
               )}
               {activity.resource.status === "ready" &&
                 activity.resource.value.tasks.length === 0 && (
-                  <p className="product-muted product-list-empty">
-                    {t("暂无项目任务。", "No project tasks yet.")}
-                  </p>
+                  <div className="product-list-empty">
+                    <p className="product-muted">{t("暂无项目任务。", "No project tasks yet.")}</p>
+                    {resource.value.project.teamId ? (
+                      <a
+                        className="product-button"
+                        href={routeHref({ page: "assistant", projectId })}
+                      >
+                        {t("描述要做的事", "Describe what to do")}
+                      </a>
+                    ) : (
+                      <button className="product-button" onClick={onSettings}>
+                        {t("项目设置", "Project settings")}
+                      </button>
+                    )}
+                  </div>
                 )}
             </section>
           </section>
@@ -281,14 +351,8 @@ export function ProjectDetail({
             {activity.resource.status === "ready" && (
               <div className="product-workflow-grid">
                 {activity.resource.value.workflows.map((workflow) => {
-                  const tasks =
-                    activity.resource.status === "ready"
-                      ? activity.resource.value.tasks.filter(
-                          (task) =>
-                            task.workflow?.id === workflow.id &&
-                            task.workflow?.version === workflow.version,
-                        )
-                      : [];
+                  const calls =
+                    tasksByVersion.get(JSON.stringify([workflow.id, workflow.version])) ?? [];
                   return (
                     <article
                       key={`${workflow.id}:${workflow.version}`}
@@ -346,14 +410,11 @@ export function ProjectDetail({
                           </a>
                         )}
                       </div>
-                      {tasks.length > 0 && (
+                      {calls.length > 0 && (
                         <div className="product-workflow-tasks">
-                          <small>调用此流程 · {tasks.length} 个任务</small>
-                          {tasks.map((task) => (
-                            <a
-                              key={task.id}
-                              href={routeHref({ page: "task", projectId, taskId: task.id })}
-                            >
+                          <small>调用此流程 · {calls.length} 个任务</small>
+                          {calls.map((task) => (
+                            <a key={task.id} href={taskLink(task)}>
                               #{task.id} {task.title}
                             </a>
                           ))}

@@ -10,29 +10,40 @@ import { createTaskDetailClient } from "../workbench/task-detail/httpAdapter";
 import { TaskDetailPage } from "../workbench/task-detail/TaskDetailPage";
 import type { TaskDetailSnapshot } from "../workbench/task-detail/domain";
 import { productClient } from "./productClient";
-import type { ProductMountContext } from "./productMounts";
+import type { ProductMounts, ProjectTask, TaskMountContext } from "./productMounts";
+import { projectTaskRoute, useProjectTasks } from "./useProjectTasks";
+import { TaskDestinationSection } from "./TaskDestinationSection";
 import { RootGoalTask } from "./RootGoalTask";
 import { ManualRootConversation } from "./ManualRootConversation";
 import { RootGoalReview } from "./RootGoalReview";
-import { routeHref, type TaskSection } from "./productRoutes";
-import { TaskSection as TaskSectionTarget } from "./TaskSection";
+import { routeHref } from "./productRoutes";
 import { useResource } from "./useResource";
+
+function projectTaskStatus(task: ProjectTask): TaskDetailSnapshot["status"] {
+  if (task.hasOpenReview) return "awaiting-review";
+  if (task.status === "pending_delivery") return "pending-delivery";
+  if (task.status === "completed") return "done";
+  if (task.status === "failed" || task.status === "cancelled") return "failed";
+  return "running";
+}
 
 export function ManualTask({
   project,
   taskId,
-  section,
   navigate,
   onClose,
+  destination,
   openAgents,
   openOrganization,
-}: ProductMountContext & {
-  taskId: string;
-  section?: TaskSection;
+  loadProjectActivity,
+}: TaskMountContext & {
   openAgents: () => void;
   openOrganization: (teamId: string) => void;
+  loadProjectActivity?: ProductMounts["loadProjectActivity"];
 }) {
+  const t = useCopy();
   const client = useMemo(() => createTaskDetailClient(project.id), [project.id]);
+  const activity = useProjectTasks(project.id, loadProjectActivity);
   const [liveSnapshot, setLiveSnapshot] = useState<TaskDetailSnapshot>();
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
@@ -46,18 +57,16 @@ export function ManualTask({
           throw cause;
         return { kind: "goal" as const };
       }
-      const [tasks, version, team] = await Promise.all([
-        client.tasks(signal),
-        client.version(taskId, signal),
-        project.teamId
-          ? productClient
-              .teams(signal)
-              .then(({ teams }) => teams.find((entry) => entry.id === project.teamId))
-          : undefined,
-      ]);
-      return { kind: "manual" as const, snapshot, tasks, version, team };
+      const version = await client.version(taskId, signal);
+      const team = version.teamId
+        ? await productClient.teams(signal).then(
+            ({ teams }) => teams.find((entry) => entry.id === version.teamId),
+            () => undefined,
+          )
+        : undefined;
+      return { kind: "manual" as const, snapshot, version, team };
     },
-    [client, project.teamId, taskId],
+    [client, taskId],
   );
   const { resource, retry } = useResource(load);
   if (resource.status !== "ready")
@@ -66,9 +75,25 @@ export function ManualTask({
         <ResourceMessage resource={resource} retry={retry} />
       </main>
     );
-  if (resource.value.kind === "goal") return <RootGoalTask project={project} taskId={taskId} section={section} />;
-  const { tasks, version, team } = resource.value;
+  if (resource.value.kind === "goal")
+    return (
+      <RootGoalTask
+        project={project}
+        taskId={taskId}
+        destination={destination}
+        openOrganization={openOrganization}
+        projectActivity={activity}
+      />
+    );
+  const { version, team } = resource.value;
   const snapshot = liveSnapshot ?? resource.value.snapshot;
+  const projectTasks = activity.resource.status === "ready" ? activity.resource.value.tasks : [];
+  const tasks = projectTasks.map((entry) => ({
+    taskId: entry.id,
+    title: entry.title,
+    status: projectTaskStatus(entry),
+  }));
+  if (!tasks.some((entry) => entry.taskId === taskId)) tasks.unshift(snapshot);
   const pinned = /^(.*)\/v([1-9]\d*)$/.exec(version.workflowVersionId);
   const workflow = pinned
     ? { projectId: project.id, workflowId: pinned[1]!, version: pinned[2]! }
@@ -78,26 +103,28 @@ export function ManualTask({
       <TaskDetailPage
         projectName={project.name}
         team={{
-          name: team?.name ?? project.teamId ?? "未分配团队",
+          name: team?.name ?? version.teamId ?? t("未分配团队", "No team assigned"),
           description: team?.description ?? "",
         }}
         tasks={tasks}
         selectedTaskId={taskId}
         ports={client.ports}
         readOnly
-        rootConversation={(current) => (
-          <ManualRootConversation key={current.taskId} project={project} snapshot={current} />
-        )}
+        rootConversation={
+          <ManualRootConversation key={taskId} project={project} snapshot={snapshot} />
+        }
         showNavigation={false}
         refreshToken={revision}
         onSnapshot={setLiveSnapshot}
-        onSelectTask={(selected) =>
-          navigate({ page: "task", projectId: project.id, taskId: selected })
-        }
+        onSelectTask={(selected) => {
+          const entry = projectTasks.find((task) => task.id === selected);
+          if (entry && selected !== taskId) navigate(projectTaskRoute(project.id, entry));
+        }}
+        taskListNotice={<ResourceMessage resource={activity.resource} retry={activity.retry} />}
         onBackToProject={onClose}
         onOpenAgentConnections={openAgents}
         onOpenProjectSettings={() => navigate({ page: "settings", projectId: project.id })}
-        {...(project.teamId ? { onOpenOrganization: () => openOrganization(project.teamId!) } : {})}
+        {...(version.teamId ? { onOpenOrganization: () => openOrganization(version.teamId) } : {})}
         onDescribeGoal={() => navigate({ page: "assistant", projectId: project.id })}
         {...(workflow
           ? {
@@ -110,14 +137,21 @@ export function ManualTask({
             }
           : {})}
         reviewSlot={
-          <TaskSectionTarget active={section === "review"}>
-            <RootGoalReview projectId={project.id} snapshot={snapshot} onChanged={refresh} />
-          </TaskSectionTarget>
+          <RootGoalReview
+            projectId={project.id}
+            snapshot={snapshot}
+            onChanged={refresh}
+            destination={destination?.section === "review" ? destination : undefined}
+          />
         }
         resultsSlot={
-          <TaskSectionTarget active={section === "results"}>
-            <TaskOutputs key={taskId} projectId={project.id} snapshot={snapshot} onChanged={refresh} />
-          </TaskSectionTarget>
+          <TaskOutputs
+            key={taskId}
+            projectId={project.id}
+            snapshot={snapshot}
+            active={destination?.section === "results"}
+            onChanged={refresh}
+          />
         }
       />
     </div>
@@ -127,10 +161,12 @@ export function ManualTask({
 function TaskOutputs({
   projectId,
   snapshot,
+  active,
   onChanged,
 }: {
   projectId: string;
   snapshot: TaskDetailSnapshot;
+  active: boolean;
   onChanged: () => void;
 }) {
   const { taskId, status } = snapshot;
@@ -150,8 +186,7 @@ function TaskOutputs({
         (delivery.receipt.projectId !== projectId || delivery.receipt.taskId !== taskId)
       )
         throw new Error("结果不属于当前项目任务。");
-      if (execution && execution.taskId !== taskId)
-        throw new Error("执行结果不属于当前任务。");
+      if (execution && execution.taskId !== taskId) throw new Error("执行结果不属于当前任务。");
       const statuses: readonly string[] = [
         "running",
         "awaiting-review",
@@ -167,7 +202,9 @@ function TaskOutputs({
         throw new Error("结果状态无法识别，请重新读取。");
       return {
         ...delivery,
-        taskStatus: (status === "done" ? "completed" : delivery.taskStatus) as ResultPanelTaskStatus,
+        taskStatus: (status === "done"
+          ? "completed"
+          : delivery.taskStatus) as ResultPanelTaskStatus,
         execution,
       };
     },
@@ -175,8 +212,10 @@ function TaskOutputs({
   );
   const { resource, retry } = useResource(load);
   const waitingForReceipt =
-    status === "pending-delivery" && resource.status === "ready" &&
-    resource.value.taskStatus !== "completed" && !resource.value.receipt;
+    status === "pending-delivery" &&
+    resource.status === "ready" &&
+    resource.value.taskStatus !== "completed" &&
+    !resource.value.receipt;
   useEffect(() => {
     if (!waitingForReceipt) return;
     // The run can finish before the dispatch service writes its delivery receipt.
@@ -190,7 +229,12 @@ function TaskOutputs({
     setFileError(undefined);
     try {
       const result = await files.retry();
-      if (result.receipt && (result.receipt.projectId !== projectId || result.receipt.taskId !== taskId || result.receipt.deliveryId !== deliveryId))
+      if (
+        result.receipt &&
+        (result.receipt.projectId !== projectId ||
+          result.receipt.taskId !== taskId ||
+          result.receipt.deliveryId !== deliveryId)
+      )
         throw new Error("结果不属于当前项目任务。");
       retry();
       onChanged();
@@ -202,17 +246,27 @@ function TaskOutputs({
     }
   }
   const delivery = resource.status === "ready" ? resource.value : undefined;
-  const materials = (snapshot.materialIds ?? []).map((materialId) =>
-    delivery?.materials?.find((entry) => entry.materialId === materialId) ?? { materialId, name: materialId },
+  const materials = (snapshot.materialIds ?? []).map(
+    (materialId) =>
+      delivery?.materials?.find((entry) => entry.materialId === materialId) ?? {
+        materialId,
+        name: materialId,
+      },
   );
   function openFile(materialId: string, download = false) {
-    const file = delivery?.receipt?.files.find((entry) => entry.materialId === materialId) ??
+    const file =
+      delivery?.receipt?.files.find((entry) => entry.materialId === materialId) ??
       materials.find((entry) => entry.materialId === materialId);
     if (file) void fileActions.open(file, download);
   }
   return (
-    <section className="product-card" aria-label={t("任务结果", "Task results")}>
+    <TaskDestinationSection
+      active={active}
+      className="product-card"
+      label={t("任务结果", "Task results")}
+    >
       <h2>{t("任务结果", "Task results")}</h2>
+      {status === "done" && resource.status === "failed" && <p>{t("已完成", "Completed")}</p>}
       {resource.status !== "ready" ? (
         <ResourceMessage resource={resource} retry={retry} />
       ) : (
@@ -229,7 +283,9 @@ function TaskOutputs({
             <section aria-label={t("执行结果（只读）", "Execution result (read-only)")}>
               <h3>{resource.value.execution.summary}</h3>
               <p className="whitespace-pre-wrap">{resource.value.execution.text}</p>
-              <small>{t("保存于 {time}", "Saved at {time}", { time: resource.value.execution.savedAt })}</small>
+              <small>
+                {t("保存于 {time}", "Saved at {time}", { time: resource.value.execution.savedAt })}
+              </small>
             </section>
           )}
         </>
@@ -242,15 +298,15 @@ function TaskOutputs({
           {Object.entries(snapshot.input ?? {}).map(([field, value]) => (
             <div key={field}>
               <dt>{field}</dt>
-              <dd className="whitespace-pre-wrap break-words">{materials.find((file) => file.materialId === value)?.name ?? value}</dd>
+              <dd className="whitespace-pre-wrap break-words">
+                {materials.find((file) => file.materialId === value)?.name ?? value}
+              </dd>
             </div>
           ))}
         </dl>
         <TaskFileList files={materials} onOpen={openFile} onDownload={(id) => openFile(id, true)} />
-        {!materials.length && !Object.keys(snapshot.input ?? {}).length && (
-          <p>{t("无", "None")}</p>
-        )}
+        {!materials.length && !Object.keys(snapshot.input ?? {}).length && <p>{t("无", "None")}</p>}
       </details>
-    </section>
+    </TaskDestinationSection>
   );
 }

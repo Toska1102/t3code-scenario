@@ -43,7 +43,15 @@ export function CapabilityPage({
   const close =
     onClose ??
     (() => {
-      window.location.hash = routeHref({ page: "project", projectId: route.projectId });
+      window.location.hash = routeHref({
+        page: "project",
+        projectId: route.projectId,
+        ...("taskId" in route
+          ? { section: "tasks", focusTaskId: route.taskId }
+          : route.page === "workflow"
+            ? { workflowSelection: { id: route.workflowId, version: route.version } }
+            : {}),
+      });
     });
   if (resource.status !== "ready")
     return (
@@ -130,9 +138,14 @@ function MountedCapability({
     case "new-workflow":
       return mounts.renderNewWorkflow!(context);
     case "task":
-      return mounts.renderTask!({ ...context, taskId: route.taskId, ...(route.section ? { section: route.section } : {}) });
-    case "goal-task":
-      return mounts.renderGoalTask!({ ...context, taskId: route.taskId, ...(route.section ? { section: route.section } : {}) });
+    case "goal-task": {
+      const render = route.page === "task" ? mounts.renderTask! : mounts.renderGoalTask!;
+      return render({
+        ...context,
+        taskId: route.taskId,
+        ...(route.destination ? { destination: route.destination } : {}),
+      });
+    }
     case "dispatch":
       return mounts.renderDispatch!({
         ...context,

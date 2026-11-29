@@ -71,19 +71,23 @@ const make = Effect.gen(function* () {
         threadId: ThreadId.make(target.threadId),
       };
       const runId = RunId.make(target.turnId);
-      const projection = yield* threads
-        .getProjectThreadRecords(address, ["runs", "attempts"], { runIds: [runId] })
-        .pipe(Effect.mapError(failure));
-      const run = projection.runs.find((row) => row.id === runId && row.threadId === target.threadId);
+      const projection = yield* threads.getProjectThreadRecords(address, ["runs", "attempts"], {
+        runIds: [runId],
+      });
+      const run = projection.runs.find(
+        (row) => row.id === runId && row.threadId === target.threadId,
+      );
       if (!run) return [];
       const attempts = projection.attempts.filter((attempt) => attempt.runId === run.id);
       if (attempts.length === 0) return [];
-      const { providerTurns, providerThreads } = yield* threads
-        .getProjectThreadRecords(address, ["providerTurns", "providerThreads"], {
+      const { providerTurns, providerThreads } = yield* threads.getProjectThreadRecords(
+        address,
+        ["providerTurns", "providerThreads"],
+        {
           providerTurnAttemptIds: attempts.map((attempt) => attempt.id),
           providerThreadIds: attempts.map((attempt) => attempt.providerThreadId),
-        })
-        .pipe(Effect.mapError(failure));
+        },
+      );
       const attemptsById = new Map(attempts.map((attempt) => [attempt.id, attempt]));
       const providersById = new Map(providerThreads.map((thread) => [thread.id, thread]));
       return providerTurns.flatMap((turn) => {
@@ -99,27 +103,31 @@ const make = Effect.gen(function* () {
           turn.nodeId !== attempt.rootNodeId ||
           (turn.nativeTurnRef !== null && turn.nativeTurnRef.driver !== provider.driver) ||
           !["pi", "codex", "claudeAgent"].includes(provider.driver)
-        ) return [];
+        )
+          return [];
         const timestamp = turn.completedAt ?? turn.startedAt;
         if (!timestamp) return [];
-        const actor = provider.driver === "pi" ? "Pi" : provider.driver === "codex" ? "Codex" : "Claude Code";
-        return [{
-          id: `native/${target.threadId}/${turn.id}`,
-          kind: "step" as const,
-          title: {
-            pending: "提供方回合 · 待执行",
-            running: "提供方回合 · 运行中",
-            completed: "提供方回合 · 已完成",
-            interrupted: "提供方回合 · 已中断",
-            failed: "提供方回合 · 失败",
-            cancelled: "提供方回合 · 已取消",
-          }[turn.status],
-          time: DateTime.formatIso(timestamp),
-          actor,
-          stepId: target.stepId,
-        }];
+        const actor =
+          provider.driver === "pi" ? "Pi" : provider.driver === "codex" ? "Codex" : "Claude Code";
+        return [
+          {
+            id: `native/${target.threadId}/${turn.id}`,
+            kind: "step" as const,
+            title: {
+              pending: "提供方回合 · 待执行",
+              running: "提供方回合 · 运行中",
+              completed: "提供方回合 · 已完成",
+              interrupted: "提供方回合 · 已中断",
+              failed: "提供方回合 · 失败",
+              cancelled: "提供方回合 · 已取消",
+            }[turn.status],
+            time: DateTime.formatIso(timestamp),
+            actor,
+            stepId: target.stepId,
+          },
+        ];
       });
-    }),
+    }, Effect.mapError(failure)),
     history: Effect.fn("TaskDetailThreads.history")(function* (target, afterPosition = -1) {
       if (target.environmentId !== null) {
         const messages: TaskDetailMessage[] = [];

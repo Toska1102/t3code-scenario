@@ -193,13 +193,19 @@ describe("T3 agent instance store", () => {
         environment: [{ name: "BEFORE", value: reference, sensitive: true }],
       },
     });
-    const service = createT3AgentConnections({ store: createT3AgentInstanceStore(createDeps({ settings })) });
-    const before = (await service.getSnapshot()).instances.find((instance) => instance.instanceId === "codex")!;
+    const service = createT3AgentConnections({
+      store: createT3AgentInstanceStore(createDeps({ settings })),
+    });
+    const before = (await service.getSnapshot()).instances.find(
+      (instance) => instance.instanceId === "codex",
+    )!;
     const after = await service.saveInstance("codex", {
       launch: before.launch,
       envVars: [{ ...before.envVars[0]!, name: "AFTER", previousName: "BEFORE" }],
     });
-    expect(settings.configs().codex?.environment).toEqual([{ name: "AFTER", value: reference, sensitive: true }]);
+    expect(settings.configs().codex?.environment).toEqual([
+      { name: "AFTER", value: reference, sensitive: true },
+    ]);
     expect(after.instances.find((instance) => instance.instanceId === "codex")?.envVars).toEqual([
       { name: "AFTER", value: "••••••••", secret: true },
     ]);
@@ -238,7 +244,11 @@ describe("T3 agent instance store", () => {
     provider = { ...provider, models: [model] };
     const readModel = async () => (await service.getSnapshot()).instances[0]?.models[0];
     expect(await readModel()).toMatchObject({ source: "custom", verified: false, enabled: false });
-    provider = { ...provider, modelDiscoveryCompleted: true, models: [{ ...model, reportedByProvider: true }] };
+    provider = {
+      ...provider,
+      modelDiscoveryCompleted: true,
+      models: [{ ...model, reportedByProvider: true }],
+    };
     expect(await readModel()).toMatchObject({ source: "custom", verified: true, enabled: false });
     await service.setModelEnabled("pi", id, true);
     provider = { ...provider, modelsRetained: true };

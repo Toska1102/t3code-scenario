@@ -306,11 +306,17 @@ it.effect(
         title: "制定招聘计划",
         workflow: null,
         plan: { stepCount: 1 },
-        needsReview: false,
+        pendingReviews: [],
+        hasOpenReview: false,
       });
-      expect(body.tasks.filter((task) => task.needsReview).map((task) => task.id)).toEqual([
-        "manual-old",
+      expect(body.tasks.flatMap((task) => task.pendingReviews)).toEqual([
+        { stepId: "review-1", attempt: 1 },
+        { stepId: "review-2", attempt: 1 },
       ]);
+      expect(body.tasks.find((task) => task.id === "manual-new")).toMatchObject({
+        pendingReviews: [],
+        hasOpenReview: true,
+      });
       expect(body.tasks.find((task) => task.id === "manual-foreign")?.workflow).toBeNull();
       expect(body.tasks.find((task) => task.id === "manual-old")?.workflow).toEqual({
         id: "activity-a",

@@ -34,12 +34,21 @@ describe("AgentConnections secret handling", () => {
     const service = serviceWith(store);
     const snapshot = await service.saveInstance("claude-local", {
       launch: {},
-      envVars: [{ name: "RENAMED_TOKEN", previousName: "ANTHROPIC_API_KEY", value: SECRET_MASK, secret: true }],
+      envVars: [
+        {
+          name: "RENAMED_TOKEN",
+          previousName: "ANTHROPIC_API_KEY",
+          value: SECRET_MASK,
+          secret: true,
+        },
+      ],
     });
-    expect(snapshot.instances.find((instance) => instance.instanceId === "claude-local")?.envVars)
-      .toEqual([{ name: "RENAMED_TOKEN", value: SECRET_MASK, secret: true }]);
-    expect(store.current().find((instance) => instance.instanceId === "claude-local")?.envVars)
-      .toMatchObject([{ name: "RENAMED_TOKEN", value: "sk-placeholder", secret: true }]);
+    expect(
+      snapshot.instances.find((instance) => instance.instanceId === "claude-local")?.envVars,
+    ).toEqual([{ name: "RENAMED_TOKEN", value: SECRET_MASK, secret: true }]);
+    expect(
+      store.current().find((instance) => instance.instanceId === "claude-local")?.envVars,
+    ).toMatchObject([{ name: "RENAMED_TOKEN", value: "sk-placeholder", secret: true }]);
   });
 
   it("rejects masked copies and unknown or non-secret rename sources", async () => {
@@ -50,8 +59,9 @@ describe("AgentConnections secret handling", () => {
       [{ ...retained, name: "NEW_KEY", previousName: "MISSING_KEY" }],
       [{ ...retained, name: "NEW_KEY", previousName: "ANTHROPIC_BASE_URL" }],
     ]) {
-      await expect(service.saveInstance("claude-local", { launch: {}, envVars }))
-        .rejects.toMatchObject({ code: "invalid_env_var", field: "NEW_KEY" });
+      await expect(
+        service.saveInstance("claude-local", { launch: {}, envVars }),
+      ).rejects.toMatchObject({ code: "invalid_env_var", field: "NEW_KEY" });
     }
   });
 

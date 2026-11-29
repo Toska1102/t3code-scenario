@@ -75,7 +75,8 @@ export class AgentConnections {
       if (
         JSON.stringify(instance.envVars) !== JSON.stringify(envVars) ||
         JSON.stringify(instance.launch) !== JSON.stringify(draft.launch)
-      ) delete instance.lastCheck;
+      )
+        delete instance.lastCheck;
       instance.envVars = envVars;
       instance.launch = draft.launch;
     });
@@ -239,7 +240,12 @@ function resolveMaskedEnvVars(saved: AgentEnvVar[], draft: AgentEnvVar[]): Agent
       throw new AgentConnectionError("invalid_env_var", name);
     }
     if (previousName !== undefined && previousName !== name) {
-      if (!stored || moved.has(previousName) || destinations.has(previousName) || original.has(name)) {
+      if (
+        !stored ||
+        moved.has(previousName) ||
+        destinations.has(previousName) ||
+        original.has(name)
+      ) {
         throw new AgentConnectionError("invalid_env_var", name);
       }
       moved.add(previousName);

@@ -5,11 +5,12 @@ export type Resource<Value> =
   | { status: "ready"; value: Value }
   | { status: "failed"; message: string };
 
-export function useResource<Value>(load: (signal: AbortSignal) => Promise<Value>) {
+export function useResource<Value>(load: (signal: AbortSignal) => Promise<Value>, refresh = 0) {
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<{
     load: typeof load;
     attempt: number;
+    refresh: number;
     resource: Resource<Value>;
   }>();
   useEffect(() => {
@@ -17,13 +18,14 @@ export function useResource<Value>(load: (signal: AbortSignal) => Promise<Value>
     void load(controller.signal).then(
       (value) => {
         if (!controller.signal.aborted)
-          setResult({ load, attempt, resource: { status: "ready", value } });
+          setResult({ load, attempt, refresh, resource: { status: "ready", value } });
       },
       (error: unknown) => {
         if (!controller.signal.aborted)
           setResult({
             load,
             attempt,
+            refresh,
             resource: {
               status: "failed",
               message: error instanceof Error ? error.message : "无法加载，请重试。",
@@ -32,7 +34,7 @@ export function useResource<Value>(load: (signal: AbortSignal) => Promise<Value>
       },
     );
     return () => controller.abort();
-  }, [load, attempt]);
+  }, [load, attempt, refresh]);
   const resource: Resource<Value> =
     result?.load === load && result.attempt === attempt ? result.resource : { status: "loading" };
   return { resource, retry: () => setAttempt((value) => value + 1) };

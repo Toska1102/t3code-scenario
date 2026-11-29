@@ -635,6 +635,7 @@ const make = Effect.gen(function* () {
         }));
         if (!plan.needsInput) store.pinPlan(state, context, plan.steps);
         state.revision = context.revision;
+        state.teamId = context.teamId;
         state.message = plan.message;
         recordGoalMessage(state, {
           id: `plan/${state.round}`,
@@ -950,9 +951,11 @@ const make = Effect.gen(function* () {
         materialIds,
         execution,
       } = task;
+      const teamId = task.executionContext?.teamId ?? task.teamId;
       return {
         taskId: id,
         ...(execution && { execution }),
+        ...(teamId && { teamId }),
         goal,
         status,
         message,
@@ -1119,7 +1122,11 @@ const make = Effect.gen(function* () {
     ),
     fail: Effect.fn("GoalExecution.fail")((taskId: string, message: string) =>
       change(taskId, (state) => {
-        state.status = state.result ? "completed" : state.pendingResult ? "pending_delivery" : "failed";
+        state.status = state.result
+          ? "completed"
+          : state.pendingResult
+            ? "pending_delivery"
+            : "failed";
         state.message = message;
       }).pipe(Effect.asVoid),
     ),
@@ -1129,7 +1136,11 @@ const make = Effect.gen(function* () {
           Effect.gen(function* () {
             const needsPlan = yield* io(() => !review.getTask(taskId));
             yield* change(taskId, (state) => {
-              state.status = state.result ? "completed" : state.pendingResult ? "pending_delivery" : "failed";
+              state.status = state.result
+                ? "completed"
+                : state.pendingResult
+                  ? "pending_delivery"
+                  : "failed";
               state.message = error.message;
               if (needsPlan && !state.result && !state.pendingResult) {
                 state.planSaved = false;

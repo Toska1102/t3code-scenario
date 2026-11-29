@@ -1,8 +1,21 @@
+export type ProjectScope = { teamId: string | null; unassigned?: true };
+
+export type TaskDestination =
+  | { section: "results" }
+  | { section: "review"; stepId?: string; attempt?: number };
+
 export type ProductRoute =
   | { page: "home" }
-  | { page: "projects"; teamId: string | null }
-  | { page: "create"; teamId: string | null }
-  | { page: "project"; projectId: string; workflowSelection?: { id: string; version: string } }
+  | ({ page: "projects" } & ProjectScope)
+  | ({ page: "create" } & ProjectScope)
+  | {
+      page: "project";
+      projectId: string;
+      sourceScope?: ProjectScope;
+      section?: "tasks";
+      focusTaskId?: string;
+      workflowSelection?: { id: string; version: string };
+    }
   | { page: "settings"; projectId: string }
   | { page: "assistant" | "new-workflow"; projectId: string }
   | {
@@ -13,11 +26,8 @@ export type ProductRoute =
       dispatchOrigin?: DispatchOrigin;
       stepId?: string;
     }
-  | { page: "task"; projectId: string; taskId: string; section?: TaskSection }
-  | { page: "goal-task"; projectId: string; taskId: string; section?: TaskSection }
+  | { page: "task" | "goal-task"; projectId: string; taskId: string; destination?: TaskDestination }
   | { page: "not-found" };
-
-export type TaskSection = "review" | "results";
 
 export interface DispatchOrigin {
   version: string;
@@ -30,15 +40,22 @@ export function routeHref(route: ProductRoute): string {
     case "home":
       return "#/";
     case "projects":
-      return route.teamId === null ? "#/projects" : `#/teams/${encode(route.teamId)}/projects`;
-    case "create":
-      return `${routeHref({ page: "projects", teamId: route.teamId })}/new`;
+    case "create": {
+      const path =
+        route.teamId === null ? "#/projects" : `#/teams/${encode(route.teamId)}/projects`;
+      return `${path}${route.page === "create" ? "/new" : ""}${route.unassigned ? "?unassigned=true" : ""}`;
+    }
     case "project": {
-      const selected = route.workflowSelection;
-      const query = selected
-        ? `?${new URLSearchParams({ workflow: selected.id, version: selected.version })}`
-        : "";
-      return `#/projects/${encode(route.projectId)}${query}`;
+      const params = new URLSearchParams();
+      if (route.sourceScope?.unassigned) params.set("unassigned", "true");
+      if (route.sourceScope?.teamId) params.set("teamId", route.sourceScope.teamId);
+      if (route.section) params.set("section", route.section);
+      if (route.focusTaskId) params.set("task", route.focusTaskId);
+      if (route.workflowSelection) {
+        params.set("workflow", route.workflowSelection.id);
+        params.set("version", route.workflowSelection.version);
+      }
+      return `#/projects/${encode(route.projectId)}${params.size ? `?${params}` : ""}`;
     }
     case "settings":
     case "assistant":
@@ -57,8 +74,16 @@ export function routeHref(route: ProductRoute): string {
       return `#/projects/${encode(route.projectId)}/workflows/${encode(route.workflowId)}/versions/${encode(route.version)}${route.page === "dispatch" ? "/dispatch" : ""}${query}`;
     }
     case "task":
-    case "goal-task":
-      return `#/projects/${encode(route.projectId)}/${route.page === "task" ? "tasks" : "goals"}/${encode(route.taskId)}${route.section ? `?section=${route.section}` : ""}`;
+    case "goal-task": {
+      const params = new URLSearchParams();
+      const destination = route.destination;
+      if (destination) params.set("section", destination.section);
+      if (destination?.section === "review") {
+        if (destination.stepId) params.set("step", destination.stepId);
+        if (destination.attempt !== undefined) params.set("attempt", String(destination.attempt));
+      }
+      return `#/projects/${encode(route.projectId)}/${route.page === "task" ? "tasks" : "goals"}/${encode(route.taskId)}${params.size ? `?${params}` : ""}`;
+    }
     case "not-found":
       return "#/not-found";
   }
@@ -66,10 +91,12 @@ export function routeHref(route: ProductRoute): string {
 
 export function parseProductRoute(hash: string): ProductRoute {
   try {
-    const [path = "/", query] = (hash.replace(/^#/, "") || "/").split("?");
+    const [path = "/", query] = (hash.replace(/^#/, "") || "/").split("?", 2);
     if (path === "/") return { page: "home" };
-    if (path === "/projects") return { page: "projects", teamId: null };
-    if (path === "/projects/new") return { page: "create", teamId: null };
+    const params = new URLSearchParams(query);
+    const unassigned = params.get("unassigned") === "true" ? { unassigned: true as const } : {};
+    if (path === "/projects") return { page: "projects", teamId: null, ...unassigned };
+    if (path === "/projects/new") return { page: "create", teamId: null, ...unassigned };
     const segments = path.split("/").slice(1).map(decodeURIComponent);
     if (segments[0] === "teams" && segments[1] && segments[2] === "projects") {
       if (segments.length === 3) return { page: "projects", teamId: segments[1] };
@@ -79,12 +106,16 @@ export function parseProductRoute(hash: string): ProductRoute {
     if (segments[0] === "projects" && segments[1]) {
       const projectId = segments[1];
       if (segments.length === 2) {
-        const params = new URLSearchParams(query);
+        const teamId = params.get("teamId");
+        const focusTaskId = params.get("task");
         const id = params.get("workflow");
         const version = params.get("version");
         return {
           page: "project",
           projectId,
+          ...(teamId || unassigned.unassigned ? { sourceScope: { teamId, ...unassigned } } : {}),
+          ...(params.get("section") === "tasks" ? { section: "tasks" } : {}),
+          ...(focusTaskId ? { focusTaskId } : {}),
           ...(id && version && (version === "draft" || /^[1-9]\d*$/.test(version))
             ? { workflowSelection: { id, version } }
             : {}),
@@ -97,16 +128,27 @@ export function parseProductRoute(hash: string): ProductRoute {
       )
         return { page: action, projectId };
       if (segments.length === 4 && (action === "tasks" || action === "goals") && segments[3]) {
-        const section = new URLSearchParams(query).get("section");
+        const section = params.get("section");
+        const stepId = params.get("step");
+        const attempt = Number(params.get("attempt"));
+        const destination: TaskDestination | undefined =
+          section === "results"
+            ? { section }
+            : section === "review"
+              ? {
+                  section,
+                  ...(stepId ? { stepId } : {}),
+                  ...(Number.isSafeInteger(attempt) && attempt > 0 ? { attempt } : {}),
+                }
+              : undefined;
         return {
           page: action === "tasks" ? "task" : "goal-task",
           projectId,
           taskId: segments[3],
-          ...(section === "review" || section === "results" ? { section } : {}),
+          ...(destination ? { destination } : {}),
         };
       }
       if (action === "workflows" && segments[3] && segments[4] === "versions" && segments[5]) {
-        const params = new URLSearchParams(query);
         const fromVersion = params.get("fromVersion");
         const taskId = params.get("fromTask");
         const dispatchOrigin =

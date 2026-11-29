@@ -93,6 +93,9 @@ type PendingDispatch = {
   uploads: Readonly<Record<string, readonly StagedMaterial[]>>;
 };
 
+const decodeConfigured = Schema.decodeUnknownSync(
+  Schema.Record(Schema.String, Schema.Array(Schema.String)),
+);
 const decodeUploads = Schema.decodeUnknownSync(
   Schema.Record(
     Schema.String,
@@ -117,11 +120,7 @@ function readSubmission(key: string): PendingDispatch | undefined {
       // Missing field metadata must not prevent replaying an otherwise valid request.
     }
     const configured =
-      envelope && "configured" in envelope
-        ? Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Array(Schema.String)))(
-            envelope.configured,
-          )
-        : undefined;
+      envelope && "configured" in envelope ? decodeConfigured(envelope.configured) : undefined;
     return { submission, uploads, ...(configured && { configured }) };
   } catch {
     return;

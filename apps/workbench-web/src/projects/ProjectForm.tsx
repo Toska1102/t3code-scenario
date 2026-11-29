@@ -3,18 +3,19 @@ import { useCopy } from "../i18n/LanguageProvider";
 
 import type { Project, Team } from "./productClient";
 import { productClient } from "./productClient";
-import { routeHref } from "./productRoutes";
 import { useUnsavedChanges } from "./useUnsavedChanges";
 
 export function ProjectForm({
   project,
   teams,
   initialTeamId,
+  cancelHref,
   onSaved,
 }: {
   project?: Project | undefined;
   teams: Team[];
   initialTeamId: string | null;
+  cancelHref: string;
   onSaved: (project: Project) => void;
 }) {
   const t = useCopy();
@@ -30,6 +31,9 @@ export function ProjectForm({
     name !== (project?.name ?? "") ||
     teamId !== (project?.teamId ?? initialTeamId ?? "") ||
     directory !== (project?.workDirectory ?? "");
+  const teamChanged = project !== undefined && (teamId || null) !== project.teamId;
+  const directoryChanged =
+    project !== undefined && (directory.trim() || null) !== project.workDirectory;
   useUnsavedChanges(dirty && !savedId);
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -115,6 +119,36 @@ export function ProjectForm({
             </span>
           </label>
         </fieldset>
+        {(teamChanged || directoryChanged) && (
+          <div className="product-field-hint" role="status">
+            {teamChanged && (
+              <p>
+                {teamId
+                  ? t(
+                      "后续派发将按新团队的组织架构、岗位绑定和评审规则校验。若现有流程不兼容，请修订并重新确认。",
+                      "Future dispatches will be validated against the new team's organization, role bindings, and review rules. Revise and reconfirm any incompatible workflows.",
+                    )
+                  : t("再次派发前须选择团队。", "Choose a team before dispatching again.")}
+              </p>
+            )}
+            {directoryChanged && (
+              <p>
+                {directory.trim()
+                  ? t(
+                      "后续派发将使用新的本地工作目录。",
+                      "Future dispatches will use the new local working directory.",
+                    )
+                  : t(
+                      "需要本地文件的流程须先设置工作目录才能派发。",
+                      "Set a working directory before dispatching workflows that need local files.",
+                    )}
+              </p>
+            )}
+            <p>
+              {t("已派发任务保留其运行快照。", "Dispatched tasks keep their execution snapshots.")}
+            </p>
+          </div>
+        )}
         {error && (
           <p className="product-error" role="alert">
             {error}
@@ -123,11 +157,7 @@ export function ProjectForm({
         <footer className="product-actions">
           <a
             className="product-button"
-            href={routeHref(
-              project
-                ? { page: "project", projectId: project.id }
-                : { page: "projects", teamId: initialTeamId },
-            )}
+            href={cancelHref}
             onClick={(event) => {
               if (busy) event.preventDefault();
             }}

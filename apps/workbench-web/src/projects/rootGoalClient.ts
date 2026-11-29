@@ -1,12 +1,22 @@
 import { workbenchFetch } from "../http";
 import { readResponse } from "./productClient";
-import { WorkbenchGoalExecution, WorkbenchPinnedGoalPlan, type WorkbenchGoalMessage, type WorkbenchGoalStepActivity } from "@t3tools/contracts";
+import {
+  WorkbenchGoalExecution,
+  WorkbenchPinnedGoalPlan,
+  type WorkbenchGoalMessage,
+  type WorkbenchGoalStepActivity,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { readTaskHistory } from "../workbench/task-detail/httpAdapter";
 import type { ChatMessage } from "../workbench/task-detail/conversations";
 
+const isExecution = Schema.is(WorkbenchGoalExecution);
+
+const decodePlan = Schema.decodeUnknownSync(WorkbenchPinnedGoalPlan);
+
 export interface RootGoalSnapshot {
   taskId: string;
+  teamId?: string;
   goal: string;
   execution?: typeof WorkbenchGoalExecution.Type;
   status: string;
@@ -53,7 +63,7 @@ export const rootGoalClient = {
         signal,
       }),
     );
-    const plan = Schema.decodeUnknownSync(WorkbenchPinnedGoalPlan)(value);
+    const plan = decodePlan(value);
     if (plan.versionId !== versionId) throw new Error("任务原版本已变化，请刷新任务。");
     return plan;
   },
@@ -125,12 +135,13 @@ export const rootGoalClient = {
       throw new Error("任务数据不完整或不属于当前任务，请重新读取。");
     return {
       taskId: result.taskId,
+      ...(typeof result.teamId === "string" && { teamId: result.teamId }),
       goal: result.goal,
       status: result.status,
       message: result.message,
       result: result.result,
       steps: result.steps,
-      ...(Schema.is(WorkbenchGoalExecution)(result.execution) ? { execution: result.execution } : {}),
+      ...(isExecution(result.execution) ? { execution: result.execution } : {}),
       ...(Array.isArray(result.materialIds) &&
       result.materialIds.every((id) => typeof id === "string")
         ? { materialIds: result.materialIds as string[] }

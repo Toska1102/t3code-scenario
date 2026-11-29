@@ -71,6 +71,7 @@ export function OrganizationMount({
       organization={resource.value.stored.organization}
       {...resource.value.references}
       onClose={onClose}
+      onLoadLatest={() => productClient.organization(teamId)}
       onSave={async (input) => {
         try {
           const result = await productClient.saveOrganization(teamId, input);
@@ -79,7 +80,12 @@ export function OrganizationMount({
         } catch (error) {
           return {
             ok: false,
-            message: error instanceof Error ? error.message : "组织保存失败，请重试。",
+            conflict:
+              error instanceof Error && "code" in error && error.code === "revision_conflict",
+            message:
+              error instanceof Error
+                ? error.message
+                : t("组织保存失败，请重试。", "Could not save the organization. Try again."),
           };
         }
       }}

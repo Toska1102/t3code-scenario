@@ -18,7 +18,9 @@ export function readSqliteOrganizationRevision(
   revision: number,
 ): StoredOrganization | null {
   const row = db
-    .prepare("SELECT revision, snapshot FROM workbench_organization_revisions WHERE team_id = ? AND revision = ?")
+    .prepare(
+      "SELECT revision, snapshot FROM workbench_organization_revisions WHERE team_id = ? AND revision = ?",
+    )
     .get(teamId, revision) as SnapshotRow | undefined;
   return row ? decode(row) : null;
 }

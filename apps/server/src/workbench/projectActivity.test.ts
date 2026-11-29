@@ -38,10 +38,12 @@ it.effect(
           kind: "goal",
           id: "goal-a",
           title: "招聘目标",
+          status: "planning",
           statusLabel: "规划中",
           workflow: null,
           plan: null,
-          needsReview: false,
+          pendingReviews: [],
+          hasOpenReview: false,
         },
       ]);
       expect((yield* projects.totals).tasks).toBe(1);

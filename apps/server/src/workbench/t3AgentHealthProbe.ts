@@ -45,21 +45,41 @@ export function createT3AgentHealthProbe(deps: T3AgentHealthProbeDeps): AgentHea
           checkedAt: snapshot.checkedAt,
           ...(version ? { version } : {}),
           ...(snapshot.modelDiscoveryCompleted && !snapshot.modelsRetained
-            ? { modelsDiscovered: snapshot.models.filter((model) => model.reportedByProvider).map((model) => model.slug) }
+            ? {
+                modelsDiscovered: snapshot.models
+                  .filter((model) => model.reportedByProvider)
+                  .map((model) => model.slug),
+              }
             : {}),
         };
         if (!snapshot.enabled) {
           return { ...report, status: "unavailable", message: "实例已停用；启用后再检查。" };
         }
         if (!snapshot.installed) {
-          return { ...report, status: "not_found", message: "未找到可执行文件，请先安装对应的 Agent CLI。" };
+          return {
+            ...report,
+            status: "not_found",
+            message: "未找到可执行文件，请先安装对应的 Agent CLI。",
+          };
         }
         if (snapshot.auth.status === "unauthenticated") {
-          return { ...report, status: "unauthenticated", message: "需要认证：请在该 Agent 的登录入口完成认证。" };
+          return {
+            ...report,
+            status: "unauthenticated",
+            message: "需要认证：请在该 Agent 的登录入口完成认证。",
+          };
         }
-        if (snapshot.auth.status !== "authenticated" || snapshot.status === "error" ||
-          snapshot.status === "disabled" || snapshot.availability === "unavailable") {
-          return { ...report, status: "unavailable", message: "无法确认 CLI 或认证状态，请检查已保存配置后重试。" };
+        if (
+          snapshot.auth.status !== "authenticated" ||
+          snapshot.status === "error" ||
+          snapshot.status === "disabled" ||
+          snapshot.availability === "unavailable"
+        ) {
+          return {
+            ...report,
+            status: "unavailable",
+            message: "无法确认 CLI 或认证状态，请检查已保存配置后重试。",
+          };
         }
         return { ...report, status: "available", message: "CLI 和认证已就绪。" };
       } catch {

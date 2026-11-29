@@ -267,7 +267,11 @@ function ScopedRootComposer({
     <>
       <MaterialsPanel
         controller={materialsController}
-        label={manual ? t("补充材料（可选）", "Additional materials (optional)") : t("目标附件", "Goal attachments")}
+        label={
+          manual
+            ? t("补充材料（可选）", "Additional materials (optional)")
+            : t("目标附件", "Goal attachments")
+        }
         emptyText={t(
           "可上传文件给根节点，也可继续粘贴补充材料。",
           "Upload files for the root agent or paste additional materials.",

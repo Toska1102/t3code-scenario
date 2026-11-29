@@ -33,9 +33,12 @@ export const make = Effect.gen(function* () {
     const preferences = Option.isSome(deltas)
       ? yield* deltas.value.read.pipe(Effect.mapError(unavailable))
       : emptyWorkbenchAgentDeltas();
-    if (!modelsForInstance(provider, preferences).some(
-      (model) => model.id === step.model && isModelDispatchable(model),
-    )) return yield* unavailable();
+    if (
+      !modelsForInstance(provider, preferences).some(
+        (model) => model.id === step.model && isModelDispatchable(model),
+      )
+    )
+      return yield* unavailable();
   });
   return { checkStep };
 });

@@ -6,6 +6,8 @@ import type { ConfigurationImpact } from "@t3tools/contracts/workbenchOrganizati
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { parseImportedOrganization, serializeOrganizationForExport } from "./organizationImport.ts";
 import { organizationLayout } from "./organizationLayout.ts";
+import { rebaseOrganization } from "./rebaseOrganization.ts";
+import type { StoredOrganization } from "../../../../../packages/workbench-core/src/teams/organization/SaveOrganization.ts";
 import "./organization.css";
 import {
   MAX_LAYERS,
@@ -37,7 +39,7 @@ export interface SaveOrganizationPayload {
 
 export type SaveOrganizationResult =
   | { ok: true; revision: number }
-  | { ok: false; message?: string; issues?: OrganizationIssue[] };
+  | { ok: false; message?: string; issues?: OrganizationIssue[]; conflict?: boolean };
 
 export interface OrganizationDialogProps {
   team: { id: string; name: string; description: string };
@@ -51,6 +53,7 @@ export interface OrganizationDialogProps {
   availableTools?: string[];
   availableModels?: string[];
   onSave: (payload: SaveOrganizationPayload) => Promise<SaveOrganizationResult>;
+  onLoadLatest?: () => Promise<StoredOrganization>;
   onExportYaml?: (yaml: string) => void;
   onClose: () => void;
 }
@@ -109,6 +112,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
     availableTools = DEFAULT_TOOLS,
     availableModels = DEFAULT_MODELS,
     onSave,
+    onLoadLatest,
     onExportYaml,
     onClose,
   } = props;
@@ -119,6 +123,14 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
   const [issues, setIssues] = useState<OrganizationIssue[]>([]);
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
+  const [stale, setStale] = useState(false);
+  const [readingLatest, setReadingLatest] = useState(false);
+  const [latest, setLatest] = useState<StoredOrganization>();
+  const [base, setBase] = useState<StoredOrganization>(() => ({
+    revision,
+    organization: props.organization,
+    team: { name: team.name, description: team.description },
+  }));
   const [layerHint, setLayerHint] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState("");
@@ -131,6 +143,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
     null,
   );
   const [deleteCascade, setDeleteCascade] = useState<Record<string, boolean>>({});
+  const [rehomeByNode, setRehomeByNode] = useState<Record<string, string>>({});
   const [exitGuard, setExitGuard] = useState(false);
   const [zoom, setZoom] = useState(1);
 
@@ -141,10 +154,12 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
   const root = draft.nodes.find((n) => n.id === draft.rootNodeId) ?? null;
 
   // 未保存修改守卫：弹窗退出规则（取消、返回、Esc、关闭走同一入口）。
-  const [initialSnapshot] = useState(() =>
-    JSON.stringify([props.organization, team.name, team.description]),
-  );
-  const dirty = JSON.stringify([draft, teamName, teamDescription]) !== initialSnapshot;
+  const edited = { team: { name: teamName, description: teamDescription }, organization: draft };
+  const dirty =
+    teamName !== base.team.name ||
+    teamDescription !== base.team.description ||
+    JSON.stringify(draft) !== JSON.stringify(base.organization);
+  const recovery = latest ? rebaseOrganization(base, edited, latest, false) : undefined;
   const requestClose = useCallback(() => {
     if (dirty) setExitGuard(true);
     else onClose();
@@ -234,37 +249,85 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
     setIssues([]);
   };
 
-  const confirmDelete = () => {
-    if (!deletePreview || !deletePreview.ok) return;
-    const { nodeId, descendants, orphanIds } = deletePreview.preview;
-    const cascadeIds = [nodeId, ...descendants.map((d) => d.id)].filter(
-      (id) => id === nodeId || deleteCascade[id] !== false,
+  const deletion = deletePreview?.ok ? deletePreview.preview : undefined;
+  const removedIds = new Set(
+    deletion
+      ? [
+          deletion.nodeId,
+          ...deletion.descendants.filter((node) => deleteCascade[node.id]).map((node) => node.id),
+        ]
+      : [],
+  );
+  const orphans = deletion
+    ? draft.nodes.filter(
+        (node) =>
+          !removedIds.has(node.id) &&
+          node.parentIds.length > 0 &&
+          node.parentIds.every((id) => removedIds.has(id)),
+      )
+    : [];
+  function rehomeCandidates(nodeId: string) {
+    return draft.nodes.filter(
+      (node) =>
+        !removedIds.has(node.id) && (layers.get(node.id) ?? 0) === (layers.get(nodeId) ?? 1) - 1,
     );
-    const rehomeByOrphan: Record<string, string> = {};
-    for (const orphanId of orphanIds) {
-      if (deleteCascade[orphanId] === false) {
-        const select = document.querySelector<HTMLSelectElement>(`[data-rehome="${orphanId}"]`);
-        if (select?.value) rehomeByOrphan[orphanId] = select.value;
-      }
-    }
-    setDraft((current) => {
-      let next = removeNodes(current, cascadeIds);
-      next = {
-        ...next,
-        nodes: next.nodes.map((n) => {
-          const parentId = rehomeByOrphan[n.id];
-          return parentId ? { ...n, parentIds: [parentId] } : n;
-        }),
-      };
-      return next;
+  }
+  const unresolvedOrphans = orphans.some(
+    (node) => !rehomeCandidates(node.id).some((parent) => parent.id === rehomeByNode[node.id]),
+  );
+
+  function confirmDelete() {
+    if (!deletion || unresolvedOrphans) return;
+    const orphanIds = new Set(orphans.map((node) => node.id));
+    const next = removeNodes(draft, [...removedIds]);
+    setDraft({
+      ...next,
+      nodes: next.nodes.map((node) =>
+        orphanIds.has(node.id) ? { ...node, parentIds: [rehomeByNode[node.id]!] } : node,
+      ),
     });
     setSelectedId(null);
     setDeletePreview(null);
-    setDeleteCascade({});
-  };
+  }
+
+  async function readLatest() {
+    if (!onLoadLatest || readingLatest) return;
+    setReadingLatest(true);
+    setSaveMessage(null);
+    try {
+      setLatest(await onLoadLatest());
+    } catch (error) {
+      setSaveMessage(
+        error instanceof Error
+          ? error.message
+          : t("读取最新修订失败，请重试。", "Could not load the latest revision. Try again."),
+      );
+    } finally {
+      setReadingLatest(false);
+    }
+  }
+
+  function applyRecovery(preferLocal: boolean) {
+    if (!latest || !recovery) return;
+    const next = preferLocal ? rebaseOrganization(base, edited, latest, true) : recovery;
+    setBase(latest);
+    setDraft(next.organization);
+    setTeamName(next.team.name);
+    setTeamDescription(next.team.description);
+    if (!next.organization.nodes.some((node) => node.id === selectedId)) setSelectedId(null);
+    setIssues(validateOrganization(next.organization));
+    setLatest(undefined);
+    setStale(false);
+    setSaveMessage(
+      t(
+        "已合并最新修订。检查草稿后可再次保存。",
+        "Latest revision merged. Review the draft before saving again.",
+      ),
+    );
+  }
 
   const save = async () => {
-    if (saving) return;
+    if (saving || stale) return;
     const found = validateOrganization(draft);
     if (!teamName.trim()) {
       found.push({ code: "name_required", message: "团队名称必填" });
@@ -282,11 +345,12 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
       const result = await onSave({
         team: { name: teamName.trim(), description: teamDescription },
         organization: draft,
-        expectedRevision: revision,
+        expectedRevision: base.revision,
       });
       if (result.ok) {
         onClose();
       } else {
+        if (result.conflict && onLoadLatest) setStale(true);
         // 服务失败：保留草稿与输入，给出可重试的错误。
         setSaveMessage(result.message ?? "保存失败，请重试");
         if (result.issues) {
@@ -945,13 +1009,9 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
               labelStyle={labelStyle}
               onUpdate={(patch) => updateNode(selected.id, patch)}
               onDelete={() => {
-                const result = previewNodeDeletion(draft, selected.id);
-                setDeletePreview(result);
-                setDeleteCascade(
-                  result.ok
-                    ? Object.fromEntries(result.preview.orphanIds.map((id) => [id, true]))
-                    : {},
-                );
+                setDeletePreview(previewNodeDeletion(draft, selected.id));
+                setDeleteCascade({});
+                setRehomeByNode({});
               }}
             />
           ) : (
@@ -997,6 +1057,48 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
             {saveMessage}
           </span>
         )}
+        {stale && (
+          <div className="product-actions">
+            {!recovery ? (
+              <button
+                className="product-button"
+                type="button"
+                onClick={readLatest}
+                disabled={readingLatest}
+              >
+                {readingLatest
+                  ? t("加载中…", "Loading…")
+                  : t("读取最新修订", "Load latest revision")}
+              </button>
+            ) : recovery.conflicts.length > 0 ? (
+              <>
+                <p role="status">
+                  {t("这些对象的修改有冲突：{objects}", "Conflicting edits in {objects}", {
+                    objects: recovery.conflicts.join(", "),
+                  })}
+                </p>
+                <button
+                  className="product-button"
+                  type="button"
+                  onClick={() => applyRecovery(false)}
+                >
+                  {t("冲突处采用最新修改", "Use latest changes where edits conflict")}
+                </button>
+                <button
+                  className="product-button"
+                  type="button"
+                  onClick={() => applyRecovery(true)}
+                >
+                  {t("冲突处保留我的修改", "Keep my changes where edits conflict")}
+                </button>
+              </>
+            ) : (
+              <button className="product-button" type="button" onClick={() => applyRecovery(false)}>
+                {t("合并最新修订", "Merge latest revision")}
+              </button>
+            )}
+          </div>
+        )}
         <span style={{ flex: 1 }} />
         <button
           type="button"
@@ -1016,7 +1118,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
         <button
           type="button"
           onClick={save}
-          disabled={saving}
+          disabled={saving || stale}
           style={{
             background: COLORS.accent,
             borderRadius: 12.5,
@@ -1106,83 +1208,97 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
                       >
                         <input
                           type="checkbox"
-                          aria-label={`一并删除 ${d.name}`}
-                          checked={deleteCascade[d.id] !== false}
+                          aria-label={t("一并删除 {name}", "Also delete {name}", { name: d.name })}
+                          checked={deleteCascade[d.id] === true}
                           onChange={(e) =>
                             setDeleteCascade((c) => ({ ...c, [d.id]: e.target.checked }))
                           }
                         />
-                        一并删除
+                        {t("一并删除", "Also delete")}
                       </label>
                     </li>
                   ))}
                 </ul>
-                {deletePreview.preview.orphanIds.length > 0 && (
+                {orphans.length > 0 && (
                   <p style={{ color: COLORS.muted, fontSize: 15, margin: "0 0 12px" }}>
-                    孤立下属须改挂到相邻上层节点，或勾选一并删除。
+                    {t(
+                      "孤立下属须改挂到相邻上层节点，或勾选一并删除。",
+                      "Choose a new parent on the adjacent level for each orphaned node, or select it for deletion.",
+                    )}
                   </p>
                 )}
-                {deletePreview.preview.orphanIds.map((orphanId) =>
-                  deleteCascade[orphanId] === false ? (
-                    <div key={orphanId} style={{ marginBottom: 12 }}>
-                      <label htmlFor={`rehome-${orphanId}`} style={labelStyle}>
-                        「{draft.nodes.find((n) => n.id === orphanId)?.name}」改挂到
-                      </label>
-                      <select id={`rehome-${orphanId}`} data-rehome={orphanId} style={inputStyle}>
-                        {draft.nodes
-                          .filter(
-                            (n) =>
-                              n.id !== deletePreview.preview.nodeId &&
-                              (layers.get(n.id) ?? 0) === (layers.get(orphanId) ?? 1) - 1,
-                          )
-                          .map((n) => (
-                            <option key={n.id} value={n.id}>
-                              {n.name}
-                            </option>
-                          ))}
-                      </select>
-                    </div>
-                  ) : null,
-                )}
+                {orphans.map((node) => (
+                  <div key={node.id} style={{ marginBottom: 12 }}>
+                    <label htmlFor={`rehome-${node.id}`} style={labelStyle}>
+                      {t("「{name}」改挂到", "Move {name} under", { name: node.name })}
+                    </label>
+                    <select
+                      id={`rehome-${node.id}`}
+                      value={rehomeByNode[node.id] ?? ""}
+                      onChange={(event) =>
+                        setRehomeByNode({ ...rehomeByNode, [node.id]: event.target.value })
+                      }
+                      style={inputStyle}
+                    >
+                      <option value="">{t("请选择新上级", "Select a new parent")}</option>
+                      {rehomeCandidates(node.id).map((parent) => (
+                        <option key={parent.id} value={parent.id}>
+                          {parent.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ))}
               </>
             )}
-            {deletePreview.preview.removedReviewRules.length > 0 && (
-              <p style={{ color: COLORS.muted, fontSize: 15, margin: "0 0 12px" }}>
-                将移除 {deletePreview.preview.removedReviewRules.length} 条评审规则（
-                {deletePreview.preview.removedReviewRules.map((r) => r.taskType).join("、")}）。
-              </p>
-            )}
-            {deletePreview.preview.danglingReviewRules.length > 0 && (
-              <p style={{ color: COLORS.muted, fontSize: 15, margin: "0 0 12px" }}>
-                另有 {deletePreview.preview.danglingReviewRules.length}{" "}
-                条存留节点的评审规则指向被删节点，删除后一并移除。
-              </p>
-            )}
             {(() => {
-              const affected = [
-                deletePreview.preview.nodeId,
-                ...deletePreview.preview.descendants.map((d) => d.id),
-              ].filter((id) => id === deletePreview.preview.nodeId || deleteCascade[id] !== false);
+              const removedRules = draft.nodes.flatMap((node) =>
+                node.reviewRules.filter(
+                  (rule) => removedIds.has(node.id) || removedIds.has(rule.reviewerNodeId),
+                ),
+              );
               const references = workflowReferences?.filter((workflow) =>
-                workflow.nodeIds.some((id) => affected.includes(id)),
+                workflow.nodeIds.some((id) => removedIds.has(id)),
               );
               const workflows =
                 references?.length ??
-                affected.reduce((sum, id) => sum + (workflowUsageByNode[id] ?? 0), 0);
-              return workflows > 0 ? (
-                <div style={{ color: COLORS.muted, fontSize: 15, margin: "0 0 12px" }}>
-                  <p>影响 {workflows} 个任务工作流，修订流程后方可继续派发。</p>
-                  {references && (
-                    <ul>
-                      {references.map((workflow) => (
-                        <li key={`${workflow.projectId}/${workflow.id}`}>
-                          {workflow.name}（{workflow.projectName}）
-                        </li>
-                      ))}
-                    </ul>
+                [...removedIds].reduce((sum, id) => sum + (workflowUsageByNode[id] ?? 0), 0);
+              return (
+                <>
+                  {removedRules.length > 0 && (
+                    <p style={{ color: COLORS.muted, fontSize: 15, margin: "0 0 12px" }}>
+                      {t(
+                        "将移除 {count} 条评审规则（{rules}）。",
+                        "This removes {count} review rules ({rules}).",
+                        {
+                          count: removedRules.length,
+                          rules: removedRules.map((rule) => rule.taskType).join(t("、", ", ")),
+                        },
+                      )}
+                    </p>
                   )}
-                </div>
-              ) : null;
+                  {workflows > 0 && (
+                    <div style={{ color: COLORS.muted, fontSize: 15, margin: "0 0 12px" }}>
+                      <p>
+                        {t(
+                          "影响 {count} 个任务工作流，修订流程后方可继续派发。",
+                          "Revise the {count} affected workflows before dispatching them again.",
+                          { count: workflows },
+                        )}
+                      </p>
+                      {references && (
+                        <ul>
+                          {references.map((workflow) => (
+                            <li key={`${workflow.projectId}/${workflow.id}`}>
+                              {workflow.name}（{workflow.projectName}）
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+                </>
+              );
             })()}
             <div style={{ display: "flex", gap: 12, justifyContent: "flex-end" }}>
               <button
@@ -1203,7 +1319,9 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
               <button
                 type="button"
                 onClick={confirmDelete}
+                disabled={unresolvedOrphans}
                 style={{
+                  opacity: unresolvedOrphans ? 0.6 : 1,
                   background: COLORS.danger,
                   borderRadius: 12.5,
                   color: "#fff",

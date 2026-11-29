@@ -118,7 +118,9 @@ function ReviewDecisionFields(
   }
 
   const candidates = props.steps.filter(
-    (step) => step.reviewerId === undefined && affectedDownstream(props.steps, step.stepId).includes(reviewStep.stepId),
+    (step) =>
+      step.reviewerId === undefined &&
+      affectedDownstream(props.steps, step.stepId).includes(reviewStep.stepId),
   );
   const downstream = target ? affectedDownstream(props.steps, target) : [];
   const isDeputy = openReview.assignedReviewerId !== props.currentUserId;
@@ -175,17 +177,23 @@ function ReviewDecisionFields(
         <span className="review-attempt">#{openReview.attempt}</span>
         {isDeputy ? (
           <span className="review-deputy">
-            {t("代办 · 指定负责人 {reviewer}", "Acting on behalf of assigned reviewer {reviewer}", { reviewer: openReview.assignedReviewerId })}
+            {t("代办 · 指定负责人 {reviewer}", "Acting on behalf of assigned reviewer {reviewer}", {
+              reviewer: openReview.assignedReviewerId,
+            })}
           </span>
         ) : null}
       </h3>
-      <p className="review-note">{t("当前操作人 {actor}", "Acting administrator: {actor}", { actor: props.currentUserId })}</p>
+      <p className="review-note">
+        {t("当前操作人 {actor}", "Acting administrator: {actor}", { actor: props.currentUserId })}
+      </p>
       {props.output}
       <div className="review-actions">
         <button
           type="button"
           className="review-approve"
-          disabled={props.outputReady === false || submitting || submitted || pending?.decision === "return"}
+          disabled={
+            props.outputReady === false || submitting || submitted || pending?.decision === "return"
+          }
           onClick={() => submit("approve")}
         >
           {t("通过", "Approve")}
@@ -235,8 +243,15 @@ function ReviewDecisionFields(
         </select>
         <p aria-live="polite" className="review-impact">
           {downstream.length > 0
-            ? t("受影响下游：{steps}，退回后将创建新尝试并需重新评审。", "Affected downstream steps: {steps}. Returning creates new attempts and requires review again.", { steps: downstream.join("、") })
-            : t("选择返工目标后显示受影响的下游步骤。", "Select a rework target to see the affected downstream steps.")}
+            ? t(
+                "受影响下游：{steps}，退回后将创建新尝试并需重新评审。",
+                "Affected downstream steps: {steps}. Returning creates new attempts and requires review again.",
+                { steps: downstream.join("、") },
+              )
+            : t(
+                "选择返工目标后显示受影响的下游步骤。",
+                "Select a rework target to see the affected downstream steps.",
+              )}
         </p>
       </div>
       {error ? (

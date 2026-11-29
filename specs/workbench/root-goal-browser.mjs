@@ -359,7 +359,7 @@ try {
     }
     if (
       failDelivery &&
-      task.status === "failed" &&
+      task.status === "pending_delivery" &&
       task.steps.length &&
       task.steps.every((step) => step.status === "succeeded")
     ) {
@@ -367,8 +367,7 @@ try {
       if (!completedSteps) {
         completedSteps = task.steps;
         recoveryDatabase.exec("DROP TRIGGER acceptance_goal_delivery");
-        await page.getByRole("textbox", { name: "发给根节点" }).fill("请重试保存正式交付物。");
-        await page.getByRole("button", { name: "发送给根节点" }).click();
+        await page.getByRole("button", { name: "重试保存结果" }).click();
       }
       await NodeTimersPromises.setTimeout(500);
       continue;

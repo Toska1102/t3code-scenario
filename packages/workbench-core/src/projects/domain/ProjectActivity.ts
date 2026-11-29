@@ -21,7 +21,12 @@ export interface ActivitySources {
     readonly description: string;
     readonly state: "draft" | "confirmed";
   }>;
-  readonly pendingReviewTaskIds: ReadonlySet<string>;
+  readonly openReviews: ReadonlyArray<{
+    readonly taskId: string;
+    readonly stepId: string;
+    readonly attempt: number;
+    readonly assignedToActor: number;
+  }>;
 }
 
 const statusLabels: Readonly<Record<string, string>> = {
@@ -44,14 +49,30 @@ export function buildProjectActivity(sources: ActivitySources): ProjectActivity 
       .filter((workflow) => workflow.state === "confirmed")
       .map((workflow) => [workflow.versionId, workflow]),
   );
+  const reviewsByTask = new Map<string, ActivitySources["openReviews"][number][]>();
+  for (const review of sources.openReviews) {
+    const reviews = reviewsByTask.get(review.taskId) ?? [];
+    reviews.push(review);
+    reviewsByTask.set(review.taskId, reviews);
+  }
+  function reviewStatus(taskId: string) {
+    const reviews = reviewsByTask.get(taskId) ?? [];
+    return {
+      hasOpenReview: reviews.length > 0,
+      pendingReviews: reviews
+        .filter((review) => review.assignedToActor === 1)
+        .map(({ stepId, attempt }) => ({ stepId, attempt })),
+    };
+  }
   return {
     tasks: [
       ...sources.goals.map((goal) => ({
         kind: "goal" as const,
         id: goal.id,
         title: goal.title,
+        status: goal.status,
         statusLabel: statusLabels[goal.status] ?? goal.status,
-        needsReview: sources.pendingReviewTaskIds.has(goal.id),
+        ...reviewStatus(goal.id),
         workflow: null,
         plan: goal.stepCount > 0 ? { stepCount: goal.stepCount } : null,
       })),
@@ -61,8 +82,9 @@ export function buildProjectActivity(sources: ActivitySources): ProjectActivity 
           kind: "manual" as const,
           id: task.id,
           title: workflow?.name ?? "手动派发任务",
+          status: task.status,
           statusLabel: statusLabels[task.status] ?? task.status,
-          needsReview: sources.pendingReviewTaskIds.has(task.id),
+          ...reviewStatus(task.id),
           workflow: workflow
             ? { id: workflow.id, version: workflow.version, name: workflow.name }
             : null,

@@ -27,7 +27,13 @@ const DeltaSchema = Schema.Struct({
     Schema.String,
     Schema.Struct({
       checkedAt: Schema.String,
-      status: Schema.Literals(["available", "unauthenticated", "not_found", "timeout", "unavailable"]),
+      status: Schema.Literals([
+        "available",
+        "unauthenticated",
+        "not_found",
+        "timeout",
+        "unavailable",
+      ]),
       message: Schema.String,
       version: Schema.optionalKey(Schema.String),
       modelsDiscovered: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),

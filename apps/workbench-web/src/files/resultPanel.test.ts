@@ -53,7 +53,9 @@ describe("deriveResultPanelState", () => {
     // A completed task can never rest on a pending delivery: surface the inconsistency
     // as pending-delivery so the panel keeps the retry affordance.
     expect(completedWithPending.kind).toBe("pending-delivery");
-    expect(deriveResultPanelState({ taskStatus: "launched", receipt: savedReceipt() })).toMatchObject({
+    expect(
+      deriveResultPanelState({ taskStatus: "launched", receipt: savedReceipt() }),
+    ).toMatchObject({
       kind: "pending-delivery",
       retry: { deliveryId: savedReceipt().deliveryId },
     });

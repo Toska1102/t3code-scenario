@@ -197,7 +197,8 @@ const make = Effect.gen(function* () {
           const sameTrustedConversation =
             origin?.workflow === input.origin.workflow &&
             ((WorkbenchThreadInput.isManualRootThread(shell) &&
-              origin.runId === input.origin.runId && origin.step === input.origin.step) ||
+              origin.runId === input.origin.runId &&
+              origin.step === input.origin.step) ||
               (origin.workflow === GOAL_EXECUTOR_NAME && input.key.startsWith("workbench-goal/")));
           if (!sameTrustedConversation)
             return yield* new WorkflowAgentError({ reason: WorkbenchThreadInput.refusalMessage });

@@ -31,9 +31,18 @@ export function ActivityRail({
 }) {
   const t = useCopy();
   const reasons = {
-    unlinked: t("AgentTrail 暂无可关联的步骤回合；任务与评审仍可查看。", "No step turn is linked to AgentTrail yet. Tasks and reviews remain available."),
-    remote: t("AgentTrail 无法读取远程环境的活动；任务与评审仍可查看。", "AgentTrail activity from remote environments is not available here. Tasks and reviews remain available."),
-    not_connected: t("AgentTrail 外部活动源未接入；任务、T3 记录和评审仍可查看。", "The external AgentTrail feed is not connected. Tasks, T3 records and reviews remain available."),
+    unlinked: t(
+      "AgentTrail 暂无可关联的步骤回合；任务与评审仍可查看。",
+      "No step turn is linked to AgentTrail yet. Tasks and reviews remain available.",
+    ),
+    remote: t(
+      "AgentTrail 无法读取远程环境的活动；任务与评审仍可查看。",
+      "AgentTrail activity from remote environments is not available here. Tasks and reviews remain available.",
+    ),
+    not_connected: t(
+      "AgentTrail 外部活动源未接入；任务、T3 记录和评审仍可查看。",
+      "The external AgentTrail feed is not connected. Tasks, T3 records and reviews remain available.",
+    ),
   };
   const focusedActivities =
     focusedStepId !== null
@@ -58,14 +67,20 @@ export function ActivityRail({
       </div>
       {!agentTrail.available ? (
         <div className="mx-5 mt-3 rounded-lg border border-amber-400/50 bg-amber-400/10 p-3 text-sm text-amber-200">
-          <p>{(agentTrail.reasonCode && reasons[agentTrail.reasonCode]) ?? agentTrail.reason ?? t("AgentTrail 暂不可用", "AgentTrail is unavailable")}</p>
+          <p>
+            {(agentTrail.reasonCode && reasons[agentTrail.reasonCode]) ??
+              agentTrail.reason ??
+              t("AgentTrail 暂不可用", "AgentTrail is unavailable")}
+          </p>
           <button
             type="button"
             onClick={onRetryAgentTrail}
             disabled={retrying}
             className="mt-2 rounded-md border border-[#2A384B] px-3 py-1 text-xs text-[#F3F4F7] hover:bg-[#16233A]"
           >
-            {retrying ? t("正在重试 AgentTrail…", "Retrying AgentTrail…") : t("重试 AgentTrail", "Retry AgentTrail")}
+            {retrying
+              ? t("正在重试 AgentTrail…", "Retrying AgentTrail…")
+              : t("重试 AgentTrail", "Retry AgentTrail")}
           </button>
         </div>
       ) : null}
@@ -104,7 +119,12 @@ export function ActivityRail({
                       {t("活动未关联步骤", "Activity is not linked to a step")}
                     </span>
                     {agentTrail.available && (
-                      <button type="button" disabled={retrying} onClick={onRetryAgentTrail} className="product-button ml-2">
+                      <button
+                        type="button"
+                        disabled={retrying}
+                        onClick={onRetryAgentTrail}
+                        className="product-button ml-2"
+                      >
                         {t("重试关联", "Retry linking")}
                       </button>
                     )}

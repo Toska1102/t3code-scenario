@@ -25,7 +25,11 @@ const route = Effect.fn("TaskDetailHttp.route")(
       service: TaskDetail.TaskDetail["Service"],
       projectId: string,
       taskId: string,
-    ) => Effect.Effect<unknown, TaskDetail.TaskDetailError, HttpServerRequest.HttpServerRequest | HttpRouter.RouteContext>,
+    ) => Effect.Effect<
+      unknown,
+      TaskDetail.TaskDetailError,
+      HttpServerRequest.HttpServerRequest | HttpRouter.RouteContext
+    >,
   ) {
     const { projectId, taskId } = yield* HttpRouter.params;
     return json(yield* action(service, projectId!, taskId!));
@@ -92,7 +96,10 @@ export const layer = Layer.unwrap(
               const { stepId, attempt } = yield* HttpRouter.params;
               const number = /^[1-9]\d*$/.test(attempt ?? "") ? Number(attempt) : NaN;
               if (!Number.isSafeInteger(number))
-                return yield* new TaskDetail.TaskDetailError({ status: 400, message: "Invalid review attempt" });
+                return yield* new TaskDetail.TaskDetailError({
+                  status: 400,
+                  message: "Invalid review attempt",
+                });
               return yield* service.reviewOutput(projectId, taskId, stepId!, number);
             }),
           ),

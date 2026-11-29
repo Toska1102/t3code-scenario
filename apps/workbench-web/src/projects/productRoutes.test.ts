@@ -16,4 +16,34 @@ it("keeps goals and manual tasks distinct, including escaped project and task ID
     taskId: "task/b",
   });
   expect(parseProductRoute("#/projects/project-a/goals/")).toEqual({ page: "not-found" });
+  const review = {
+    page: "task",
+    projectId: "project/a",
+    taskId: "task/b",
+    destination: { section: "review", stepId: "review/a?b", attempt: 2 },
+  } as const;
+  expect(parseProductRoute(routeHref(review))).toEqual(review);
+  const result = {
+    page: "goal-task",
+    projectId: "project/a",
+    taskId: "task/b",
+    destination: { section: "results" },
+  } as const;
+  expect(parseProductRoute(routeHref(result))).toEqual(result);
+});
+
+it("distinguishes the unassigned scope from all projects and preserves its create route", () => {
+  const unassigned = { page: "projects", teamId: null, unassigned: true } as const;
+  expect(parseProductRoute(routeHref(unassigned))).toEqual(unassigned);
+  const create = { ...unassigned, page: "create" } as const;
+  expect(parseProductRoute(routeHref(create))).toEqual(create);
+  const project = {
+    page: "project",
+    projectId: "project/a",
+    sourceScope: { teamId: null, unassigned: true },
+    section: "tasks",
+    focusTaskId: "task/b",
+  } as const;
+  expect(parseProductRoute(routeHref(project))).toEqual(project);
+  expect(parseProductRoute("#/projects")).toEqual({ page: "projects", teamId: null });
 });

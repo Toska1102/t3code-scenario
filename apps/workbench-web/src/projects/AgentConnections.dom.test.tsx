@@ -68,7 +68,9 @@ describe("native Agent dialog controls", () => {
       "discard-me",
     );
     await act(() => button("⟳ 检查连接").click());
-    expect(probe.calls).toMatchObject([{ origin: "saved", launch: { executable: "codex-custom" } }]);
+    expect(probe.calls).toMatchObject([
+      { origin: "saved", launch: { executable: "codex-custom" } },
+    ]);
     expect(container.querySelector<HTMLInputElement>('[aria-label="可执行文件"]')!.value).toBe(
       "discard-me",
     );
@@ -89,11 +91,17 @@ describe("native Agent dialog controls", () => {
       environment.querySelectorAll<HTMLButtonElement>('[aria-label="删除变量"]')[2]!.click(),
     );
     expect(environment.querySelectorAll("li")).toHaveLength(2);
-    await fillInput(environment.querySelectorAll<HTMLInputElement>('[aria-label="变量名"]')[1]!, "RENAMED_TOKEN");
+    await fillInput(
+      environment.querySelectorAll<HTMLInputElement>('[aria-label="变量名"]')[1]!,
+      "RENAMED_TOKEN",
+    );
     await act(() => button("保存").click());
-    expect(store.current().find((instance) => instance.provider === "claude-code")?.envVars[1])
-      .toMatchObject({ name: "RENAMED_TOKEN", value: secret.value, secret: true });
-    expect(container.querySelector<HTMLInputElement>('input[type="password"]')!.value).toBe("••••••••");
+    expect(
+      store.current().find((instance) => instance.provider === "claude-code")?.envVars[1],
+    ).toMatchObject({ name: "RENAMED_TOKEN", value: secret.value, secret: true });
+    expect(container.querySelector<HTMLInputElement>('input[type="password"]')!.value).toBe(
+      "••••••••",
+    );
     await fillInput(
       container.querySelector<HTMLInputElement>('[aria-label="添加自定义模型 ID"]')!,
       "review-custom",
@@ -135,13 +143,19 @@ describe("native Agent dialog controls", () => {
     const nav = screen.container.querySelector(".product-nav")!;
     expect(nav.textContent).toContain("2 / 3 可用");
     expect(screen.container.querySelector(".agent-connections-dialog")).toBeNull();
-    const button = (name: string) => [...screen.container.querySelectorAll("button")].find(
-      (entry) => entry.getAttribute("aria-label") === name || entry.textContent?.trim() === name,
-    )!;
-    await act(() => [...nav.querySelectorAll("button")].find(
-      (entry) => entry.textContent?.includes("Agent 连接"),
-    )!.click());
-    await fillInput(screen.container.querySelector<HTMLInputElement>('[aria-label="可执行文件"]')!, "pi-saved");
+    const button = (name: string) =>
+      [...screen.container.querySelectorAll("button")].find(
+        (entry) => entry.getAttribute("aria-label") === name || entry.textContent?.trim() === name,
+      )!;
+    await act(() =>
+      [...nav.querySelectorAll("button")]
+        .find((entry) => entry.textContent?.includes("Agent 连接"))!
+        .click(),
+    );
+    await fillInput(
+      screen.container.querySelector<HTMLInputElement>('[aria-label="可执行文件"]')!,
+      "pi-saved",
+    );
     await act(() => button("保存").click());
     await act(() => button("关闭").click());
     expect(nav.textContent).toContain("3 / 3 可用");

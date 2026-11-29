@@ -26,54 +26,105 @@ const threadId = ThreadId.make("thread-draft");
 const projectId = ProjectId.make("project-a");
 const at = DateTime.makeUnsafe("2026-11-29T00:00:00Z");
 const target = { projectId, threadId, environmentId: null };
+const decodeRun = Schema.decodeEffect(OrchestrationV2Run);
+const decodeProviderTurn = Schema.decodeEffect(OrchestrationV2ProviderTurn);
+const decodeProviderThread = Schema.decodeEffect(OrchestrationV2ProviderThread);
+const decodeRunAttempt = Schema.decodeEffect(OrchestrationV2RunAttempt);
 const decodeLocalItem = Schema.decodeSync(OrchestrationV2ProjectedTurnItem);
 const decodeRemotePage = Schema.decodeSync(OrchestratorMcpThreadReadResult);
 
-it.effect("links only native turns belonging to the pinned local attempt without returning native IDs", () =>
-  Effect.gen(function* () {
-    const shell = { ...liveThreadShell(threadId), projectId };
-    const run = Schema.decodeUnknownSync(OrchestrationV2Run)({
-      id: "run-one", threadId, ordinal: 1, providerInstanceId: "pi", modelSelection: { instanceId: "pi", model: "test" },
-      providerThreadId: "provider-thread", userMessageId: "message", rootNodeId: null,
-      activeAttemptId: null, status: "completed", requestedAt: at, startedAt: at,
-      completedAt: at, checkpointId: null, contextHandoffId: null,
-    });
-    const nativeTurn = Schema.decodeUnknownSync(OrchestrationV2ProviderTurn)({
-      id: "turn-one", providerThreadId: "provider-thread", nodeId: NodeId.make("node"),
-      runAttemptId: "attempt-one", nativeTurnRef: { driver: "pi", nativeId: "private-native-id", strength: "strong" },
-      ordinal: 1, status: "completed", startedAt: at, completedAt: at,
-    });
-    const providerThread = Schema.decodeUnknownSync(OrchestrationV2ProviderThread)({
-      id: "provider-thread", driver: "pi", providerInstanceId: "pi", providerSessionId: null,
-      appThreadId: threadId, ownerNodeId: null, nativeThreadRef: null, nativeConversationHeadRef: null,
-      status: "idle", firstRunOrdinal: 1, lastRunOrdinal: 1, handoffIds: [], forkedFrom: null,
-      createdAt: at, updatedAt: at,
-    });
-    const attempt = Schema.decodeUnknownSync(OrchestrationV2RunAttempt)({
-      id: "attempt-one", runId: "run-one", attemptOrdinal: 1, rootNodeId: "node",
-      providerInstanceId: "pi", providerThreadId: "provider-thread", providerTurnId: "turn-one",
-      reason: "initial", status: "completed", startedAt: at, completedAt: at,
-    });
-    const dependencies = Layer.mergeAll(
-      Layer.mock(PeerMcpClient.PeerMcpClient)({}),
-      Layer.mock(ThreadManagement.ThreadManagementService)({
-        getProjectThreadRecords: () => Effect.succeed({
-          ...idleThreadProjection(shell), runs: [run], attempts: [attempt], providerThreads: [providerThread],
-          providerTurns: [nativeTurn, { ...nativeTurn, id: nativeTurn.id, runAttemptId: null }],
+it.effect(
+  "links only native turns belonging to the pinned local attempt without returning native IDs",
+  () =>
+    Effect.gen(function* () {
+      const shell = { ...liveThreadShell(threadId), projectId };
+      const run = yield* decodeRun({
+        id: "run-one",
+        threadId,
+        ordinal: 1,
+        providerInstanceId: "pi",
+        modelSelection: { instanceId: "pi", model: "test" },
+        providerThreadId: "provider-thread",
+        userMessageId: "message",
+        rootNodeId: null,
+        activeAttemptId: null,
+        status: "completed",
+        requestedAt: at,
+        startedAt: at,
+        completedAt: at,
+        checkpointId: null,
+        contextHandoffId: null,
+      });
+      const nativeTurn = yield* decodeProviderTurn({
+        id: "turn-one",
+        providerThreadId: "provider-thread",
+        nodeId: NodeId.make("node"),
+        runAttemptId: "attempt-one",
+        nativeTurnRef: { driver: "pi", nativeId: "private-native-id", strength: "strong" },
+        ordinal: 1,
+        status: "completed",
+        startedAt: at,
+        completedAt: at,
+      });
+      const providerThread = yield* decodeProviderThread({
+        id: "provider-thread",
+        driver: "pi",
+        providerInstanceId: "pi",
+        providerSessionId: null,
+        appThreadId: threadId,
+        ownerNodeId: null,
+        nativeThreadRef: null,
+        nativeConversationHeadRef: null,
+        status: "idle",
+        firstRunOrdinal: 1,
+        lastRunOrdinal: 1,
+        handoffIds: [],
+        forkedFrom: null,
+        createdAt: at,
+        updatedAt: at,
+      });
+      const attempt = yield* decodeRunAttempt({
+        id: "attempt-one",
+        runId: "run-one",
+        attemptOrdinal: 1,
+        rootNodeId: "node",
+        providerInstanceId: "pi",
+        providerThreadId: "provider-thread",
+        providerTurnId: "turn-one",
+        reason: "initial",
+        status: "completed",
+        startedAt: at,
+        completedAt: at,
+      });
+      const dependencies = Layer.mergeAll(
+        Layer.mock(PeerMcpClient.PeerMcpClient)({}),
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          getProjectThreadRecords: () =>
+            Effect.succeed({
+              ...idleThreadProjection(shell),
+              runs: [run],
+              attempts: [attempt],
+              providerThreads: [providerThread],
+              providerTurns: [nativeTurn, { ...nativeTurn, id: nativeTurn.id, runAttemptId: null }],
+            }),
+          streamDomainEvents: Stream.empty,
         }),
-        streamDomainEvents: Stream.empty,
-      }),
-    );
-    const read = (turnId: string, environmentId: string | null) =>
-      Effect.flatMap(TaskDetailThreads.TaskDetailThreads, (threads) => threads.nativeActivity!({
-        ...target, turnId, environmentId, stepId: "draft",
-      })).pipe(Effect.provide(TaskDetailThreads.layer.pipe(Layer.provide(dependencies))));
-    const activities = yield* read("run-one", null);
-    expect(activities).toMatchObject([{ actor: "Pi", stepId: "draft" }]);
-    expect(JSON.stringify(activities)).not.toContain("private-native-id");
-    expect(yield* read("other-run", null)).toEqual([]);
-    expect(yield* read("run-one", "peer")).toEqual([]);
-  }),
+      );
+      const read = (turnId: string, environmentId: string | null) =>
+        Effect.flatMap(TaskDetailThreads.TaskDetailThreads, (threads) =>
+          threads.nativeActivity!({
+            ...target,
+            turnId,
+            environmentId,
+            stepId: "draft",
+          }),
+        ).pipe(Effect.provide(TaskDetailThreads.layer.pipe(Layer.provide(dependencies))));
+      const activities = yield* read("run-one", null);
+      expect(activities).toMatchObject([{ actor: "Pi", stepId: "draft" }]);
+      expect(JSON.stringify(activities)).not.toContain("private-native-id");
+      expect(yield* read("other-run", null)).toEqual([]);
+      expect(yield* read("run-one", "peer")).toEqual([]);
+    }),
 );
 
 it.effect("reads ordered local pages only from the linked project's live thread", () =>

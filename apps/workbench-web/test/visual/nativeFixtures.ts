@@ -231,8 +231,10 @@ export async function createNativeFixtures() {
       plan: null,
       id: `task-${index + 1}`,
       title: ["产品经理岗简历审核", "产品经理岗简历审核", "研发岗简历审核"][index]!,
+      status: index === 1 ? "waiting_review" : "completed",
       statusLabel,
-      needsReview: index === 1,
+      hasOpenReview: index === 1,
+      pendingReviews: index === 1 ? [{ stepId: "review", attempt: 1 }] : [],
       workflow: { id: index === 2 ? "resume2" : "resume", version: "1", name: draft.name },
     })),
     workflows: [draft.name, "新人入职清单", draft.name].map((name, index) => ({

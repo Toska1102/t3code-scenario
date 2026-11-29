@@ -5,8 +5,9 @@ import {
   MANUAL_ROOT_CONVERSATION_ORIGIN,
 } from "@t3tools/contracts";
 
-export const isManualRootThread = (thread: Pick<OrchestrationV2ThreadShell, "workflowRun"> | null) =>
-  thread?.workflowRun?.workflow === MANUAL_ROOT_CONVERSATION_ORIGIN;
+export const isManualRootThread = (
+  thread: Pick<OrchestrationV2ThreadShell, "workflowRun"> | null,
+) => thread?.workflowRun?.workflow === MANUAL_ROOT_CONVERSATION_ORIGIN;
 
 export const isWorkbenchThread = (thread: Pick<OrchestrationV2ThreadShell, "workflowRun"> | null) =>
   isManualRootThread(thread) ||

@@ -49,7 +49,10 @@ export function ResultPanel(props: {
     return (
       <section aria-label={t("结果", "Results")} className="flex flex-col gap-2">
         <p role="alert" className="text-destructive text-xs">
-          {t("结果保存失败，已完成的执行与评审已保留。", "Saving results failed. Completed steps and reviews are preserved.")}
+          {t(
+            "结果保存失败，已完成的执行与评审已保留。",
+            "Saving results failed. Completed steps and reviews are preserved.",
+          )}
           {state.failureReason && <> {state.failureReason}</>}
         </p>
         <button
@@ -87,7 +90,11 @@ export function ResultPanel(props: {
       {state.readError ? (
         <div className="flex flex-col gap-2">
           <p role="alert" className="text-destructive text-xs">
-            {t("读取结果失败：{reason} 已完成状态保持不变。", "Could not load results: {reason} The task remains completed.", { reason: state.readError })}
+            {t(
+              "读取结果失败：{reason} 已完成状态保持不变。",
+              "Could not load results: {reason} The task remains completed.",
+              { reason: state.readError },
+            )}
           </p>
           {state.retryRead ? (
             <button

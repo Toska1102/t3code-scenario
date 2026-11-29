@@ -9,27 +9,36 @@ import { ProjectDetail } from "./ProjectDetail";
 import { ProjectEditor } from "./ProjectEditor";
 import { ProjectList } from "./ProjectList";
 import type { ProductMounts } from "./productMounts";
-import { parseProductRoute, routeHref } from "./productRoutes";
+import { parseProductRoute, routeHref, type ProjectScope } from "./productRoutes";
 import { TeamHome } from "./TeamHome";
 import { workflowMounts } from "./workflowMounts";
 import { rootGoalMounts } from "./rootGoalMounts";
 import { ManualTask } from "./ManualTask";
+import { RootGoalTask } from "./RootGoalTask";
 import { browserAgentGateway } from "./agentClient";
 import { useResource } from "./useResource";
 
 const defaultMounts: ProductMounts = {};
 
 function subscribeRoute(changed: () => void) {
-  let teamId: string | null = window.history.state?.workbenchTeamRange ?? null;
+  const initialRoute = parseProductRoute(window.location.hash);
+  let scope: ProjectScope = (initialRoute.page === "project"
+    ? initialRoute.sourceScope
+    : undefined) ??
+    window.history.state?.workbenchProjectScope ?? { teamId: null };
   function onHashChange(event: HashChangeEvent) {
     const from = parseProductRoute(new URL(event.oldURL).hash);
     const to = parseProductRoute(new URL(event.newURL).hash);
-    if (window.history.state && "workbenchTeamRange" in window.history.state) {
-      teamId = window.history.state.workbenchTeamRange;
+    if (window.history.state?.workbenchProjectScope) {
+      scope = window.history.state.workbenchProjectScope;
     } else {
-      if (from.page === "projects" || from.page === "create") teamId = from.teamId;
-      else if (from.page === "home" || to.page === "home") teamId = null;
-      window.history.replaceState({ ...window.history.state, workbenchTeamRange: teamId }, "");
+      if (to.page === "project" && to.sourceScope) scope = to.sourceScope;
+      else if (from.page === "projects" || from.page === "create") {
+        const { page: _, ...sourceScope } = from;
+        scope = sourceScope;
+      } else if (from.page === "project" && from.sourceScope) scope = from.sourceScope;
+      else if (from.page === "home" || to.page === "home") scope = { teamId: null };
+      window.history.replaceState({ ...window.history.state, workbenchProjectScope: scope }, "");
     }
     changed();
   }
@@ -78,18 +87,18 @@ export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: Pro
   const [dialog, setDialog] = useState<
     | { page: "agents"; opener: Element | null }
     | { page: "create-team" }
-    | { page: "organization"; teamId: string }
+    | { page: "organization"; teamId: string; opener: Element | null }
   >();
-  const agentTrigger = useRef<HTMLElement | null>(null);
+  const dialogTrigger = useRef<HTMLElement | null>(null);
   const openAgents = useCallback(() => {
     setDialog({ page: "agents", opener: document.activeElement });
   }, []);
   useLayoutEffect(() => {
-    if (dialog?.page === "agents" && dialog.opener instanceof HTMLElement) {
-      agentTrigger.current = dialog.opener;
-    } else if (!dialog && agentTrigger.current) {
-      agentTrigger.current.focus();
-      agentTrigger.current = null;
+    if (dialog && "opener" in dialog && dialog.opener instanceof HTMLElement) {
+      dialogTrigger.current = dialog.opener;
+    } else if (!dialog && dialogTrigger.current) {
+      dialogTrigger.current.focus({ preventScroll: true });
+      dialogTrigger.current = null;
     }
   }, [dialog]);
   function closeAgents() {
@@ -98,12 +107,21 @@ export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: Pro
   const mounts: ProductMounts = {
     ...rootGoalMounts,
     ...workflowMounts(openAgents, organization),
+    renderGoalTask: (context) => (
+      <RootGoalTask
+        key={JSON.stringify([context.project.id, context.taskId])}
+        {...context}
+        openOrganization={organization}
+        loadProjectActivity={overrides.loadProjectActivity}
+      />
+    ),
     renderTask: (context) => (
       <ManualTask
         key={JSON.stringify([context.project.id, context.taskId])}
         {...context}
         openAgents={openAgents}
         openOrganization={organization}
+        loadProjectActivity={overrides.loadProjectActivity}
       />
     ),
     ...overrides,
@@ -117,11 +135,15 @@ export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: Pro
     agentStatus ??
     (agentSummary.resource.status === "ready" ? agentSummary.resource.value : undefined);
   function organization(teamId: string) {
-    setDialog({ page: "organization", teamId });
+    setDialog({ page: "organization", teamId, opener: document.activeElement });
   }
   function changed() {
     setRevision((value) => value + 1);
   }
+  const sourceScope: ProjectScope = (contentRoute.page === "project"
+    ? contentRoute.sourceScope
+    : undefined) ??
+    window.history.state?.workbenchProjectScope ?? { teamId: null };
   const back =
     route.page === "home" || route.page === "projects"
       ? undefined
@@ -129,16 +151,20 @@ export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: Pro
         ? {
             page: "project" as const,
             projectId: contentRoute.projectId,
+            sourceScope,
             workflowSelection: { id: contentRoute.workflowId, version: contentRoute.version },
           }
         : contentRoute.page === "task" || contentRoute.page === "goal-task"
-          ? { page: "project" as const, projectId: contentRoute.projectId }
+          ? {
+              page: "project" as const,
+              projectId: contentRoute.projectId,
+              sourceScope,
+              section: "tasks" as const,
+              focusTaskId: contentRoute.taskId,
+            }
           : {
+              ...(route.page === "create" ? route : sourceScope),
               page: "projects" as const,
-              teamId:
-                route.page === "create"
-                  ? route.teamId
-                  : (window.history.state?.workbenchTeamRange ?? null),
             };
   return (
     <ProductShell
@@ -157,24 +183,28 @@ export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: Pro
           : t("Agent 团队工作台 / 项目", "Agent Team Workbench / Projects")
       }
     >
-      <div key={`${contentHash}:${revision}`}>
+      <div key={contentHash}>
         {contentRoute.page === "home" ? (
           <TeamHome
             onOrganization={organization}
             onCreateTeam={() => setDialog({ page: "create-team" })}
+            refresh={revision}
           />
         ) : contentRoute.page === "projects" ? (
-          <ProjectList teamId={contentRoute.teamId} onOrganization={organization} />
+          <ProjectList scope={contentRoute} onOrganization={organization} refresh={revision} />
         ) : contentRoute.page === "create" ? (
-          <ProjectEditor teamId={contentRoute.teamId} />
+          <ProjectEditor scope={contentRoute} />
         ) : contentRoute.page === "settings" ? (
-          <ProjectEditor projectId={contentRoute.projectId} teamId={null} />
+          <ProjectEditor projectId={contentRoute.projectId} scope={sourceScope} />
         ) : contentRoute.page === "project" ? (
           <ProjectDetail
             projectId={contentRoute.projectId}
             {...(contentRoute.workflowSelection
               ? { workflowSelection: contentRoute.workflowSelection }
               : {})}
+            focusTasks={contentRoute.section === "tasks"}
+            focusTaskId={contentRoute.focusTaskId}
+            refresh={revision}
             mounts={mounts}
             onOrganization={organization}
             onSettings={() => {

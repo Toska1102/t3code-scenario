@@ -80,7 +80,13 @@ describe("T3 agent health probe", () => {
           modelDiscoveryCompleted: true,
           version: "1.2.3",
           models: [
-            { slug: "gpt-5.2", name: "GPT-5.2", isCustom: false, reportedByProvider: true, capabilities: null },
+            {
+              slug: "gpt-5.2",
+              name: "GPT-5.2",
+              isCustom: false,
+              reportedByProvider: true,
+              capabilities: null,
+            },
             { slug: "local-only", name: "Configured only", isCustom: true, capabilities: null },
             { slug: "bundled-only", name: "Bundled only", isCustom: false, capabilities: null },
           ],

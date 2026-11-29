@@ -1,3 +1,4 @@
+import { getByRole } from "@testing-library/dom";
 import { act } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -28,10 +29,56 @@ it("mounts the real task detail with scoped reads, read-only history, pinned red
   let historyReads = 0;
   let events: ReadableStreamDefaultController<Uint8Array> | undefined;
   let closed = false;
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: {
+      configurable: true,
+      value(this: HTMLDialogElement) {
+        this.open = true;
+      },
+    },
+    close: {
+      configurable: true,
+      value(this: HTMLDialogElement) {
+        this.open = false;
+      },
+    },
+  });
+  using _dialogMethods = {
+    [Symbol.dispose]() {
+      Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
+      Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
+    },
+  };
   using transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
     const path = String(input);
     if (path === "/api/workbench/projects/project-a")
-      return Response.json({ id: "project-a", name: "招聘", teamId: null, workDirectory: "/work" });
+      return Response.json({
+        id: "project-a",
+        name: "招聘",
+        teamId: "team-b",
+        workDirectory: "/work",
+      });
+    if (path === "/api/workbench/teams")
+      return Response.json({
+        teams: [
+          { id: "team-a", name: "原团队" },
+          { id: "team-b", name: "新团队" },
+        ],
+      });
+    if (path.endsWith("/teams/team-a/organization"))
+      return Response.json({
+        revision: 1,
+        team: { name: "原团队", description: "" },
+        organization: { rootNodeId: "root", nodes: [] },
+      });
+    if (path === "/api/workbench/projects/project-a/activity")
+      return Response.json({
+        tasks: [
+          { kind: "manual", id: task.taskId, title: task.title, status: "launched" },
+          { kind: "goal", id: "goal-other", title: "历史目标", status: "completed" },
+        ],
+        workflows: [],
+      });
     if (path === "/api/workbench/projects/project-a/tasks/manual-2") {
       reads += 1;
       return Response.json({
@@ -46,6 +93,16 @@ it("mounts the real task detail with scoped reads, read-only history, pinned red
         workflowVersionId: "hiring/v2",
         projectId: "project-a",
         teamId: "team-a",
+        steps: [],
+      });
+    if (path.endsWith("/goals/goal-other"))
+      return Response.json({
+        taskId: "goal-other",
+        teamId: "team-a",
+        goal: "历史目标",
+        status: "completed",
+        message: "已完成",
+        result: { id: "r1", text: "目标结果" },
         steps: [],
       });
     if (path.endsWith("/execution/result")) return Response.json(null);
@@ -77,7 +134,13 @@ it("mounts the real task detail with scoped reads, read-only history, pinned red
     throw new Error(`Unexpected request ${path}`);
   });
   {
-    await using screen = await renderDom(<ProductApp />);
+    await using screen = await renderDom(
+      <ProductApp
+        mounts={{
+          loadOrganizationReferences: async () => ({ people: [], agentInstances: [] }),
+        }}
+      />,
+    );
     await vi.waitFor(() =>
       expect(screen.container.querySelector("h1")?.textContent).toBe(task.title),
     );
@@ -115,6 +178,45 @@ it("mounts the real task detail with scoped reads, read-only history, pinned red
       ),
     ).toContain("afterPosition=99");
     expect(transport.mock.calls.some(([path]) => String(path).includes("/goals/"))).toBe(false);
+    const organization = getByRole(screen.container.querySelector(".task-sidebar")!, "button", {
+      name: "组织架构",
+    });
+    organization.focus();
+    await act(() => organization.click());
+    await vi.waitFor(() =>
+      expect(getByRole(screen.container, "textbox", { name: "团队名称" })).toHaveProperty(
+        "value",
+        "原团队",
+      ),
+    );
+    await act(() => getByRole(screen.container, "button", { name: "取消" }).click());
+    expect(document.activeElement).toBe(organization);
+    await act(() =>
+      screen.container.querySelector<HTMLButtonElement>('[data-task-id="goal-other"]')!.click(),
+    );
+    await vi.waitFor(() => expect(screen.container.textContent).toContain("目标结果"));
+    const goalOrganization = getByRole(screen.container, "button", { name: "组织架构" });
+    await act(() => goalOrganization.click());
+    await vi.waitFor(() =>
+      expect(getByRole(screen.container, "textbox", { name: "团队名称" })).toHaveProperty(
+        "value",
+        "原团队",
+      ),
+    );
+    await act(() => getByRole(screen.container, "button", { name: "取消" }).click());
+    await act(() => {
+      const select = getByRole(screen.container, "combobox", {
+        name: "项目任务",
+      }) as HTMLSelectElement;
+      select.value = "#/projects/project-a/tasks/manual-2";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector("h1")?.textContent).toBe(task.title),
+    );
+    expect(
+      transport.mock.calls.some(([path]) => String(path).includes("/teams/team-b/organization")),
+    ).toBe(false);
     expect(transport.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
   }
   await vi.waitFor(() => expect(closed).toBe(true));
@@ -155,29 +257,52 @@ it("mounts the manual root composer, keeps leaf history read-only and scopes a l
       return Response.json({
         taskId,
         replyPending: false,
-        conversation: [{ id: "root-question", role: "assistant", actorId: "root", text: `${taskId} 的根节点问题` }],
+        conversation: [
+          {
+            id: "root-question",
+            role: "assistant",
+            actorId: "root",
+            text: `${taskId} 的根节点问题`,
+          },
+        ],
       });
-    if (path.endsWith("/tasks")) return Response.json([task]);
+    if (path.endsWith("/activity")) return Response.json({ tasks: [], workflows: [] });
     if (path.endsWith("/workflow-version"))
-      return Response.json({ workflowVersionId: "hiring/v2", projectId: "project-a", teamId: "team-a", steps: [] });
+      return Response.json({
+        workflowVersionId: "hiring/v2",
+        projectId: "project-a",
+        teamId: "team-a",
+        steps: [],
+      });
     if (path.endsWith("/execution/result")) return Response.json(null);
     if (path.endsWith("/result")) return Response.json({ taskStatus: "running" });
-    if (path.endsWith("/review")) return Response.json({ error: { code: "unknown_task" } }, { status: 404 });
+    if (path.endsWith("/review"))
+      return Response.json({ error: { code: "unknown_task" } }, { status: 404 });
     if (path.includes("/messages?kind=step-thread&stepId=draft"))
-      return Response.json({ messages: [{ id: "leaf-reply", role: "assistant", text: "步骤内部记录", status: "sent" }], nextCursor: null });
+      return Response.json({
+        messages: [{ id: "leaf-reply", role: "assistant", text: "步骤内部记录", status: "sent" }],
+        nextCursor: null,
+      });
     if (path.endsWith("/events")) return new Response(new ReadableStream());
     throw new Error(`Unexpected request ${path}`);
   });
   await using screen = await renderDom(<ProductApp />);
-  const textarea = () => screen.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="发给根节点"]');
-  const fill = (value: string) => act(() => {
-    const input = textarea()!;
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, value);
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
+  const textarea = () =>
+    screen.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="发给根节点"]');
+  const fill = (value: string) =>
+    act(() => {
+      const input = textarea()!;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
+        input,
+        value,
+      );
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
   await vi.waitFor(() => expect(screen.container.textContent).toContain("manual-2 的根节点问题"));
   await fill("任务二的补充材料");
-  const select = screen.container.querySelector<HTMLSelectElement>('select[aria-label="切换会话"]')!;
+  const select = screen.container.querySelector<HTMLSelectElement>(
+    'select[aria-label="切换会话"]',
+  )!;
   await act(() => {
     select.selectedIndex = 1;
     select.dispatchEvent(new Event("change", { bubbles: true }));
@@ -190,14 +315,18 @@ it("mounts the manual root composer, keeps leaf history read-only and scopes a l
   });
   await vi.waitFor(() => expect(textarea()?.value).toBe("任务二的补充材料"));
   await act(() => textarea()!.form!.requestSubmit());
-  await act(() => { window.location.hash = "#/projects/project-a/tasks/manual-3"; });
+  await act(() => {
+    window.location.hash = "#/projects/project-a/tasks/manual-3";
+  });
   await vi.waitFor(() => expect(screen.container.textContent).toContain("manual-3 的根节点问题"));
   expect(textarea()?.value).toBe("");
   await fill("任务三的草稿");
   await act(() => late.resolve(Response.json({ taskId: "manual-2" }, { status: 202 })));
   expect(textarea()?.value).toBe("任务三的草稿");
   expect(screen.container.textContent).not.toContain("消息已交给根节点");
-  await act(() => { window.location.hash = "#/projects/project-a/tasks/manual-2"; });
+  await act(() => {
+    window.location.hash = "#/projects/project-a/tasks/manual-2";
+  });
   await vi.waitFor(() => expect(textarea()?.value).toBe("任务二的补充材料"));
   await act(() => textarea()!.form!.requestSubmit());
   expect(sends).toHaveLength(2);
@@ -252,7 +381,11 @@ it.each([401, 403, 503])(
 );
 
 it("keeps an uncertain review decision retryable while refreshing the mounted manual task", async () => {
-  window.history.replaceState({}, "", "/#/projects/project-a/tasks/manual-2");
+  window.history.replaceState(
+    {},
+    "",
+    "/#/projects/project-a/tasks/manual-2?section=review&step=draft&attempt=1",
+  );
   const decisions: unknown[] = [];
   Object.defineProperties(HTMLDialogElement.prototype, {
     showModal: { configurable: true, value() {} },
@@ -270,7 +403,7 @@ it("keeps an uncertain review decision retryable while refreshing the mounted ma
       return Response.json({ id: "project-a", name: "招聘", teamId: null, workDirectory: null });
     if (path.endsWith("/tasks/manual-2"))
       return Response.json({ ...task, status: "awaiting-review" });
-    if (path.endsWith("/tasks")) return Response.json([task]);
+    if (path.endsWith("/activity")) return Response.json({ tasks: [], workflows: [] });
     if (path.endsWith("/workflow-version"))
       return Response.json({ workflowVersionId: "hiring/v2", projectId: "project-a", steps: [] });
     if (path.endsWith("/execution/result"))
@@ -290,7 +423,9 @@ it("keeps an uncertain review decision retryable while refreshing the mounted ma
     }
     if (path.endsWith("/reviews/draft/1/output"))
       return Response.json({
-        stepId: "draft", attempt: 1, text: "本次待审草稿",
+        stepId: "draft",
+        attempt: 1,
+        text: "本次待审草稿",
         files: [{ materialId: "review-file", name: "待审.txt" }],
       });
     if (path.endsWith("/tasks/manual-2/materials/review-file")) {
@@ -324,13 +459,18 @@ it("keeps an uncertain review decision retryable while refreshing the mounted ma
   await using screen = await renderDom(<ProductApp />);
   const approve = () => screen.container.querySelector<HTMLButtonElement>(".review-approve");
   await vi.waitFor(() => expect(approve()?.disabled).toBe(false));
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("评审 draft · 尝试 1");
   const pendingOutput = screen.container.querySelector('[aria-label="待审产出"]');
   expect(pendingOutput?.textContent).toContain("本次待审草稿");
   await act(() => pendingOutput!.querySelector<HTMLButtonElement>("li button")!.click());
   await vi.waitFor(() =>
-    expect(screen.container.querySelector('dialog[aria-label="待审.txt"]')?.textContent).toContain("评审附件"),
+    expect(screen.container.querySelector('dialog[aria-label="待审.txt"]')?.textContent).toContain(
+      "评审附件",
+    ),
   );
-  await act(() => screen.container.querySelector<HTMLButtonElement>('dialog button[aria-label="关闭"]')!.click());
+  await act(() =>
+    screen.container.querySelector<HTMLButtonElement>('dialog button[aria-label="关闭"]')!.click(),
+  );
   await vi.waitFor(() => expect(screen.container.textContent).toContain("真实执行结果"));
   await act(() => approve()!.click());
   await vi.waitFor(() => expect(screen.container.textContent).toContain("Review connection lost"));
@@ -364,7 +504,7 @@ it("retries durable delivery and opens the saved file read-only through scoped t
         input: { title: "原始申请", resume: "resume-1" },
         materialIds: ["resume-1"],
       });
-    if (path.endsWith("/tasks")) return Response.json([task]);
+    if (path.endsWith("/activity")) return Response.json({ tasks: [], workflows: [] });
     if (path.endsWith("/workflow-version"))
       return Response.json({ workflowVersionId: "hiring/v2", projectId: "project-a", steps: [] });
     if (path.endsWith("/execution/result")) return Response.json(null);
@@ -404,14 +544,16 @@ it("retries durable delivery and opens the saved file read-only through scoped t
   await vi.waitFor(() =>
     expect(button("重试保存结果"), screen.container.textContent ?? "").toBeDefined(),
   );
-  const original = [...screen.container.querySelectorAll("details")].find((entry) =>
-    entry.querySelector("summary")?.textContent === "本次派发材料",
+  const original = [...screen.container.querySelectorAll("details")].find(
+    (entry) => entry.querySelector("summary")?.textContent === "本次派发材料",
   )!;
   expect(original.textContent).toContain("原始申请");
   expect(original.textContent).toContain("原始简历.txt");
   await act(() => button("重试保存结果")!.click());
   await vi.waitFor(() => expect(screen.container.textContent).toContain("正式初审报告"));
-  await act(() => screen.container.querySelector<HTMLButtonElement>('[aria-label="结果"] li button')!.click());
+  await act(() =>
+    screen.container.querySelector<HTMLButtonElement>('[aria-label="结果"] li button')!.click(),
+  );
   await vi.waitFor(() =>
     expect(screen.container.querySelector('dialog[aria-label="初审.txt"]')?.textContent).toContain(
       "已保存的正式报告",

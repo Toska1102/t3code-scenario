@@ -8,7 +8,7 @@ import type { Translate } from "../i18n/runtime";
 import type { AgentConnectionsGateway } from "../../../../packages/workbench-core/src/agents/application/AgentConnectionsGateway";
 import type { OrganizationDialogProps } from "../../features/teams/organization";
 import type { Project } from "./productClient";
-import type { DispatchOrigin, ProductRoute, TaskSection } from "./productRoutes";
+import type { DispatchOrigin, ProductRoute, TaskDestination } from "./productRoutes";
 import type {
   ProjectActivity,
   ProjectActivityTask,
@@ -35,6 +35,11 @@ export interface ProductMountContext {
   navigate: (route: ProductRoute) => void;
   onClose: () => void;
 }
+
+export type TaskMountContext = ProductMountContext & {
+  taskId: string;
+  destination?: TaskDestination;
+};
 
 export interface ProductMounts {
   agentGateway?: AgentConnectionsGateway;
@@ -77,6 +82,6 @@ export interface ProductMounts {
   renderDispatch?: (
     context: ProductMountContext & { workflow: WorkflowLink; dispatchOrigin?: DispatchOrigin },
   ) => ReactNode;
-  renderTask?: (context: ProductMountContext & { taskId: string; section?: TaskSection }) => ReactNode;
-  renderGoalTask?: (context: ProductMountContext & { taskId: string; section?: TaskSection }) => ReactNode;
+  renderTask?: (context: TaskMountContext) => ReactNode;
+  renderGoalTask?: (context: TaskMountContext) => ReactNode;
 }

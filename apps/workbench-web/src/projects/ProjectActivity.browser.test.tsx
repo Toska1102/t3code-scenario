@@ -11,8 +11,10 @@ const activity: ProjectActivity = {
       kind: "goal",
       id: "goal-a",
       title: "完成招聘目标",
+      status: "completed",
       statusLabel: "已完成",
-      needsReview: false,
+      hasOpenReview: false,
+      pendingReviews: [],
       workflow: null,
       plan: { stepCount: 2 },
     },
@@ -20,8 +22,13 @@ const activity: ProjectActivity = {
       kind: "manual",
       id: "manual-a",
       title: "招聘流程",
+      status: "launched",
       statusLabel: "执行中",
-      needsReview: true,
+      hasOpenReview: true,
+      pendingReviews: [
+        { stepId: "screening", attempt: 1 },
+        { stepId: "approval", attempt: 2 },
+      ],
       workflow: { id: "flow-a", version: "1", name: "招聘流程" },
       plan: { stepCount: 1 },
     },
@@ -35,6 +42,7 @@ const activity: ProjectActivity = {
 
 it("the normal project route loads durable activity, counts workflows once and routes goal and manual tasks to different mounts on return", async () => {
   window.history.replaceState({}, "", "/workbench#/projects/project-a");
+  let multiplePending = true;
   using transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
     const path = String(input);
     if (path === "/api/workbench/teams")
@@ -46,19 +54,30 @@ it("the normal project route loads durable activity, counts workflows once and r
         teamId: "team-a",
         workDirectory: null,
       });
-    if (path === "/api/workbench/projects/project-a/activity") return Response.json(activity);
+    if (path === "/api/workbench/projects/project-a/activity")
+      return Response.json({
+        ...activity,
+        tasks: activity.tasks.map((task) => ({
+          ...task,
+          pendingReviews: multiplePending ? task.pendingReviews : task.pendingReviews.slice(-1),
+        })),
+      });
     throw new Error(`Unexpected request: ${path}`);
   });
   const mounts: ProductMounts = {
-    renderGoalTask: ({ onClose }) => (
+    renderGoalTask: ({ onClose, destination }) => (
       <main>
         <h1>Goal detail</h1>
+        {destination?.section === "results" && <p>Goal result destination</p>}
         <button onClick={onClose}>返回项目</button>
       </main>
     ),
-    renderTask: ({ onClose }) => (
+    renderTask: ({ onClose, destination }) => (
       <main>
         <h1>Manual detail</h1>
+        {destination?.section === "review" && (
+          <p>{`${destination.stepId}/${destination.attempt}`}</p>
+        )}
         <button onClick={onClose}>返回项目</button>
       </main>
     ),
@@ -79,30 +98,51 @@ it("the normal project route loads durable activity, counts workflows once and r
   ).not.toBeNull();
   expect(screen.container.textContent).toContain("已锁定执行计划 · 2 步");
   expect(screen.container.querySelectorAll(".product-workflow-tasks")).toHaveLength(1);
-  expect(screen.container.querySelector(".product-workflow-tasks")?.textContent).toContain(
-    "调用此流程 · 1 个任务",
+  const invocation = screen.container.querySelector(".product-workflow-tasks");
+  expect(invocation?.textContent).toContain("调用此流程 · 1 个任务");
+  expect(invocation?.closest("article")?.querySelector("h3")?.textContent).toBe("招聘流程");
+  expect(invocation?.querySelector("a")?.hash).toBe("#/projects/project-a/tasks/manual-a");
+  expect(screen.container.querySelector(".product-task-workflow[href]")?.getAttribute("href")).toBe(
+    "#/projects/project-a/workflows/flow-a/versions/1",
   );
   await userEvent.click(screen.getByRole("button", { name: "1 个任务工作流" }));
   expect(document.activeElement?.getAttribute("aria-label")).toBe("任务工作流");
   await userEvent.click(screen.getByRole("button", { name: "2 个任务" }));
   expect(document.activeElement?.getAttribute("aria-label")).toBe("项目任务");
-  expect(screen.container.querySelector("a.product-pending")?.getAttribute("href")).toBe(
-    "#/projects/project-a/tasks/manual-a?section=review",
-  );
-  expect(screen.container.querySelector('a.product-task-action[href="#/projects/project-a/goals/goal-a?section=results"]')).not.toBeNull();
+  await expect
+    .element(screen.getByRole("link", { name: /处理评审/ }))
+    .toHaveAttribute("href", "#/projects/project-a/tasks/manual-a?section=review");
+  await expect
+    .element(screen.getByRole("link", { name: /查看结果/ }))
+    .toHaveAttribute("href", "#/projects/project-a/goals/goal-a?section=results");
   expect(screen.container.querySelectorAll('a[href*="/workflows/goal-a/"]')).toHaveLength(0);
-  await userEvent.click(screen.getByRole("link", { name: /完成招聘目标/ }));
-  await expect.element(screen.getByRole("heading", { name: "Goal detail" })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "待我处理 · 2 条" }));
+  const pending = screen.getByRole("list", { name: "待我处理 · 2 条" });
+  await expect.element(pending).toHaveFocus();
+  await expect.element(pending.getByRole("link", { name: /screening/ })).toBeVisible();
+  await userEvent.click(pending.getByRole("link", { name: /approval/ }));
+  await expect.element(screen.getByText("approval/2")).toBeVisible();
+  multiplePending = false;
   await userEvent.click(screen.getByRole("button", { name: "返回项目" }));
-  await expect.element(screen.getByRole("link", { name: /完成招聘目标/ })).toBeVisible();
+  await expect
+    .element(screen.getByRole("link", { name: "待我处理 · 1 条" }))
+    .toHaveAttribute(
+      "href",
+      "#/projects/project-a/tasks/manual-a?section=review&step=approval&attempt=2",
+    );
+  await userEvent.click(screen.getByRole("link", { name: /查看结果/ }));
+  await expect.element(screen.getByText("Goal result destination")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "返回项目" }));
   await userEvent.click(screen.getByRole("link", { name: /#manual-a 招聘流程 执行中/ }));
   await expect.element(screen.getByRole("heading", { name: "Manual detail" })).toBeVisible();
   expect(screen.container.querySelector(".product-route-breadcrumb")?.textContent).toBe(
     "招聘项目 / 具体任务",
   );
   await userEvent.click(screen.getByRole("button", { name: "返回项目" }));
-  await expect.element(screen.getByRole("link", { name: /完成招聘目标/ })).toBeVisible();
+  await expect
+    .element(screen.getByRole("link", { name: /#manual-a 招聘流程 执行中/ }))
+    .toHaveFocus();
   expect(
     transport.mock.calls.filter(([path]) => path === "/api/workbench/projects/project-a/activity"),
-  ).toHaveLength(3);
+  ).toHaveLength(4);
 });

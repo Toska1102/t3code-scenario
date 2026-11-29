@@ -1003,6 +1003,7 @@ it.effect(
       expect(Object.keys(task).sort()).toEqual(
         [
           "taskId",
+          "teamId",
           "execution",
           "goal",
           "status",
@@ -1076,6 +1077,7 @@ it.effect(
           return { ...snapshot, conversation: snapshot.conversation ?? [] };
         };
         await vi.waitFor(async () => expect((await read()).status).toBe("waiting_input"));
+        expect((await read()).teamId).toBe("team-1");
         const pairing = await send(handler, "POST", "/api/auth/pairing-token", admin, {
           scopes: ["settings:write", "orchestration:operate", "orchestration:read"],
         });
@@ -1142,39 +1144,50 @@ it.effect(
 );
 
 it.effect("retries only the staged conclusion after a formal result save failure", () => {
-  let restoreSave: () => void;
+  let rejectSave = true;
   return withServer(
-    (handler, calls, awaitIdle) => Effect.gen(function* () {
-      const admin = yield* Effect.promise(() => signIn(handler));
-      const created = yield* Effect.promise(async () => (await send(handler, "POST", path, admin, {
-        goal: "Produce a formal report",
-        requestId: "retry-formal-save",
-      })).json() as Promise<{ taskId: string }>);
-      const { taskId } = created;
-      const read = () => Effect.promise(async () =>
-        decodeGoal(await (await send(handler, "GET", `${path}/${taskId}`, admin)).json()),
-      );
-      yield* awaitIdle(taskId);
-      const pending = yield* read();
-      expect(pending.status).toBe("pending_delivery");
-      expect(pending.result).toBeNull();
-      expect(pending.steps).toEqual(expect.arrayContaining([expect.objectContaining({ status: "succeeded" })]));
-      const before = [...calls];
-      restoreSave();
-      const retry = yield* Effect.promise(() => send(handler, "POST", `${path}/${taskId}/result/retry`, admin, {}));
-      expect(retry.status).toBe(202);
-      yield* awaitIdle(taskId);
-      const completed = yield* read();
-      expect(completed.status).toBe("completed");
-      expect(completed.result?.text).toBe("Formal team report");
-      expect(completed.steps).toEqual(pending.steps);
-      expect(calls).toEqual(before);
-    }),
+    (handler, calls, awaitIdle) =>
+      Effect.gen(function* () {
+        const admin = yield* Effect.promise(() => signIn(handler));
+        const created = yield* Effect.promise(
+          async () =>
+            (
+              await send(handler, "POST", path, admin, {
+                goal: "Produce a formal report",
+                requestId: "retry-formal-save",
+              })
+            ).json() as Promise<{ taskId: string }>,
+        );
+        const { taskId } = created;
+        const read = () =>
+          Effect.promise(async () =>
+            decodeGoal(await (await send(handler, "GET", `${path}/${taskId}`, admin)).json()),
+          );
+        yield* awaitIdle(taskId);
+        const pending = yield* read();
+        expect(pending.status).toBe("pending_delivery");
+        expect(pending.result).toBeNull();
+        expect(pending.steps).toEqual(
+          expect.arrayContaining([expect.objectContaining({ status: "succeeded" })]),
+        );
+        const before = [...calls];
+        rejectSave = false;
+        const retry = yield* Effect.promise(() =>
+          send(handler, "POST", `${path}/${taskId}/result/retry`, admin, {}),
+        );
+        expect(retry.status).toBe(202);
+        yield* awaitIdle(taskId);
+        const completed = yield* read();
+        expect(completed.status).toBe("completed");
+        expect(completed.result?.text).toBe("Formal team report");
+        expect(completed.steps).toEqual(pending.steps);
+        expect(calls).toEqual(before);
+      }),
     {
       prepareDatabase(database) {
-        database.exec(`CREATE TRIGGER reject_formal_save BEFORE INSERT ON workbench_goal_results
+        database.function("should_reject_formal_save", () => Number(rejectSave));
+        database.exec(`CREATE TEMP TRIGGER reject_formal_save BEFORE INSERT ON workbench_goal_results WHEN should_reject_formal_save()
           BEGIN SELECT RAISE(ABORT, 'test storage failure'); END;`);
-        restoreSave = () => database.exec("DROP TRIGGER reject_formal_save");
       },
     },
   );
@@ -1212,7 +1225,10 @@ it.effect(
           versionId: original.execution?.workflowVersionId,
           steps: expect.arrayContaining([expect.objectContaining({ id: "leaf" })]),
         });
-        expect((await send(handler, "GET", planPath.replace("project-1", "other-project"), admin)).status).toBe(404);
+        expect(
+          (await send(handler, "GET", planPath.replace("project-1", "other-project"), admin))
+            .status,
+        ).toBe(404);
         const pending = await reviews();
         expect(pending.currentUserId).toBe("reusable-dev-token");
         expect(

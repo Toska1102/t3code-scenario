@@ -410,20 +410,24 @@ const harness = Effect.fnUntraced(function* (
       result: (turn) =>
         turn.turnId.startsWith("workbench-manual-root/")
           ? Deferred.succeed(rootResult, turn).pipe(
-              Effect.andThen(options.rootConversation?.blockResult ? Effect.never : Effect.succeed({
-                ending: "completed" as const,
-                detail: "",
-                reply: `Root reply for ${turn.turnId}`,
-              })),
+              Effect.andThen(
+                options.rootConversation?.blockResult
+                  ? Effect.never
+                  : Effect.succeed({
+                      ending: "completed" as const,
+                      detail: "",
+                      reply: `Root reply for ${turn.turnId}`,
+                    }),
+              ),
             )
           : options.blocked
-          ? Effect.never
-          : Effect.succeed({
-              ending: "completed" as const,
-              detail: "",
-              reply: prompts.get(turn.turnId) ?? "Recovered candidate report",
-              output: options.output?.(turn.turnId) ?? "Candidate report",
-            }),
+            ? Effect.never
+            : Effect.succeed({
+                ending: "completed" as const,
+                detail: "",
+                reply: prompts.get(turn.turnId) ?? "Recovered candidate report",
+                output: options.output?.(turn.turnId) ?? "Candidate report",
+              }),
       interrupt: () => Effect.succeed("ended" as const),
     });
     const engine = WorkflowEngine.layer([
@@ -470,13 +474,11 @@ const harness = Effect.fnUntraced(function* (
         getProviders: Effect.succeed(options.providers ?? [provider]),
       }),
     );
-    const rootConversation = options.rootConversation
-      ? ManualRootConversation.layer.pipe(
-          Layer.provide(WorkflowStore.layer),
-          Layer.provide(Layer.succeed(GoalDatabase, { database: db })),
-          Layer.provide(Layer.succeed(WorkflowAgents.WorkflowAgents, agents)),
-        )
-      : Layer.empty;
+    const rootConversation = ManualRootConversation.layer.pipe(
+      Layer.provide(WorkflowStore.layer),
+      Layer.provide(Layer.succeed(GoalDatabase, { database: db })),
+      Layer.provide(Layer.succeed(WorkflowAgents.WorkflowAgents, agents)),
+    );
     const context = yield* Layer.build(
       Layer.mergeAll(ManualDispatch.layer, WorkbenchWorkflows.layer, rootConversation).pipe(
         Layer.provideMerge(runtime),
@@ -487,7 +489,11 @@ const harness = Effect.fnUntraced(function* (
       Layer.mergeAll(
         WorkflowHttp.layer,
         Option.isSome(root)
-          ? ManualRootRoutes.layer.pipe(Layer.provide(Layer.succeed(ManualRootConversation.ManualRootConversation, root.value)))
+          ? ManualRootRoutes.layer.pipe(
+              Layer.provide(
+                Layer.succeed(ManualRootConversation.ManualRootConversation, root.value),
+              ),
+            )
           : Layer.empty,
         createWorkbenchReviewHttpLayer({
           service: bridge.service,
@@ -551,9 +557,15 @@ const harness = Effect.fnUntraced(function* (
       root,
       rootStarts,
       rootResult,
-      readRoot: (endpoint: string, token = session.token) => Effect.promise(() =>
-        handler(new Request(`http://localhost${endpoint}`, { headers: { authorization: `Bearer ${token}` } }), Context.make(EnvironmentAuth.EnvironmentAuth, auth)),
-      ),
+      readRoot: (endpoint: string, token = session.token) =>
+        Effect.promise(() =>
+          handler(
+            new Request(`http://localhost${endpoint}`, {
+              headers: { authorization: `Bearer ${token}` },
+            }),
+            Context.make(EnvironmentAuth.EnvironmentAuth, auth),
+          ),
+        ),
       store,
       started,
       prompts,
@@ -1000,7 +1012,9 @@ it.live("does not treat an enabled configured-only custom model as verified", ()
       const fixture = yield* harness();
       const server = yield* fixture.boot({
         modelEnabled: true,
-        providers: [{ ...provider, models: provider.models.map((model) => ({ ...model, isCustom: true })) }],
+        providers: [
+          { ...provider, models: provider.models.map((model) => ({ ...model, isCustom: true })) },
+        ],
       });
       const response = yield* server.request({ requestId: "configured-only-model", input });
       expect(response.status).toBe(422);
@@ -1763,83 +1777,161 @@ it.live("validates stored form inputs without burning the retry key", () =>
   ),
 );
 
-it.live("resumes a manual root turn across restart and refuses out-of-scope sends before creating turns", () =>
-  live(Effect.gen(function* () {
-    const fixture = yield* harness();
-    const first = yield* Effect.scoped(Effect.gen(function* () {
-      const server = yield* fixture.boot({ blocked: true, rootConversation: { blockResult: true } });
-      const { taskId } = yield* server.submit("manual-root");
-      yield* Deferred.await(server.started);
-      const base = `/api/workbench/projects/project/tasks/${taskId}/root-conversation`;
-      fixture.reviseOrganization(8, organization("New root name", "unavailable-agent"));
-      const stage = (projectId: string, userId: string) => server.files.stage({
-        scope: { kind: "project", projectId },
-        actor: { kind: "workbench-admin", userId },
-        file: { name: "evidence.txt", mimeType: "text/plain", bytes: new TextEncoder().encode("candidate evidence") },
-      });
-      const material = yield* stage("project", "actual-admin");
-      const otherProject = yield* stage("other", "actual-admin");
-      const otherOwner = yield* stage("project", "other-admin");
-      const body = { requestId: "root-1", text: "补充候选人材料", materialIds: [material.materialId] };
-      for (const [endpoint, payload, token, status] of [
-        [`${base}/messages`, body, null, 401],
-        [`${base}/messages`, body, fixture.settingsOnly.token, 403],
-        [`${base}/messages`, body, fixture.session.token, 403],
-        [`${base}/messages`, { ...body, nodeId: "root" }, fixture.fileAdmin.token, 400],
-        [`${base}/messages`, { ...body, threadId: "internal" }, fixture.fileAdmin.token, 400],
-        [`${base}/messages?stepId=leaf`, body, fixture.fileAdmin.token, 400],
-        [`${base}/retry`, { threadId: "internal" }, fixture.fileAdmin.token, 400],
-        [`${base}/retry?threadId=internal`, {}, fixture.fileAdmin.token, 400],
-        [`${base.replace("/project/", "/other/")}/messages`, body, fixture.fileAdmin.token, 404],
-        [`${base.replace(taskId, "internal-thread")}/messages`, body, fixture.fileAdmin.token, 404],
-        [`${base}/messages`, { ...body, materialIds: [otherProject.materialId] }, fixture.fileAdmin.token, 404],
-        [`${base}/messages`, { ...body, materialIds: [otherOwner.materialId] }, fixture.fileAdmin.token, 404],
-        [`${base}/messages`, body, fixture.otherFileAdmin.token, 404],
-      ] as const) {
-        expect((yield* server.request(payload, token, endpoint)).status).toBe(status);
-      }
-      const before = yield* server.readRoot(base);
-      expect(yield* Effect.promise(() => before.json())).toMatchObject({ conversation: [], replyPending: false });
-      expect(server.rootStarts).toEqual([]);
-      expect((yield* server.request(body, fixture.fileAdmin.token, `${base}/messages`)).status).toBe(202);
-      const turn = yield* Deferred.await(server.rootResult);
-      expect(server.rootStarts).toHaveLength(1);
-      expect(server.rootStarts[0]).toMatchObject({
-        thread: undefined,
-        origin: { workflow: MANUAL_ROOT_CONVERSATION_ORIGIN, runId: taskId, step: "root" },
-        model: { instanceId: "fixture-agent", model: "fixture-model" },
-        materials: { projectId: "project", taskId, ownerId: "actual-admin", materialIds: [material.materialId] },
-      });
-      expect(server.rootStarts[0]?.title).not.toContain("New root name");
-      expect(turn.threadId).not.toBe(`thread/${server.starts[0]?.key}`);
-      expect((yield* server.request({ ...body, text: "changed" }, fixture.fileAdmin.token, `${base}/messages`)).status).toBe(409);
-      return { taskId, turn, body, base };
-    }));
-    fixture.reopen();
-    const server = yield* fixture.boot({ rootConversation: {} });
-    expect(yield* Deferred.await(server.rootResult)).toEqual(first.turn);
-    expect(server.rootStarts).toEqual([]);
-    const root = Option.getOrThrow(server.root);
-    const read = root.read("project", first.taskId);
-    const settled = root.changes.pipe(
-      Stream.filter((id) => id === first.taskId),
-      Stream.mapEffect(() => read),
-      Stream.filter((snapshot) => !snapshot.replyPending),
-      Stream.runHead,
-      Effect.map(Option.getOrThrow),
-    );
-    const recovered = yield* settled;
-    expect(recovered.conversation).toMatchObject([
-      { role: "user", text: first.body.text, actorId: "actual-admin", materialIds: first.body.materialIds },
-      { role: "assistant", actorId: "root", text: expect.stringContaining(first.turn.turnId) },
-    ]);
-    expect((yield* server.request(first.body, fixture.fileAdmin.token, `${first.base}/messages`)).status).toBe(202);
-    expect((yield* server.request({ requestId: "root-2", text: "现在进度如何？" }, fixture.fileAdmin.token, `${first.base}/messages`)).status).toBe(202);
-    const continued = yield* settled;
-    expect(continued.conversation).toHaveLength(4);
-    expect(server.rootStarts).toHaveLength(1);
-    expect(server.rootStarts[0]?.thread).toBe(first.turn.threadId);
-  })),
+it.live(
+  "resumes a manual root turn across restart and refuses out-of-scope sends before creating turns",
+  () =>
+    live(
+      Effect.gen(function* () {
+        const fixture = yield* harness();
+        const first = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const server = yield* fixture.boot({
+              blocked: true,
+              rootConversation: { blockResult: true },
+            });
+            const { taskId } = yield* server.submit("manual-root");
+            yield* Deferred.await(server.started);
+            const base = `/api/workbench/projects/project/tasks/${taskId}/root-conversation`;
+            fixture.reviseOrganization(8, organization("New root name", "unavailable-agent"));
+            const stage = (projectId: string, userId: string) =>
+              server.files.stage({
+                scope: { kind: "project", projectId },
+                actor: { kind: "workbench-admin", userId },
+                file: {
+                  name: "evidence.txt",
+                  mimeType: "text/plain",
+                  bytes: new TextEncoder().encode("candidate evidence"),
+                },
+              });
+            const material = yield* stage("project", "actual-admin");
+            const otherProject = yield* stage("other", "actual-admin");
+            const otherOwner = yield* stage("project", "other-admin");
+            const body = {
+              requestId: "root-1",
+              text: "补充候选人材料",
+              materialIds: [material.materialId],
+            };
+            for (const [caseIndex, [endpoint, payload, token, status]] of (
+              [
+                [`${base}/messages`, body, null, 401],
+                [`${base}/messages`, body, fixture.settingsOnly.token, 403],
+                [`${base}/messages`, body, fixture.session.token, 403],
+                [`${base}/messages`, { ...body, nodeId: "root" }, fixture.fileAdmin.token, 400],
+                [
+                  `${base}/messages`,
+                  { ...body, threadId: "internal" },
+                  fixture.fileAdmin.token,
+                  400,
+                ],
+                [`${base}/messages?stepId=leaf`, body, fixture.fileAdmin.token, 400],
+                [`${base}/retry`, { threadId: "internal" }, fixture.fileAdmin.token, 400],
+                [`${base}/retry?threadId=internal`, {}, fixture.fileAdmin.token, 400],
+                [
+                  `${base.replace("/project/", "/other/")}/messages`,
+                  body,
+                  fixture.fileAdmin.token,
+                  404,
+                ],
+                [
+                  `${base.replace(taskId, "internal-thread")}/messages`,
+                  body,
+                  fixture.fileAdmin.token,
+                  404,
+                ],
+                [
+                  `${base}/messages`,
+                  { ...body, materialIds: [otherProject.materialId] },
+                  fixture.fileAdmin.token,
+                  404,
+                ],
+                [
+                  `${base}/messages`,
+                  { ...body, materialIds: [otherOwner.materialId] },
+                  fixture.fileAdmin.token,
+                  404,
+                ],
+                [`${base}/messages`, body, fixture.otherFileAdmin.token, 404],
+              ] as const
+            ).entries()) {
+              expect(
+                (yield* server.request(payload, token, endpoint)).status,
+                `${endpoint} case ${status} at index ${caseIndex}`,
+              ).toBe(status);
+            }
+            const before = yield* server.readRoot(base);
+            expect(yield* Effect.promise(() => before.json())).toMatchObject({
+              conversation: [],
+              replyPending: false,
+            });
+            expect(server.rootStarts).toEqual([]);
+            expect(
+              (yield* server.request(body, fixture.fileAdmin.token, `${base}/messages`)).status,
+            ).toBe(202);
+            const turn = yield* Deferred.await(server.rootResult);
+            expect(server.rootStarts).toHaveLength(1);
+            expect(server.rootStarts[0]).toMatchObject({
+              thread: undefined,
+              origin: { workflow: MANUAL_ROOT_CONVERSATION_ORIGIN, runId: taskId, step: "root" },
+              model: { instanceId: "fixture-agent", model: "fixture-model" },
+              materials: {
+                projectId: "project",
+                taskId,
+                ownerId: "actual-admin",
+                materialIds: [material.materialId],
+              },
+            });
+            expect(server.rootStarts[0]?.title).not.toContain("New root name");
+            expect(turn.threadId).not.toBe(`thread/${server.starts[0]?.key}`);
+            expect(
+              (yield* server.request(
+                { ...body, text: "changed" },
+                fixture.fileAdmin.token,
+                `${base}/messages`,
+              )).status,
+            ).toBe(409);
+            return { taskId, turn, body, base };
+          }),
+        );
+        fixture.reopen();
+        const server = yield* fixture.boot({ rootConversation: {} });
+        expect(yield* Deferred.await(server.rootResult)).toEqual(first.turn);
+        expect(server.rootStarts).toEqual([]);
+        const root = Option.getOrThrow(server.root);
+        const read = root.read("project", first.taskId);
+        const settled = root.changes.pipe(
+          Stream.filter((id) => id === first.taskId),
+          Stream.mapEffect(() => read),
+          Stream.filter((snapshot) => !snapshot.replyPending),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+        );
+        const recovered = yield* settled;
+        expect(recovered.conversation).toMatchObject([
+          {
+            role: "user",
+            text: first.body.text,
+            actorId: "actual-admin",
+            materialIds: first.body.materialIds,
+          },
+          { role: "assistant", actorId: "root", text: expect.stringContaining(first.turn.turnId) },
+        ]);
+        expect(
+          (yield* server.request(first.body, fixture.fileAdmin.token, `${first.base}/messages`))
+            .status,
+        ).toBe(202);
+        expect(
+          (yield* server.request(
+            { requestId: "root-2", text: "现在进度如何？" },
+            fixture.fileAdmin.token,
+            `${first.base}/messages`,
+          )).status,
+        ).toBe(202);
+        const continued = yield* settled;
+        expect(continued.conversation).toHaveLength(4);
+        expect(server.rootStarts).toHaveLength(1);
+        expect(server.rootStarts[0]?.thread).toBe(first.turn.threadId);
+      }),
+    ),
 );
 
 it.live("checks real attachment project and subject ownership before recording dispatch", () =>

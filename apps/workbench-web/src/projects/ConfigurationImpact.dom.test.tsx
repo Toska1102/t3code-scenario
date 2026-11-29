@@ -10,7 +10,8 @@ import { readConfigurationImpact } from "../../../../packages/workbench-adapters
 import { openOrganizationRepository } from "../../../../packages/workbench-adapters/src/sqlite/organizationRepository.ts";
 import { openSqliteWorkflowStore } from "../../../../packages/workbench-adapters/src/sqlite/workflowStore.ts";
 import type { WorkflowDraft } from "../../../../packages/workbench-contracts/src/workflow/types.ts";
-import { renderDom } from "../../test/renderDom";
+import { fillInput, renderDom } from "../../test/renderDom";
+import { RevisionConflictError } from "../../../../packages/workbench-core/src/teams/organization/SaveOrganization.ts";
 import { ProductApp } from "./ProductApp";
 
 it("shows real referenced workflows from the project screens before disabling or deleting, and allows cancellation", async () => {
@@ -126,7 +127,15 @@ it("shows real referenced workflows from the project screens before disabling or
     if (path === "/api/workbench/teams/team-a/organization") {
       if (init?.method === "PUT") {
         const body = JSON.parse(String(init.body));
-        return Response.json(await repository.save(team.id, body.expectedRevision, body));
+        try {
+          return Response.json(await repository.save(team.id, body.expectedRevision, body));
+        } catch (error) {
+          if (!(error instanceof RevisionConflictError)) throw error;
+          return Response.json(
+            { error: { code: "revision_conflict", message: error.message } },
+            { status: 409 },
+          );
+        }
       }
       return Response.json(await repository.load(team.id));
     }
@@ -210,7 +219,9 @@ it("shows real referenced workflows from the project screens before disabling or
         name: "关闭",
       }),
     );
-    await click(getByRole(screen.container, "button", { name: "组织架构" }));
+    const organization = getByRole(screen.container, "button", { name: "组织架构" });
+    organization.focus();
+    await click(organization);
     await vi.waitFor(() =>
       expect(screen.container.querySelector('[data-node-id="recruit"]')).not.toBeNull(),
     );
@@ -224,13 +235,44 @@ it("shows real referenced workflows from the project screens before disabling or
     expect(screen.container.querySelector('[data-node-id="recruit"]')).not.toBeNull();
     await click(getByRole(screen.container, "button", { name: "删除" }));
     deletion = getByRole(screen.container, "alertdialog");
+    const orphan = within(deletion).getByRole("checkbox");
+    expect(orphan).toHaveProperty("checked", false);
+    await click(orphan);
     await click(within(deletion).getByRole("button", { name: "确认删除" }));
+    await fillInput(
+      screen.container.querySelector<HTMLInputElement>('[aria-label="团队名称"]')!,
+      "招聘运营",
+    );
+    const otherEditor = (await repository.load(team.id))!;
+    await repository.save(team.id, otherEditor.revision, {
+      ...otherEditor,
+      team: { ...otherEditor.team, description: "其他管理员更新的描述" },
+    });
+    await click(getByRole(screen.container, "button", { name: "保存团队" }));
+    await vi.waitFor(() =>
+      expect(getByRole(screen.container, "button", { name: "读取最新修订" })).toBeTruthy(),
+    );
+    expect((await repository.load(team.id))!.organization.nodes).toHaveLength(3);
+    await click(getByRole(screen.container, "button", { name: "读取最新修订" }));
+    await vi.waitFor(() =>
+      expect(getByRole(screen.container, "button", { name: "合并最新修订" })).toBeTruthy(),
+    );
+    await click(getByRole(screen.container, "button", { name: "合并最新修订" }));
+    expect(getByRole(screen.container, "textbox", { name: "团队名称" })).toHaveProperty(
+      "value",
+      "招聘运营",
+    );
+    expect(getByRole(screen.container, "textbox", { name: "团队描述" })).toHaveProperty(
+      "value",
+      "其他管理员更新的描述",
+    );
     await click(getByRole(screen.container, "button", { name: "保存团队" }));
     await vi.waitFor(async () =>
       expect((await repository.load(team.id))!.organization.nodes.map((node) => node.id)).toEqual([
         "hr",
       ]),
     );
+    await vi.waitFor(() => expect(document.activeElement).toBe(organization));
     expect(await workflows.getDraft(draft.id)).toEqual(draft);
   } finally {
     db.close();

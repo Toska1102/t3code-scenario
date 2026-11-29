@@ -82,6 +82,7 @@ export type ManualRootConversationSnapshot = typeof ManualRootConversationSnapsh
 export const WorkbenchGoalSnapshot = Schema.Struct({
   taskId: Schema.String,
   execution: Schema.optional(WorkbenchGoalExecution),
+  teamId: Schema.optional(Schema.String),
   goal: Schema.String,
   materialIds,
   status: Schema.Literals([

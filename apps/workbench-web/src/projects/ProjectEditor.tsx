@@ -3,16 +3,11 @@ import { useCallback } from "react";
 import { ResourceMessage } from "../product-shell/ProductShell";
 import { productClient } from "./productClient";
 import { ProjectForm } from "./ProjectForm";
-import { routeHref } from "./productRoutes";
+import { routeHref, type ProjectScope } from "./productRoutes";
 import { useResource } from "./useResource";
 
-export function ProjectEditor({
-  projectId,
-  teamId,
-}: {
-  projectId?: string;
-  teamId: string | null;
-}) {
+export function ProjectEditor({ projectId, scope }: { projectId?: string; scope: ProjectScope }) {
+  const teamId = projectId ? null : scope.teamId;
   const load = useCallback(
     async (signal: AbortSignal) => {
       const [teams, project] = await Promise.all([
@@ -31,8 +26,17 @@ export function ProjectEditor({
       project={resource.value.project}
       teams={resource.value.teams}
       initialTeamId={teamId}
+      cancelHref={routeHref(
+        projectId
+          ? { page: "project", projectId, sourceScope: scope }
+          : { ...scope, page: "projects" },
+      )}
       onSaved={(project) => {
-        window.location.hash = routeHref({ page: "project", projectId: project.id });
+        window.location.hash = routeHref({
+          page: "project",
+          projectId: project.id,
+          sourceScope: scope,
+        });
       }}
     />
   ) : (

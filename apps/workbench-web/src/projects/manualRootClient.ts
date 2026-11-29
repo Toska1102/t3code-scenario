@@ -21,14 +21,23 @@ async function post(path: string, taskId: string, body: object, signal: AbortSig
 
 export const manualRootClient = {
   async read(projectId: string, taskId: string, signal: AbortSignal) {
-    const snapshot = decode(await readResponse(await workbenchFetch(rootPath(projectId, taskId), {
-      cache: "no-store",
-      signal,
-    })));
+    const snapshot = decode(
+      await readResponse(
+        await workbenchFetch(rootPath(projectId, taskId), {
+          cache: "no-store",
+          signal,
+        }),
+      ),
+    );
     if (snapshot.taskId !== taskId) throw new Error("无法读取当前任务的会话记录。");
     return snapshot;
   },
-  message(projectId: string, taskId: string, input: typeof SendWorkbenchGoalMessage.Type, signal: AbortSignal) {
+  message(
+    projectId: string,
+    taskId: string,
+    input: typeof SendWorkbenchGoalMessage.Type,
+    signal: AbortSignal,
+  ) {
     return post(`${rootPath(projectId, taskId)}/messages`, taskId, input, signal);
   },
   retry(projectId: string, taskId: string, signal: AbortSignal) {

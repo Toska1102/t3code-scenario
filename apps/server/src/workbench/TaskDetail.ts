@@ -123,7 +123,9 @@ const make = Effect.gen(function* () {
   const store = yield* WorkflowStore.WorkflowStore;
   const threads = yield* TaskDetailThreads.TaskDetailThreads;
   const root = yield* Effect.serviceOption(ManualRootConversation);
-  const rootChanges: Stream.Stream<string> = root.pipe(Option.match({ onNone: () => Stream.empty, onSome: (value) => value.changes }));
+  const rootChanges: Stream.Stream<string> = root.pipe(
+    Option.match({ onNone: () => Stream.empty, onSome: (value) => value.changes }),
+  );
   const stored = Effect.fn("TaskDetail.stored")(function* (key: string) {
     const rows = yield* workflows.stored(key).pipe(Effect.mapError(unavailable));
     return rows.find((row) => row.key === key)?.value;
@@ -243,40 +245,49 @@ const make = Effect.gen(function* () {
     }
     const attempts = (detail?.steps ?? []).flatMap((step) => {
       if (step.kind !== "agent" && step.kind !== "ask") return [];
-      const stepId = step.kind === "ask"
-        ? reviewIds.find((id) => attemptNumber(step.name, `review/${id}`) !== undefined)
-        : record.snapshot.steps.find((candidate) =>
-            attemptNumber(step.name, `step/${candidate.id}`) !== undefined,
-          )?.id;
+      const stepId =
+        step.kind === "ask"
+          ? reviewIds.find((id) => attemptNumber(step.name, `review/${id}`) !== undefined)
+          : record.snapshot.steps.find(
+              (candidate) => attemptNumber(step.name, `step/${candidate.id}`) !== undefined,
+            )?.id;
       return [{ step, stepId: stepId ?? null }];
     });
     const linked = attempts.flatMap(({ step, stepId }) =>
       stepId !== null && step.kind === "agent" && step.threadId && step.turnId
-        ? [{
-            projectId: record.snapshot.runtimeProjectId ?? projectId,
-            threadId: step.threadId,
-            environmentId: step.environmentId,
-            turnId: step.turnId,
-            stepId,
-          }]
+        ? [
+            {
+              projectId: record.snapshot.runtimeProjectId ?? projectId,
+              threadId: step.threadId,
+              environmentId: step.environmentId,
+              turnId: step.turnId,
+              stepId,
+            },
+          ]
         : [],
     );
     const nativeActivity = threads.nativeActivity;
-    const native = includeNativeActivity && nativeActivity
-      ? yield* Effect.forEach(
-          linked.filter((target) => target.environmentId === null).slice(-25),
-          (target) => nativeActivity(target).pipe(Effect.orElseSucceed(() => [])),
-          { concurrency: 4 },
-        )
-      : [];
-    const activities: TaskDetailSnapshot["activities"][number][] = attempts.map(({ step, stepId }) => ({
-      id: `${record.runId}/${step.name}/${step.attempts}/${step.status}`,
-      kind: step.kind === "ask" ? "review" : "step",
-      title: stepId === null ? "未关联的 T3 运行记录" : step.detail ?? `${step.name} · ${step.status}`,
-      time: step.endedAt ?? step.startedAt,
-      actor: "T3",
-      stepId,
-    }));
+    const native =
+      includeNativeActivity && nativeActivity
+        ? yield* Effect.forEach(
+            linked.filter((target) => target.environmentId === null).slice(-25),
+            (target) => nativeActivity(target).pipe(Effect.orElseSucceed(() => [])),
+            { concurrency: 4 },
+          )
+        : [];
+    const activities: TaskDetailSnapshot["activities"][number][] = attempts.map(
+      ({ step, stepId }) => ({
+        id: `${record.runId}/${step.name}/${step.attempts}/${step.status}`,
+        kind: step.kind === "ask" ? "review" : "step",
+        title:
+          stepId === null
+            ? "未关联的 T3 运行记录"
+            : (step.detail ?? `${step.name} · ${step.status}`),
+        time: step.endedAt ?? step.startedAt,
+        actor: "T3",
+        stepId,
+      }),
+    );
     const nativeIds = new Set<string>();
     for (const group of native) {
       for (const activity of group) {
@@ -309,8 +320,11 @@ const make = Effect.gen(function* () {
         ),
       },
       agentTrail: agentTrailAvailability(
-        linked.length === 0 ? "unlinked"
-          : linked.every((target) => target.environmentId !== null) ? "remote" : "not_connected",
+        linked.length === 0
+          ? "unlinked"
+          : linked.every((target) => target.environmentId !== null)
+            ? "remote"
+            : "not_connected",
       ),
       activities,
       conversations,
@@ -351,31 +365,33 @@ const make = Effect.gen(function* () {
   return TaskDetail.of({
     snapshot,
     result,
-    reviewOutput: Effect.fn("TaskDetail.reviewOutput")(function* (projectId, taskId, stepId, attempt) {
-      const record = yield* task(projectId, taskId);
-      const reviews =
-        record.snapshot.reviews ?? (record.snapshot.review ? [record.snapshot.review] : []);
-      const review = reviews.find((entry) => (entry.id ?? `review/${entry.stepId}`) === stepId);
-      if (!review || !record.runId) return null;
-      const owned = yield* store.runByKey(record.executorName, record.dispatchKey);
-      if (owned?.run_id !== record.runId || Number(owned.version) !== record.executorVersion)
-        return yield* missing();
-      const wait = yield* store.waitAt({
-        runId: record.runId,
-        wait: `review/${review.id ?? review.stepId}${attempt === 1 ? "" : `/attempt/${attempt}`}`,
-      });
-      if (!wait?.request_json) return null;
-      const { data } = yield* decodeReviewRequest(wait.request_json).pipe(
-        Effect.mapError(unavailable),
-      );
-      if (
-        data.reviewId !== stepId ||
-        data.attempt !== attempt ||
-        (data.taskId !== undefined && data.taskId !== taskId)
-      )
-        return yield* missing();
-      return { stepId, attempt, text: data.output, files: data.files };
-    }),
+    reviewOutput: Effect.fn("TaskDetail.reviewOutput")(
+      function* (projectId, taskId, stepId, attempt) {
+        const record = yield* task(projectId, taskId);
+        const reviews =
+          record.snapshot.reviews ?? (record.snapshot.review ? [record.snapshot.review] : []);
+        const review = reviews.find((entry) => (entry.id ?? `review/${entry.stepId}`) === stepId);
+        if (!review || !record.runId) return null;
+        const owned = yield* store.runByKey(record.executorName, record.dispatchKey);
+        if (owned?.run_id !== record.runId || Number(owned.version) !== record.executorVersion)
+          return yield* missing();
+        const wait = yield* store.waitAt({
+          runId: record.runId,
+          wait: `review/${review.id ?? review.stepId}${attempt === 1 ? "" : `/attempt/${attempt}`}`,
+        });
+        if (!wait?.request_json) return null;
+        const { data } = yield* decodeReviewRequest(wait.request_json).pipe(
+          Effect.mapError(unavailable),
+        );
+        if (
+          data.reviewId !== stepId ||
+          data.attempt !== attempt ||
+          (data.taskId !== undefined && data.taskId !== taskId)
+        )
+          return yield* missing();
+        return { stepId, attempt, text: data.output, files: data.files };
+      },
+    ),
     version: Effect.fn("TaskDetail.version")(function* (projectId, taskId) {
       return (yield* task(projectId, taskId)).snapshot;
     }),

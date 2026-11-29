@@ -135,18 +135,25 @@ export const layer = Layer.effect(
                 const decodedGoals = yield* decodeGoals(goals);
                 const decodedTasks = yield* decodeTasks(tasks);
                 const taskIds = [...decodedGoals, ...decodedTasks].map((task) => task.id);
-                const reviews =
+                const openReviews =
                   tables.has("workbench_reviews") && taskIds.length > 0
-                    ? yield* sql<{ task_id: string }>`
-          SELECT DISTINCT task_id FROM workbench_reviews WHERE ${sql.in("task_id", taskIds)}
+                    ? yield* sql<{
+                        taskId: string;
+                        stepId: string;
+                        attempt: number;
+                        assignedToActor: number;
+                      }>`
+          SELECT task_id AS "taskId", step_id AS "stepId", attempt,
+                 COALESCE(json_extract(snapshot, '$.assignedReviewerId') = ${actor}, 0) AS "assignedToActor"
+          FROM workbench_reviews WHERE ${sql.in("task_id", taskIds)}
             AND json_extract(snapshot, '$.status') = 'open'
-            AND json_extract(snapshot, '$.assignedReviewerId') = ${actor}`
+          ORDER BY task_id, step_id, attempt`
                     : [];
                 return {
                   goals: decodedGoals,
                   tasks: decodedTasks,
                   workflows: yield* decodeWorkflows([...drafts, ...versions]),
-                  pendingReviewTaskIds: new Set(reviews.map((review) => review.task_id)),
+                  openReviews,
                 };
               }),
             )

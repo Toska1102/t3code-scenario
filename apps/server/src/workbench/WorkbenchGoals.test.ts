@@ -2063,14 +2063,11 @@ it.effect("retries formal-result persistence without repeating successful agents
         });
         yield* goals.awaitIdle(taskId);
         expect(yield* goals.get("project-1", taskId)).toMatchObject({
-          status: "failed",
+          status: "pending_delivery",
           result: null,
         });
         db.exec("DROP TRIGGER fail_result");
-        yield* goals.message("project-1", taskId, "admin", {
-          text: "Storage restored; retry",
-          requestId: "save-again",
-        });
+        yield* goals.retryDelivery("project-1", taskId);
         yield* goals.awaitIdle(taskId);
         expect(yield* goals.get("project-1", taskId)).toMatchObject({
           status: "completed",

@@ -233,7 +233,9 @@ export function createT3AgentInstanceStore(deps: T3AgentInstanceStoreDeps): Agen
         const lastCheck = deltas.lastCheck[snapshot.instanceId];
         const authState =
           snapshot.auth.status === "authenticated" &&
-          (!snapshot.installed || snapshot.status === "error" || snapshot.availability === "unavailable")
+          (!snapshot.installed ||
+            snapshot.status === "error" ||
+            snapshot.availability === "unavailable")
             ? "unknown"
             : snapshot.auth.status;
         instances.push({

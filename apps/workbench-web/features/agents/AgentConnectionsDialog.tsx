@@ -47,10 +47,12 @@ export function AgentConnectionsDialog({
   initialSummary,
 }: AgentConnectionsDialogProps) {
   const t = useCopy();
-  const [vm] = useState(() => createAgentConnectionsViewModel({
-    gateway,
-    ...(initialSummary === undefined ? {} : { initialSummary }),
-  }));
+  const [vm] = useState(() =>
+    createAgentConnectionsViewModel({
+      gateway,
+      ...(initialSummary === undefined ? {} : { initialSummary }),
+    }),
+  );
   const [, render] = useState(0);
   const [checking, setChecking] = useState(false);
   const [modelInput, setModelInput] = useState("");
@@ -300,10 +302,12 @@ export function AgentConnectionsDialog({
                     vm.discardSelected();
                     rerender();
                   }}
-                  onSave={() => run(async () => {
-                    await vm.saveSelected();
-                    setModelVerification(undefined);
-                  })}
+                  onSave={() =>
+                    run(async () => {
+                      await vm.saveSelected();
+                      setModelVerification(undefined);
+                    })
+                  }
                 />
               </div>
             )}
@@ -586,8 +590,14 @@ function AgentDetailHeader({
         )}
         <p style={hintStyle}>
           {hasDraft
-            ? t("仅检查已保存的配置；请先保存再检查当前编辑。", "Checks saved settings only. Save first to check these edits.")
-            : t("检查已保存的配置，不会保存编辑或派发任务。", "Checks saved settings without saving edits or dispatching work.")}
+            ? t(
+                "仅检查已保存的配置；请先保存再检查当前编辑。",
+                "Checks saved settings only. Save first to check these edits.",
+              )
+            : t(
+                "检查已保存的配置，不会保存编辑或派发任务。",
+                "Checks saved settings without saving edits or dispatching work.",
+              )}
         </p>
       </div>
       <div
@@ -666,14 +676,29 @@ function LaunchConfigCard({
       {instance.provider === "pi" && (
         <p style={hintStyle}>
           {!instance.enabled
-            ? t("Pi 实例已停用；启用后可检查扩展。", "Pi is disabled. Enable it to check the extension.")
+            ? t(
+                "Pi 实例已停用；启用后可检查扩展。",
+                "Pi is disabled. Enable it to check the extension.",
+              )
             : instance.agentTrail === "reported"
-              ? t("已保存的 Pi 连接报告了 AgentTrail 扩展。", "The saved Pi connection reports the AgentTrail extension.")
+              ? t(
+                  "已保存的 Pi 连接报告了 AgentTrail 扩展。",
+                  "The saved Pi connection reports the AgentTrail extension.",
+                )
               : instance.agentTrail === "extensions_disabled"
-              ? t("已保存的 Pi 启动参数禁用了扩展。", "Extensions are disabled in the saved Pi launch options.")
-              : instance.agentTrail === "not_reported"
-                ? t("Pi 未报告 AgentTrail 扩展；不代表未安装。", "Pi did not report the AgentTrail extension; it may still be installed.")
-                : t("尚无法确认 Pi AgentTrail 扩展状态；请检查连接。", "Pi AgentTrail extension status is unknown. Check the connection.")}
+                ? t(
+                    "已保存的 Pi 启动参数禁用了扩展。",
+                    "Extensions are disabled in the saved Pi launch options.",
+                  )
+                : instance.agentTrail === "not_reported"
+                  ? t(
+                      "Pi 未报告 AgentTrail 扩展；不代表未安装。",
+                      "Pi did not report the AgentTrail extension; it may still be installed.",
+                    )
+                  : t(
+                      "尚无法确认 Pi AgentTrail 扩展状态；请检查连接。",
+                      "Pi AgentTrail extension status is unknown. Check the connection.",
+                    )}
         </p>
       )}
     </section>
@@ -765,7 +790,9 @@ function EnvVarsCard({
                 <button
                   aria-label="显示或隐藏值"
                   disabled={!envVar.secret || masked}
-                  onClick={() => setSecretVisible({ ...secretVisible, [visibleKey]: !showTypedValue })}
+                  onClick={() =>
+                    setSecretVisible({ ...secretVisible, [visibleKey]: !showTypedValue })
+                  }
                   style={ghostButtonStyle}
                 >
                   {showTypedValue ? "🙈" : "👁"}
@@ -843,7 +870,11 @@ function ModelsCard({
                 <td style={{ color: modelStatusColor(model) }}>
                   {modelStatus(model)}
                   {model.source === "custom" && !model.verified && (
-                    <button type="button" className="product-button" onClick={() => onVerifyModel(model.id)}>
+                    <button
+                      type="button"
+                      className="product-button"
+                      onClick={() => onVerifyModel(model.id)}
+                    >
                       {t("验证模型", "Verify model")}
                     </button>
                   )}
@@ -876,10 +907,19 @@ function ModelsCard({
       {verification && (
         <p style={hintStyle} role="status">
           {verification.status === "verified"
-            ? t("提供方已报告模型 {model}。", "The provider reported model {model}.", { model: verification.modelId })
+            ? t("提供方已报告模型 {model}。", "The provider reported model {model}.", {
+                model: verification.modelId,
+              })
             : verification.status === "not_listed"
-              ? t("提供方未报告模型 {model}；无法验证。", "The provider did not report model {model}; it could not be verified.", { model: verification.modelId })
-              : t("无法读取此连接的模型目录，暂不能验证。", "This connection did not return a model catalog, so verification is unavailable.")}
+              ? t(
+                  "提供方未报告模型 {model}；无法验证。",
+                  "The provider did not report model {model}; it could not be verified.",
+                  { model: verification.modelId },
+                )
+              : t(
+                  "无法读取此连接的模型目录，暂不能验证。",
+                  "This connection did not return a model catalog, so verification is unavailable.",
+                )}
         </p>
       )}
       {modelError && (

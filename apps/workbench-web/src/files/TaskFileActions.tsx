@@ -49,7 +49,9 @@ export function useTaskFileActions(projectId: string, taskId: string) {
         setPreview({ name: file.name, kind: "unsupported" });
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("无法读取文件。", "Could not read the file."));
+      setError(
+        cause instanceof Error ? cause.message : t("无法读取文件。", "Could not read the file."),
+      );
     }
   }
   return {
@@ -64,7 +66,12 @@ export function useTaskFileActions(projectId: string, taskId: string) {
             ) : preview.kind === "image" ? (
               <img src={preview.url} alt={preview.name} className="max-w-full" />
             ) : preview.kind === "pdf" ? (
-              <iframe title={preview.name} src={preview.url} sandbox="" className="h-[65vh] w-full" />
+              <iframe
+                title={preview.name}
+                src={preview.url}
+                sandbox=""
+                className="h-[65vh] w-full"
+              />
             ) : (
               <p>{t("此文件暂不支持预览，请下载后打开。", "Download this file to view it.")}</p>
             )}
@@ -91,10 +98,18 @@ export function TaskFileList({
       {files.map((file) => (
         <li key={file.materialId} className="flex min-w-0 items-center gap-2 text-xs">
           <span className="min-w-0 truncate">{file.name}</span>
-          <button type="button" className="text-muted-foreground hover:text-foreground" onClick={() => onOpen(file.materialId)}>
+          <button
+            type="button"
+            className="text-muted-foreground hover:text-foreground"
+            onClick={() => onOpen(file.materialId)}
+          >
             {t("打开", "Open")}
           </button>
-          <button type="button" className="text-muted-foreground hover:text-foreground" onClick={() => onDownload(file.materialId)}>
+          <button
+            type="button"
+            className="text-muted-foreground hover:text-foreground"
+            onClick={() => onDownload(file.materialId)}
+          >
             {t("下载", "Download")}
           </button>
         </li>

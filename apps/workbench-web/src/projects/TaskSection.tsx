@@ -8,5 +8,9 @@ export function TaskSection({ active, children }: { active: boolean; children: R
     element?.scrollIntoView?.({ block: "start" });
     element?.focus({ preventScroll: true });
   }, [active]);
-  return <div ref={boundary} tabIndex={active ? -1 : undefined}>{children}</div>;
+  return (
+    <div ref={boundary} tabIndex={active ? -1 : undefined}>
+      {children}
+    </div>
+  );
 }

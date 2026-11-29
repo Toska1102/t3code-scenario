@@ -1,5 +1,9 @@
 import * as Path from "effect/Path";
-import type { WorkbenchMaterialReference, WorkbenchSavedReceipt, ChatFileAttachment } from "@t3tools/contracts";
+import type {
+  WorkbenchMaterialReference,
+  WorkbenchSavedReceipt,
+  ChatFileAttachment,
+} from "@t3tools/contracts";
 import { ProjectRepository } from "@t3tools/workbench-core";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -96,9 +100,7 @@ export class WorkbenchFiles extends Context.Service<
       { readonly receipt: WorkbenchSavedReceipt; readonly committed: boolean },
       WorkbenchFilesError
     >;
-    readonly result: (
-      input: ScopeRequest & { readonly taskId: string },
-    ) => Effect.Effect<
+    readonly result: (input: ScopeRequest & { readonly taskId: string }) => Effect.Effect<
       {
         readonly receipt?: WorkbenchSavedReceipt;
         readonly taskStatus: string;
@@ -294,18 +296,24 @@ export const layerAt = (config: {
           const receipt = yield* attempt(() =>
             delivery.getReceipt(input.taskId, input.actor, input.projectId, task),
           );
-          const readError = receipt?.state === "saved"
-            ? yield* attempt(() => delivery.readFormalResult(input, task)).pipe(
-                Effect.match({ onSuccess: () => undefined, onFailure: (error) => error.message }),
-              )
-            : undefined;
+          const readError =
+            receipt?.state === "saved"
+              ? yield* attempt(() => delivery.readFormalResult(input, task)).pipe(
+                  Effect.match({ onSuccess: () => undefined, onFailure: (error) => error.message }),
+                )
+              : undefined;
           const originalMaterials = (task?.materialIds ?? []).flatMap((materialId) => {
             try {
-              return [materials.referenceForTask({
-                ...input,
-                scope: { kind: "project", projectId: input.projectId },
-                materialId,
-              }, task)];
+              return [
+                materials.referenceForTask(
+                  {
+                    ...input,
+                    scope: { kind: "project", projectId: input.projectId },
+                    materialId,
+                  },
+                  task,
+                ),
+              ];
             } catch (error) {
               if (error instanceof WorkbenchMaterialAccessError) return [];
               throw error;

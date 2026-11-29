@@ -402,7 +402,13 @@ export function createWorkbenchMaterialStore(input: {
         )
         .get(input.scope.projectId, input.taskId, input.materialId);
       if (!pinned) throw new WorkbenchMaterialAccessError("材料不在当前任务内。");
-      return lookupAuthorized(input.scope, input.materialId, input.actor, input.taskId, authorizedTask);
+      return lookupAuthorized(
+        input.scope,
+        input.materialId,
+        input.actor,
+        input.taskId,
+        authorizedTask,
+      );
     },
 
     readForTask(

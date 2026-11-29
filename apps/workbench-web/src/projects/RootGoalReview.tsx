@@ -10,12 +10,21 @@ import {
   fetchTaskReviewSnapshot,
 } from "../tasks/workbenchReviewClient";
 import type { RootGoalSnapshot } from "./rootGoalClient";
+import type { TaskDestination } from "./productRoutes";
+import { TaskDestinationSection } from "./TaskDestinationSection";
 import { useResource } from "./useResource";
 import { ResourceMessage } from "../product-shell/ProductShell";
 
-type ReviewTaskSnapshot = Pick<RootGoalSnapshot, "taskId" | "status"> & Partial<Pick<RootGoalSnapshot, "steps">>;
+type ReviewTaskSnapshot = Pick<RootGoalSnapshot, "taskId" | "status"> &
+  Partial<Pick<RootGoalSnapshot, "steps">>;
 
-function PendingReview({ projectId, snapshot, record, review, onDecide }: {
+function PendingReview({
+  projectId,
+  snapshot,
+  record,
+  review,
+  onDecide,
+}: {
   projectId: string;
   snapshot: ReviewTaskSnapshot;
   record: WorkbenchReviewRecord;
@@ -27,9 +36,10 @@ function PendingReview({ projectId, snapshot, record, review, onDecide }: {
   const { taskId, steps } = snapshot;
   const isGoal = steps !== undefined;
   const load = useCallback(
-    (signal: AbortSignal) => isGoal
-      ? Promise.resolve(null)
-      : fetchManualReviewOutput(projectId, taskId, stepId, attempt, signal),
+    (signal: AbortSignal) =>
+      isGoal
+        ? Promise.resolve(null)
+        : fetchManualReviewOutput(projectId, taskId, stepId, attempt, signal),
     [projectId, taskId, stepId, attempt, isGoal],
   );
   const fileActions = useTaskFileActions(projectId, taskId);
@@ -41,10 +51,16 @@ function PendingReview({ projectId, snapshot, record, review, onDecide }: {
     return () => window.clearTimeout(timer);
   }, [resource, retry, isGoal]);
   const output = resource.status === "ready" ? resource.value : undefined;
-  const goalOutputs = steps && Object.entries(record.outputAttempts ?? {}).map(([id, number]) =>
-    steps.find((step) => step.id === id && step.attempt === number && typeof step.output === "string"),
-  );
-  const ready = goalOutputs ? goalOutputs.length > 0 && goalOutputs.every(Boolean) : Boolean(output);
+  const goalOutputs =
+    steps &&
+    Object.entries(record.outputAttempts ?? {}).map(([id, number]) =>
+      steps.find(
+        (step) => step.id === id && step.attempt === number && typeof step.output === "string",
+      ),
+    );
+  const ready = goalOutputs
+    ? goalOutputs.length > 0 && goalOutputs.every(Boolean)
+    : Boolean(output);
   const files = output?.files ?? [];
   function openFile(id: string, download = false) {
     const file = files.find((entry) => entry.materialId === id);
@@ -64,14 +80,23 @@ function PendingReview({ projectId, snapshot, record, review, onDecide }: {
           <h4>{t("待审产出", "Output awaiting review")}</h4>
           {ready ? (
             <>
-              {goalOutputs?.map((step) => step && (
-                <div key={String(step.id)}>
-                  <h5>{String(step.id)} · #{String(step.attempt)}</h5>
-                  <p className="whitespace-pre-wrap break-words">{String(step.output)}</p>
-                </div>
-              ))}
+              {goalOutputs?.map(
+                (step) =>
+                  step && (
+                    <div key={String(step.id)}>
+                      <h5>
+                        {String(step.id)} · #{String(step.attempt)}
+                      </h5>
+                      <p className="whitespace-pre-wrap break-words">{String(step.output)}</p>
+                    </div>
+                  ),
+              )}
               {output?.text && <p className="whitespace-pre-wrap break-words">{output.text}</p>}
-              <TaskFileList files={files} onOpen={openFile} onDownload={(id) => openFile(id, true)} />
+              <TaskFileList
+                files={files}
+                onOpen={openFile}
+                onDownload={(id) => openFile(id, true)}
+              />
               {fileActions.feedback}
             </>
           ) : !steps && resource.status === "failed" ? (
@@ -89,24 +114,29 @@ export function RootGoalReview({
   projectId,
   snapshot,
   onChanged,
+  destination,
 }: {
   projectId: string;
   snapshot: ReviewTaskSnapshot;
   onChanged: () => void;
+  destination?: Extract<TaskDestination, { section: "review" }> | undefined;
 }) {
   const t = useCopy();
   const [review, setReview] = useState<Awaited<ReturnType<typeof fetchTaskReviewSnapshot>>>();
   const [error, setError] = useState<string>();
+  const [readComplete, setReadComplete] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
     void fetchTaskReviewSnapshot("/api", snapshot.taskId, controller.signal).then(
       (value) => {
         if (controller.signal.aborted) return;
+        setReadComplete(true);
         setReview(value);
         setError(undefined);
       },
       (cause: unknown) => {
         if (controller.signal.aborted) return;
+        setReadComplete(true);
         if (
           cause &&
           typeof cause === "object" &&
@@ -143,9 +173,20 @@ export function RootGoalReview({
   const history = review?.reviews.filter((record) => record.status !== "open") ?? [];
   const awaitingReview =
     snapshot.status === "waiting_review" || snapshot.status === "awaiting-review";
-  if (!error && !open.length && !history.length && !awaitingReview) return null;
+  if (!destination && !error && !open.length && !history.length && !awaitingReview) return null;
+  const target = destination?.stepId
+    ? open.find(
+        (record) =>
+          record.stepId === destination.stepId &&
+          (destination.attempt === undefined || record.attempt === destination.attempt),
+      )
+    : undefined;
   return (
-    <section className="product-card root-goal-section" aria-label={t("人工评审", "Human review")}>
+    <TaskDestinationSection
+      active={Boolean(destination && !target && readComplete)}
+      className="product-card root-goal-section"
+      label={t("人工评审", "Human review")}
+    >
       <h2>{t("人工评审", "Human review")}</h2>
       {error ? (
         <div role="alert">
@@ -156,19 +197,42 @@ export function RootGoalReview({
         </div>
       ) : (
         <>
-          {!open.length && !history.length && awaitingReview && (
+          {destination?.stepId && readComplete && !target && (
+            <p role="status">
+              {t("此评审尝试已不在待处理列表中。", "This review attempt is no longer pending.")}
+            </p>
+          )}
+          {!open.length && awaitingReview && (
             <p role="status">{t("正在同步待审产出…", "Waiting for review output…")}</p>
           )}
+          {!open.length &&
+            destination &&
+            readComplete &&
+            !awaitingReview &&
+            !destination.stepId && <p>{t("暂无待处理评审。", "No pending reviews.")}</p>}
           {review &&
             open.map((record) => (
-              <PendingReview
-                key={JSON.stringify([snapshot.taskId, record.stepId, record.attempt, review.currentUserId])}
-                projectId={projectId}
-                snapshot={snapshot}
-                record={record}
-                review={review}
-                onDecide={decide}
-              />
+              <TaskDestinationSection
+                active={record === target}
+                label={t("评审 {step} · 尝试 {attempt}", "Review {step} · Attempt {attempt}", {
+                  step: record.stepId,
+                  attempt: record.attempt,
+                })}
+                key={JSON.stringify([
+                  snapshot.taskId,
+                  record.stepId,
+                  record.attempt,
+                  review.currentUserId,
+                ])}
+              >
+                <PendingReview
+                  projectId={projectId}
+                  snapshot={snapshot}
+                  record={record}
+                  review={review}
+                  onDecide={decide}
+                />
+              </TaskDestinationSection>
             ))}
         </>
       )}
@@ -218,6 +282,6 @@ export function RootGoalReview({
           </ol>
         </section>
       )}
-    </section>
+    </TaskDestinationSection>
   );
 }

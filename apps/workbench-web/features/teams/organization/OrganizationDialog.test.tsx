@@ -163,8 +163,20 @@ describe("OrganizationDialog (画板 01.02)", () => {
       expect(within(overlay).getByText(child)).toBeTruthy();
     }
     expect(within(overlay).getByText(/孤立下属/i)).toBeTruthy();
-    await user.click(getByRole(overlay!, "button", { name: "确认删除" }));
-    expect(within(container).getByText("7 个节点 · 2 个绑定 Agent")).toBeTruthy();
+    const confirm = within(overlay).getByRole<HTMLButtonElement>("button", { name: "确认删除" });
+    expect(confirm.disabled).toBe(true);
+    expect(within(overlay).getByRole("checkbox", { name: "一并删除 TA" })).toHaveProperty(
+      "checked",
+      false,
+    );
+    await user.selectOptions(within(overlay).getByRole("combobox", { name: "「TA」改挂到" }), "td");
+    for (const child of ["入转调离", "薪酬核算", "社保公积金"]) {
+      await user.click(within(overlay).getByRole("checkbox", { name: `一并删除 ${child}` }));
+    }
+    expect(confirm.disabled).toBe(false);
+    await user.click(confirm);
+    expect(within(container).getByText("8 个节点 · 2 个绑定 Agent")).toBeTruthy();
+    expect(getByTestIdInternal("ta")).toBeTruthy();
 
     // 根节点无删除入口。
     await act(async () => {

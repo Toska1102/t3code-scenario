@@ -102,8 +102,9 @@ describe("Agent connections view model", () => {
 
     expect(outcome).toMatchObject({ evaluatedOrigin: "saved" });
     expect(vm.draftFor("pi-local").launch.executable).toBe("pi-draft");
-    expect(store.current().find((instance) => instance.instanceId === "pi-local")?.launch)
-      .toEqual({});
+    expect(store.current().find((instance) => instance.instanceId === "pi-local")?.launch).toEqual(
+      {},
+    );
   });
 
   it("refuses to promote an unavailable instance as default", async () => {

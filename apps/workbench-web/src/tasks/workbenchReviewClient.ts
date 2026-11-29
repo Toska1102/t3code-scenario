@@ -7,6 +7,8 @@ import type { ReviewQueueEntry } from "./ReviewQueue";
 import type { TaskReviewSnapshot } from "./TaskReviewView";
 import type { WorkbenchTaskReviewState } from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore";
 
+const decodeOutput = Schema.decodeUnknownSync(TaskDetailReviewOutput);
+
 /**
  * Thin HTTP client for the workbench review app port. Mount points:
  * - `GET  /api/workbench/reviews` → personal pending queue
@@ -54,7 +56,7 @@ export async function fetchManualReviewOutput(
     ),
   );
   if (value === null) return null;
-  const output = Schema.decodeUnknownSync(TaskDetailReviewOutput)(value);
+  const output = decodeOutput(value);
   if (output.stepId !== stepId || output.attempt !== attempt)
     throw new Error("评审产出不属于当前尝试。");
   return output;

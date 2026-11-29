@@ -24,7 +24,11 @@ export function createAgentConnectionsViewModel({
   gateway: service,
   initialSummary,
 }: AgentConnectionsViewModelOptions) {
-  let summary: AgentDeviceSummary = initialSummary ?? { totalCount: 0, availableCount: 0, instances: [] };
+  let summary: AgentDeviceSummary = initialSummary ?? {
+    totalCount: 0,
+    availableCount: 0,
+    instances: [],
+  };
   let selectedInstanceId = summary.instances[0]?.instanceId ?? "";
   const drafts = new Map<string, AgentInstanceDraft>();
   const lastChecks = new Map<string, ConnectionCheckOutcome>();

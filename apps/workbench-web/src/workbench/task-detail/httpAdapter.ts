@@ -67,7 +67,9 @@ export function createTaskDetailClient(
       !Array.isArray(value.graph.edges) ||
       !Array.isArray(value.activities) ||
       !Array.isArray(value.conversations) ||
-      !["running", "awaiting-review", "pending-delivery", "done", "failed"].includes(value.status) ||
+      !["running", "awaiting-review", "pending-delivery", "done", "failed"].includes(
+        value.status,
+      ) ||
       value.conversations.some((entry) => entry.scope.taskId !== taskId)
     )
       throw new Error("任务数据不完整或不属于当前任务，请重新读取。");

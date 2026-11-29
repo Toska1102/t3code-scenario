@@ -1,5 +1,6 @@
 import {
   MANUAL_ROOT_CONVERSATION_ORIGIN,
+  SnapshotStep,
   type ManualRootConversationSnapshot,
   type SendWorkbenchGoalMessage,
   type WorkbenchGoalMessage,
@@ -146,9 +147,7 @@ export const layer = Layer.effect(
       const { organizationRevision, runtimeProjectId } = task.snapshot;
       const version = /^(.*)\/v([1-9]\d*)$/.exec(task.workflowVersionId);
       if (!organizationRevision || !runtimeProjectId || !version)
-        return yield* refused(
-          "任务缺少固定的组织修订、工作流版本或工作目录，无法继续根节点会话。",
-        );
+        return yield* refused("任务缺少固定的组织修订、工作流版本或工作目录，无法继续根节点会话。");
       const pinned = yield* Effect.try({
         try: () => ({
           organization: readSqliteOrganizationRevision(db, task.teamId, organizationRevision),
@@ -176,7 +175,8 @@ export const layer = Layer.effect(
       )
         return yield* refused("任务固定的团队根节点没有可执行的 Agent 和模型绑定。");
       if (
-        root.tools !== null || root.tokenLimit !== null ||
+        root.tools !== null ||
+        root.tokenLimit !== null ||
         (original.allowedTools === undefined
           ? original.tools.trim() !== ""
           : original.allowedTools !== null) ||
@@ -193,22 +193,22 @@ export const layer = Layer.effect(
     });
     const checkProvider = ({ root, model }: Effect.Success<ReturnType<typeof resolveRoot>>) =>
       providers
-        .checkStep({
-          id: root.id,
-          name: root.name,
-          agentInstanceId: model.instanceId,
-          model: model.model,
-          brief: root.prompt,
-        })
+        .checkStep(
+          new SnapshotStep({
+            id: root.id,
+            name: root.name,
+            agentInstanceId: model.instanceId,
+            model: model.model,
+            brief: root.prompt,
+          }),
+        )
         .pipe(
           Effect.mapError(() => refused(`「${root.name}」的 Agent 或模型不可用，请检查连接。`)),
         );
     const assertEnabled = settings.getSettings.pipe(
       Effect.mapError((cause) => unavailable("无法读取工作流设置。", cause)),
       Effect.flatMap((current) =>
-        current.workflowsEnabled
-          ? Effect.void
-          : Effect.fail(unavailable("请启用工作流后重试。")),
+        current.workflowsEnabled ? Effect.void : Effect.fail(unavailable("请启用工作流后重试。")),
       ),
     );
     const prepare = (task: WorkbenchTask) =>
@@ -319,9 +319,9 @@ export const layer = Layer.effect(
             }),
           );
         }
-        const result = yield* agents.result(turn).pipe(
-          Effect.mapError((cause) => unavailable("无法读取根节点回复，请重试。", cause)),
-        );
+        const result = yield* agents
+          .result(turn)
+          .pipe(Effect.mapError((cause) => unavailable("无法读取根节点回复，请重试。", cause)));
         yield* update(taskId, (current) =>
           Effect.succeed({
             ...(current.threadId === undefined ? {} : { threadId: current.threadId }),
@@ -429,7 +429,8 @@ export const layer = Layer.effect(
               const { root } = target;
               const ownedRun = yield* runs.runByKey(task.executorName, task.dispatchKey);
               const run =
-                ownedRun?.run_id === task.runId && Number(ownedRun?.version) === task.executorVersion
+                ownedRun?.run_id === task.runId &&
+                Number(ownedRun?.version) === task.executorVersion
                   ? ownedRun
                   : undefined;
               const steps = run ? yield* runs.steps(run.run_id) : [];
