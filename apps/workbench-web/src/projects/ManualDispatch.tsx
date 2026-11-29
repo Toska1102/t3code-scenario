@@ -468,10 +468,14 @@ function DispatchForm({
             task.workflow.version === workflow.version,
         )
       : [];
+  const emptyHistory = Boolean(
+    taskId && source.resource.status === "ready" && !compatiblePreviousMaterials?.length,
+  );
   return (
     <>
       <p className="product-muted">
         使用{form.title} v{workflow.version}。每次填写本次输入，提交后创建独立任务。
+        {emptyHistory && "此版本没有可复用的历史材料。"}
       </p>
       <form aria-label={form.title} onSubmit={(event) => void submit(event)}>
         <fieldset disabled={busy || locked}>
@@ -511,7 +515,7 @@ function DispatchForm({
               {olderVersions.error && <p role="alert">{olderVersions.error}</p>}
             </div>
           )}
-          {taskId && (
+          {taskId && (!emptyHistory || unavailableSelections.length > 0) && (
             <section aria-label="历史材料">
               {source.resource.status !== "ready" ? (
                 <ResourceMessage resource={source.resource} retry={source.retry} />
@@ -529,9 +533,7 @@ function DispatchForm({
                     </label>
                   ))}
                 </>
-              ) : (
-                <p className="product-muted">此版本没有可复用的历史材料。</p>
-              )}
+              ) : null}
               {source.resource.status === "ready" && unavailableSelections.length > 0 && (
                 <button
                   type="button"

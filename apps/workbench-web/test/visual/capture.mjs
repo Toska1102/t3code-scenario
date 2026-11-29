@@ -276,6 +276,12 @@ if (values["audit-only"]) {
                   await native.workflows.startRevision(id, input.versionNumber, input.revision),
                 );
               }
+              if (
+                id === "resume" &&
+                action === "versions/1/dispatch/source" &&
+                url.searchParams.get("taskId") === "task-1"
+              )
+                return send({ fields: {}, materials: [] });
               const versionPath = /^versions\/(\d+)(?:\/(form|dispatch))?$/.exec(action);
               if (versionPath) {
                 const version = await native.store.getVersion(id, Number(versionPath[1]));
@@ -867,7 +873,7 @@ if (values["audit-only"]) {
           );
           NodeAssert.equal(
             new URL(page.url()).hash,
-            "#/projects/recruiting/workflows/resume/versions/1/dispatch",
+            `#/projects/recruiting/workflows/resume/versions/1/dispatch${editor ? "" : "?fromVersion=1&fromTask=task-1"}`,
           );
           for (let index = 0; index < 12; index++) {
             await page.keyboard.press("Tab");
