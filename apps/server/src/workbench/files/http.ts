@@ -118,6 +118,7 @@ const handle = Effect.fn("WorkbenchFilesHttp.handle")(
       contentType: material.mimeType,
       headers: {
         ...HEADERS,
+        "access-control-expose-headers": "content-disposition",
         "content-disposition": `${operation === "download" ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(material.name)}`,
         "content-security-policy": "sandbox; default-src 'none'",
       },

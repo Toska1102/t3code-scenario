@@ -193,6 +193,9 @@ describe("workbench file HTTP", () => {
       );
       expect(response.status).toBe(200);
       expect(await response.text()).toBe("durable actual bytes");
+      expect(response.headers.get("access-control-expose-headers")).toContain(
+        "content-disposition",
+      );
       expect(response.headers.get("content-disposition")).toContain("attachment");
     } finally {
       await second.dispose();

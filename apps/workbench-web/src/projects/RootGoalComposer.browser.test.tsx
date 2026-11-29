@@ -18,11 +18,14 @@ afterAll(async () => {
 });
 
 async function downloadAttachments(container: HTMLElement) {
-  const downloads: Promise<string>[] = [];
+  const downloads: Promise<{ name: string; text: string }>[] = [];
   using click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
     this: HTMLAnchorElement,
   ) {
-    downloads.push(fetch(this.href).then((response) => response.text()));
+    const name = this.download;
+    downloads.push(
+      fetch(this.href).then(async (response) => ({ name, text: await response.text() })),
+    );
   });
   const buttons = container.querySelectorAll<HTMLButtonElement>(
     'ul[aria-label="已提交附件"] button',
@@ -67,7 +70,9 @@ it("delivers browser-selected file bytes through real goal HTTP, file storage an
   {
     await using screen = await render(<RootGoalTask project={fixture.project} taskId={taskId} />);
     await expect.element(screen.getByRole("textbox", { name: "发给根节点" })).toBeVisible();
-    expect(await downloadAttachments(screen.container)).toEqual([originalBytes]);
+    expect(await downloadAttachments(screen.container)).toEqual([
+      { name: "预算.txt", text: originalBytes },
+    ]);
     await userEvent.fill(screen.getByRole("textbox", { name: "发给根节点" }), "补充预算说明");
     await userEvent.upload(
       screen.getByLabelText("目标附件"),
@@ -87,8 +92,8 @@ it("delivers browser-selected file bytes through real goal HTTP, file storage an
     await using screen = await render(<RootGoalTask project={fixture.project} taskId={taskId} />);
     await expect.element(screen.getByRole("textbox", { name: "发给根节点" })).toBeVisible();
     expect(await downloadAttachments(screen.container)).toEqual([
-      originalBytes,
-      clarificationBytes,
+      { name: "预算.txt", text: originalBytes },
+      { name: "补充.txt", text: clarificationBytes },
     ]);
   }
   window.history.replaceState({}, "", "/");
