@@ -35,7 +35,7 @@ try {
       requestId: NodeCrypto.randomUUID(),
       teamId: team.id,
       name: "目标验收项目",
-      workDirectory: null,
+      workDirectory: process.env.WORKBENCH_TEST_MANUAL_WORKSPACE ?? null,
     },
   });
   NodeAssert.equal(projectReply.status(), 201);
@@ -81,6 +81,7 @@ try {
   }
   const orgUrl = `${base}/teams/${team.id}/organization`;
   const stored = await (await api.get(orgUrl)).json();
+  const attachmentCode = process.env.WORKBENCH_TEST_IMAGE === "1" ? String(NodeCrypto.randomInt(10_000_000, 100_000_000)) : null;
   const marker = { recruiting: NodeCrypto.randomUUID(), payroll: NodeCrypto.randomUUID() };
   const nodes = ["root", "recruiting", "payroll"].map((id) => ({
     id,
@@ -99,7 +100,7 @@ try {
             ? "The planned hire count is essential. If the user has not specified a hire count, set needsInput=true and ask exactly 'How many hires?' with no steps. Once the user provides a number, set needsInput=false and plan both branches. "
             : "") +
           "Delegate exactly one independent step to each leaf. Synthesize both replies, preserving each evidence identifier. Use no tools."
-        : `Give one short recommendation and include this evidence identifier verbatim: ${marker[id]}. Use no tools.`,
+        : `Give one short recommendation and include this evidence identifier verbatim: ${marker[id]}. ${attachmentCode ? "Read the attached image and include its eight-digit number verbatim in your answer." : "Use no tools."}`,
   }));
   const goalUrl = `${base}/projects/${project.id}/goals`;
   if (recoveryPath) {
@@ -152,6 +153,10 @@ try {
     },
   });
   NodeAssert.equal(saved.status(), 200);
+  if (process.env.WORKBENCH_TEST_MANUAL_WORKSPACE) {
+    const { verifyManualDispatch } = await import("./manual-dispatch-browser.mjs");
+    await verifyManualDispatch({ page, origin, base, projectId: project.id, model: model.id });
+  }
   if (recoveryPath) {
     NodeAssert.ok(NodeFS.existsSync(recoveryPath), "Expected the isolated acceptance database");
     recoveryDatabase = new NodeSqlite.DatabaseSync(recoveryPath);
@@ -177,6 +182,22 @@ try {
     .fill(
       "制定虚构公司下季度招聘方案。请 recruiting 给出招聘渠道建议，payroll 独立给出薪酬预算建议，根节点汇总两项建议并保留各自的证据编号。",
     );
+  if (attachmentCode) {
+    const png = await page.evaluate((code) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 720;
+      canvas.height = 160;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "white";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = "black";
+      ctx.font = "bold 100px monospace";
+      ctx.fillText(code, 32, 116);
+      return canvas.toDataURL("image/png").split(",")[1];
+    }, attachmentCode);
+    await page.locator('input[type="file"]').first().setInputFiles({name: "reference.png", mimeType: "image/png", buffer: Buffer.from(png, "base64")});
+    await page.getByText("已附上", { exact: true }).first().waitFor();
+  }
   const submitted = page.waitForResponse(
     (response) => response.url() === goalUrl && response.request().method() === "POST",
   );
@@ -287,6 +308,11 @@ try {
     );
     NodeAssert.ok(task.steps.find((step) => step.nodeId === "payroll").attempt > failedAttempt);
     console.log("PASS payroll checkpoint recovery preserved recruiting output and attempt");
+  }
+  if (attachmentCode) {
+    for (const step of task.steps) NodeAssert.ok(step.output.includes(attachmentCode), "Leaf must read the code from PNG pixels");
+    NodeAssert.ok(task.result.text.includes(attachmentCode), "Formal result must preserve image evidence");
+    console.log("PASS real leaf agents read the unique number from uploaded PNG pixels");
   }
   NodeAssert.equal(submissions, 1);
   NodeAssert.deepEqual(

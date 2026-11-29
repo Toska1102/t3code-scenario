@@ -111,7 +111,7 @@ describe("TaskDetailPage (04.01)", () => {
     // t24 has no 完成汇总待核事项 activity yet
     expect(screen.container.querySelector('[data-activity-id="a3"]')).toBeNull();
     // conversation switcher only offers t24's scopes
-    const options = [...screen.container.querySelectorAll("option")].map((o) => o.textContent);
+    const options = [...screen.container.querySelectorAll('select[aria-label="切换会话"] option')].map((o) => o.textContent);
     expect(options).toEqual(["项目助手 · #024", "只读观察"]);
   });
 
@@ -133,10 +133,10 @@ describe("TaskDetailPage (04.01)", () => {
     await expect.element(screen.getByText("已完成 · 4 / 4 步完成")).toBeInTheDocument();
     const user = userEvent.setup();
     await user.type(screen.getByPlaceholder("询问或补充 #025 的任务材料..."), "进度如何了");
-    await user.selectOptions(screen.getByRole("combobox"), "步骤线程 · 初审简历");
+    await user.selectOptions(screen.getByRole("combobox", {name: "切换会话"}), "步骤线程 · 初审简历");
     expect(screen.container.querySelector("textarea")).toBeNull();
     // back to the project assistant, draft restored
-    await user.selectOptions(screen.getByRole("combobox"), "项目助手 · #025");
+    await user.selectOptions(screen.getByRole("combobox", {name: "切换会话"}), "项目助手 · #025");
     expect(composerOf(screen).value).toBe("进度如何了");
   });
 
@@ -320,7 +320,7 @@ describe("TaskDetailPage (04.01)", () => {
         (button) => button.textContent?.trim() === "发送",
       ),
     ).toBe(false);
-    const combobox = screen.getByRole("combobox");
+    const combobox = screen.getByRole("combobox", {name: "切换会话"});
     expect((combobox.element() as unknown as HTMLSelectElement).value).toBe(
       "t25::step-thread::step-review",
     );

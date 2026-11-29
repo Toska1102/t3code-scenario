@@ -200,7 +200,7 @@ it.effect("pins goal and clarification files immutably across retries and restar
       root,
     );
     db.close();
-    const reopened = new DatabaseSync(filename);
+    const reopened = new NodeSqlite.DatabaseSync(filename);
     yield* withGoals(
       reopened,
       agents.service,

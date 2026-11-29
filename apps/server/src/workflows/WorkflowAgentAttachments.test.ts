@@ -2,10 +2,11 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { DEFAULT_SERVER_SETTINGS, EnvironmentId, type ChatAttachment } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, EnvironmentId, ServerProvider, type ChatAttachment } from "@t3tools/contracts";
 import { ProjectRepository } from "@t3tools/workbench-core";
 import { SqliteWorkbenchStore } from "@t3tools/workbench-adapters";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -29,6 +30,27 @@ import { layerKeyValues } from "./stepServices.ts";
 import { WorkflowAgents } from "./WorkflowAgents.ts";
 import * as WorkflowAgentThreads from "./WorkflowAgentThreads.ts";
 import { unavailable, WorkflowForge } from "./WorkflowForge.ts";
+
+const provider = Schema.decodeSync(ServerProvider)({
+  instanceId: "provider",
+  driver: "codex",
+  enabled: true,
+  installed: true,
+  version: "1.0.0",
+  status: "ready",
+  availability: "available",
+  auth: { status: "authenticated" },
+  checkedAt: "2026-11-29T00:00:00.000Z",
+  models: [
+    {
+      slug: "test",
+      name: "Fixture",
+      isCustom: false,
+      isDefault: true,
+      capabilities: null,
+    },
+  ],
+});
 
 it.effect(
   "dispatch and direct goal turns receive real pinned attachments through the production thread adapter",
@@ -81,7 +103,7 @@ it.effect(
           Layer.provide(
             Layer.mergeAll(
               Layer.succeed(Files.WorkbenchFiles, files),
-              Layer.mock(ProviderRegistry)({}),
+              Layer.mock(ProviderRegistry)({ getProviders: Effect.succeed([provider]) }),
               Layer.mock(ServerEnvironment)({
                 getEnvironmentId: Effect.succeed(EnvironmentId.make("local")),
               }),
@@ -213,7 +235,7 @@ it.effect(
         const threadLayer = WorkflowAgentThreads.layer.pipe(
           Layer.provide(
             Layer.mergeAll(
-              Layer.mock(ProviderRegistry)({}),
+              Layer.mock(ProviderRegistry)({ getProviders: Effect.succeed([provider]) }),
               Layer.mock(ServerEnvironment)({
                 getEnvironmentId: Effect.succeed(EnvironmentId.make("local")),
               }),

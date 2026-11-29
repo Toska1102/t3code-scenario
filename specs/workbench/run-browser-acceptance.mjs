@@ -27,6 +27,12 @@ async function freePort() {
   return port;
 }
 
+const manualWorkspace = NodePath.join(state, "project-workspace");
+if (process.argv.includes("--manual-dispatch")) {
+  await NodeFSP.mkdir(manualWorkspace);
+  await NodeFSP.mkdir(NodePath.join(state, "userdata"), { recursive: true });
+  await NodeFSP.writeFile(NodePath.join(state, "userdata", "settings.json"), JSON.stringify({ workflowsEnabled: true }));
+}
 const apiPort = await freePort();
 const apiOrigin = `http://${ip}:${apiPort}`;
 let backend;
@@ -91,7 +97,7 @@ try {
     [
       NodePath.join(
         import.meta.dirname,
-        process.argv.includes("--root-goal") ? "root-goal-browser.mjs" : "session-browser.mjs",
+        process.argv.includes("--root-goal") || process.argv.includes("--manual-dispatch") ? "root-goal-browser.mjs" : "session-browser.mjs",
       ),
     ],
     {
@@ -100,6 +106,7 @@ try {
         ...process.env,
         WORKBENCH_PLAYWRIGHT: requireWeb.resolve("playwright"),
         WORKBENCH_TEST_ORIGIN: origin,
+        ...(process.argv.includes("--manual-dispatch") && { WORKBENCH_TEST_MANUAL_WORKSPACE: manualWorkspace }),
         ...(process.argv.includes("--branch-recovery") && {
           WORKBENCH_TEST_RECOVERY_DB: NodePath.join(state, "userdata", "statev2.sqlite"),
         }),

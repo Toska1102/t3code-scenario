@@ -44,7 +44,7 @@ export function MaterialsPanel(props: {
   const emptyText = props.emptyText ?? "尚未选择文件";
 
   return (
-    <section aria-label={label} className="flex flex-col gap-2">
+    <section aria-label={`${label}列表`} className="flex flex-col gap-2">
       <div className="flex items-center gap-2">
         <label className="sr-only" htmlFor={inputId}>
           {label}
