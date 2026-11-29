@@ -1,8 +1,5 @@
 import { workbenchFetch } from "../http";
-import type {
-  ConfigurationImpact,
-  ConfigurationImpactTarget,
-} from "../../../../packages/workbench-contracts/src/configurationImpact";
+import type { ConfigurationImpact } from "@t3tools/contracts/workbenchOrganization";
 
 export interface Team {
   id: string;
@@ -109,8 +106,8 @@ export function createProductClient(transport: typeof fetch = workbenchFetch) {
       request<ConfigurationImpact>(`/teams/${encodeURIComponent(teamId)}/organization/impact`, {
         signal: signal ?? null,
       }),
-    agentImpact: (target: Pick<ConfigurationImpactTarget, "instanceId" | "modelId">) => {
-      const query = new URLSearchParams({ instanceId: target.instanceId ?? "" });
+    agentImpact: (target: { instanceId: string; modelId?: string }) => {
+      const query = new URLSearchParams({ instanceId: target.instanceId });
       if (target.modelId !== undefined) query.set("modelId", target.modelId);
       return request<ConfigurationImpact>(`/configuration-impact?${query}`);
     },

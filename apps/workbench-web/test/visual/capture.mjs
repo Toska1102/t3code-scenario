@@ -234,7 +234,11 @@ if (values["audit-only"]) {
                   : await native.agents.setModelEnabled(id, model, input.enabled),
               );
             }
-            if (url.pathname === "/api/workbench/teams/hr/organization/impact" || url.pathname === "/api/workbench/configuration-impact") return send({ nodes: [], workflows: [] });
+            if (
+              url.pathname === "/api/workbench/teams/hr/organization/impact" ||
+              url.pathname === "/api/workbench/configuration-impact"
+            )
+              return send({ nodes: [{ id: "recruit", name: "招聘" }], workflows: [] });
             if (url.pathname === "/api/workbench/teams/hr/organization/people")
               return send({ people: [{ id: "hr-lead", name: "HR 总管" }] });
             if (url.pathname === "/api/workbench/projects/recruiting/activity")
@@ -661,7 +665,7 @@ if (values["audit-only"]) {
         .click();
       const toggle = dialog.getByRole("switch", { name: "启用", exact: true });
       await toggle.click();
-      await page.getByRole("button", {name: "确认停用", exact: true}).click();
+      await page.getByRole("button", { name: "确认停用", exact: true }).click();
       await page.waitForFunction(
         () =>
           document
@@ -699,15 +703,21 @@ if (values["audit-only"]) {
         await modal.waitFor();
         const attempts = [];
         const uploads = [];
-        await page.route("**/api/workbench/projects/recruiting/files/materials", async (request) => {
-          uploads.push(request.request().postDataBuffer());
-          await request.continue();
-        });
-        await page.route("**/api/workbench/projects/recruiting/workflows/resume/versions/1/dispatch", async (request) => {
-          attempts.push(request.request().postDataJSON());
-          if (attempts.length === 1) await request.abort("failed");
-          else await request.fulfill({ json: { taskId: "task-1", runId: "isolated-retry-run" } });
-        });
+        await page.route(
+          "**/api/workbench/projects/recruiting/files/materials",
+          async (request) => {
+            uploads.push(request.request().postDataBuffer());
+            await request.continue();
+          },
+        );
+        await page.route(
+          "**/api/workbench/projects/recruiting/workflows/resume/versions/1/dispatch",
+          async (request) => {
+            attempts.push(request.request().postDataJSON());
+            if (attempts.length === 1) await request.abort("failed");
+            else await request.fulfill({ json: { taskId: "task-1", runId: "isolated-retry-run" } });
+          },
+        );
         await modal.getByRole("button", { name: "派发并运行" }).click();
         NodeAssert.equal(attempts.length, 0);
         await modal.getByLabel("岗位 *", { exact: true }).fill("研发工程师");
@@ -765,7 +775,11 @@ if (values["audit-only"]) {
           board.route,
           async (page) => {
             if (board.dialog === "organization") {
-              await page.locator(".product-team-card").first().getByRole("button", { name: "组织架构" }).click();
+              await page
+                .locator(".product-team-card")
+                .first()
+                .getByRole("button", { name: "组织架构" })
+                .click();
             }
             if (board.dialog === "agents") {
               await page.getByRole("button", { name: /^Agent 连接/ }).click();

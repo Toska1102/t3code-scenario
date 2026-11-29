@@ -11,7 +11,7 @@ import { readConfigurationImpact } from "../../../../packages/workbench-adapters
 import type {
   ConfigurationImpact,
   ConfigurationImpactTarget,
-} from "../../../../packages/workbench-contracts/src/configurationImpact.ts";
+} from "@t3tools/contracts/workbenchOrganization";
 import {
   createOrganizationService,
   OrganizationInvalidError,

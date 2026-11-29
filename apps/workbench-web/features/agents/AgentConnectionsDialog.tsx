@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { ProductModal } from "../../src/product-shell/ProductModal";
-import type { ConfigurationImpact } from "../../../../packages/workbench-contracts/src/configurationImpact";
+import type { ConfigurationImpact } from "@t3tools/contracts/workbenchOrganization";
 import "./agentConnections.css";
 import type { AgentConnectionsGateway } from "../../../../packages/workbench-core/src/agents/application/AgentConnectionsGateway.ts";
 import {

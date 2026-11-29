@@ -256,6 +256,11 @@ it.effect(
           ],
         });
         const impactUrl = "/api/workbench/configuration-impact?instanceId=pi-work";
+        expect((await send(handler, "GET", impactUrl)).status).toBe(401);
+        expect(
+          (await send(handler, "GET", "/api/workbench/configuration-impact", admin)).status,
+        ).toBe(400);
+        expect((await send(handler, "GET", `${impactUrl}&modelId=`, admin)).status).toBe(400);
         const impact = await send(handler, "GET", impactUrl, admin);
         expect(impact.status).toBe(200);
         expect(await impact.json()).toMatchObject({
@@ -278,6 +283,45 @@ it.effect(
             )
           ).json(),
         ).toEqual({ nodes: [], workflows: [] });
+        const graph = store.context().teamGraph;
+        const graphRoot = graph.nodes[0]!;
+        await store.appendVersion({
+          ...draft,
+          workflowId: draft.id,
+          versionNumber: 2,
+          teamGraph: {
+            ...graph,
+            nodes: [
+              {
+                ...graphRoot,
+                reviewRules: [{ reviewerNodeId: "retired-reviewer", taskTypeKeywords: ["review"] }],
+              },
+              {
+                ...graphRoot,
+                id: "retired-reviewer",
+                name: "Retired reviewer",
+                parents: [root.id],
+                binding: { kind: "agent", instanceId: "pi-retired", agentName: "Pi retired" },
+                reviewRules: [],
+              },
+            ],
+          },
+          confirmedAt: "2026-11-29T01:00:00Z",
+          confirmedBy: "test",
+        });
+        expect(
+          await (
+            await send(
+              handler,
+              "GET",
+              "/api/workbench/configuration-impact?instanceId=pi-retired",
+              admin,
+            )
+          ).json(),
+        ).toMatchObject({
+          nodes: [],
+          workflows: [{ id: draft.id, nodeIds: ["retired-reviewer"] }],
+        });
         expect(await store.getDraft("workflow-a")).toEqual(draft);
       } finally {
         db.close();

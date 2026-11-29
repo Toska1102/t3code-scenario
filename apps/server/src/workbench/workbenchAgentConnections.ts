@@ -18,7 +18,7 @@ import { layerAgentConnectionRoutes } from "./agentConnectionsHttp.ts";
 import * as T3AgentDeltaFile from "./t3AgentDeltaFile.ts";
 import { createT3AgentConnections } from "./t3AgentConnections.ts";
 
-const settingsPort = (
+export const createT3AgentSettingsPort = (
   settings: ServerSettingsServiceModule.ServerSettingsService["Service"],
 ): T3AgentSettingsPort => ({
   async getProviderInstance(instanceId) {
@@ -72,7 +72,7 @@ export const layerWorkbenchAgentConnections = Layer.unwrap(
 
     const store = createT3AgentInstanceStore({
       snapshots: () => runPromise(registry.getProviders),
-      settings: settingsPort(settings),
+      settings: createT3AgentSettingsPort(settings),
       secrets: secretsPort(secretStore, resolver),
       deltas,
     });

@@ -2,12 +2,13 @@ import type * as NodeSqlite from "node:sqlite";
 import type {
   ConfigurationImpact,
   ConfigurationImpactTarget,
-} from "../../../workbench-contracts/src/configurationImpact.ts";
+} from "../../../contracts/src/workbenchOrganization.ts";
 import type {
   WorkflowDraft,
   WorkflowVersionRecord,
 } from "../../../workbench-contracts/src/workflow/types.ts";
 import type { StoredOrganization } from "../../../workbench-core/src/teams/organization/SaveOrganization.ts";
+import { applicableReviewRules } from "../../../workbench-core/src/workflow/members.ts";
 
 export function readConfigurationImpact(
   db: NodeSqlite.DatabaseSync,
@@ -58,19 +59,26 @@ export function readConfigurationImpact(
         node.assignee?.kind === "agent" ? node.assignee.instanceId : undefined,
       ]),
     );
-    if ("teamGraph" in workflow && workflow.teamGraph) {
-      for (const node of workflow.teamGraph.nodes)
+    const graph = "teamGraph" in workflow ? workflow.teamGraph : undefined;
+    if (graph) {
+      for (const node of graph.nodes)
         bindings.set(node.id, node.binding?.kind === "agent" ? node.binding.instanceId : undefined);
     }
     const referenced = new Set([
       ...(workflow.memberIds ?? []),
       ...workflow.steps.map((step) => step.ownerId),
     ]);
-    for (const node of current?.nodes ?? []) {
-      if (!referenced.has(node.id)) continue;
-      for (const rule of node.reviewRules) {
-        if (rule.required && workflow.name.includes(rule.taskType))
-          referenced.add(rule.reviewerNodeId);
+    if (graph) {
+      for (const rule of applicableReviewRules(graph, workflow.name)) {
+        if (referenced.has(rule.ownerNodeId)) referenced.add(rule.reviewerNodeId);
+      }
+    } else {
+      for (const node of current?.nodes ?? []) {
+        if (!referenced.has(node.id)) continue;
+        for (const rule of node.reviewRules) {
+          if (rule.required && workflow.name.includes(rule.taskType))
+            referenced.add(rule.reviewerNodeId);
+        }
       }
     }
     const nodeIds = [...referenced].filter((nodeId) => {

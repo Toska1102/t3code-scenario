@@ -20,9 +20,11 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { AgentConnections } from "../../../../packages/workbench-core/src/agents/application/AgentConnections.ts";
 import { createT3AgentInstanceStore, emptyWorkbenchAgentDeltas } from "./t3AgentInstanceStore.ts";
+import { createT3AgentSettingsPort } from "./workbenchAgentConnections.ts";
 
 const decodeProvider = Schema.decodeEffect(ServerProvider);
-const decodeSettings = Schema.decodeEffect(PiSettings);
+const decodePiSettings = Schema.decodeEffect(PiSettings);
+
 const preferences = ServerSettings.layer.pipe(
   Layer.provide(ServerSecretStore.layer),
   Layer.provide(ManagedPolicy.layerTest()),
@@ -46,22 +48,7 @@ const connections = (
   new AgentConnections({
     store: createT3AgentInstanceStore({
       snapshots: async () => [snapshot],
-      settings: {
-        getProviderInstance: async (id) =>
-          (await Effect.runPromise(settings.getSettings)).providerInstances[
-            ProviderInstanceId.make(id)
-          ],
-        updateProviderInstanceConfigs: async (edits) => {
-          for (const edit of edits)
-            await Effect.runPromise(
-              settings.updateProviderInstance({
-                operation: "upsert",
-                instanceId: ProviderInstanceId.make(edit.instanceId),
-                instance: edit.config,
-              }),
-            );
-        },
-      },
+      settings: createT3AgentSettingsPort(settings),
       secrets: { readStored: async () => undefined, resolveReference: async () => undefined },
       deltas: { read: async () => emptyWorkbenchAgentDeltas(), write: async () => {} },
     }),
@@ -132,7 +119,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
         yield* Effect.gen(function* () {
           const settings = yield* ServerSettings.ServerSettingsService;
           const saved = (yield* settings.getSettings).providerInstances[instanceId]!;
-          const config = yield* decodeSettings(saved.config ?? {});
+          const config = yield* decodePiSettings(saved.config ?? {});
           expect(config.homePath).toBe(directory);
           const service = connections(settings, snapshot);
           const reloaded = yield* Effect.promise(() => service.getSnapshot());

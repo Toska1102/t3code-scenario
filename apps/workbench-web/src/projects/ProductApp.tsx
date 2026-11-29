@@ -124,14 +124,14 @@ export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: Pro
     route.page === "home" || route.page === "projects"
       ? undefined
       : contentRoute.page === "task" || contentRoute.page === "goal-task"
-      ? { page: "project" as const, projectId: contentRoute.projectId }
-      : {
-          page: "projects" as const,
-          teamId:
-            route.page === "create"
-              ? route.teamId
-              : (window.history.state?.workbenchTeamRange ?? null),
-        };
+        ? { page: "project" as const, projectId: contentRoute.projectId }
+        : {
+            page: "projects" as const,
+            teamId:
+              route.page === "create"
+                ? route.teamId
+                : (window.history.state?.workbenchTeamRange ?? null),
+          };
   return (
     <ProductShell
       onAgents={openAgents}
@@ -160,7 +160,10 @@ export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: Pro
             mounts={mounts}
             onOrganization={organization}
             onSettings={() => {
-              window.location.hash = routeHref({ page: "settings", projectId: contentRoute.projectId });
+              window.location.hash = routeHref({
+                page: "settings",
+                projectId: contentRoute.projectId,
+              });
             }}
           />
         ) : contentRoute.page === "not-found" ? (

@@ -1,7 +1,7 @@
 // 组织架构弹窗（画板 01.02）。仅依赖 React；团队、人员、Agent 实例与保存
 // 行为全部经 props 注入，保存权威校验在服务端。挂载入口见 ./index.ts。
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import type { ConfigurationImpact } from "../../../../../packages/workbench-contracts/src/configurationImpact";
+import type { ConfigurationImpact } from "@t3tools/contracts/workbenchOrganization";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { parseImportedOrganization, serializeOrganizationForExport } from "./organizationImport.ts";
 import { organizationLayout } from "./organizationLayout.ts";

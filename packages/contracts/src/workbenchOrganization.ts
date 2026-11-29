@@ -5,6 +5,23 @@ export const ORGANIZATION_ROUTE = "/api/workbench/teams/:teamId/organization";
 export const organizationPath = (teamId: string) =>
   `/api/workbench/teams/${encodeURIComponent(teamId)}/organization`;
 
+export interface ConfigurationImpactTarget {
+  teamId?: string;
+  instanceId?: string;
+  modelId?: string;
+}
+
+export interface ConfigurationImpact {
+  nodes: { id: string; name: string; teamId: string }[];
+  workflows: {
+    id: string;
+    name: string;
+    projectId: string;
+    projectName: string;
+    nodeIds: string[];
+  }[];
+}
+
 const strings = Schema.mutable(Schema.Array(Schema.String));
 const revision = Schema.Int.check(
   Schema.isGreaterThanOrEqualTo(0),
