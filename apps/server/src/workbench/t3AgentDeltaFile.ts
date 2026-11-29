@@ -79,7 +79,19 @@ const make = Effect.fn("T3AgentDeltaFile.make")(function* (stateDir: string) {
     write: Effect.fn("T3AgentDeltaFile.write")((deltas) =>
       writes.withPermits(1)(
         Effect.gen(function* () {
-          const contents = yield* encodeDelta(deltas);
+          const lastCheck = Object.fromEntries(
+            Object.entries(deltas.lastCheck).map(
+              ([id, { version, modelsDiscovered, ...check }]) => [
+                id,
+                {
+                  ...check,
+                  ...(version !== undefined && { version }),
+                  ...(modelsDiscovered !== undefined && { modelsDiscovered }),
+                },
+              ],
+            ),
+          );
+          const contents = yield* encodeDelta({ ...deltas, lastCheck });
           yield* fs.chmod(path, 0o600).pipe(
             Effect.catchIf(
               (error) => error.reason._tag === "NotFound",

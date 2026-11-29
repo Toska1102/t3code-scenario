@@ -148,6 +148,7 @@ it("reviews the current root goal with authenticated identity, exact requests, r
     attempt: 2,
     status: "open",
     assignedReviewerId: "review-owner",
+    outputAttempts: { evidence: 2 },
   }));
   const conversation = [
     { id: "goal", role: "user", text: "研究招聘方案", actorId: "goal-author" },
@@ -202,7 +203,9 @@ it("reviews the current root goal with authenticated identity, exact requests, r
         message: "Required review is pending.",
         result: null,
         conversation,
-        steps: [{ id: "evidence", status: "succeeded", output: "Internal leaf evidence" }],
+        steps: [
+          { id: "evidence", status: "succeeded", attempt: 2, output: "Internal leaf evidence" },
+        ],
       });
     return Response.json(project);
   });
