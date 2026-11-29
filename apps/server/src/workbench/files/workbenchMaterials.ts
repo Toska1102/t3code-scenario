@@ -370,12 +370,15 @@ export function createWorkbenchMaterialStore(input: {
       });
     },
 
-    readForTask(input: {
-      readonly scope: WorkbenchMaterialScope;
-      readonly actor: WorkbenchMaterialActor;
-      readonly taskId: string;
-      readonly materialId: string;
-    }, authorizedTask?: WorkbenchTaskFileAccess): WorkbenchMaterialRead {
+    readForTask(
+      input: {
+        readonly scope: WorkbenchMaterialScope;
+        readonly actor: WorkbenchMaterialActor;
+        readonly taskId: string;
+        readonly materialId: string;
+      },
+      authorizedTask?: WorkbenchTaskFileAccess,
+    ): WorkbenchMaterialRead {
       const pinned = database
         .open()
         .prepare(
@@ -383,7 +386,13 @@ export function createWorkbenchMaterialStore(input: {
         )
         .get(input.scope.projectId, input.taskId, input.materialId);
       if (!pinned) throw new WorkbenchMaterialAccessError("材料不在当前任务内。");
-      const material = lookupAuthorized(input.scope, input.materialId, input.actor, input.taskId, authorizedTask);
+      const material = lookupAuthorized(
+        input.scope,
+        input.materialId,
+        input.actor,
+        input.taskId,
+        authorizedTask,
+      );
       const absolutePath = materialPath(material);
       const bytes = new Uint8Array(NodeFS.readFileSync(absolutePath));
       if (NodeCrypto.createHash("sha256").update(bytes).digest("hex") !== material.digest)

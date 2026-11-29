@@ -456,10 +456,11 @@ export const layer = Layer.effect(
             settlementOf(run.status, run.result, run.detail),
           ).pipe(Effect.result);
           if (Result.isSuccess(settlement)) settled++;
-          else yield* Effect.logWarning("Workbench task settlement remains pending", {
-            taskId: task.taskId,
-            cause: settlement.failure,
-          });
+          else
+            yield* Effect.logWarning("Workbench task settlement remains pending", {
+              taskId: task.taskId,
+              cause: settlement.failure,
+            });
         }
         return { launched: intents.length, settled };
       }),

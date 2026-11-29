@@ -148,6 +148,21 @@ try {
       audit.close();
     }
   }
+  let reviewerId;
+  if (process.env.WORKBENCH_TEST_MANUAL_REVIEW === "1") {
+    const response = await api.get(`${orgUrl}/people`);
+    NodeAssert.ok(response.ok());
+    reviewerId = (await response.json()).people.find((person) => person.name === "我")?.id;
+    NodeAssert.ok(reviewerId);
+    nodes.push({
+      ...nodes[1],
+      id: "reviewer",
+      name: "人工评审",
+      assignee: { kind: "person", personId: reviewerId },
+      models: [],
+      prompt: "",
+    });
+  }
   const saved = await api.put(orgUrl, {
     data: {
       team: stored.team,
@@ -158,7 +173,14 @@ try {
   NodeAssert.equal(saved.status(), 200);
   if (process.env.WORKBENCH_TEST_MANUAL_WORKSPACE) {
     const { verifyManualDispatch } = await import("./manual-dispatch-browser.mjs");
-    await verifyManualDispatch({ page, origin, base, projectId: project.id, model: model.id });
+    await verifyManualDispatch({
+      page,
+      origin,
+      base,
+      projectId: project.id,
+      model: model.id,
+      reviewerId,
+    });
   }
   if (recoveryPath) {
     NodeAssert.ok(NodeFS.existsSync(recoveryPath), "Expected the isolated acceptance database");

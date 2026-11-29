@@ -457,28 +457,67 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect("review-only business approval delivers reviewed input and its actual decision actor", () =>
-  Effect.gen(function* () {
-    const reviews = RuntimeReviews.make(createWorkbenchReviewService({ store: createWorkbenchReviewMemoryStore() }), Effect.succeed([]));
-    const { starts, boot } = yield* setup(false, true, undefined, reviews);
-    yield* boot(Effect.gen(function* () {
-      const workflows = yield* Workflows.Workflows;
-      const started = yield* workflows.start(workbenchExecutor.name, new ExecutorPayload({
-        snapshot: snapshot({ steps: [], reviews: [{ id: "intake", title: "Intake", stepId: "intake", dependsOn: [], reviewerId: "owner", ownerNodeId: "node" }] }),
-        input: { request: "Approve this submitted report" },
-        materials: { taskId: "review-only", projectId: "project-1", ownerId: "submitter", materialIds: [] },
-      }), { idempotencyKey: "review-only" });
-      yield* waitForQuestions(workflows, ["review/intake"]);
-      assert.equal(starts.length, 0);
-      yield* Effect.sync(() => reviews.service.decideReview({ taskId: "review-only", stepId: "intake", attempt: 1, decision: "approve" }, { actorId: "actual-deputy" }));
-      yield* workflows.answer(started.runId, "review/intake", { choice: "approve" }, { label: "forged-label" });
-      const ended = yield* workflows.waitFor(started.runId, (run) => run.endedAt !== null);
-      assert.equal(ended.status, "completed");
-      assert.include(JSON.stringify(ended.result), "Approve this submitted report");
-      assert.include(JSON.stringify(ended.result), "actual-deputy");
-      assert.notInclude(JSON.stringify(ended.result), "forged-label");
-    }));
-  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped));
+it.effect(
+  "review-only business approval delivers reviewed input and its actual decision actor",
+  () =>
+    Effect.gen(function* () {
+      const reviews = RuntimeReviews.make(
+        createWorkbenchReviewService({ store: createWorkbenchReviewMemoryStore() }),
+        Effect.succeed([]),
+      );
+      const { starts, boot } = yield* setup(false, true, undefined, reviews);
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          const started = yield* workflows.start(
+            workbenchExecutor.name,
+            new ExecutorPayload({
+              snapshot: snapshot({
+                steps: [],
+                reviews: [
+                  new SnapshotReview({
+                    id: "intake",
+                    title: "Intake",
+                    stepId: "intake",
+                    dependsOn: [],
+                    reviewerId: "owner",
+                    ownerNodeId: "node",
+                  }),
+                ],
+              }),
+              input: { request: "Approve this submitted report" },
+              materials: {
+                taskId: "review-only",
+                projectId: "project-1",
+                ownerId: "submitter",
+                materialIds: [],
+              },
+            }),
+            { idempotencyKey: "review-only" },
+          );
+          yield* waitForQuestions(workflows, ["review/intake"]);
+          assert.equal(starts.length, 0);
+          yield* Effect.sync(() =>
+            reviews.service.decideReview(
+              { taskId: "review-only", stepId: "intake", attempt: 1, decision: "approve" },
+              { actorId: "actual-deputy" },
+            ),
+          );
+          yield* workflows.answer(
+            started.runId,
+            "review/intake",
+            { choice: "approve" },
+            { label: "forged-label" },
+          );
+          const ended = yield* workflows.waitFor(started.runId, (run) => run.endedAt !== null);
+          assert.equal(ended.status, "completed");
+          assert.include(JSON.stringify(ended.result), "Approve this submitted report");
+          assert.include(JSON.stringify(ended.result), "actual-deputy");
+          assert.notInclude(JSON.stringify(ended.result), "forged-label");
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
 
 it.effect(
   "structured delivery validates task-scoped material references and keeps verified file names",

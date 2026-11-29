@@ -171,15 +171,26 @@ const harness = Effect.fnUntraced(function* (
     Layer.provide(Layer.succeed(WorkbenchDispatchStore, store)),
     Layer.provide(capabilities),
   );
-  const dispatchFiles = failDelivery === undefined ? files : Layer.effect(
-    WorkbenchFiles.WorkbenchFiles,
-    Effect.map(WorkbenchFiles.WorkbenchFiles, (service) => WorkbenchFiles.WorkbenchFiles.of({
-      ...service,
-      finalize: (command) => failDelivery(command.taskId)
-        ? Effect.fail(new WorkbenchFiles.WorkbenchFilesError({ code: "unavailable", message: "Delivery storage is unavailable" }))
-        : service.finalize(command),
-    })),
-  ).pipe(Layer.provide(files));
+  const dispatchFiles =
+    failDelivery === undefined
+      ? files
+      : Layer.effect(
+          WorkbenchFiles.WorkbenchFiles,
+          Effect.map(WorkbenchFiles.WorkbenchFiles, (service) =>
+            WorkbenchFiles.WorkbenchFiles.of({
+              ...service,
+              finalize: (command) =>
+                failDelivery(command.taskId)
+                  ? Effect.fail(
+                      new WorkbenchFiles.WorkbenchFilesError({
+                        code: "unavailable",
+                        message: "Delivery storage is unavailable",
+                      }),
+                    )
+                  : service.finalize(command),
+            }),
+          ),
+        ).pipe(Layer.provide(files));
   const dispatch = withFiles ? dispatchBase.pipe(Layer.provideMerge(dispatchFiles)) : dispatchBase;
   // One database file, so a second engine built from it is the server after a restart.
   const engine = WorkflowEngine.layer([workbenchExecutor]).pipe(
@@ -204,41 +215,56 @@ const ended = (run: { readonly status: string }) =>
 it.effect("a broken formal delivery does not block recovery of unrelated completed tasks", () =>
   Effect.gen(function* () {
     let failedTask: string | undefined;
-    const { boot, store } = yield* harness(everyCapabilityHolds, true, (taskId) => taskId === failedTask);
-    yield* boot(Effect.gen(function* () {
-      const workflows = yield* Workflows.Workflows;
-      const workbench = yield* WorkbenchDispatch;
-      const tasks = [];
-      for (const key of ["broken-delivery", "healthy-delivery"]) {
-        const registered = yield* store.register({ dispatchKey: key, workflowVersionId: "resume-review@1", input, snapshot: snapshot(), submittedBy: "owner" });
-        const started = yield* workflows.start("t3-workbench/task-executor", new ExecutorPayload({ snapshot: registered.task.snapshot, input }), { idempotencyKey: key, version: registered.task.executorVersion });
-        yield* store.markLaunched(key, started.runId);
-        yield* workflows.waitFor(started.runId, (run) => run.status === "completed");
-        tasks.push(registered.task);
-      }
-      failedTask = tasks[0]!.taskId;
-      const recovery = yield* Effect.result(workbench.recover());
-      assert.equal(recovery._tag, "Success");
-      assert.equal((yield* store.get(tasks[0]!.taskId)).status, "launched");
-      assert.isUndefined(yield* store.result(tasks[0]!.taskId));
-      assert.equal((yield* store.get(tasks[1]!.taskId)).status, "completed");
-      const healthy = yield* store.result(tasks[1]!.taskId);
-      assert.isDefined(healthy);
-      failedTask = undefined;
-      yield* workbench.recover();
-      assert.equal((yield* store.get(tasks[0]!.taskId)).status, "completed");
-      assert.deepEqual(yield* store.result(tasks[1]!.taskId), healthy);
-    }));
+    const { boot, store } = yield* harness(
+      everyCapabilityHolds,
+      true,
+      (taskId) => taskId === failedTask,
+    );
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const workbench = yield* WorkbenchDispatch;
+        const tasks = [];
+        for (const key of ["broken-delivery", "healthy-delivery"]) {
+          const registered = yield* store.register({
+            dispatchKey: key,
+            workflowVersionId: "resume-review@1",
+            input,
+            snapshot: snapshot(),
+            submittedBy: "owner",
+          });
+          const started = yield* workflows.start(
+            "t3-workbench/task-executor",
+            new ExecutorPayload({ snapshot: registered.task.snapshot, input }),
+            { idempotencyKey: key, version: registered.task.executorVersion },
+          );
+          yield* store.markLaunched(key, started.runId);
+          yield* workflows.waitFor(started.runId, (run) => run.status === "completed");
+          tasks.push(registered.task);
+        }
+        failedTask = tasks[0]!.taskId;
+        const recovery = yield* Effect.result(workbench.recover());
+        assert.equal(recovery._tag, "Success");
+        assert.equal((yield* store.get(tasks[0]!.taskId)).status, "launched");
+        assert.isUndefined(yield* store.result(tasks[0]!.taskId));
+        assert.equal((yield* store.get(tasks[1]!.taskId)).status, "completed");
+        const healthy = yield* store.result(tasks[1]!.taskId);
+        assert.isDefined(healthy);
+        failedTask = undefined;
+        yield* workbench.recover();
+        assert.equal((yield* store.get(tasks[0]!.taskId)).status, "completed");
+        assert.deepEqual(yield* store.result(tasks[1]!.taskId), healthy);
+      }),
+    );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect(
-  "a paused provider step stays recoverable and completes after resume",
-  () =>
-    Effect.gen(function* () {
-      const { boot, store, agents } = yield* harness();
-      agents.setFailure(new WorkflowAgentError({ reason: "Provider disconnected" }));
-      yield* boot(Effect.gen(function* () {
+it.effect("a paused provider step stays recoverable and completes after resume", () =>
+  Effect.gen(function* () {
+    const { boot, store, agents } = yield* harness();
+    agents.setFailure(new WorkflowAgentError({ reason: "Provider disconnected" }));
+    yield* boot(
+      Effect.gen(function* () {
         const workbench = yield* WorkbenchDispatch;
         const workflows = yield* Workflows.Workflows;
         const dispatched = yield* workbench.dispatch({

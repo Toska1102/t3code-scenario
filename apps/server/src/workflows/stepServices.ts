@@ -359,12 +359,19 @@ const entry = <A, I>(key: string, schema: Schema.Codec<A, I>) => {
     key,
     get: Effect.flatMap(KeyValues, read),
     set: (value: A) =>
-      Effect.andThen(writable, Effect.flatMap(KeyValues, (store) => write(store, value))),
-    delete: Effect.andThen(writable, Effect.flatMap(KeyValues, (store) => store.delete(key))),
+      Effect.andThen(
+        writable,
+        Effect.flatMap(KeyValues, (store) => write(store, value)),
+      ),
+    delete: Effect.andThen(
+      writable,
+      Effect.flatMap(KeyValues, (store) => store.delete(key)),
+    ),
     update: (change: (current: Option.Option<A>) => A | undefined) =>
       Effect.flatMap(KeyValues, (store) =>
         store.transaction(
           Effect.gen(function* () {
+            yield* writable;
             const next = change(yield* read(store));
             if (next === undefined) {
               yield* store.delete(key);

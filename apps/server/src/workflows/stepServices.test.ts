@@ -79,10 +79,12 @@ it.effect.each([
       if (existing) yield* keyValues.set(key, '"trusted"');
       const entry = T3.store.entry(key, T3.Schema.String);
       let changed = false;
-      const result = yield* entry.update(() => {
-        changed = true;
-        return next;
-      }).pipe(Effect.result);
+      const result = yield* entry
+        .update(() => {
+          changed = true;
+          return next;
+        })
+        .pipe(Effect.result);
       assertRefused(result);
       assert.isFalse(changed);
       assert.deepStrictEqual(yield* entry.get, existing ? Option.some("trusted") : Option.none());

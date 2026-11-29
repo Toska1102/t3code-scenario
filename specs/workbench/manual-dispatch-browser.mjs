@@ -2,7 +2,7 @@ import * as NodeAssert from "node:assert/strict";
 import * as NodeCrypto from "node:crypto";
 import * as NodeTimersPromises from "node:timers/promises";
 
-export async function verifyManualDispatch({ page, origin, base, projectId, model }) {
+export async function verifyManualDispatch({ page, origin, base, projectId, model, reviewerId }) {
   const workflows = `${base}/projects/${projectId}/workflows`;
   const request = page.request;
   const created = await request.post(workflows, {
@@ -20,7 +20,7 @@ export async function verifyManualDispatch({ page, origin, base, projectId, mode
         ...draft,
         name: "编号回执",
         deliverable: "编号回执",
-        memberIds: ["root"],
+        memberIds: reviewerId ? ["root", "reviewer"] : ["root"],
         inputFields: [
           {
             key: "reference",
@@ -48,6 +48,27 @@ export async function verifyManualDispatch({ page, origin, base, projectId, mode
               model,
             },
           },
+          ...(reviewerId
+            ? [
+                {
+                  id: "audit",
+                  title: "核对回执",
+                  mode: "humanReview",
+                  ownerId: "reviewer",
+                  dependsOn: ["receipt"],
+                  position: { x: 300, y: 0 },
+                  config: {
+                    prompt: "核对编号后签收",
+                    inputRefs: [{ kind: "step", stepId: "receipt" }],
+                    outputKey: "approved",
+                    outputLabel: "签收回执",
+                    tools: "",
+                    tokens: Number.MAX_SAFE_INTEGER,
+                    model: "",
+                  },
+                },
+              ]
+            : []),
         ],
       },
     },
@@ -79,6 +100,31 @@ export async function verifyManualDispatch({ page, origin, base, projectId, mode
     runIds.add(receipt.runId);
     await page.waitForURL((url) => url.hash.endsWith(`/tasks/${receipt.taskId}`));
     await page.getByText("运行进度 · AgentTrail", { exact: true }).waitFor();
+    if (reviewerId) {
+      const decision = (label) =>
+        Promise.all([
+          page.waitForResponse(
+            (response) =>
+              response.url().endsWith("/reviews/decide") && response.request().method() === "POST",
+          ),
+          page.getByRole("button", { name: label, exact: true }).click({ timeout: 240_000 }),
+        ]).then(([response]) =>
+          NodeAssert.ok(response.ok(), `Review returned ${response.status()}`),
+        );
+      if (index === 0) {
+        await page
+          .getByLabel("退回原因（必填）")
+          .fill("请重新核对输入中的编号。", { timeout: 240_000 });
+        await page.getByLabel("返工目标").selectOption("receipt");
+        await decision("退回");
+        await page.getByRole("region", { name: "评审历史" }).waitFor();
+      }
+      await decision("通过");
+      const review = await (await request.get(`${base}/tasks/${receipt.taskId}/review`)).json();
+      const approved = review.reviews.find((record) => record.status === "approved");
+      NodeAssert.equal(approved?.decidedByActorId, reviewerId);
+      NodeAssert.equal(approved?.attempt, index === 0 ? 2 : 1);
+    }
     const resultUrl = `${base}/projects/${projectId}/tasks/${receipt.taskId}/result`;
     const deadline = Date.now() + 240_000;
     let result;

@@ -476,13 +476,19 @@ export const makeWorkbenchExecutor = (
                   ...(record.reason === undefined ? {} : { reason: record.reason }),
                 };
         }
-        if (decision.choice === "approve") return {
-          kind: "output",
-          output: node.dependsOn.length === 0 ? {
-            text: `${Object.entries(input).map(([field, value]) => `${field}: ${value}`).join("\n")}\n\n${approval}`.trim(),
-            files: [],
-          } : output,
-        };
+        if (decision.choice === "approve")
+          return {
+            kind: "output",
+            output:
+              node.dependsOn.length === 0
+                ? {
+                    text: `${Object.entries(input)
+                      .map(([field, value]) => `${field}: ${value}`)
+                      .join("\n")}\n\n${approval}`.trim(),
+                    files: [],
+                  }
+                : output,
+          };
         if (decision.choice !== "return" && !decision.choice.startsWith("return:"))
           return yield* stop("The review verdict is invalid.");
         const target =
