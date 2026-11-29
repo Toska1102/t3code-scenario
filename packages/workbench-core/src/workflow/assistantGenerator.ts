@@ -80,7 +80,7 @@ function stepConfig(
     outputKey: `output-${index}`,
     outputLabel: `${roleName}的产出`,
     tools,
-    tokens: Math.min(6000, tokens),
+    tokens: tokens === Number.MAX_SAFE_INTEGER ? tokens : Math.min(6000, tokens),
     model,
   };
 }

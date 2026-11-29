@@ -93,6 +93,30 @@ describe("assistant generator", () => {
     expect(raw.map((step) => step.ownerId)).toEqual(["od", "cb", "hr"]);
   });
 
+  it("preserves provider defaults on generated steps for an uncapped role", async () => {
+    const teamGraph = {
+      ...graph,
+      nodes: graph.nodes.map((node) => ({
+        ...node,
+        tokens: Number.MAX_SAFE_INTEGER,
+        tokenLimit: null,
+        tools: "",
+        allowedTools: null,
+      })),
+    };
+    const raw = await createAssistantGenerator().generate({
+      draft: draft(),
+      teamGraph,
+      coverage: coveragePreview(teamGraph, ["od"], "简历审核"),
+    });
+    expect(raw).toEqual([
+      expect.objectContaining({
+        config: expect.objectContaining({ tokens: Number.MAX_SAFE_INTEGER, tools: "" }),
+      }),
+      expect.objectContaining({ mode: "humanReview" }),
+    ]);
+  });
+
   it("without members it produces nothing; the coverage preview is what explains the gap", async () => {
     const generator = createAssistantGenerator();
     const raw = await generator.generate({
