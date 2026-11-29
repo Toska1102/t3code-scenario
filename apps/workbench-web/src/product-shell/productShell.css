@@ -262,6 +262,11 @@ body {
 .product-project-title + p {
   margin-top: 7px;
 }
+@media (min-width: 721px) {
+  .product-project-detail > .product-title-row > .product-actions {
+    align-self: flex-end;
+  }
+}
 .product-project-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -287,6 +292,26 @@ body {
 }
 .product-workflows {
   margin-top: 28px;
+}
+.product-workflows > .product-title-row {
+  min-height: 54px;
+  align-items: flex-end;
+}
+.product-workflows h2 {
+  font-size: 28px;
+  line-height: 42px;
+}
+.product-workflows .product-button,
+.product-detail-grid .product-composer footer .product-button {
+  line-height: 25px;
+  padding-block: 9px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.product-shell .product-workflow-grid .product-actions a.product-primary {
+  color: #0a0f1a;
+  padding-inline: 15px;
 }
 .product-error {
   padding: 20px;
@@ -386,21 +411,37 @@ body {
 .product-dispatch-modal {
   width: 720px;
   padding: 32px;
+  border-radius: 15px;
   background: #0a0f1a;
+  box-shadow:
+    0 10px 12px #0000001a,
+    0 4px 2px #0000001a;
+}
+.product-dispatch-modal::backdrop {
+  background: #03070dbf;
 }
 .product-dispatch-modal > header {
+  flex-wrap: nowrap;
+  gap: 12px;
   min-height: 30px;
 }
 .product-dispatch-modal > header h2 {
   font-size: 22.5px;
   line-height: 30px;
+  letter-spacing: -0.56px;
+  overflow-wrap: anywhere;
 }
 .product-dispatch-modal > header button {
+  flex: none;
   border: 0;
   padding: 0;
-  min-height: 0;
+  min-width: 24px;
+  min-height: 24px;
   color: var(--product-muted);
   background: transparent;
+}
+.product-dispatch-modal > header button:hover {
+  color: #f3f4f7;
 }
 .product-modal.product-dispatch-modal > p {
   margin-top: 4px;
@@ -413,7 +454,7 @@ body {
   margin-bottom: 15px;
 }
 .product-dispatch-modal fieldset {
-  gap: 20px;
+  gap: 17.5px;
   margin-top: 24px;
 }
 .product-dispatch-modal textarea {
@@ -443,13 +484,17 @@ body {
   align-items: center;
   gap: 8px 16px;
   min-height: 70px;
-  padding: 12px 16px;
+  padding: 11.25px 16.25px;
   border: 1px dashed var(--product-border);
   border-radius: 12.5px;
 }
 .product-dispatch-materials > section > div:first-child {
   grid-column: 2;
   grid-row: 1;
+}
+.product-dispatch-materials > section > div[role="status"] {
+  grid-column: 1 / -1;
+  grid-row: 2;
 }
 .product-dispatch-materials > section > div[role="status"]:empty {
   display: none;
@@ -459,6 +504,9 @@ body {
   grid-column: 1;
   grid-row: 1;
   font-size: 17.5px;
+}
+.product-dispatch-materials > section > p {
+  color: #f3f4f7;
 }
 .product-dispatch-materials > section > ul {
   margin: 0;
@@ -470,33 +518,52 @@ body {
   border-radius: 12.5px;
   min-height: 36px;
   padding: 6px 12px;
+  background: #0a0f1a;
+  color: #f3f4f7;
   font-size: 15px;
+}
+.product-dispatch-materials button:enabled {
+  cursor: pointer;
+}
+.product-dispatch-materials button:enabled:hover {
+  border-color: #526476;
+}
+.product-dispatch-materials button:disabled {
+  opacity: 0.55;
 }
 .product-dispatch-materials > section > div:first-child button {
   min-height: 45px;
-  padding: 10px 16px;
+  padding: 4px 16px;
   font-size: 17.5px;
+  font-weight: 500;
+  line-height: 25px;
+}
+.product-dispatch-materials > section:has(input[type="file"]:focus-visible) {
+  outline: 2px solid var(--product-accent);
+  outline-offset: 4px;
 }
 .product-dispatch-tasks {
   margin-top: 24px;
 }
 .product-dispatch-tasks h3 {
   font-size: 17.5px;
-  margin: 0 0 12px;
+  line-height: 25px;
+  margin: 0 0 10px;
 }
 .product-dispatch-tasks table {
   border-collapse: separate;
   border-spacing: 0;
   width: 100%;
   border: 1px solid var(--product-border);
-  border-radius: 16px;
+  border-radius: 15px;
   overflow: hidden;
 }
 .product-dispatch-tasks th,
 .product-dispatch-tasks td {
-  padding: 20px;
+  padding: 12px 20px;
   height: 70px;
   text-align: left;
+  overflow-wrap: anywhere;
   border-bottom: 1px solid var(--product-border);
 }
 .product-dispatch-tasks th {
@@ -536,6 +603,9 @@ body {
     grid-column: 1;
     grid-row: 2;
   }
+  .product-dispatch-materials > section > div[role="status"] {
+    grid-row: 3;
+  }
   .product-dispatch-materials li {
     flex-wrap: wrap;
   }
@@ -566,10 +636,18 @@ body {
   font-size: 15px;
   white-space: nowrap;
 }
-.product-counts .product-badge {
+.product-counts > button.product-badge {
+  min-height: 45px;
   padding: 8px 16px;
-  font-size: 17.5px;
+  background: #0a0f1a;
   color: #f3f4f7;
+  font-size: 17.5px;
+  font-weight: 500;
+  line-height: 25px;
+  cursor: pointer;
+}
+.product-counts > button.product-badge:hover {
+  border-color: #526476;
 }
 .product-pending {
   color: #f5b74c !important;
@@ -690,13 +768,43 @@ body {
 .product-task-list li:last-child {
   border-bottom: 0;
 }
+.product-detail-grid > .product-card > .product-title-row > .product-pending {
+  font-size: 15px;
+  line-height: 20px;
+}
+.product-detail-grid button.product-pending {
+  border: 0;
+  background: transparent;
+  padding: 4px 0;
+}
+.product-detail-grid button.product-pending:enabled {
+  cursor: pointer;
+}
+.product-detail-grid button.product-pending:enabled:hover {
+  text-decoration: underline;
+}
+.product-detail-grid button.product-pending:disabled {
+  opacity: 0.65;
+}
 .product-task-list .product-title-row {
   gap: 12px;
   font-size: 17.5px;
 }
-.product-task-action {
+.product-task-list .product-badge {
+  line-height: 20px;
+}
+.product-task-list .product-badge.product-pending {
+  border-color: #ffcf6666;
+  background: #ffcf661a;
+}
+.product-task-list .product-task-action {
+  color: var(--product-muted);
   font-size: 15px;
   white-space: nowrap;
+}
+.product-task-list .product-title-row:has(.product-pending) .product-task-action,
+.product-task-list .product-task-action:hover {
+  color: var(--product-accent);
 }
 .product-task-workflow {
   display: inline-block;
@@ -714,27 +822,41 @@ body {
   min-height: 346px;
   padding: 28px;
 }
+.product-workflow-grid .product-title-row {
+  gap: 12px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
 .product-workflow-grid h3 {
   font-size: 24px;
   font-weight: 600;
+  line-height: 36px;
   margin: 0;
+  overflow-wrap: anywhere;
+}
+.product-workflow-grid .product-badge {
+  line-height: 20px;
 }
 .product-workflow-grid p {
-  margin: 16px 0 24px;
-  min-height: 60px;
+  margin: 10px 0 20px;
+  min-height: 62px;
+  line-height: 29px;
+  overflow-wrap: anywhere;
 }
 .product-workflow-grid .product-actions {
   justify-content: flex-start;
 }
 .product-workflow-tasks {
   display: grid;
-  gap: 8px;
+  gap: 7.5px;
   margin-top: 20px;
-  padding-top: 16px;
+  padding-top: 16.25px;
   border-top: 1px solid var(--product-border);
+  line-height: 20px;
+  overflow-wrap: anywhere;
 }
 .product-workflow-tasks a {
-  color: #00c7df;
+  color: var(--product-accent);
   font-size: 15px;
 }
 .product-list-empty {
