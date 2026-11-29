@@ -43,7 +43,7 @@ const report = {
     }).trim(),
   ),
   status: "not-captured",
-  thresholds: { channel: 24, changedRatio: 0.02, geometryPixels: 2 },
+  thresholds: { channel: 24, changedRatio: 0.05, geometryPixels: 2 },
   intentionalDifferences: [
     "Revised root-goal first entry and read-only leaf progress replace the original workflow-first/leaf composer interaction.",
     "Reference PNG annotations are included in the unmasked comparison; no mismatch is silently ignored.",

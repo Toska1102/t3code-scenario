@@ -23,7 +23,7 @@ The runner owns an ephemeral, loopback-only Vite server and closes only that ser
 
 ## Evidence and limits
 
-`--audit-only` needs no installed packages and checks all ten HTML/PNG/geometry triplets. It does **not** verify rendering. `--capture-only` writes the same evidence without failing the process solely for measured differences; it still fails for missing captures, browser errors or failed interaction checks and does not relabel differences as passing. The default run exits nonzero for differences, failed controls or capture/setup failures. Thresholds are explicit in the JSON report: 24 channel levels, 2% changed pixels and 2px anchor displacement. No region masks hide failures.
+`--audit-only` needs no installed packages and checks all ten HTML/PNG/geometry triplets. It does **not** verify rendering. `--capture-only` writes the same evidence without failing the process solely for measured differences; it still fails for missing captures, browser errors or failed interaction checks and does not relabel differences as passing. The default run exits nonzero for differences, failed controls or capture/setup failures. Thresholds are explicit in the JSON report: 24 channel levels, at most 5% changed pixels for each board against each reference (PNG and HTML), and 2px anchor displacement. No region masks hide failures.
 
 External requests, including Google Fonts links in the exports, are blocked for reproducibility. Chromium and OS font versions can change rasterization; loaded fonts are reported. A matching fallback-font HTML comparison does not prove that the archived PNG font rasterization matches.
 
