@@ -12,6 +12,7 @@ try {
   const anonymous = await page.request.get(`${origin}/api/workbench/teams`);
   NodeAssert.equal(anonymous.status(), 401, "The T3 server must authenticate team reads");
   await page.goto(origin);
+  await page.getByRole("combobox", { name: "Language", exact: true }).selectOption("zh");
   await page.getByRole("heading", { name: "连接工作台" }).waitFor();
   await page.getByLabel("配对凭据").fill("invalid-test-credential");
   await page.getByRole("button", { name: "连接", exact: true }).click();

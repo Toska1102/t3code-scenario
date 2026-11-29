@@ -1,14 +1,18 @@
 import type { BrowserCommandContext } from "vite-plus/test/node";
-import assert from "node:assert/strict";
+import * as NodeAssert from "node:assert/strict";
 
-import type {} from "./languageProtocol";
+declare module "vite-plus/test/browser" {
+  interface BrowserCommands {
+    verifyWorkbenchLanguage(): Promise<void>;
+  }
+}
 
 export const languageCommands = {
   async verifyWorkbenchLanguage(context: BrowserCommandContext) {
     const origin = new URL(context.page.url()).origin;
     const browser = context.context.browser()!;
     const contextProfile = await browser.newContext({ locale: "zh-CN" });
-    await using cleanup = { [Symbol.asyncDispose]: () => contextProfile.close() };
+    await using _cleanup = { [Symbol.asyncDispose]: () => contextProfile.close() };
     const page = await contextProfile.newPage();
     let paired = false;
     await contextProfile.route("**/api/**", async (route) => {
@@ -34,7 +38,7 @@ export const languageCommands = {
     });
     const storageKey = "t3code:client-settings:v1";
     await page.goto(new URL("/index.html", origin).href);
-    assert.equal(await page.evaluate(() => navigator.language), "zh-CN");
+    NodeAssert.equal(await page.evaluate(() => navigator.language), "zh-CN");
     await page.getByRole("heading", { name: "Connect to the workbench" }).waitFor();
     await page.evaluate((key) => {
       localStorage.setItem(key, JSON.stringify({ language: "system", timestampFormat: "12-hour" }));
@@ -57,14 +61,14 @@ export const languageCommands = {
       (key) => JSON.parse(localStorage.getItem(key)!),
       storageKey,
     );
-    assert.deepEqual(persisted, { language: "fr", timestampFormat: "12-hour" });
+    NodeAssert.deepEqual(persisted, { language: "fr", timestampFormat: "12-hour" });
     await page.getByRole("link", { name: "Modifier le projet", exact: true }).click();
     const nameField = page.getByRole("textbox", { name: "Nom du projet *", exact: true });
-    assert.equal(await nameField.inputValue(), "项目名称 *");
+    NodeAssert.equal(await nameField.inputValue(), "项目名称 *");
     await nameField.fill("团队总览");
     await page.getByLabel("Langue", { exact: true }).selectOption("zh");
     const chineseName = page.getByRole("textbox", { name: "项目名称 *", exact: true });
-    assert.equal(await chineseName.inputValue(), "团队总览");
+    NodeAssert.equal(await chineseName.inputValue(), "团队总览");
     await page.getByRole("button", { name: "保存", exact: true }).waitFor();
     const secondTab = await contextProfile.newPage();
     await secondTab.goto(new URL("/index.html", origin).href);
@@ -72,7 +76,7 @@ export const languageCommands = {
     await page.locator('select option[value="system"]:checked').waitFor({ state: "attached" });
     await secondTab.getByLabel("语言", { exact: true }).selectOption("en");
     await page.getByRole("heading", { name: "Edit project", exact: true }).waitFor();
-    assert.equal(
+    NodeAssert.equal(
       await page.getByRole("textbox", { name: "Project name *", exact: true }).inputValue(),
       "团队总览",
     );

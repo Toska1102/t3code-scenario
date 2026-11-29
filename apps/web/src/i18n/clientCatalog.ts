@@ -4,9 +4,9 @@ import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from "./locales";
 
 const catalogs = new Map<string, Promise<Readonly<Record<string, unknown>>>>();
 
-export function readGTLocale(locale: string) {
+export async function readGTLocale(locale: string) {
   if (locale === DEFAULT_LOCALE || !SUPPORTED_LOCALES.includes(locale)) {
-    return Promise.resolve({});
+    return {};
   }
   let catalog = catalogs.get(locale);
   if (!catalog) {

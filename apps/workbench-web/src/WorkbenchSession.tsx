@@ -5,7 +5,7 @@ import type { ProductIdentity } from "./projects/productMounts";
 import { workbenchFetch } from "./http";
 import { LanguageSelect, useCopy } from "./i18n/LanguageProvider";
 
-class PairingError extends Error {}
+const pairingFailure = new Error("Pairing failed");
 type SessionProblem = "pairing" | "session" | "connection";
 
 const IdentityContext = createContext<ProductIdentity>({ authenticated: false });
@@ -20,7 +20,7 @@ async function pair(credential: string) {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ credential }),
   });
-  if (!response.ok) throw new PairingError();
+  if (!response.ok) throw pairingFailure;
 }
 
 export async function getInitialSession(): Promise<ProductIdentity & { problem?: SessionProblem }> {
@@ -47,7 +47,7 @@ export async function getInitialSession(): Promise<ProductIdentity & { problem?:
   } catch (error) {
     return {
       authenticated: false,
-      problem: error instanceof PairingError ? "pairing" : "connection",
+      problem: error === pairingFailure ? "pairing" : "connection",
     };
   }
 }

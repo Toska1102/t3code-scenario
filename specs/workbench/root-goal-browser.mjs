@@ -45,6 +45,7 @@ try {
     false,
   );
   await page.goto(`${origin}/#/projects/${project.id}`);
+  await page.getByRole("combobox", { name: "Language", exact: true }).selectOption("zh");
   await page.getByRole("button", { name: "启用工作流执行" }).click();
   await page.getByRole("region", { name: "工作流执行设置" }).waitFor({ state: "detached" });
   NodeAssert.equal(

@@ -1,10 +1,10 @@
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts";
 import { readGTLocale, formatGTMessage } from "../../../web/src/i18n/clientCatalog";
 import {
-  readBrowserClientSettings,
+  readBrowserLanguageSettings,
   subscribeBrowserClientSettingsWrites,
   writeBrowserClientLanguage,
-} from "../../../web/src/clientPersistenceStorage";
+} from "../../../web/src/browserClientLanguage";
 import {
   DEFAULT_LOCALE,
   SUPPORTED_LOCALES,
@@ -46,7 +46,7 @@ export async function loadTranslator(locale: string): Promise<Translate> {
 
 export async function readLanguage(): Promise<string> {
   const bridge = window.desktopBridge;
-  const settings = bridge ? await bridge.getClientSettings() : readBrowserClientSettings();
+  const settings = bridge ? await bridge.getClientSettings() : readBrowserLanguageSettings();
   return settings?.language ?? DEFAULT_CLIENT_SETTINGS.language;
 }
 

@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useRef,
   useState,
   type ReactNode,
@@ -100,6 +101,7 @@ export function LanguageProvider({
 
 export function LanguageSelect() {
   const preference = useContext(LanguageContext);
+  const labelId = useId();
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
   if (!preference) return null;
@@ -118,8 +120,9 @@ export function LanguageSelect() {
   return (
     <div className="workbench-language">
       <label>
-        <span>{t("语言", "Language")}</span>
+        <span id={labelId}>{t("语言", "Language")}</span>
         <select
+          aria-labelledby={labelId}
           value={SUPPORTED_LOCALES.includes(language) ? language : SYSTEM_LANGUAGE}
           disabled={saving}
           onChange={(event) => void change(event.currentTarget.value)}
