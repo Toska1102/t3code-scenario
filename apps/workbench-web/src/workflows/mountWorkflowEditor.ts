@@ -698,7 +698,7 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
     panel.append(grid);
 
     // 输入来源 (story 24): dispatch fields and upstream outputs, toggle to add/remove.
-    const inputGrid = el("div", "wb-form-grid");
+    const inputGrid = el("div", "wb-form-grid wb-step-io");
     const inputSources = el("div");
     inputSources.append(el("div", "wb-field-label", "输入来源（勾选后缺失的须补齐）"));
     const upstream = state.draft.steps.filter(

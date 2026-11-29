@@ -119,6 +119,14 @@ export function workflowEditorCss(): string {
 .wb-zoom button:last-child { border-bottom: none; }
 .wb-zoom button:hover { color: ${t.text}; }
 .wb-step-form-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px 24px; margin-bottom: 20px; }
+@media (min-width: 1280px) {
+  .wb-step-config { padding-inline: 36px; }
+  .wb-step-io { grid-template-columns: 1fr 1fr; margin-bottom: 26px; }
+  .wb-step-io > div:first-child { display: flex; flex-wrap: wrap; gap: 8px; align-content: start; }
+  .wb-step-io > div:first-child > .wb-field-label { width: 100%; margin-bottom: 0; }
+  .wb-step-io .wb-member-chip { width: auto; }
+  .wb-step-io > div:last-child { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+}
 .wb-prompt-title { font-size: 17px; font-weight: 600; margin-bottom: 12px; }
 .wb-prompt-editor { min-height: 528px; resize: vertical; border-color: ${t.promptBorder} !important; border-radius: 10px !important; }
 .wb-run-params { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px 24px; margin-top: 20px; }
