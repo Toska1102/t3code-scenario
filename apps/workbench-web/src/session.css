@@ -166,7 +166,11 @@
   background: #ffcf661a;
   border-color: #ffcf6666;
 }
-.product-task-status:is([data-status="completed"], [data-status="waiting_review"], [data-review])::before {
+.product-task-status:is(
+    [data-status="completed"],
+    [data-status="waiting_review"],
+    [data-review]
+  )::before {
   content: "";
   flex: 0 0 7.5px;
   height: 7.5px;
@@ -218,7 +222,8 @@
   content: "";
   flex: 0 0 20px;
   height: 20px;
-  background: center / contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23768093' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6m-6 4h6'/%3E%3C/svg%3E");
+  background: center / contain no-repeat
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23768093' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6m-6 4h6'/%3E%3C/svg%3E");
 }
 .product-dispatch-modal .product-dispatch-history-note {
   display: block;
