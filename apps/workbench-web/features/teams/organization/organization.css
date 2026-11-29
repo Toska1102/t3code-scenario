@@ -67,6 +67,19 @@
   font-size: 21px !important;
   line-height: 35px !important;
 }
+.organization-dialog [data-role="node-form"] details > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+}
+.organization-dialog [data-role="node-form"] details > summary::after {
+  content: "⌄";
+}
+.organization-dialog [data-role="node-form"] details[open] > summary::after {
+  transform: rotate(180deg);
+}
 .organization-dialog [data-role="node-form"] select[multiple] {
   /* Keep the native listboxes and use the available height for their options. */
   padding-block: 2px !important;

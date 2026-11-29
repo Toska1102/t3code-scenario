@@ -8,6 +8,7 @@ const NODE_H = 104;
 const GAP_X = 382;
 const GAP_Y = 120;
 const PAD = 56;
+const RIGHT_PAD = 53;
 
 const STATUS_STYLE: Record<StepStatus, string> = {
   done: "border-emerald-400/70 text-white",
@@ -85,8 +86,8 @@ export function StepGraph({
   const blockHeight = (lanes: number) => lanes * NODE_H + Math.max(0, lanes - 1) * GAP_Y;
   const totalHeight = Math.max(506, blockHeight(maxLanes) + PAD * 2);
   const totalWidth = Math.max(
-    1794,
-    PAD * 2 + layout.layerCount * NODE_W + Math.max(0, layout.layerCount - 1) * GAP_X,
+    1791,
+    PAD + RIGHT_PAD + layout.layerCount * NODE_W + Math.max(0, layout.layerCount - 1) * GAP_X,
   );
 
   const positionOf = new Map(
@@ -95,7 +96,7 @@ export function StepGraph({
       const x =
         layout.layerCount === 1
           ? (totalWidth - NODE_W) / 2
-          : PAD + (node.layer / (layout.layerCount - 1)) * (totalWidth - PAD * 2 - NODE_W);
+          : PAD + (node.layer / (layout.layerCount - 1)) * (totalWidth - PAD - RIGHT_PAD - NODE_W);
       const y =
         PAD + (totalHeight - PAD * 2 - blockHeight(lanes)) / 2 + node.lane * (NODE_H + GAP_Y);
       return [node.step.id, { x, y }] as const;

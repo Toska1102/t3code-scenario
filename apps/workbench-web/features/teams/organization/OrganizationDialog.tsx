@@ -1561,6 +1561,7 @@ function NodeForm(props: {
     onUpdate({ reviewRules: rules });
   };
 
+  const t = useCopy();
   return (
     <>
       <div style={{ display: "flex", alignItems: "center", marginBottom: 24 }}>
@@ -1759,49 +1760,59 @@ function NodeForm(props: {
           marginTop: 24,
         }}
       >
-        <div className="organization-tool-policy">
-          <label htmlFor={`tool-policy-${node.id}`} style={labelStyle}>
-            工具策略
-          </label>
-          <select
-            id={`tool-policy-${node.id}`}
-            aria-label="工具策略"
-            value={node.tools === null ? "provider-default" : "allowlist"}
-            onChange={(event) =>
-              onUpdate({ tools: event.target.value === "provider-default" ? null : [] })
-            }
-            style={inputStyle}
-          >
-            <option value="allowlist">工具白名单（留空表示无工具）</option>
-            <option value="provider-default">提供方默认（不限制工具）</option>
-          </select>
-          <label htmlFor={`tools-${node.id}`} style={labelStyle}>
-            工具
-          </label>
-          <select
-            id={`tools-${node.id}`}
-            aria-label="工具"
-            multiple
-            value={node.tools ?? []}
-            disabled={node.tools === null}
-            onChange={(e) =>
-              onUpdate({ tools: Array.from(e.target.selectedOptions).map((o) => o.value) })
-            }
-            style={{ ...inputStyle, height: 50 }}
-          >
-            {availableTools.map((tool) => (
-              <option key={tool} value={tool}>
-                {tool}
-              </option>
-            ))}
-          </select>
-          <p style={{ color: COLORS.muted, fontSize: 13 }}>
-            {node.tools === null
-              ? "使用提供方默认工具权限，不保证无工具执行。"
-              : node.tools.length === 0
-                ? "无工具（空白名单）"
-                : "仅允许所选工具。提供方无法强制执行白名单时拒绝运行。"}
-          </p>
+        <div>
+          <span style={labelStyle}>{t("工具", "Tools")}</span>
+          <details>
+            <summary aria-label={t("工具策略", "Tool policy")} style={inputStyle}>
+              {node.tools === null
+                ? t("提供方默认", "Provider defaults")
+                : node.tools.join("、") || t("无工具", "No tools")}
+            </summary>
+            <div className="organization-tool-policy">
+              <label htmlFor={`tool-policy-${node.id}`} style={labelStyle}>
+                工具策略
+              </label>
+              <select
+                id={`tool-policy-${node.id}`}
+                aria-label="工具策略"
+                value={node.tools === null ? "provider-default" : "allowlist"}
+                onChange={(event) =>
+                  onUpdate({ tools: event.target.value === "provider-default" ? null : [] })
+                }
+                style={inputStyle}
+              >
+                <option value="allowlist">工具白名单（留空表示无工具）</option>
+                <option value="provider-default">提供方默认（不限制工具）</option>
+              </select>
+              <label htmlFor={`tools-${node.id}`} style={labelStyle}>
+                工具
+              </label>
+              <select
+                id={`tools-${node.id}`}
+                aria-label="工具"
+                multiple
+                value={node.tools ?? []}
+                disabled={node.tools === null}
+                onChange={(e) =>
+                  onUpdate({ tools: Array.from(e.target.selectedOptions).map((o) => o.value) })
+                }
+                style={{ ...inputStyle, height: 50 }}
+              >
+                {availableTools.map((tool) => (
+                  <option key={tool} value={tool}>
+                    {tool}
+                  </option>
+                ))}
+              </select>
+              <p style={{ color: COLORS.muted, fontSize: 13 }}>
+                {node.tools === null
+                  ? "使用提供方默认工具权限，不保证无工具执行。"
+                  : node.tools.length === 0
+                    ? "无工具（空白名单）"
+                    : "仅允许所选工具。提供方无法强制执行白名单时拒绝运行。"}
+              </p>
+            </div>
+          </details>
         </div>
         <div>
           <label htmlFor={`token-${node.id}`} style={labelStyle}>
@@ -1820,25 +1831,31 @@ function NodeForm(props: {
           />
         </div>
         <div>
-          <label htmlFor={`models-${node.id}`} style={labelStyle}>
-            模型
-          </label>
-          <select
-            id={`models-${node.id}`}
-            aria-label="模型"
-            multiple
-            value={node.models}
-            onChange={(e) =>
-              onUpdate({ models: Array.from(e.target.selectedOptions).map((o) => o.value) })
-            }
-            style={{ ...inputStyle, height: 50 }}
-          >
-            {availableModels.map((model) => (
-              <option key={model} value={model}>
-                {model}
-              </option>
-            ))}
-          </select>
+          <span style={labelStyle}>{t("模型", "Models")}</span>
+          <details>
+            <summary aria-label={t("模型", "Models")} style={inputStyle}>
+              {node.models.join("、") || t("未选择", "Not selected")}
+            </summary>
+            <label htmlFor={`models-${node.id}`} style={labelStyle}>
+              模型
+            </label>
+            <select
+              id={`models-${node.id}`}
+              aria-label="模型"
+              multiple
+              value={node.models}
+              onChange={(e) =>
+                onUpdate({ models: Array.from(e.target.selectedOptions).map((o) => o.value) })
+              }
+              style={{ ...inputStyle, height: 50 }}
+            >
+              {availableModels.map((model) => (
+                <option key={model} value={model}>
+                  {model}
+                </option>
+              ))}
+            </select>
+          </details>
         </div>
       </div>
 

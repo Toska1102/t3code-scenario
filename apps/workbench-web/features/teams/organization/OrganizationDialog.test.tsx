@@ -59,6 +59,8 @@ describe("OrganizationDialog (画板 01.02)", () => {
     const user = userEvent.setup();
     const props = await renderDialog();
     await act(async () => fireEvent.click(getByTestIdInternal("hr")));
+    const summary = container.querySelector<HTMLElement>('summary[aria-label="工具策略"]')!;
+    await user.click(summary);
     const policy = getByRole(container, "combobox", { name: "工具策略" });
     expect(policy).toHaveProperty("value", "allowlist");
     expect(within(container).getByText("无工具（空白名单）")).toBeTruthy();
