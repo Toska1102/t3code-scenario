@@ -20,7 +20,10 @@ export async function verifyCustomModel(
     const matches = (await readPi()).models.filter((model) => model.id === modelId);
     NodeAssert.equal(matches.length, 1, `Expected one Workbench entry for ${modelId}`);
     const { source, verified, enabled, favorite } = matches[0];
-    NodeAssert.deepEqual({ source, verified, enabled, favorite }, { source: "custom", ...expected });
+    NodeAssert.deepEqual(
+      { source, verified, enabled, favorite },
+      { source: "custom", ...expected },
+    );
     return matches[0].label;
   };
   const pi = await readPi();
@@ -39,7 +42,10 @@ export async function verifyCustomModel(
 
   const dialog = page.getByRole("dialog", { name: "Agent 连接", exact: true });
   const openPi = async () => {
-    await page.locator(".product-nav").getByRole("button", { name: /^Agent 连接/ }).click();
+    await page
+      .locator(".product-nav")
+      .getByRole("button", { name: /^Agent 连接/ })
+      .click();
     await dialog
       .getByRole("navigation", { name: "本机 Agent", exact: true })
       .getByRole("button")
@@ -63,15 +69,24 @@ export async function verifyCustomModel(
     return response.json();
   };
   await addModel(modelId, 200);
-  NodeAssert.equal(await assertModel({ verified: false, enabled: false, favorite: false }), modelId);
+  NodeAssert.equal(
+    await assertModel({ verified: false, enabled: false, favorite: false }),
+    modelId,
+  );
   await modelRow(modelId).getByRole("cell", { name: "自定义", exact: true }).waitFor();
-  NodeAssert.ok(await toggle(modelId, false).isDisabled(), "An unverified custom model cannot be enabled");
+  NodeAssert.ok(
+    await toggle(modelId, false).isDisabled(),
+    "An unverified custom model cannot be enabled",
+  );
   NodeAssert.equal((await addModel(modelId, 422)).error.code, "duplicate_model_id");
   NodeAssert.equal((await addModel("invalid model ID", 422)).error.code, "invalid_model_id");
 
   // Make the target visible to discovery only after Workbench has saved its custom entry.
   const configPath = NodePath.join(piDir, "models.json");
-  await NodeFSP.writeFile(configPath, await NodeFSP.readFile(modelsFile), { flag: "wx", mode: 0o600 });
+  await NodeFSP.writeFile(configPath, await NodeFSP.readFile(modelsFile), {
+    flag: "wx",
+    mode: 0o600,
+  });
   const separator = defaultModelId.indexOf("/");
   const quote = (value) => `"${value.replace(/["\\]/g, "\\$&")}"`;
   await savePi(
@@ -105,8 +120,12 @@ export async function verifyCustomModel(
   const label = await assertModel({ verified: true, enabled: false, favorite: false });
   await dialog.getByText(`提供方已报告模型 ${modelId}。`, { exact: true }).waitFor();
   await modelRow(label).getByRole("cell", { name: "自定义", exact: true }).waitFor();
-  await modelRow(label).getByRole("button", { name: `收藏 ${label}`, exact: true }).click();
-  await modelRow(label).getByRole("button", { name: `取消收藏 ${label}`, pressed: true }).waitFor();
+  await modelRow(label)
+    .getByRole("button", { name: `收藏 ${label}`, exact: true })
+    .click();
+  await modelRow(label)
+    .getByRole("button", { name: `取消收藏 ${label}`, pressed: true })
+    .waitFor();
   await toggle(label, false).click();
   await toggle(label, true).waitFor();
   await toggle(label, true).click();
@@ -117,12 +136,16 @@ export async function verifyCustomModel(
   await openPi();
   await modelRow(label).getByRole("cell", { name: "自定义", exact: true }).waitFor();
   await toggle(label, true).waitFor();
-  await modelRow(label).getByRole("button", { name: `取消收藏 ${label}`, pressed: true }).waitFor();
+  await modelRow(label)
+    .getByRole("button", { name: `取消收藏 ${label}`, pressed: true })
+    .waitFor();
   await assertModel({ verified: true, enabled: true, favorite: true });
   const selected = await readPi();
   NodeAssert.ok(selected.available, "The isolated Pi instance must be available for dispatch");
   await dialog.getByRole("button", { name: "关闭", exact: true }).click();
-  console.log(`PASS Pi reported ${modelId} and Workbench retained the enabled custom entry across reload`);
+  console.log(
+    `PASS Pi reported ${modelId} and Workbench retained the enabled custom entry across reload`,
+  );
   return { selected, model: { id: modelId } };
 }
 

@@ -273,7 +273,10 @@ describe("T3 agent instance store", () => {
     const reloaded = createT3AgentConnections({ store: createT3AgentInstanceStore(deps) });
     const readModels = async () => (await reloaded.getSnapshot()).instances[0]?.models;
     const retained = { id, source: "custom", verified: true, enabled: true, favorite: true };
-    expect(await readModels()).toMatchObject([retained, { id: sibling.slug, source: "discovered" }]);
+    expect(await readModels()).toMatchObject([
+      retained,
+      { id: sibling.slug, source: "discovered" },
+    ]);
     provider = { ...provider, modelsRetained: true };
     expect((await readModels())?.[0]).toMatchObject({ ...retained, verified: false });
     provider = { ...provider, modelsRetained: false, models: [sibling] };
@@ -282,7 +285,10 @@ describe("T3 agent instance store", () => {
       { ...retained, verified: false },
     ]);
     provider = { ...provider, models: [sibling, { ...model, reportedByProvider: true }] };
-    expect(await readModels()).toMatchObject([{ id: sibling.slug, source: "discovered" }, retained]);
+    expect(await readModels()).toMatchObject([
+      { id: sibling.slug, source: "discovered" },
+      retained,
+    ]);
   });
 
   it("derives instances from registry snapshots with true auth and install state", async () => {

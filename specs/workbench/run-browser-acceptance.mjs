@@ -16,7 +16,10 @@ const requireWeb = NodeModule.createRequire(NodePath.join(web, "package.json"));
 const ip = "127.0.0.1";
 const story46 = process.argv.includes("--story-46");
 const withAgentTrail = process.argv.includes("--agenttrail");
-NodeAssert.ok(!story46 || !withAgentTrail, "--story-46 and --agenttrail require different Pi setups");
+NodeAssert.ok(
+  !story46 || !withAgentTrail,
+  "--story-46 and --agenttrail require different Pi setups",
+);
 const story46Model = process.env.WORKBENCH_TEST_PI_MODEL_ID;
 const story46DefaultModel = process.env.WORKBENCH_TEST_PI_DEFAULT_MODEL_ID;
 const story46ModelsFile = process.env.WORKBENCH_TEST_PI_MODELS_FILE;
@@ -173,7 +176,10 @@ async function startBackend(origin) {
           : process.env),
         ...(agentTrail && { AGENTTRAIL_PORT: "", AGENTTRAIL_PORT_BASE: "" }),
         ...((agentTrail || story46Config) &&
-          isolatedProviderEnv(agentTrail?.home ?? story46Home, (agentTrail ?? story46Config).piDir)),
+          isolatedProviderEnv(
+            agentTrail?.home ?? story46Home,
+            (agentTrail ?? story46Config).piDir,
+          )),
         T3CODE_DEV_AUTH_TOKEN: credential,
       },
       stdio: "ignore",
