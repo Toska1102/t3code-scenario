@@ -116,7 +116,7 @@ function ScopedRootComposer({
 }) {
   const [draft, setDraft] = useState(() => readDraft(storageKey));
   const [materialsOpen, setMaterialsOpen] = useState(() =>
-    Boolean(readDraft(storageKey).materials),
+    Boolean(draft.materials || draft.selected?.length),
   );
   const currentDraft = useRef(draft);
   const [materialsController] = useState(createMaterialsDraftController);
@@ -253,28 +253,8 @@ function ScopedRootComposer({
       }
     }
   }
-  return (
-    <form
-      className="product-card product-composer"
-      aria-label={taskId ? "根节点消息" : "项目目标"}
-      onSubmit={submit}
-    >
-      <div className="product-title-row">
-        <h2>{taskId ? "补充给根节点" : "项目助手"}</h2>
-        {!taskId && <span className="product-badge">团队根节点</span>}
-      </div>
-      <p className="product-muted root-goal-composer-hint">
-        目标交给团队根节点，自动拆分与派单；子任务只读，正式结论由根节点提交。
-      </p>
-      {!taskId && draft.receipt && (
-        <a
-          className="product-button"
-          aria-label="最近提交的目标任务"
-          href={routeHref({ page: "goal-task", projectId: project.id, taskId: draft.receipt })}
-        >
-          查看最近提交的任务 · {draft.receipt}
-        </a>
-      )}
+  const materialControls = (
+    <>
       <MaterialsPanel
         controller={materialsController}
         label="目标附件"
@@ -303,6 +283,31 @@ function ScopedRootComposer({
           </div>
         ))}
       {tooManyMaterials && <p role="alert">每次最多附上 20 个文件，请移除文件后重试。</p>}
+    </>
+  );
+  return (
+    <form
+      className="product-card product-composer"
+      aria-label={taskId ? "根节点消息" : "项目目标"}
+      onSubmit={submit}
+    >
+      <div className="product-title-row">
+        <h2>{taskId ? "补充给根节点" : "项目助手"}</h2>
+        {!taskId && <span className="product-badge">团队根节点</span>}
+      </div>
+      <p className="product-muted root-goal-composer-hint">
+        目标交给团队根节点，自动拆分与派单；子任务只读，正式结论由根节点提交。
+      </p>
+      {!taskId && draft.receipt && (
+        <a
+          className="product-button"
+          aria-label="最近提交的目标任务"
+          href={routeHref({ page: "goal-task", projectId: project.id, taskId: draft.receipt })}
+        >
+          查看最近提交的任务 · {draft.receipt}
+        </a>
+      )}
+      {taskId && materialControls}
       {!taskId && !project.teamId && (
         <p role="status">请先在项目设置选择团队，再向团队根节点提交目标。</p>
       )}
@@ -329,6 +334,7 @@ function ScopedRootComposer({
           onToggle={(event) => setMaterialsOpen(event.currentTarget.open)}
         >
           <summary>补充材料（可选）</summary>
+          {materialControls}
           <label className="product-composer-label">
             <span className="product-sr-only">补充材料（可选）</span>
             <textarea

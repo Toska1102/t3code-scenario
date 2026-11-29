@@ -274,10 +274,11 @@ body {
 .product-detail-grid {
   margin-top: 40px;
   display: grid;
-  grid-template-columns: 1.525fr 1fr;
+  grid-template-columns: minmax(0, 1.525fr) minmax(0, 1fr);
   gap: 28px;
 }
 .product-detail-grid > .product-card {
+  min-width: 0;
   min-height: 362px;
 }
 .product-detail-grid p {
@@ -740,6 +741,9 @@ body {
   border: 0;
 }
 @media (max-width: 1200px) {
+  .product-detail-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .product-home,
   .product-workspace {
     width: calc(100% - 64px);

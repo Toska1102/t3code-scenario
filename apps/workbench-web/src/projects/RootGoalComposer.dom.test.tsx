@@ -18,6 +18,20 @@ async function selectFile(container: HTMLElement, name = "补充.txt") {
   });
 }
 
+it("keeps project upload actions in the optional materials disclosure without removing them", async () => {
+  sessionStorage.clear();
+  await using screen = await renderDom(<RootGoalComposer project={project} />);
+  const details = screen.container.querySelector("details")!;
+  expect(details.open).toBe(false);
+  expect(details.contains(screen.container.querySelector('input[type="file"]'))).toBe(true);
+  await act(() => details.querySelector("summary")!.click());
+  expect(details.open).toBe(true);
+  expect(
+    [...details.querySelectorAll("button")].some((button) => button.textContent === "选择文件"),
+  ).toBe(true);
+  expect(details.querySelector('textarea[aria-label="补充材料（可选）"]')).not.toBeNull();
+});
+
 it.each([401, 403, 404, 503])(
   "retains clarification attachments across upload retry, removal, reload and message retry after HTTP %s",
   async (status) => {
