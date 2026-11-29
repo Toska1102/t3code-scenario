@@ -2,6 +2,7 @@ import * as NodeSqlite from "node:sqlite";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -20,6 +21,7 @@ import {
   type StoredOrganization,
 } from "../../../../packages/workbench-core/src/teams/organization/SaveOrganization.ts";
 import * as ServerConfig from "../config.ts";
+import { isSqliteBusy } from "./workbenchSqlite.ts";
 
 export class OrganizationRequestError extends Schema.TaggedError<OrganizationRequestError>()(
   "OrganizationRequestError",
@@ -87,7 +89,7 @@ const make = Effect.gen(function* () {
   const db = yield* Effect.acquireRelease(
     Effect.sync(() => {
       const database = new NodeSqlite.DatabaseSync(dbPath);
-      database.exec("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000");
+      database.exec("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 0");
       return database;
     }),
     (database) => Effect.sync(() => database.close()),
@@ -113,7 +115,13 @@ const make = Effect.gen(function* () {
           return organization.saveOrganization(command);
         },
         catch: failure,
-      }),
+      }).pipe(
+        Effect.retry({
+          while: (error) => isSqliteBusy(error.cause),
+          schedule: Schedule.spaced("25 millis"),
+          times: 200,
+        }),
+      ),
   );
   const impact = Effect.fn("OrganizationService.impact")((target: ConfigurationImpactTarget) =>
     Effect.try({ try: () => readConfigurationImpact(db, target), catch: failure }),

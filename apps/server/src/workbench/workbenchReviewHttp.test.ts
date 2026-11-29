@@ -140,6 +140,13 @@ it.effect(
         yield* Effect.promise(() => settingsPairing.json()),
       );
       const settingsCookie = settingsLogin.headers.getSetCookie()[0]!.split(";", 1)[0]!;
+      for (const path of ["/api/workbench/reviews", "/api/workbench/tasks/task/review"]) {
+        const denied = yield* send(path, settingsCookie);
+        expect(denied.status).toBe(403);
+        expect(yield* Effect.promise(() => denied.json())).toMatchObject({
+          requiredPermission: "orchestration:read",
+        });
+      }
       expect((yield* send("/api/workbench/reviews/decide", settingsCookie, input)).status).toBe(
         403,
       );

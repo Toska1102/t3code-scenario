@@ -491,7 +491,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
               display: "flex",
               alignItems: "flex-start",
               gap: 24,
-              padding: "24px 32px 32px",
+              padding: "24px 32px 25px",
               flexWrap: "wrap",
             }}
           >
@@ -1625,7 +1625,7 @@ function NodeForm(props: {
           marginTop: 24,
         }}
       >
-        <div>
+        <div className="organization-tool-policy">
           <label htmlFor={`tool-policy-${node.id}`} style={labelStyle}>
             工具策略
           </label>

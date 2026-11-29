@@ -3,6 +3,7 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentHttpApi } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -341,7 +342,30 @@ it.effect("publishes immutable revisions and team edits atomically, taking the a
       organization: initial.organization,
       actor: "forged-admin",
     };
-    expect((await send(handler, "PUT", path, admin, first)).status).toBe(200);
+    const writer = new NodeSqlite.DatabaseSync(databasePath());
+    let contended = false;
+    const execute = NodeSqlite.DatabaseSync.prototype.exec;
+    try {
+      using transaction = vi
+        .spyOn(NodeSqlite.DatabaseSync.prototype, "exec")
+        .mockImplementation(function (this: NodeSqlite.DatabaseSync, sql: string) {
+          if (sql !== "BEGIN IMMEDIATE" || contended) return execute.call(this, sql);
+          execute.call(writer, sql);
+          try {
+            return execute.call(this, sql);
+          } catch (cause) {
+            contended = true;
+            throw cause;
+          } finally {
+            execute.call(writer, "ROLLBACK");
+          }
+        });
+      expect((await send(handler, "PUT", path, admin, first)).status).toBe(200);
+      expect(transaction).toHaveBeenCalled();
+      expect(contended).toBe(true);
+    } finally {
+      writer.close();
+    }
     const second = {
       ...first,
       expectedRevision: 1,

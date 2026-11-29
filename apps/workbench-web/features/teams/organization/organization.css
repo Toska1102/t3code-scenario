@@ -6,6 +6,20 @@
 .organization-role-fields > div:nth-child(n + 5) {
   grid-column: span 2;
 }
+@media (min-width: 1280px) {
+  .organization-tool-policy {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto auto auto;
+    grid-auto-flow: column;
+    column-gap: 16px;
+    align-content: start;
+  }
+  .organization-tool-policy > p {
+    grid-row: 3;
+    grid-column: 1 / -1;
+  }
+}
 @media (max-width: 1100px) {
   .organization-role-fields {
     grid-template-columns: repeat(2, minmax(0, 1fr));
