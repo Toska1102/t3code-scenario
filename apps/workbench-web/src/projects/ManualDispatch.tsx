@@ -32,6 +32,7 @@ import {
   type ManualDispatchInput,
 } from "../workflows/manualDispatchClient";
 import { productClient } from "./productClient";
+import { ProjectTaskStatus } from "./ProjectDetail";
 import type { ProductMountContext, WorkflowLink } from "./productMounts";
 import { routeHref, type DispatchOrigin } from "./productRoutes";
 import { useResource } from "./useResource";
@@ -689,6 +690,7 @@ function DispatchForm({
   const emptyHistory = Boolean(
     taskId && source.resource.status === "ready" && !compatiblePreviousMaterials?.length,
   );
+  const existingTasksLabel = t("同一版本的已有任务", "Existing tasks for this version");
   return (
     <>
       {preview ? (
@@ -734,8 +736,6 @@ function DispatchForm({
             "Use {title} v{version}. Each submission creates a separate task.",
             { title: form.title, version: workflow.version },
           )}
-          {emptyHistory &&
-            t("此版本没有可复用的历史材料。", "This version has no reusable materials.")}
         </p>
       )}
       <form aria-label={form.title} onSubmit={(event) => void submit(event)}>
@@ -894,15 +894,8 @@ function DispatchForm({
           )}
         </fieldset>
         {!first && (
-          <section
-            className="product-dispatch-tasks"
-            aria-label={t("同一版本的已有任务", "Existing tasks for this version")}
-          >
-            <h3>
-              {t("同一版本的已有任务 · v{version}", "Existing tasks · v{version}", {
-                version: workflow.version,
-              })}
-            </h3>
+          <section className="product-dispatch-tasks" aria-label={existingTasksLabel}>
+            <h3>{existingTasksLabel}</h3>
             {activity.resource.status !== "ready" ? (
               <ResourceMessage resource={activity.resource} retry={activity.retry} />
             ) : sameVersion.length ? (
@@ -929,7 +922,7 @@ function DispatchForm({
                       </td>
                       <td>{task.title}</td>
                       <td>
-                        <span className="product-badge">{task.statusLabel}</span>
+                        <ProjectTaskStatus task={task} />
                       </td>
                     </tr>
                   ))}
@@ -1026,6 +1019,11 @@ function DispatchForm({
               >
                 {t("查看此版本", "View this version")}
               </a>
+            )}
+            {emptyHistory && (
+              <span className="product-dispatch-history-note">
+                {t("此版本没有可复用的历史材料。", "This version has no reusable materials.")}
+              </span>
             )}
           </small>
           <div className="product-actions">

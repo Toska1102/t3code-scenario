@@ -67,3 +67,179 @@
 .workbench-session [role="alert"] {
   color: #ffbaad;
 }
+
+.product-project-detail .product-project-title {
+  gap: 18px;
+}
+@media (min-width: 721px) {
+  .product-project-detail > .product-title-row .product-button {
+    padding-block: 9px;
+    line-height: 25px;
+  }
+}
+.product-project-detail .product-project-task-card:has(> .product-project-tasks) {
+  padding-bottom: 14px;
+}
+.product-project-tasks > li {
+  min-height: 85px;
+  border-bottom: 0;
+  border-radius: 12.5px;
+  padding: 15px 0;
+}
+.product-project-tasks > li + li {
+  min-height: 87px;
+  border-top: 1px solid var(--product-border);
+  padding-top: 16.25px;
+}
+.product-project-tasks .product-title-row {
+  align-items: flex-start;
+  gap: 15px;
+}
+.product-project-task-link {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+  line-height: 25px;
+}
+.product-project-task-link small {
+  font-weight: 400;
+  line-height: 20px;
+}
+.product-project-tasks .product-task-action {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  font-weight: 500;
+  line-height: 20px;
+}
+.product-project-tasks .product-task-action[data-review] {
+  color: var(--product-accent);
+}
+.product-project-tasks .product-task-workflow {
+  display: block;
+  width: fit-content;
+  margin-top: 7.5px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+.product-project-detail .product-workflow-grid .product-project-workflow-description {
+  flex-basis: 100%;
+  margin: 0 0 20px;
+}
+.product-project-detail .product-workflow-grid .product-confirmed {
+  color: #1cca5b;
+  border-color: #1cca5b4d;
+}
+@media (min-width: 1201px) {
+  .product-project-detail .product-workflow-grid .product-title-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px 12px;
+  }
+  .product-project-detail .product-workflow-grid .product-project-workflow-description {
+    grid-column: 1;
+  }
+}
+
+.product-shell .product-task-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7.5px;
+  padding: 2.75px 11.25px;
+  max-width: 100%;
+  font-weight: 500;
+  line-height: 20px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.product-shell .product-task-status[data-status="completed"] {
+  color: #1cca5b;
+  background: #1cca5b1a;
+  border-color: #1cca5b4d;
+}
+.product-shell .product-task-status:is([data-status="waiting_review"], [data-review]) {
+  color: #ffcf66;
+  background: #ffcf661a;
+  border-color: #ffcf6666;
+}
+.product-task-status:is([data-status="completed"], [data-status="waiting_review"], [data-review])::before {
+  content: "";
+  flex: 0 0 7.5px;
+  height: 7.5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.product-modal.product-dispatch-modal > header {
+  min-height: 24px;
+}
+.product-modal.product-dispatch-modal > header h2 {
+  font-weight: 600;
+  line-height: 24px;
+}
+.product-modal.product-dispatch-modal > header button {
+  align-self: flex-start;
+  min-width: 32px;
+  min-height: 32px;
+  margin: -8px -8px 0 0;
+  font-size: 22px;
+  line-height: 1;
+}
+.product-shell .product-modal.product-dispatch-modal > p {
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+.product-dispatch-modal form fieldset {
+  margin-top: 25px;
+  gap: 20px;
+}
+.product-dispatch-modal form legend {
+  line-height: 25px;
+}
+.product-dispatch-modal fieldset > label :is(input, select, textarea) {
+  padding: 10px 15px;
+  font-weight: 400;
+  line-height: 25px;
+}
+.product-dispatch-modal .product-dispatch-tasks h3 {
+  font-weight: 600;
+}
+.product-dispatch-modal .product-dispatch-materials > section > p {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.product-dispatch-modal .product-dispatch-materials > section > p::before {
+  content: "";
+  flex: 0 0 20px;
+  height: 20px;
+  background: center / contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23768093' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6m-6 4h6'/%3E%3C/svg%3E");
+}
+.product-dispatch-modal .product-dispatch-history-note {
+  display: block;
+}
+@media (min-width: 768px) {
+  .product-modal.product-dispatch-modal {
+    padding-inline: 31.25px;
+  }
+  .product-dispatch-modal .product-dispatch-tasks table {
+    table-layout: fixed;
+  }
+  .product-dispatch-modal .product-dispatch-tasks th:first-child {
+    width: 25%;
+  }
+  .product-dispatch-modal .product-dispatch-tasks th:nth-child(2) {
+    width: 38%;
+  }
+  .product-dispatch-modal footer .product-button {
+    min-height: 50px;
+    padding: 9px 20px;
+    font-weight: 500;
+    line-height: 25px;
+  }
+}

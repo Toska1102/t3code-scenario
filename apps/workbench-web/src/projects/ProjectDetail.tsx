@@ -27,6 +27,27 @@ function focusWorkflow(node: HTMLElement | null) {
   node?.focus();
 }
 
+export function ProjectTaskStatus({ task }: { task: ProjectTask }) {
+  const t = useCopy();
+  const label =
+    task.statusLabel === "已完成"
+      ? t("已完成", "Completed")
+      : task.statusLabel === "待评审"
+        ? t("待评审", "Waiting for review")
+        : task.statusLabel === "待保存正式结果"
+          ? t("待保存正式结果", "Waiting to save formal results")
+          : task.statusLabel;
+  return (
+    <span
+      className="product-badge product-task-status"
+      data-status={task.status}
+      data-review={task.hasOpenReview || undefined}
+    >
+      {label}
+    </span>
+  );
+}
+
 export function ProjectDetail({
   projectId,
   workflowSelection,
@@ -190,7 +211,7 @@ export function ProjectDetail({
             <section
               ref={taskSection}
               tabIndex={-1}
-              className="product-card"
+              className="product-card product-project-task-card"
               aria-label={t("项目任务", "Project tasks")}
             >
               <div className="product-title-row">
@@ -244,7 +265,7 @@ export function ProjectDetail({
                 </ul>
               )}
               {activity.resource.status === "ready" && !reviewsOnly && tasks.length > 0 && (
-                <ul className="product-task-list">
+                <ul className="product-task-list product-project-tasks">
                   {tasks.map((task) => {
                     const taskHref = taskLink(task);
                     const review =
@@ -256,26 +277,22 @@ export function ProjectDetail({
                       <li key={`${task.kind}:${task.id}`}>
                         <div className="product-title-row">
                           <a
+                            className="product-project-task-link"
                             ref={task.id === focusTaskId ? taskToFocus : undefined}
                             href={taskHref}
                           >
-                            <small>#{task.id}</small> {task.title}{" "}
-                            <span
-                              className={`product-badge ${task.hasOpenReview ? "product-pending" : ""}`}
-                            >
-                              {task.statusLabel === "待保存正式结果"
-                                ? t("待保存正式结果", "Waiting to save formal results")
-                                : task.statusLabel}
-                            </span>
+                            <small>#{task.id}</small> <span>{task.title}</span>{" "}
+                            <ProjectTaskStatus task={task} />
                           </a>
                           <a
                             className="product-task-action"
+                            data-review={task.hasOpenReview || undefined}
                             href={reviewDestination ?? taskLink(task, { section: "results" })}
                           >
                             {reviewDestination
                               ? t("处理评审", "Open review")
-                              : t("查看结果", "View results")}{" "}
-                            →
+                              : t("查看结果", "View results")}
+                            <span aria-hidden="true">→</span>
                           </a>
                         </div>
                         {task.workflow ? (
@@ -288,7 +305,10 @@ export function ProjectDetail({
                               version: task.workflow.version,
                             })}
                           >
-                            调用工作流 · {task.workflow.name} {task.workflow.version}
+                            {t("调用工作流 · {name} v{version}", "Workflow · {name} v{version}", {
+                              name: task.workflow.name,
+                              version: task.workflow.version,
+                            })}
                           </a>
                         ) : (
                           <span className="product-task-workflow">
@@ -367,11 +387,15 @@ export function ProjectDetail({
                           className={`product-badge ${workflow.state === "confirmed" ? "product-confirmed" : ""}`}
                         >
                           {workflow.state === "confirmed"
-                            ? `已确认 · ${workflow.version}`
-                            : `草稿 · ${workflow.version}`}
+                            ? t("已确认 · v{version}", "Confirmed · v{version}", {
+                                version: workflow.version,
+                              })
+                            : t("草稿", "Draft")}
                         </span>
+                        <p className="product-muted product-project-workflow-description">
+                          {workflow.description}
+                        </p>
                       </div>
-                      <p className="product-muted">{workflow.description}</p>
                       <div className="product-actions">
                         <a
                           className="product-button"
