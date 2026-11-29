@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import * as Effect from "effect/Effect";
 
 import { workbenchFetch } from "../http";
@@ -18,7 +18,10 @@ import {
   rootStatus,
 } from "./RootGoalContent";
 import { rootGoalClient, type RootGoalSnapshot } from "./rootGoalClient";
-import { routeHref } from "./productRoutes";
+import { routeHref, type TaskSection } from "./productRoutes";
+import { TaskSection as TaskSectionTarget } from "./TaskSection";
+import { useResource } from "./useResource";
+import { ResourceMessage } from "../product-shell/ProductShell";
 import "./rootGoal.css";
 
 export function GoalMaterialLinks({
@@ -67,13 +70,47 @@ export function GoalMaterialLinks({
   );
 }
 
-export function RootGoalTask({ project, taskId }: { project: Project; taskId: string }) {
+function PinnedGoalPlan({ projectId, taskId, versionId, onClose }: {
+  projectId: string;
+  taskId: string;
+  versionId: string;
+  onClose: () => void;
+}) {
+  const t = useCopy();
+  const load = useCallback(
+    (signal: AbortSignal) => rootGoalClient.pinnedPlan(projectId, taskId, versionId, signal),
+    [projectId, taskId, versionId],
+  );
+  const { resource, retry } = useResource(load);
+  return (
+    <ProductModal title={t("原始执行计划（只读）", "Original execution plan (read-only)")} onClose={onClose}>
+      <p className="break-all">{versionId}</p>
+      {resource.status === "ready" ? (
+        <>
+          <p>{t("组织修订 {revision}", "Organization revision {revision}", { revision: resource.value.organizationRevision })}</p>
+          <RootGoalContent value={resource.value.steps} />
+        </>
+      ) : <ResourceMessage resource={resource} retry={retry} />}
+    </ProductModal>
+  );
+}
+
+export function RootGoalTask({ project, taskId, section }: {
+  project: Project;
+  taskId: string;
+  section?: TaskSection | undefined;
+}) {
   const t = useCopy();
   const [snapshot, setSnapshot] = useState<RootGoalSnapshot>();
   const [error, setError] = useState<string>();
   const [revision, setRevision] = useState(0);
   const [settledRevision, setSettledRevision] = useState(-1);
   const [openedResult, setOpenedResult] = useState<{ value: unknown }>();
+  const [planOpen, setPlanOpen] = useState(false);
+  const [retryingSave, setRetryingSave] = useState(false);
+  const [saveError, setSaveError] = useState<string>();
+  const saving = useRef(false);
+  const versionId = snapshot?.execution?.workflowVersionId;
   const [selectedStepId, setSelectedStepId] = useState<string>();
   const selectedIndex =
     snapshot?.steps.findIndex(
@@ -82,6 +119,21 @@ export function RootGoalTask({ project, taskId }: { project: Project; taskId: st
   const selectedStep = snapshot?.steps[selectedIndex];
   function refresh() {
     setRevision((value) => value + 1);
+  }
+  async function retrySave() {
+    if (saving.current) return;
+    saving.current = true;
+    setRetryingSave(true);
+    setSaveError(undefined);
+    try {
+      await rootGoalClient.retryDelivery(project.id, taskId);
+      refresh();
+    } catch (cause) {
+      setSaveError(cause instanceof Error ? cause.message : t("无法保存结果，请重试。", "Could not save results. Try again."));
+    } finally {
+      saving.current = false;
+      setRetryingSave(false);
+    }
   }
   useEffect(() => {
     const controller = new AbortController();
@@ -140,6 +192,11 @@ export function RootGoalTask({ project, taskId }: { project: Project; taskId: st
           >
             {t("返回项目", "Back to project")}
           </a>
+          {versionId && (
+            <button type="button" className="product-button" onClick={() => setPlanOpen(true)}>
+              {t("查看原始计划", "View original plan")}
+            </button>
+          )}
           <button
             className="product-button"
             onClick={refresh}
@@ -227,7 +284,9 @@ export function RootGoalTask({ project, taskId }: { project: Project; taskId: st
                 </p>
               </section>
               {!error && <RootGoalComposer project={project} taskId={taskId} onSent={refresh} />}
-              <RootGoalReview snapshot={snapshot} onChanged={refresh} />
+              <TaskSectionTarget active={section === "review"}>
+                <RootGoalReview projectId={project.id} snapshot={snapshot} onChanged={refresh} />
+              </TaskSectionTarget>
             </div>
             <section
               className="product-card root-goal-section root-goal-progress"
@@ -281,32 +340,63 @@ export function RootGoalTask({ project, taskId }: { project: Project; taskId: st
               )}
             </section>
           </div>
-          <section
-            className="product-card root-goal-section root-goal-result"
-            aria-label={t("任务结果", "Task results")}
-          >
-            <h2>{t("任务结果", "Task results")}</h2>
-            {hasSavedResult(snapshot.result) ? (
-              <>
-                <RootGoalContent value={snapshot.result} />
-                <a
-                  className="product-button"
-                  href="#formal-result"
-                  onClick={(event) => {
-                    event.preventDefault();
-                    setOpenedResult({ value: snapshot.result });
-                  }}
-                >
-                  {t("打开正式交付物", "Open formal deliverable")}
-                </a>
-              </>
-            ) : (
-              <p>
-                尚无已保存的正式交付物。根节点须收齐必要子任务的有效产出、通过适用必审并保存正式结果，任务才能完成。可向根节点询问具体缺项或请求重试保存，无需重跑有效分支。
-              </p>
-            )}
-          </section>
+          <TaskSectionTarget active={section === "results"}>
+            <section
+              className="product-card root-goal-section root-goal-result"
+              aria-label={t("任务结果", "Task results")}
+            >
+              <h2>{t("任务结果", "Task results")}</h2>
+              {hasSavedResult(snapshot.result) ? (
+                <>
+                  <RootGoalContent value={snapshot.result} />
+                  <a
+                    className="product-button"
+                    href="#formal-result"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      setOpenedResult({ value: snapshot.result });
+                    }}
+                  >
+                    {t("打开正式交付物", "Open formal deliverable")}
+                  </a>
+                </>
+              ) : snapshot.status === "pending_delivery" ? (
+                <>
+                  <p role="status">
+                    {t(
+                      "结果保存失败，已完成的执行与评审已保留。",
+                      "Saving results failed. Completed steps and reviews are preserved.",
+                    )}
+                  </p>
+                  <button
+                    type="button"
+                    className="product-button"
+                    disabled={retryingSave || settledRevision !== revision}
+                    onClick={() => void retrySave()}
+                  >
+                    {retryingSave
+                      ? t("正在保存结果…", "Saving results…")
+                      : t("重试保存结果", "Retry saving results")}
+                  </button>
+                  {saveError && <p role="alert">{saveError}</p>}
+                </>
+              ) : (
+                <p>
+                  尚无已保存的正式交付物。根节点须收齐必要子任务的有效产出、通过适用必审并保存正式结果，任务才能完成。可向根节点询问具体缺项或请求重试保存，无需重跑有效分支。
+                </p>
+              )}
+            </section>
+          </TaskSectionTarget>
         </>
+      )}
+      {planOpen && versionId && (
+        <PinnedGoalPlan
+          key={versionId}
+          projectId={project.id}
+          taskId={taskId}
+          versionId={versionId}
+          onClose={() => setPlanOpen(false)}
+        />
       )}
       {openedResult && (
         <ProductModal

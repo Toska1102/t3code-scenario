@@ -20,6 +20,7 @@ it("handles exact open root reviews and reloads only persisted root-user convers
       stepId,
       attempt: 2,
       status: "open",
+      outputAttempts: { evidence: 2 },
       assignedReviewerId: "owner",
     }),
   );
@@ -46,7 +47,9 @@ it("handles exact open root reviews and reloads only persisted root-user convers
           task: {
             taskId: "review-goal",
             steps: [
-              { stepId: "evidence", dependsOn: [], executor: "研究岗" },
+              { stepId: "source", dependsOn: [], executor: "采集岗" },
+              { stepId: "evidence", dependsOn: ["source"], executor: "研究岗" },
+              { stepId: "independent", dependsOn: [], executor: "并行岗位" },
               ...records.map((record) => ({
                 stepId: record.stepId,
                 dependsOn: ["evidence"],
@@ -56,7 +59,9 @@ it("handles exact open root reviews and reloads only persisted root-user convers
             ],
           },
           stepRuns: Object.fromEntries([
+            ["source", { status: "succeeded", attempt: 1 }],
             ["evidence", { status: "succeeded", attempt: 2 }],
+            ["independent", { status: "succeeded", attempt: 1 }],
             ...records.map((record) => [
               record.stepId,
               { status: record.status === "open" ? "waitingReview" : record.status, attempt: 2 },
@@ -89,7 +94,7 @@ it("handles exact open root reviews and reloads only persisted root-user convers
             materialIds: ["wbmat-answer"],
           },
         ],
-        steps: [{ id: "evidence", status: "succeeded", output: "Internal leaf output" }],
+        steps: [{ id: "evidence", attempt: 2, status: "succeeded", output: "Internal leaf output" }],
       });
     return Response.json({
       id: "project-a",
@@ -103,7 +108,8 @@ it("handles exact open root reviews and reloads only persisted root-user convers
     const region = () =>
       screen.container.querySelector<HTMLElement>(`[aria-label="评审 ${records[0]!.stepId}"]`)!;
     await vi.waitFor(() => expect(region()).not.toBeNull());
-    expect(region().textContent).toContain("当前操作人 actual-admin");
+    expect(region().textContent).toContain("actual-admin");
+    expect(region().querySelector('[aria-label="待审产出"]')?.textContent).toContain("Internal leaf output");
     expect(region().textContent).toContain("代办");
     const approve = () => region().querySelector<HTMLButtonElement>("button")!;
     await act(() => approve().click());
@@ -129,9 +135,12 @@ it("handles exact open root reviews and reloads only persisted root-user convers
     });
     await act(() => {
       const select = second.querySelector("select")!;
-      select.value = "evidence";
+      expect([...select.options].map((option) => option.value)).toEqual(["", "source", "evidence"]);
+      select.value = "source";
       select.dispatchEvent(new Event("change", { bubbles: true }));
     });
+    expect(second.querySelector(".review-impact")?.textContent).toContain("evidence");
+    expect(second.querySelector(".review-impact")?.textContent).toContain(records[1]!.stepId);
     await act(() => second.querySelectorAll<HTMLButtonElement>("button")[1]!.click());
     await vi.waitFor(() =>
       expect(screen.container.querySelector('[aria-label="评审历史"]')?.textContent).toContain(
@@ -149,7 +158,7 @@ it("handles exact open root reviews and reloads only persisted root-user convers
       stepId: records[1]!.stepId,
       attempt: 2,
       decision: "return",
-      returnToStepId: "evidence",
+      returnToStepId: "source",
       requestId: expect.any(String),
     });
     expect(requests.every((request) => !("actorId" in request))).toBe(true);
@@ -386,6 +395,58 @@ it("keeps an uncertain goal submission across remounts and retries the same scop
   expect(attempts).toHaveLength(2);
   expect(attempts[0]).toEqual(attempts[1]);
   expect(attempts[0]).toEqual({ goal: "保留的目标", requestId: expect.any(String) });
+});
+
+it("opens the pinned goal plan and retries the pending formal result from the result area", async () => {
+  window.history.replaceState({}, "", "/#/projects/project-a/goals/task-a?section=results");
+  let saved = false;
+  const dialogPrototype = HTMLDialogElement.prototype;
+  Object.defineProperties(dialogPrototype, {
+    showModal: { configurable: true, value() {} },
+    close: { configurable: true, value() {} },
+  });
+  using _dialogMethods = {
+    [Symbol.dispose]() {
+      Reflect.deleteProperty(dialogPrototype, "showModal");
+      Reflect.deleteProperty(dialogPrototype, "close");
+    },
+  };
+  using transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (path.endsWith("/goals/task-a/result/retry") && init?.method === "POST") {
+      saved = true;
+      return Response.json({ taskId: "task-a" }, { status: 202 });
+    }
+    if (path.endsWith("/goals/task-a/plan"))
+      return Response.json({
+        versionId: "goal-plan/original",
+        organizationRevision: 7,
+        steps: [{ id: "leaf", nodeId: "role", input: "原始计划输入", dependsOn: [], expectedOutput: "报告", taskType: "research" }],
+      });
+    if (path.endsWith("/goals/task-a"))
+      return Response.json({
+        taskId: "task-a",
+        goal: "完成研究",
+        execution: { executorName: "goal", executorVersion: 1, workflowVersionId: "goal-plan/original" },
+        status: saved ? "completed" : "pending_delivery",
+        message: saved ? "正式报告" : "保存失败",
+        result: saved ? { id: "report", text: "正式报告" } : null,
+        steps: [],
+      });
+    if (path.endsWith("/review"))
+      return Response.json({ error: { code: "unknown_task" } }, { status: 404 });
+    return Response.json({ id: "project-a", name: "研究项目", teamId: "team-a", workDirectory: null });
+  });
+  await using screen = await renderDom(<ProductApp />);
+  const button = (label: string) => [...screen.container.querySelectorAll("button")].find((entry) => entry.textContent === label);
+  await vi.waitFor(() => expect(button("重试保存结果")?.disabled).toBe(false));
+  expect(document.activeElement?.querySelector('[aria-label="任务结果"]')).not.toBeNull();
+  await act(() => button("查看原始计划")!.click());
+  await vi.waitFor(() => expect(screen.container.querySelector('dialog[aria-label="原始执行计划（只读）"]')?.textContent).toContain("原始计划输入"));
+  await act(() => screen.container.querySelector<HTMLButtonElement>('dialog button[aria-label="关闭"]')!.click());
+  await act(() => button("重试保存结果")!.click());
+  await vi.waitFor(() => expect(screen.container.querySelector('[aria-label="任务状态"]')?.textContent).toBe("已完成"));
+  expect(transport.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
 });
 
 it.each(["completed", "succeeded"])(

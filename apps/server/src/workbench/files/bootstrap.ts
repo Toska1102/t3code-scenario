@@ -53,6 +53,7 @@ export const layerTasks = Layer.effect(
           taskId,
           attemptId: task.runId ?? task.dispatchKey,
           ownerId: task.submittedBy,
+          ...("materialIds" in task ? { materialIds: task.materialIds } : {}),
           status: task.status,
         };
       }),

@@ -2,6 +2,7 @@ import {
   WorkbenchTask,
   type TaskDetailTaskRecord,
   TaskDetailResult,
+  TaskDetailReviewOutput,
   type TaskDetailScope,
   type TaskDetailSnapshot,
   type TaskDetailHistoryCursor,
@@ -44,6 +45,12 @@ export class TaskDetail extends Context.Service<
       projectId: string,
       taskId: string,
     ) => Effect.Effect<TaskDetailTaskRecord["snapshot"], TaskDetailError>;
+    readonly reviewOutput: (
+      projectId: string,
+      taskId: string,
+      stepId: string,
+      attempt: number,
+    ) => Effect.Effect<TaskDetailReviewOutput | null, TaskDetailError>;
     readonly result: (
       projectId: string,
       taskId: string,
@@ -67,6 +74,20 @@ const missing = () =>
   new TaskDetailError({ status: 404, message: "Task or scope not found in this project" });
 const decodeTask = Schema.decodeUnknownEffect(WorkbenchTask);
 const decodeResult = Schema.decodeUnknownEffect(TaskDetailResult);
+const decodeReviewRequest = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      kind: Schema.Literal("review"),
+      data: Schema.Struct({
+        reviewId: Schema.String,
+        attempt: Schema.Number,
+        output: Schema.String,
+        files: TaskDetailReviewOutput.fields.files,
+        taskId: Schema.optional(Schema.String),
+      }),
+    }),
+  ),
+);
 const binding = (target: TaskDetailThreads.TaskThreadTarget) =>
   JSON.stringify([target.environmentId, target.threadId]);
 
@@ -182,7 +203,10 @@ const make = Effect.gen(function* () {
                   : ("pending" as const),
       };
     });
-    const saved = yield* result(projectId, taskId);
+    const saved =
+      record.status === "completed" &&
+      detail?.run.status === "completed" &&
+      (yield* stored(`workbench/result/${taskId}`)) !== undefined;
     const reviewIds = [
       ...(record.snapshot.review ? [record.snapshot.review.stepId] : []),
       ...(record.snapshot.reviews ?? []).flatMap((review) =>
@@ -197,8 +221,7 @@ const make = Effect.gen(function* () {
       detail?.run.status === "paused" ||
       detail?.run.status === "stopped" ||
       detail?.run.status === "cancelled";
-    const done =
-      record.status === "completed" && detail?.run.status === "completed" && saved !== null;
+    const pendingDelivery = !saved && detail?.run.status === "completed";
     const conversations: TaskDetailSnapshot["conversations"][number][] = [];
     if (Option.isSome(root)) {
       conversations.push({
@@ -266,7 +289,17 @@ const make = Effect.gen(function* () {
       taskId,
       title: record.input.title ?? taskId,
       workflowVersion: record.workflowVersionId,
-      status: done ? "done" : failed ? "failed" : review ? "awaiting-review" : "running",
+      input: record.input,
+      materialIds: record.materialIds ?? [],
+      status: saved
+        ? "done"
+        : failed
+          ? "failed"
+          : pendingDelivery
+            ? "pending-delivery"
+            : review
+              ? "awaiting-review"
+              : "running",
       completedSteps: steps.filter((step) => step.status === "done").length,
       totalSteps: steps.length,
       graph: {
@@ -318,6 +351,31 @@ const make = Effect.gen(function* () {
   return TaskDetail.of({
     snapshot,
     result,
+    reviewOutput: Effect.fn("TaskDetail.reviewOutput")(function* (projectId, taskId, stepId, attempt) {
+      const record = yield* task(projectId, taskId);
+      const reviews =
+        record.snapshot.reviews ?? (record.snapshot.review ? [record.snapshot.review] : []);
+      const review = reviews.find((entry) => (entry.id ?? `review/${entry.stepId}`) === stepId);
+      if (!review || !record.runId) return null;
+      const owned = yield* store.runByKey(record.executorName, record.dispatchKey);
+      if (owned?.run_id !== record.runId || Number(owned.version) !== record.executorVersion)
+        return yield* missing();
+      const wait = yield* store.waitAt({
+        runId: record.runId,
+        wait: `review/${review.id ?? review.stepId}${attempt === 1 ? "" : `/attempt/${attempt}`}`,
+      });
+      if (!wait?.request_json) return null;
+      const { data } = yield* decodeReviewRequest(wait.request_json).pipe(
+        Effect.mapError(unavailable),
+      );
+      if (
+        data.reviewId !== stepId ||
+        data.attempt !== attempt ||
+        (data.taskId !== undefined && data.taskId !== taskId)
+      )
+        return yield* missing();
+      return { stepId, attempt, text: data.output, files: data.files };
+    }),
     version: Effect.fn("TaskDetail.version")(function* (projectId, taskId) {
       return (yield* task(projectId, taskId)).snapshot;
     }),

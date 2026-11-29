@@ -83,13 +83,23 @@ export const TaskDetailResult = Schema.Struct({
 });
 export type TaskDetailResult = typeof TaskDetailResult.Type;
 
+export const TaskDetailReviewOutput = Schema.Struct({
+  stepId: Schema.String,
+  attempt: Schema.Number,
+  text: Schema.String,
+  files: Schema.Array(Schema.Struct({ materialId: Schema.String, name: Schema.String })),
+});
+export type TaskDetailReviewOutput = typeof TaskDetailReviewOutput.Type;
+
 export type TaskDetailStepStatus = "pending" | "running" | "done" | "failed" | "blocked";
-export type TaskDetailStatus = "running" | "awaiting-review" | "done" | "failed";
+export type TaskDetailStatus = "running" | "awaiting-review" | "pending-delivery" | "done" | "failed";
 export interface TaskDetailSnapshot {
   readonly taskId: string;
   readonly title: string;
   readonly status: TaskDetailStatus;
   readonly workflowVersion: string;
+  readonly input?: Readonly<Record<string, string>>;
+  readonly materialIds?: ReadonlyArray<string>;
   readonly completedSteps: number;
   readonly totalSteps: number;
   readonly agentTrail: {

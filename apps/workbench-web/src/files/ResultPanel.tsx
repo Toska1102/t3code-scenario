@@ -1,5 +1,6 @@
 import { deriveResultPanelState, type ResultPanelInput } from "./resultPanel.ts";
 import { useCopy } from "../i18n/LanguageProvider";
+import { TaskFileList } from "./TaskFileActions";
 
 /**
  * Unified result area (spec 04.01, stories 39–40): summary, formal deliverables with
@@ -48,7 +49,8 @@ export function ResultPanel(props: {
     return (
       <section aria-label={t("结果", "Results")} className="flex flex-col gap-2">
         <p role="alert" className="text-destructive text-xs">
-          结果保存失败：{state.failureReason} 任务保持待处理，已完成的执行与评审已保留。
+          {t("结果保存失败，已完成的执行与评审已保留。", "Saving results failed. Completed steps and reviews are preserved.")}
+          {state.failureReason && <> {state.failureReason}</>}
         </p>
         <button
           type="button"
@@ -67,41 +69,25 @@ export function ResultPanel(props: {
   return (
     <section aria-label={t("结果", "Results")} className="flex flex-col gap-2">
       <p aria-live="polite" className="text-muted-foreground text-xs">
-        {state.statusLabel}
+        {t("已完成", "Completed")}
       </p>
       <h3 className="text-sm font-medium">{state.summary}</h3>
-      {state.text ? (
+      {state.text && !state.readError ? (
         <div className="text-foreground/75 text-xs">
-          <p>{state.text}</p>
+          <p className="whitespace-pre-wrap">{state.text}</p>
         </div>
       ) : null}
-      {state.files.length > 0 ? (
-        <ul className="flex flex-col gap-1">
-          {state.files.map((file) => (
-            <li key={file.materialId} className="flex min-w-0 items-center gap-2 text-xs">
-              <span className="min-w-0 truncate">{file.name}</span>
-              <button
-                type="button"
-                className="text-muted-foreground hover:text-foreground"
-                onClick={() => props.onOpenFile?.(file.materialId)}
-              >
-                {t("打开", "Open")}
-              </button>
-              <button
-                type="button"
-                className="text-muted-foreground hover:text-foreground"
-                onClick={() => props.onDownloadFile?.(file.materialId)}
-              >
-                {t("下载", "Download")}
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      {!state.readError && (
+        <TaskFileList
+          files={state.files}
+          onOpen={(id) => props.onOpenFile?.(id)}
+          onDownload={(id) => props.onDownloadFile?.(id)}
+        />
+      )}
       {state.readError ? (
         <div className="flex flex-col gap-2">
           <p role="alert" className="text-destructive text-xs">
-            读取结果失败：{state.readError} 已完成状态保持不变。
+            {t("读取结果失败：{reason} 已完成状态保持不变。", "Could not load results: {reason} The task remains completed.", { reason: state.readError })}
           </p>
           {state.retryRead ? (
             <button

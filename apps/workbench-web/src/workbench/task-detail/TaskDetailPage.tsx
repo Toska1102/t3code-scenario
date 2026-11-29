@@ -46,6 +46,7 @@ const shortTaskId = (title: string): string => /#\S+/.exec(title)?.[0] ?? "";
 const TASK_BADGE_STYLE: Record<TaskSummary["status"], string> = {
   done: "border-emerald-400/60 text-emerald-300",
   "awaiting-review": "border-amber-400/60 text-amber-300",
+  "pending-delivery": "border-amber-400/60 text-amber-300",
   running: "border-cyan-300/60 text-cyan-300",
   failed: "border-red-400/60 text-red-300",
 };
@@ -421,7 +422,9 @@ export function TaskDetailPage({
                           TASK_BADGE_STYLE[task.status],
                         )}
                       >
-                        {TASK_STATUS_LABEL[task.status]}
+                        {task.status === "pending-delivery"
+                          ? t("待保存正式结果", "Waiting to save formal results")
+                          : TASK_STATUS_LABEL[task.status]}
                       </span>
                     </button>
                   </li>
@@ -508,7 +511,9 @@ export function TaskDetailPage({
               <div className="task-title flex items-center justify-between py-4">
                 <h1 className="text-lg font-semibold">{snapshot.title}</h1>
                 <span className="rounded-full border border-emerald-400/60 px-3 py-1 text-xs text-emerald-300">
-                  {TASK_STATUS_LABEL[snapshot.status]} · {snapshot.completedSteps} /{" "}
+                  {snapshot.status === "pending-delivery"
+                    ? t("待保存正式结果", "Waiting to save formal results")
+                    : TASK_STATUS_LABEL[snapshot.status]} · {snapshot.completedSteps} /{" "}
                   {snapshot.totalSteps} 步完成
                 </span>
               </div>

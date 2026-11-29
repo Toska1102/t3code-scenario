@@ -62,6 +62,8 @@ export interface GoalState extends Omit<Mutable<WorkbenchGoalSnapshot>, "steps">
   executionContext?: GoalContext;
   rework?: Record<string, { review: WorkbenchReviewRecord; output?: string }>;
   planSaved: boolean;
+  pendingResult?: { text: string; actorId: string };
+  retryDelivery?: boolean;
   runIds?: Record<string, string>;
   runIntents?: Record<string, typeof WorkbenchGoalRunPayload.Type>;
   messages: Array<{
@@ -209,6 +211,19 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
             "This goal has no pinned executor identity. It cannot resume under the current implementation.",
         });
       state.execution = { ...state.execution, workflowVersionId: versionId };
+    },
+    pinnedPlan(state: GoalState) {
+      const versionId = state.execution?.workflowVersionId;
+      if (!state.planSaved || !versionId) return undefined;
+      const row = database
+        .prepare("SELECT snapshot FROM workbench_goal_versions WHERE version_id = ?")
+        .get(versionId) as { snapshot: string } | undefined;
+      if (!row || versionId !== `goal-plan/${goalKey(row.snapshot)}`) return undefined;
+      const { context, steps } = JSON.parse(row.snapshot) as {
+        context: GoalContext;
+        steps: WorkbenchGoalPlan["steps"];
+      };
+      return { versionId, organizationRevision: context.revision, steps };
     },
     verifyPlan(state: GoalState) {
       const versionId = state.execution?.workflowVersionId;
@@ -387,6 +402,8 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
           .get(taskId) as { result_id: string; text: string };
         const result = { id: saved.result_id, text: saved.text };
         state.result = result;
+        delete state.pendingResult;
+        delete state.retryDelivery;
         state.message = result.text;
         state.status = "completed";
         recordGoalMessage(state, { id: result.id, role: "assistant", text: result.text, actorId });

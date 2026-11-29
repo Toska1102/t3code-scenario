@@ -16,6 +16,7 @@ import {
   GOAL_EXECUTOR_VERSION,
   type SubmitWorkbenchGoal,
   type SendWorkbenchGoalMessage,
+  type WorkbenchPinnedGoalPlan,
 } from "@t3tools/contracts";
 import { isModelDispatchable } from "../../../../packages/workbench-core/src/agents/domain/AgentAvailability.ts";
 import {
@@ -64,6 +65,10 @@ export class GoalExecution extends Context.Service<
       projectId: string,
       taskId: string,
     ) => Effect.Effect<WorkbenchGoalSnapshot, GoalError>;
+    readonly pinnedPlan: (
+      projectId: string,
+      taskId: string,
+    ) => Effect.Effect<WorkbenchPinnedGoalPlan, GoalError>;
     readonly message: (
       projectId: string,
       taskId: string,
@@ -71,6 +76,7 @@ export class GoalExecution extends Context.Service<
       input: typeof SendWorkbenchGoalMessage.Type,
       access?: { readonly allowMaterials: boolean },
     ) => Effect.Effect<{ taskId: string }, GoalError>;
+    readonly retryDelivery: (projectId: string, taskId: string) => Effect.Effect<void, GoalError>;
     readonly pending: Effect.Effect<readonly string[], GoalError>;
     readonly state: (taskId: string) => Effect.Effect<GoalState, GoalError>;
     readonly attachRun: (
@@ -397,6 +403,23 @@ const make = Effect.gen(function* () {
     return decoded;
   });
 
+  const saveResult = Effect.fn("WorkbenchGoals.saveResult")(function* (
+    taskId: string,
+    result: NonNullable<GoalState["pendingResult"]>,
+  ) {
+    yield* io(() => store.complete(taskId, result.text, result.actorId)).pipe(
+      Effect.catch((error) =>
+        change(taskId, (state) => {
+          delete state.retryDelivery;
+          if (!state.result) {
+            state.status = "pending_delivery";
+            state.message = error.message;
+          }
+        }),
+      ),
+    );
+  });
+
   const execute = Effect.fn("WorkbenchGoals.execute")(function* (taskId: string, cycle: number) {
     const run = yield* RunContext;
     const call = Effect.fnUntraced(function* <Value, Encoded>(
@@ -423,6 +446,10 @@ const make = Effect.gen(function* () {
       return result.value;
     });
     let task = yield* io(() => store.get(taskId));
+    if (task.pendingResult && !task.messages.some((message) => !message.handled)) {
+      yield* saveResult(taskId, task.pendingResult);
+      return;
+    }
     if (
       task.materialIds?.length &&
       task.messages.some(
@@ -540,6 +567,10 @@ const make = Effect.gen(function* () {
       });
     }
     if (task.status === "completed") return;
+    if (task.pendingResult) {
+      yield* saveResult(taskId, task.pendingResult);
+      return;
+    }
     if (
       !task.planSaved &&
       task.status === "waiting_input" &&
@@ -860,11 +891,13 @@ const make = Effect.gen(function* () {
       readText,
       true,
     );
+    const pendingResult = { text: result, actorId: root.id };
     yield* change(taskId, (state) => {
+      state.pendingResult = pendingResult;
       state.status = "saving";
-      state.message = "Saving the formal result. Reply here to retry if saving fails.";
+      state.message = "Saving the formal result.";
     });
-    yield* io(() => store.complete(taskId, result, root.id));
+    yield* saveResult(taskId, pendingResult);
   });
 
   const scopedTask = (projectId: string, taskId: string) =>
@@ -929,6 +962,17 @@ const make = Effect.gen(function* () {
         ...(conversation && { conversation }),
         ...(task.messages.some((entry) => !entry.handled) && { replyPending: true }),
       };
+    }),
+    pinnedPlan: Effect.fn("WorkbenchGoals.pinnedPlan")(function* (projectId, taskId) {
+      const task = yield* scopedTask(projectId, taskId);
+      const plan = yield* io(() => store.pinnedPlan(task));
+      if (!plan)
+        return yield* new GoalError({
+          status: 404,
+          code: "not_found",
+          message: "The pinned goal plan is unavailable.",
+        });
+      return plan;
     }),
     message: Effect.fn("WorkbenchGoals.message")(
       function* (projectId, taskId, actor, input, access) {
@@ -1002,14 +1046,30 @@ const make = Effect.gen(function* () {
         return { taskId };
       },
     ),
+    retryDelivery: Effect.fn("WorkbenchGoals.retryDelivery")(function* (projectId, taskId) {
+      yield* scopedTask(projectId, taskId);
+      yield* change(taskId, (state) => {
+        if (state.result) return;
+        if (!state.pendingResult || state.status !== "pending_delivery")
+          throw new GoalError({
+            status: 409,
+            code: "delivery_not_pending",
+            message: "There is no pending formal result to save.",
+          });
+        state.retryDelivery = true;
+      });
+    }),
     pending: io(() => store.pending()),
     state: Effect.fn("GoalExecution.state")((taskId: string) => io(() => store.get(taskId))),
     changed: Effect.fn("GoalExecution.changed")((taskId: string, version: number) =>
-      io(
-        () =>
-          store.get(taskId).messages.some((message) => !message.handled) ||
-          (review.getTask(taskId)?.version ?? 0) !== version,
-      ),
+      io(() => {
+        const task = store.get(taskId);
+        return (
+          Boolean(task.retryDelivery) ||
+          task.messages.some((message) => !message.handled) ||
+          (review.getTask(taskId)?.version ?? 0) !== version
+        );
+      }),
     ),
     prepareRun: Effect.fn("GoalExecution.prepareRun")(function* (taskId) {
       const task = yield* io(() => store.get(taskId));
@@ -1059,7 +1119,7 @@ const make = Effect.gen(function* () {
     ),
     fail: Effect.fn("GoalExecution.fail")((taskId: string, message: string) =>
       change(taskId, (state) => {
-        state.status = state.result ? "completed" : "failed";
+        state.status = state.result ? "completed" : state.pendingResult ? "pending_delivery" : "failed";
         state.message = message;
       }).pipe(Effect.asVoid),
     ),
@@ -1069,9 +1129,9 @@ const make = Effect.gen(function* () {
           Effect.gen(function* () {
             const needsPlan = yield* io(() => !review.getTask(taskId));
             yield* change(taskId, (state) => {
-              state.status = state.result ? "completed" : "failed";
+              state.status = state.result ? "completed" : state.pendingResult ? "pending_delivery" : "failed";
               state.message = error.message;
-              if (needsPlan && !state.result) {
+              if (needsPlan && !state.result && !state.pendingResult) {
                 state.planSaved = false;
                 delete state.executionContext;
               }

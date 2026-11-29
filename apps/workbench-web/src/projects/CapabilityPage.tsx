@@ -130,9 +130,9 @@ function MountedCapability({
     case "new-workflow":
       return mounts.renderNewWorkflow!(context);
     case "task":
-      return mounts.renderTask!({ ...context, taskId: route.taskId });
+      return mounts.renderTask!({ ...context, taskId: route.taskId, ...(route.section ? { section: route.section } : {}) });
     case "goal-task":
-      return mounts.renderGoalTask!({ ...context, taskId: route.taskId });
+      return mounts.renderGoalTask!({ ...context, taskId: route.taskId, ...(route.section ? { section: route.section } : {}) });
     case "dispatch":
       return mounts.renderDispatch!({
         ...context,

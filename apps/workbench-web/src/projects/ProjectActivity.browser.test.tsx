@@ -87,8 +87,9 @@ it("the normal project route loads durable activity, counts workflows once and r
   await userEvent.click(screen.getByRole("button", { name: "2 个任务" }));
   expect(document.activeElement?.getAttribute("aria-label")).toBe("项目任务");
   expect(screen.container.querySelector("a.product-pending")?.getAttribute("href")).toBe(
-    "#/projects/project-a/tasks/manual-a",
+    "#/projects/project-a/tasks/manual-a?section=review",
   );
+  expect(screen.container.querySelector('a.product-task-action[href="#/projects/project-a/goals/goal-a?section=results"]')).not.toBeNull();
   expect(screen.container.querySelectorAll('a[href*="/workflows/goal-a/"]')).toHaveLength(0);
   await userEvent.click(screen.getByRole("link", { name: /完成招聘目标/ }));
   await expect.element(screen.getByRole("heading", { name: "Goal detail" })).toBeVisible();

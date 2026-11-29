@@ -2,8 +2,8 @@ import { RootGoalComposer } from "./RootGoalComposer";
 import { RootGoalTask } from "./RootGoalTask";
 import type { ProductMounts } from "./productMounts";
 
-const renderGoalTask: NonNullable<ProductMounts["renderGoalTask"]> = ({ project, taskId }) => (
-  <RootGoalTask key={JSON.stringify([project.id, taskId])} project={project} taskId={taskId} />
+const renderGoalTask: NonNullable<ProductMounts["renderGoalTask"]> = ({ project, taskId, section }) => (
+  <RootGoalTask key={JSON.stringify([project.id, taskId])} project={project} taskId={taskId} section={section} />
 );
 
 export const rootGoalMounts: ProductMounts = {

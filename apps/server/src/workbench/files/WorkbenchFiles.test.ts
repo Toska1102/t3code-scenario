@@ -203,12 +203,16 @@ it.effect("lets other admins download only artifacts pinned to the authorized ta
 it.effect("lets other admins retry and read formal results without taking ownership", () =>
   Effect.gen(function* () {
     let failing = true;
+    let unreadable = false;
     const { files, request, stage, root } = yield* setup({
       writeOnce: (path, content) => {
         if (failing) throw new Error("disk full");
         NodeFS.writeFileSync(path, content, { flag: "wx" });
       },
-      readOrFail: (path) => NodeFS.readFileSync(path, "utf8"),
+      readOrFail: (path) => {
+        if (unreadable) throw new Error("temporarily unreadable");
+        return NodeFS.readFileSync(path, "utf8");
+      },
     });
     const output = yield* stage("result.txt");
     const pending = yield* files.finalize({
@@ -262,6 +266,17 @@ it.effect("lets other admins retry and read formal results without taking owners
       expect((yield* request("other-project/tasks/task/result", userId)).status).toBe(404);
     }
     expect((yield* request("project/tasks/task/result/retry", "deputy", {})).status).toBe(200);
+    unreadable = true;
+    const unavailable = yield* request("project/tasks/task/result", reviewer.userId);
+    expect(unavailable.status).toBe(200);
+    expect(yield* Effect.promise(() => unavailable.json())).toMatchObject({
+      taskStatus: "completed",
+      receipt: { state: "saved", deliveryId: pending.receipt.deliveryId },
+      readError: expect.any(String),
+    });
+    unreadable = false;
+    const recovered = yield* request("project/tasks/task/result", reviewer.userId);
+    expect(yield* Effect.promise(() => recovered.json())).not.toHaveProperty("readError");
     const delivery = yield* Effect.acquireRelease(
       Effect.sync(() => createWorkbenchDeliveryService({ storageRoot: root })),
       (service) => Effect.sync(() => service.close()),

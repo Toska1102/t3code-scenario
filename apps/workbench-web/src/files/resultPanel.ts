@@ -3,6 +3,8 @@ export type ResultPanelTaskStatus =
   | "awaiting-review"
   | "awaiting-rework"
   | "pending"
+  | "registered"
+  | "launched"
   | "completed"
   | "failed"
   | "cancelled";
@@ -44,7 +46,7 @@ export type ResultPanelState =
     }
   | {
       readonly kind: "pending-delivery";
-      readonly failureReason: string;
+      readonly failureReason?: string;
       readonly retry: { readonly deliveryId: string; readonly summary: string };
     }
   | {
@@ -68,7 +70,7 @@ export function deriveResultPanelState(input: ResultPanelInput): ResultPanelStat
     // A completed status can never rest on a pending delivery; keep the retry affordance.
     return {
       kind: "pending-delivery",
-      failureReason: receipt.failureReason ?? "结果保存失败。",
+      ...(receipt.failureReason === undefined ? {} : { failureReason: receipt.failureReason }),
       retry: { deliveryId: receipt.deliveryId, summary: receipt.summary },
     };
   }
@@ -81,6 +83,12 @@ export function deriveResultPanelState(input: ResultPanelInput): ResultPanelStat
       files: receipt.files,
       readError: input.readError,
       retryRead: Boolean(input.readError),
+    };
+  }
+  if (receipt?.state === "saved" && input.taskStatus !== "completed" && !input.readError) {
+    return {
+      kind: "pending-delivery",
+      retry: { deliveryId: receipt.deliveryId, summary: receipt.summary },
     };
   }
   if (input.stepsCompleted) {

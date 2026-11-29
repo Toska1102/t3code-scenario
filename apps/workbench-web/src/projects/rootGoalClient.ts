@@ -1,12 +1,14 @@
 import { workbenchFetch } from "../http";
 import { readResponse } from "./productClient";
-import type { WorkbenchGoalMessage, WorkbenchGoalStepActivity } from "@t3tools/contracts";
+import { WorkbenchGoalExecution, WorkbenchPinnedGoalPlan, type WorkbenchGoalMessage, type WorkbenchGoalStepActivity } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { readTaskHistory } from "../workbench/task-detail/httpAdapter";
 import type { ChatMessage } from "../workbench/task-detail/conversations";
 
 export interface RootGoalSnapshot {
   taskId: string;
   goal: string;
+  execution?: typeof WorkbenchGoalExecution.Type;
   status: string;
   message: unknown;
   result: unknown;
@@ -28,18 +30,33 @@ function taskPath(projectId: string, taskId: string) {
   return `${projectPath(projectId)}/${encodeURIComponent(taskId)}`;
 }
 
-async function post(path: string, body: object, signal: AbortSignal) {
+async function post(path: string, body: object, signal?: AbortSignal) {
   return workbenchFetch(path, {
     method: "POST",
     credentials: "same-origin",
     cache: "no-store",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
-    signal,
+    ...(signal ? { signal } : {}),
   });
 }
 
 export const rootGoalClient = {
+  async retryDelivery(projectId: string, taskId: string) {
+    await readResponse(await post(`${taskPath(projectId, taskId)}/result/retry`, {}));
+  },
+  async pinnedPlan(projectId: string, taskId: string, versionId: string, signal: AbortSignal) {
+    const value = await readResponse<unknown>(
+      await workbenchFetch(`${taskPath(projectId, taskId)}/plan`, {
+        credentials: "include",
+        cache: "no-store",
+        signal,
+      }),
+    );
+    const plan = Schema.decodeUnknownSync(WorkbenchPinnedGoalPlan)(value);
+    if (plan.versionId !== versionId) throw new Error("任务原版本已变化，请刷新任务。");
+    return plan;
+  },
   stepHistory(
     projectId: string,
     taskId: string,
@@ -113,6 +130,7 @@ export const rootGoalClient = {
       message: result.message,
       result: result.result,
       steps: result.steps,
+      ...(Schema.is(WorkbenchGoalExecution)(result.execution) ? { execution: result.execution } : {}),
       ...(Array.isArray(result.materialIds) &&
       result.materialIds.every((id) => typeof id === "string")
         ? { materialIds: result.materialIds as string[] }

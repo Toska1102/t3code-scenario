@@ -1,3 +1,6 @@
+import { TaskDetailReviewOutput } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { readResponse } from "../projects/productClient";
 import { workbenchFetch } from "../http";
 import type { ReviewDecision } from "./ReviewDecisionForm";
 import type { ReviewQueueEntry } from "./ReviewQueue";
@@ -34,6 +37,27 @@ export async function decideReview(
   if (!response.ok) {
     throw { code: body?.error?.code ?? "unknown", message: body?.error?.message ?? "操作失败" };
   }
+}
+
+export async function fetchManualReviewOutput(
+  projectId: string,
+  taskId: string,
+  stepId: string,
+  attempt: number,
+  signal: AbortSignal,
+) {
+  const projectPath = `/api/workbench/projects/${encodeURIComponent(projectId)}`;
+  const value = await readResponse<unknown>(
+    await workbenchFetch(
+      `${projectPath}/tasks/${encodeURIComponent(taskId)}/reviews/${encodeURIComponent(stepId)}/${attempt}/output`,
+      { credentials: "include", cache: "no-store", signal },
+    ),
+  );
+  if (value === null) return null;
+  const output = Schema.decodeUnknownSync(TaskDetailReviewOutput)(value);
+  if (output.stepId !== stepId || output.attempt !== attempt)
+    throw new Error("评审产出不属于当前尝试。");
+  return output;
 }
 
 export async function fetchTaskReviewSnapshot(

@@ -1,5 +1,5 @@
 import * as Path from "effect/Path";
-import type { WorkbenchSavedReceipt, ChatFileAttachment } from "@t3tools/contracts";
+import type { WorkbenchMaterialReference, WorkbenchSavedReceipt, ChatFileAttachment } from "@t3tools/contracts";
 import { ProjectRepository } from "@t3tools/workbench-core";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -41,6 +41,7 @@ export class WorkbenchFileTasks extends Context.Service<
         readonly taskId: string;
         readonly attemptId: string;
         readonly ownerId?: string | undefined;
+        readonly materialIds?: readonly string[] | undefined;
         readonly status: "registered" | "launched" | "completed" | "failed";
       },
       WorkbenchFilesError
@@ -98,7 +99,12 @@ export class WorkbenchFiles extends Context.Service<
     readonly result: (
       input: ScopeRequest & { readonly taskId: string },
     ) => Effect.Effect<
-      { readonly receipt?: WorkbenchSavedReceipt; readonly taskStatus: string },
+      {
+        readonly receipt?: WorkbenchSavedReceipt;
+        readonly taskStatus: string;
+        readonly materials?: readonly WorkbenchMaterialReference[];
+        readonly readError?: string;
+      },
       WorkbenchFilesError
     >;
     readonly retry: (
@@ -288,14 +294,28 @@ export const layerAt = (config: {
           const receipt = yield* attempt(() =>
             delivery.getReceipt(input.taskId, input.actor, input.projectId, task),
           );
-          if (receipt?.state === "saved")
-            yield* attempt(() => delivery.readFormalResult(input, task));
+          const readError = receipt?.state === "saved"
+            ? yield* attempt(() => delivery.readFormalResult(input, task)).pipe(
+                Effect.match({ onSuccess: () => undefined, onFailure: (error) => error.message }),
+              )
+            : undefined;
+          const originalMaterials = (task?.materialIds ?? []).flatMap((materialId) => {
+            try {
+              return [materials.referenceForTask({
+                ...input,
+                scope: { kind: "project", projectId: input.projectId },
+                materialId,
+              }, task)];
+            } catch (error) {
+              if (error instanceof WorkbenchMaterialAccessError) return [];
+              throw error;
+            }
+          });
           return {
             ...(receipt === undefined ? {} : { receipt }),
-            taskStatus:
-              task?.status === "completed" && receipt?.state !== "saved"
-                ? "pending"
-                : (task?.status ?? "pending"),
+            ...(readError === undefined ? {} : { readError }),
+            ...(originalMaterials.length ? { materials: originalMaterials } : {}),
+            taskStatus: task?.status ?? "pending",
           };
         }),
         retry: Effect.fn("WorkbenchFiles.retry")(function* (input) {
@@ -308,6 +328,8 @@ export const layerAt = (config: {
               code: "not_found",
               message: "没有可重试的交付。",
             });
+          if (task?.status === "completed" && receipt.state === "saved")
+            return { receipt, committed: true };
           return yield* finalize(
             {
               projectId: receipt.projectId,

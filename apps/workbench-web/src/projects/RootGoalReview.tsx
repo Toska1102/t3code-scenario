@@ -1,15 +1,97 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { TaskFileList, useTaskFileActions } from "../files/TaskFileActions";
+import type { WorkbenchReviewRecord } from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore";
 import { useCopy } from "../i18n/LanguageProvider";
 
 import { ReviewDecisionForm, type ReviewDecision } from "../tasks/ReviewDecisionForm";
-import { decideReview, fetchTaskReviewSnapshot } from "../tasks/workbenchReviewClient";
+import {
+  decideReview,
+  fetchManualReviewOutput,
+  fetchTaskReviewSnapshot,
+} from "../tasks/workbenchReviewClient";
 import type { RootGoalSnapshot } from "./rootGoalClient";
+import { useResource } from "./useResource";
+import { ResourceMessage } from "../product-shell/ProductShell";
+
+type ReviewTaskSnapshot = Pick<RootGoalSnapshot, "taskId" | "status"> & Partial<Pick<RootGoalSnapshot, "steps">>;
+
+function PendingReview({ projectId, snapshot, record, review, onDecide }: {
+  projectId: string;
+  snapshot: ReviewTaskSnapshot;
+  record: WorkbenchReviewRecord;
+  review: Awaited<ReturnType<typeof fetchTaskReviewSnapshot>>;
+  onDecide: (input: ReviewDecision) => Promise<void>;
+}) {
+  const t = useCopy();
+  const { stepId, attempt } = record;
+  const { taskId, steps } = snapshot;
+  const isGoal = steps !== undefined;
+  const load = useCallback(
+    (signal: AbortSignal) => isGoal
+      ? Promise.resolve(null)
+      : fetchManualReviewOutput(projectId, taskId, stepId, attempt, signal),
+    [projectId, taskId, stepId, attempt, isGoal],
+  );
+  const fileActions = useTaskFileActions(projectId, taskId);
+  const { resource, retry } = useResource(load);
+  useEffect(() => {
+    if (resource.status !== "ready" || resource.value !== null || isGoal) return;
+    // The durable review can open just before the workflow persists its question.
+    const timer = window.setTimeout(retry, 1_000);
+    return () => window.clearTimeout(timer);
+  }, [resource, retry, isGoal]);
+  const output = resource.status === "ready" ? resource.value : undefined;
+  const goalOutputs = steps && Object.entries(record.outputAttempts ?? {}).map(([id, number]) =>
+    steps.find((step) => step.id === id && step.attempt === number && typeof step.output === "string"),
+  );
+  const ready = goalOutputs ? goalOutputs.length > 0 && goalOutputs.every(Boolean) : Boolean(output);
+  const files = output?.files ?? [];
+  function openFile(id: string, download = false) {
+    const file = files.find((entry) => entry.materialId === id);
+    if (file) void fileActions.open(file, download);
+  }
+  return (
+    <ReviewDecisionForm
+      taskId={taskId}
+      stepId={stepId}
+      steps={review.steps}
+      reviews={review.reviews}
+      currentUserId={review.currentUserId}
+      onDecide={onDecide}
+      outputReady={ready}
+      output={
+        <section aria-label={t("待审产出", "Output awaiting review")}>
+          <h4>{t("待审产出", "Output awaiting review")}</h4>
+          {ready ? (
+            <>
+              {goalOutputs?.map((step) => step && (
+                <div key={String(step.id)}>
+                  <h5>{String(step.id)} · #{String(step.attempt)}</h5>
+                  <p className="whitespace-pre-wrap break-words">{String(step.output)}</p>
+                </div>
+              ))}
+              {output?.text && <p className="whitespace-pre-wrap break-words">{output.text}</p>}
+              <TaskFileList files={files} onOpen={openFile} onDownload={(id) => openFile(id, true)} />
+              {fileActions.feedback}
+            </>
+          ) : !steps && resource.status === "failed" ? (
+            <ResourceMessage resource={resource} retry={retry} />
+          ) : (
+            <p role="status">{t("正在同步待审产出…", "Waiting for review output…")}</p>
+          )}
+        </section>
+      }
+    />
+  );
+}
 
 export function RootGoalReview({
+  projectId,
   snapshot,
   onChanged,
 }: {
-  snapshot: Pick<RootGoalSnapshot, "taskId" | "status">;
+  projectId: string;
+  snapshot: ReviewTaskSnapshot;
   onChanged: () => void;
 }) {
   const t = useCopy();
@@ -69,26 +151,22 @@ export function RootGoalReview({
         <div role="alert">
           <p>{error}</p>
           <button className="product-button" onClick={onChanged}>
-            重新读取评审
+            {t("重试读取", "Retry loading")}
           </button>
         </div>
       ) : (
         <>
-          {!open.length && awaitingReview && <p>正在同步当前评审，请刷新任务查看最新状态。</p>}
+          {!open.length && !history.length && awaitingReview && (
+            <p role="status">{t("正在同步待审产出…", "Waiting for review output…")}</p>
+          )}
           {review &&
             open.map((record) => (
-              <ReviewDecisionForm
-                key={JSON.stringify([
-                  snapshot.taskId,
-                  record.stepId,
-                  record.attempt,
-                  review.currentUserId,
-                ])}
-                taskId={snapshot.taskId}
-                stepId={record.stepId}
-                steps={review.steps}
-                reviews={review.reviews}
-                currentUserId={review.currentUserId}
+              <PendingReview
+                key={JSON.stringify([snapshot.taskId, record.stepId, record.attempt, review.currentUserId])}
+                projectId={projectId}
+                snapshot={snapshot}
+                record={record}
+                review={review}
                 onDecide={decide}
               />
             ))}
@@ -104,33 +182,33 @@ export function RootGoalReview({
                   {record.stepId} · #{record.attempt}
                 </h4>
                 <dl className="review-record">
-                  <dt>状态</dt>
+                  <dt>{t("状态", "Status")}</dt>
                   <dd>
                     {record.status === "approved"
-                      ? "已通过"
+                      ? t("已通过", "Approved")
                       : record.status === "returned"
-                        ? "已退回"
-                        : "已失效"}
+                        ? t("已退回", "Returned")
+                        : t("已失效", "Invalidated")}
                   </dd>
-                  <dt>指定负责人</dt>
+                  <dt>{t("指定负责人", "Assigned reviewer")}</dt>
                   <dd>{record.assignedReviewerId}</dd>
-                  <dt>实际操作人</dt>
-                  <dd>{record.decidedByActorId ?? "未操作"}</dd>
+                  <dt>{t("实际操作人", "Decided by")}</dt>
+                  <dd>{record.decidedByActorId ?? t("未操作", "No decision")}</dd>
                   {record.decidedAt && (
                     <>
-                      <dt>处理时间</dt>
+                      <dt>{t("处理时间", "Decision time")}</dt>
                       <dd>{record.decidedAt}</dd>
                     </>
                   )}
                   {record.reason && (
                     <>
-                      <dt>退回原因</dt>
+                      <dt>{t("退回原因", "Reason for return")}</dt>
                       <dd>{record.reason}</dd>
                     </>
                   )}
                   {record.returnToStepId && (
                     <>
-                      <dt>返工目标</dt>
+                      <dt>{t("返工目标", "Rework target")}</dt>
                       <dd>{record.returnToStepId}</dd>
                     </>
                   )}

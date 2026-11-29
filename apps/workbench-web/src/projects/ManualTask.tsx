@@ -1,33 +1,34 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import * as Effect from "effect/Effect";
 
 import { createWorkbenchFilesClient } from "../files/filesClient";
 import { useCopy } from "../i18n/LanguageProvider";
 import { ResultPanel } from "../files/ResultPanel.tsx";
 import type { ResultPanelTaskStatus } from "../files/resultPanel.ts";
-import { workbenchFetch } from "../http";
 import { ResourceMessage } from "../product-shell/ProductShell";
-import { ProductModal } from "../product-shell/ProductModal";
+import { TaskFileList, useTaskFileActions } from "../files/TaskFileActions";
 import { createTaskDetailClient } from "../workbench/task-detail/httpAdapter";
 import { TaskDetailPage } from "../workbench/task-detail/TaskDetailPage";
 import type { TaskDetailSnapshot } from "../workbench/task-detail/domain";
-import { productClient, readResponse } from "./productClient";
+import { productClient } from "./productClient";
 import type { ProductMountContext } from "./productMounts";
 import { RootGoalTask } from "./RootGoalTask";
 import { ManualRootConversation } from "./ManualRootConversation";
 import { RootGoalReview } from "./RootGoalReview";
-import { routeHref } from "./productRoutes";
+import { routeHref, type TaskSection } from "./productRoutes";
+import { TaskSection as TaskSectionTarget } from "./TaskSection";
 import { useResource } from "./useResource";
 
 export function ManualTask({
   project,
   taskId,
+  section,
   navigate,
   onClose,
   openAgents,
   openOrganization,
 }: ProductMountContext & {
   taskId: string;
+  section?: TaskSection;
   openAgents: () => void;
   openOrganization: (teamId: string) => void;
 }) {
@@ -65,7 +66,7 @@ export function ManualTask({
         <ResourceMessage resource={resource} retry={retry} />
       </main>
     );
-  if (resource.value.kind === "goal") return <RootGoalTask project={project} taskId={taskId} />;
+  if (resource.value.kind === "goal") return <RootGoalTask project={project} taskId={taskId} section={section} />;
   const { tasks, version, team } = resource.value;
   const snapshot = liveSnapshot ?? resource.value.snapshot;
   const pinned = /^(.*)\/v([1-9]\d*)$/.exec(version.workflowVersionId);
@@ -108,14 +109,15 @@ export function ManualTask({
               }),
             }
           : {})}
-        reviewSlot={<RootGoalReview snapshot={snapshot} onChanged={refresh} />}
+        reviewSlot={
+          <TaskSectionTarget active={section === "review"}>
+            <RootGoalReview projectId={project.id} snapshot={snapshot} onChanged={refresh} />
+          </TaskSectionTarget>
+        }
         resultsSlot={
-          <TaskOutputs
-            key={taskId}
-            projectId={project.id}
-            snapshot={snapshot}
-            onChanged={refresh}
-          />
+          <TaskSectionTarget active={section === "results"}>
+            <TaskOutputs key={taskId} projectId={project.id} snapshot={snapshot} onChanged={refresh} />
+          </TaskSectionTarget>
         }
       />
     </div>
@@ -131,64 +133,65 @@ function TaskOutputs({
   snapshot: TaskDetailSnapshot;
   onChanged: () => void;
 }) {
-  const files = useMemo(
-    () => createWorkbenchFilesClient(projectId, snapshot.taskId),
-    [projectId, snapshot.taskId],
-  );
+  const { taskId, status } = snapshot;
+  const files = useMemo(() => createWorkbenchFilesClient(projectId, taskId), [projectId, taskId]);
   const client = useMemo(() => createTaskDetailClient(projectId), [projectId]);
   const t = useCopy();
   const [fileError, setFileError] = useState<string>();
   const [retryingSave, setRetryingSave] = useState(false);
   const saving = useRef(false);
-  const [preview, setPreview] = useState<{
-    name: string;
-    text?: string;
-    url?: string;
-    kind: "text" | "image" | "pdf" | "unsupported";
-  }>();
-  const previewUrl = preview?.url;
-  useEffect(
-    () => () => {
-      if (previewUrl) URL.revokeObjectURL(previewUrl);
-    },
-    [previewUrl],
-  );
+  const fileActions = useTaskFileActions(projectId, taskId);
   const load = useCallback(
     async (signal: AbortSignal) => {
-      const [delivery, execution] = await Promise.all([
-        files.result(),
-        client.result(snapshot.taskId, signal),
-      ]);
+      const delivery = await files.result(signal);
+      const execution = delivery.receipt ? null : await client.result(taskId, signal);
       if (
         delivery.receipt &&
-        (delivery.receipt.projectId !== projectId || delivery.receipt.taskId !== snapshot.taskId)
+        (delivery.receipt.projectId !== projectId || delivery.receipt.taskId !== taskId)
       )
         throw new Error("结果不属于当前项目任务。");
-      if (execution && execution.taskId !== snapshot.taskId)
+      if (execution && execution.taskId !== taskId)
         throw new Error("执行结果不属于当前任务。");
       const statuses: readonly string[] = [
         "running",
         "awaiting-review",
         "awaiting-rework",
         "pending",
+        "registered",
+        "launched",
         "completed",
         "failed",
         "cancelled",
       ];
       if (!statuses.includes(delivery.taskStatus))
         throw new Error("结果状态无法识别，请重新读取。");
-      return { ...delivery, taskStatus: delivery.taskStatus as ResultPanelTaskStatus, execution };
+      return {
+        ...delivery,
+        taskStatus: (status === "done" ? "completed" : delivery.taskStatus) as ResultPanelTaskStatus,
+        execution,
+      };
     },
-    [files, client, projectId, snapshot],
+    [files, client, projectId, taskId, status],
   );
   const { resource, retry } = useResource(load);
-  async function retrySave() {
+  const waitingForReceipt =
+    status === "pending-delivery" && resource.status === "ready" &&
+    resource.value.taskStatus !== "completed" && !resource.value.receipt;
+  useEffect(() => {
+    if (!waitingForReceipt) return;
+    // The run can finish before the dispatch service writes its delivery receipt.
+    const timer = window.setTimeout(retry, 1_000);
+    return () => window.clearTimeout(timer);
+  }, [waitingForReceipt, retry]);
+  async function retrySave(deliveryId: string) {
     if (saving.current) return;
     saving.current = true;
     setRetryingSave(true);
     setFileError(undefined);
     try {
-      await files.retry();
+      const result = await files.retry();
+      if (result.receipt && (result.receipt.projectId !== projectId || result.receipt.taskId !== taskId || result.receipt.deliveryId !== deliveryId))
+        throw new Error("结果不属于当前项目任务。");
       retry();
       onChanged();
     } catch (cause) {
@@ -198,86 +201,56 @@ function TaskOutputs({
       setRetryingSave(false);
     }
   }
-  async function openFile(materialId: string, download = false) {
-    const receipt = resource.status === "ready" ? resource.value.receipt : undefined;
-    const file = receipt?.files.find((entry) => entry.materialId === materialId);
-    if (!file) return;
-    setFileError(undefined);
-    try {
-      const response = await workbenchFetch(files.fileUrl(materialId, download), {
-        credentials: "same-origin",
-        cache: "no-store",
-      });
-      if (!response.ok) await readResponse(response);
-      const blob = await response.blob();
-      if (!download) {
-        if (/^text\//.test(file.mimeType) && blob.size <= 1_048_576)
-          setPreview({ name: file.name, kind: "text", text: await blob.text() });
-        else if (["image/png", "image/jpeg", "image/gif", "image/webp"].includes(file.mimeType))
-          setPreview({
-            name: file.name,
-            kind: "image",
-            url: URL.createObjectURL(new Blob([blob], { type: file.mimeType })),
-          });
-        else if (file.mimeType === "application/pdf")
-          setPreview({
-            name: file.name,
-            kind: "pdf",
-            url: URL.createObjectURL(new Blob([blob], { type: file.mimeType })),
-          });
-        else setPreview({ name: file.name, kind: "unsupported" });
-        return;
-      }
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = file.name;
-      anchor.click();
-      void Effect.runPromise(Effect.sleep("1 second")).then(() => URL.revokeObjectURL(url));
-    } catch (cause) {
-      setFileError(cause instanceof Error ? cause.message : "无法读取文件。");
-    }
+  const delivery = resource.status === "ready" ? resource.value : undefined;
+  const materials = (snapshot.materialIds ?? []).map((materialId) =>
+    delivery?.materials?.find((entry) => entry.materialId === materialId) ?? { materialId, name: materialId },
+  );
+  function openFile(materialId: string, download = false) {
+    const file = delivery?.receipt?.files.find((entry) => entry.materialId === materialId) ??
+      materials.find((entry) => entry.materialId === materialId);
+    if (file) void fileActions.open(file, download);
   }
   return (
     <section className="product-card" aria-label={t("任务结果", "Task results")}>
       <h2>{t("任务结果", "Task results")}</h2>
-      {snapshot.status === "done" && <p>执行已完成。结果读取失败不会改变任务状态。</p>}
       {resource.status !== "ready" ? (
         <ResourceMessage resource={resource} retry={retry} />
       ) : (
         <>
           <ResultPanel
-            input={{ ...resource.value, stepsCompleted: snapshot.status === "done" }}
+            input={{ ...resource.value, stepsCompleted: status === "pending-delivery" }}
             onRetryRead={retry}
-            onRetrySave={() => void retrySave()}
+            onRetrySave={(id) => void retrySave(id)}
             retryingSave={retryingSave}
             onOpenFile={(id) => void openFile(id)}
             onDownloadFile={(id) => void openFile(id, true)}
           />
-          {resource.value.execution && (
+          {resource.value.execution && !resource.value.receipt && (
             <section aria-label={t("执行结果（只读）", "Execution result (read-only)")}>
               <h3>{resource.value.execution.summary}</h3>
               <p className="whitespace-pre-wrap">{resource.value.execution.text}</p>
-              <small>保存于 {resource.value.execution.savedAt}</small>
+              <small>{t("保存于 {time}", "Saved at {time}", { time: resource.value.execution.savedAt })}</small>
             </section>
           )}
         </>
       )}
       {fileError && <p role="alert">{fileError}</p>}
-      {preview && (
-        <ProductModal title={preview.name} onClose={() => setPreview(undefined)}>
-          {preview.kind === "text" ? (
-            <pre className="whitespace-pre-wrap break-words">{preview.text}</pre>
-          ) : preview.kind === "image" ? (
-            <img src={preview.url} alt={preview.name} className="max-w-full" />
-          ) : preview.kind === "pdf" ? (
-            <iframe title={preview.name} src={preview.url} sandbox="" className="h-[65vh] w-full" />
-          ) : (
-            <p>此文件暂不支持预览，请下载后打开。</p>
-          )}
-          <p className="product-muted">只读预览，原始文件保持不变。</p>
-        </ProductModal>
-      )}
+      {fileActions.feedback}
+      <details>
+        <summary>{t("本次派发材料", "Original dispatch materials")}</summary>
+        <dl className="root-goal-fields">
+          {Object.entries(snapshot.input ?? {}).map(([field, value]) => (
+            <div key={field}>
+              <dt>{field}</dt>
+              <dd className="whitespace-pre-wrap break-words">{materials.find((file) => file.materialId === value)?.name ?? value}</dd>
+            </div>
+          ))}
+        </dl>
+        <TaskFileList files={materials} onOpen={openFile} onDownload={(id) => openFile(id, true)} />
+        {!materials.length && !Object.keys(snapshot.input ?? {}).length && (
+          <p>{t("无", "None")}</p>
+        )}
+      </details>
     </section>
   );
 }

@@ -49,6 +49,13 @@ export const WorkbenchGoalPlan = Schema.Struct({
 });
 export type WorkbenchGoalPlan = typeof WorkbenchGoalPlan.Type;
 
+export const WorkbenchPinnedGoalPlan = Schema.Struct({
+  versionId: Schema.String,
+  organizationRevision: Schema.Number,
+  steps: WorkbenchGoalPlan.fields.steps,
+});
+export type WorkbenchPinnedGoalPlan = typeof WorkbenchPinnedGoalPlan.Type;
+
 export const WorkbenchGoalLeafResult = Schema.Struct({ needsInput: Schema.Boolean, text });
 export const WorkbenchGoalExecutionAnswers = Schema.Struct({
   message: text,
@@ -85,6 +92,7 @@ export const WorkbenchGoalSnapshot = Schema.Struct({
     "waiting_review",
     "failed",
     "saving",
+    "pending_delivery",
     "completed",
   ]),
   message: Schema.String,

@@ -386,6 +386,25 @@ export function createWorkbenchMaterialStore(input: {
       });
     },
 
+    referenceForTask(
+      input: {
+        readonly scope: WorkbenchMaterialScope;
+        readonly actor: WorkbenchMaterialActor;
+        readonly taskId: string;
+        readonly materialId: string;
+      },
+      authorizedTask?: WorkbenchTaskFileAccess,
+    ): WorkbenchMaterial {
+      const pinned = database
+        .open()
+        .prepare(
+          "SELECT 1 FROM material_pins WHERE project_id = ? AND task_id = ? AND material_id = ?",
+        )
+        .get(input.scope.projectId, input.taskId, input.materialId);
+      if (!pinned) throw new WorkbenchMaterialAccessError("材料不在当前任务内。");
+      return lookupAuthorized(input.scope, input.materialId, input.actor, input.taskId, authorizedTask);
+    },
+
     readForTask(
       input: {
         readonly scope: WorkbenchMaterialScope;
@@ -395,20 +414,7 @@ export function createWorkbenchMaterialStore(input: {
       },
       authorizedTask?: WorkbenchTaskFileAccess,
     ): WorkbenchMaterialRead {
-      const pinned = database
-        .open()
-        .prepare(
-          "SELECT 1 FROM material_pins WHERE project_id = ? AND task_id = ? AND material_id = ?",
-        )
-        .get(input.scope.projectId, input.taskId, input.materialId);
-      if (!pinned) throw new WorkbenchMaterialAccessError("材料不在当前任务内。");
-      const material = lookupAuthorized(
-        input.scope,
-        input.materialId,
-        input.actor,
-        input.taskId,
-        authorizedTask,
-      );
+      const material = this.referenceForTask(input, authorizedTask);
       const absolutePath = materialPath(material);
       const bytes = new Uint8Array(NodeFS.readFileSync(absolutePath));
       if (NodeCrypto.createHash("sha256").update(bytes).digest("hex") !== material.digest)

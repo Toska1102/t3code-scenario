@@ -69,11 +69,13 @@ export function createWorkbenchFilesClient(
         body: JSON.stringify({ materialIds }),
       });
     },
-    async result(): Promise<{
+    async result(signal?: AbortSignal): Promise<{
       readonly receipt?: WorkbenchSavedReceipt;
       readonly taskStatus: string;
+      readonly materials?: readonly WorkbenchMaterialReference[];
+      readonly readError?: string;
     }> {
-      return (await request(`${taskPath()}/result`)).json();
+      return (await request(`${taskPath()}/result`, signal ? { signal } : undefined)).json();
     },
     async retry(): Promise<{
       readonly receipt: WorkbenchSavedReceipt;

@@ -13,9 +13,11 @@ export type ProductRoute =
       dispatchOrigin?: DispatchOrigin;
       stepId?: string;
     }
-  | { page: "task"; projectId: string; taskId: string }
-  | { page: "goal-task"; projectId: string; taskId: string }
+  | { page: "task"; projectId: string; taskId: string; section?: TaskSection }
+  | { page: "goal-task"; projectId: string; taskId: string; section?: TaskSection }
   | { page: "not-found" };
+
+export type TaskSection = "review" | "results";
 
 export interface DispatchOrigin {
   version: string;
@@ -55,9 +57,8 @@ export function routeHref(route: ProductRoute): string {
       return `#/projects/${encode(route.projectId)}/workflows/${encode(route.workflowId)}/versions/${encode(route.version)}${route.page === "dispatch" ? "/dispatch" : ""}${query}`;
     }
     case "task":
-      return `#/projects/${encode(route.projectId)}/tasks/${encode(route.taskId)}`;
     case "goal-task":
-      return `#/projects/${encode(route.projectId)}/goals/${encode(route.taskId)}`;
+      return `#/projects/${encode(route.projectId)}/${route.page === "task" ? "tasks" : "goals"}/${encode(route.taskId)}${route.section ? `?section=${route.section}` : ""}`;
     case "not-found":
       return "#/not-found";
   }
@@ -95,10 +96,15 @@ export function parseProductRoute(hash: string): ProductRoute {
         (action === "settings" || action === "assistant" || action === "new-workflow")
       )
         return { page: action, projectId };
-      if (segments.length === 4 && action === "tasks" && segments[3])
-        return { page: "task", projectId, taskId: segments[3] };
-      if (segments.length === 4 && action === "goals" && segments[3])
-        return { page: "goal-task", projectId, taskId: segments[3] };
+      if (segments.length === 4 && (action === "tasks" || action === "goals") && segments[3]) {
+        const section = new URLSearchParams(query).get("section");
+        return {
+          page: action === "tasks" ? "task" : "goal-task",
+          projectId,
+          taskId: segments[3],
+          ...(section === "review" || section === "results" ? { section } : {}),
+        };
+      }
       if (action === "workflows" && segments[3] && segments[4] === "versions" && segments[5]) {
         const params = new URLSearchParams(query);
         const fromVersion = params.get("fromVersion");

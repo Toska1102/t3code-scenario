@@ -15,7 +15,7 @@ import { createMaterialsDraftController } from "../files/materialsDraftControlle
 import type { WorkflowMaterial } from "../../../../packages/workbench-contracts/src/project/types";
 import { productClient } from "./productClient";
 import type { ProductMounts, WorkflowLink } from "./productMounts";
-import { routeHref } from "./productRoutes";
+import { routeHref, type TaskSection } from "./productRoutes";
 import { useResource } from "./useResource";
 import { RootGoalComposer } from "./RootGoalComposer";
 
@@ -94,11 +94,12 @@ export function ProjectDetail({
   }
   const tasks = activity.resource.status === "ready" ? activity.resource.value.tasks : [];
   const pending = tasks.filter((task) => task.needsReview);
-  function taskLink(task: (typeof tasks)[number]) {
+  function taskLink(task: (typeof tasks)[number], section?: TaskSection) {
     return routeHref({
       page: task.kind === "goal" ? "goal-task" : "task",
       projectId,
       taskId: task.id,
+      ...(section ? { section } : {}),
     });
   }
   return (
@@ -175,7 +176,7 @@ export function ProjectDetail({
                 <h2>{t("项目任务", "Project tasks")}</h2>
                 {activity.resource.status === "ready" &&
                   (pending.length === 1 ? (
-                    <a className="product-pending" href={taskLink(pending[0]!)}>
+                    <a className="product-pending" href={taskLink(pending[0]!, "review")}>
                       {t("待我处理 · {count} 条", "Needs my attention · {count}", { count: 1 })}
                     </a>
                   ) : (
@@ -207,10 +208,12 @@ export function ProjectDetail({
                             <span
                               className={`product-badge ${task.needsReview ? "product-pending" : ""}`}
                             >
-                              {task.statusLabel}
+                              {task.statusLabel === "待保存正式结果"
+                                ? t("待保存正式结果", "Waiting to save formal results")
+                                : task.statusLabel}
                             </span>
                           </a>
-                          <a className="product-task-action" href={taskHref}>
+                          <a className="product-task-action" href={taskLink(task, task.needsReview ? "review" : "results")}>
                             {task.needsReview
                               ? t("处理评审", "Open review")
                               : t("查看结果", "View results")}{" "}

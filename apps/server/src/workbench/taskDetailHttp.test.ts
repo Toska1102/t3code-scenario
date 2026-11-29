@@ -101,6 +101,24 @@ it.effect(
           yield* store.stepThread("run-025", `step/${stepId}`, threadId, environmentId, "turn-1");
         }
         yield* store.stepStarted("run-025", "review/hidden", "ask");
+        yield* store.waitOpened({
+          runId: "run-025",
+          workflow: "workbench-executor",
+          name: "review/approval/attempt/2",
+          key: undefined,
+          token: "review-wait",
+          schemaJson: "{}",
+          requestJson: JSON.stringify({ kind: "review", data: {
+            reviewId: "approval",
+            stepId: "draft",
+            taskId: "task-025",
+            attempt: 2,
+            output: "Second attempt output",
+            files: [{ materialId: "report-id", name: "Report.txt" }],
+          } }),
+          watchJson: null,
+          deadline: null,
+        });
         yield* seed("workbench/task/task-025", {
           taskId: "task-025",
           projectId: "project-a",
@@ -118,6 +136,7 @@ it.effect(
             projectId: "project-a",
             teamId: "team-a",
             workflowVersionId: "wf-1@2",
+            reviews: [{ id: "approval", stepId: "draft", title: "Approve output" }],
             steps: [
               { id: "draft", name: "Draft", agentInstanceId: "pi", model: "test", brief: "Write" },
               {
@@ -302,6 +321,7 @@ it.effect(
           "",
           "/workflow-version",
           "/execution/result",
+          "/reviews/approval/2/output",
           "/messages",
           "/events",
         ]) {
@@ -339,6 +359,18 @@ it.effect(
         expect(yield* Effect.promise(() => version.json())).toMatchObject({
           workflowVersionId: "wf-1@2",
         });
+        const outputPath = "/reviews/approval/2/output";
+        const output = yield* get("project-a", outputPath);
+        expect(yield* Effect.promise(() => output.json())).toEqual({
+          stepId: "approval",
+          attempt: 2,
+          text: "Second attempt output",
+          files: [{ materialId: "report-id", name: "Report.txt" }],
+        });
+        const stale = yield* get("project-a", "/reviews/approval/1/output");
+        expect(yield* Effect.promise(() => stale.json())).toBeNull();
+        expect((yield* get("project-b", outputPath)).status).toBe(404);
+        expect((yield* get("project-a", outputPath, "")).status).toBe(401);
         expect((yield* get("project-b")).status).toBe(404);
         expect((yield* get("project-a", "", readerCookie)).status).toBe(403);
         expect((yield* get("project-a", "", "")).status).toBe(401);
@@ -548,7 +580,7 @@ it.effect(
           status: "completed",
         });
         const unsaved = yield* get("project-a");
-        expect(yield* Effect.promise(() => unsaved.json())).toMatchObject({ status: "running" });
+        expect(yield* Effect.promise(() => unsaved.json())).toMatchObject({ status: "pending-delivery" });
         const formalResult = {
           resultId: "result/task-025",
           taskId: "task-025",

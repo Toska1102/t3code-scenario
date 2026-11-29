@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { useCopy } from "../i18n/LanguageProvider";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
@@ -25,6 +25,8 @@ interface ReviewDecisionFormProps {
   reviews: readonly WorkbenchReviewRecord[];
   currentUserId: string;
   onDecide: (input: ReviewDecision) => Promise<void>;
+  output?: ReactNode;
+  outputReady?: boolean;
 }
 
 export function ReviewDecisionForm(props: ReviewDecisionFormProps) {
@@ -61,6 +63,7 @@ function ReviewDecisionFields(
   const [target, setTarget] = useState("");
   const [error, setError] = useState<ReviewActionError | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const inFlight = useRef(false);
   const [submitted, setSubmitted] = useState(false);
   const [pending, setPending] = useState<ReviewDecision | null>(null);
   const fieldId = useId();
@@ -114,18 +117,15 @@ function ReviewDecisionFields(
     );
   }
 
-  const upstreams = props.steps.filter(
-    (step) => reviewStep.dependsOn.includes(step.stepId) && step.stepId !== reviewStep.stepId,
+  const candidates = props.steps.filter(
+    (step) => step.reviewerId === undefined && affectedDownstream(props.steps, step.stepId).includes(reviewStep.stepId),
   );
-  const candidates =
-    upstreams.length > 0
-      ? upstreams
-      : props.steps.filter((step) => step.stepId !== reviewStep.stepId);
   const downstream = target ? affectedDownstream(props.steps, target) : [];
   const isDeputy = openReview.assignedReviewerId !== props.currentUserId;
 
   const submit = async (decision: "approve" | "return") => {
-    if (submitting || submitted) return;
+    if (inFlight.current || submitted || props.outputReady === false) return;
+    inFlight.current = true;
     setError(null);
     setSubmitting(true);
     try {
@@ -160,6 +160,7 @@ function ReviewDecisionFields(
         setPending(null);
       setError(failure);
     } finally {
+      inFlight.current = false;
       setSubmitting(false);
     }
   };
@@ -173,15 +174,18 @@ function ReviewDecisionFields(
         {reviewStep.executor} · {reviewStep.stepId}{" "}
         <span className="review-attempt">#{openReview.attempt}</span>
         {isDeputy ? (
-          <span className="review-deputy">代办 · 指定负责人 {openReview.assignedReviewerId}</span>
+          <span className="review-deputy">
+            {t("代办 · 指定负责人 {reviewer}", "Acting on behalf of assigned reviewer {reviewer}", { reviewer: openReview.assignedReviewerId })}
+          </span>
         ) : null}
       </h3>
-      <p className="review-note">当前操作人 {props.currentUserId}</p>
+      <p className="review-note">{t("当前操作人 {actor}", "Acting administrator: {actor}", { actor: props.currentUserId })}</p>
+      {props.output}
       <div className="review-actions">
         <button
           type="button"
           className="review-approve"
-          disabled={submitting || submitted || pending?.decision === "return"}
+          disabled={props.outputReady === false || submitting || submitted || pending?.decision === "return"}
           onClick={() => submit("approve")}
         >
           {t("通过", "Approve")}
@@ -190,6 +194,7 @@ function ReviewDecisionFields(
           type="button"
           className="review-return"
           disabled={
+            props.outputReady === false ||
             submitting ||
             submitted ||
             pending?.decision === "approve" ||
@@ -211,9 +216,9 @@ function ReviewDecisionFields(
           value={reason}
           required
           onChange={(event) => setReason(event.target.value)}
-          placeholder="说明这条产出为什么需要返工"
+          placeholder={t("说明这条产出为什么需要返工", "Explain why this output needs rework")}
         />
-        <label htmlFor={`${fieldId}-target`}>返工目标</label>
+        <label htmlFor={`${fieldId}-target`}>{t("返工目标", "Rework target")}</label>
         <select
           id={`${fieldId}-target`}
           disabled={submitting || submitted || pending !== null}
@@ -221,7 +226,7 @@ function ReviewDecisionFields(
           required
           onChange={(event) => setTarget(event.target.value)}
         >
-          <option value="">选择要返工的步骤</option>
+          <option value="">{t("选择要返工的步骤", "Select a step to rework")}</option>
           {candidates.map((step) => (
             <option key={step.stepId} value={step.stepId}>
               {step.stepId} · {statusLabel(step.status)}
@@ -230,8 +235,8 @@ function ReviewDecisionFields(
         </select>
         <p aria-live="polite" className="review-impact">
           {downstream.length > 0
-            ? `受影响下游：${downstream.join("、")}，退回后将创建新尝试并需重新评审。`
-            : "选择返工目标后显示受影响的下游步骤。"}
+            ? t("受影响下游：{steps}，退回后将创建新尝试并需重新评审。", "Affected downstream steps: {steps}. Returning creates new attempts and requires review again.", { steps: downstream.join("、") })
+            : t("选择返工目标后显示受影响的下游步骤。", "Select a rework target to see the affected downstream steps.")}
         </p>
       </div>
       {error ? (

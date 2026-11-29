@@ -76,18 +76,25 @@ const submit = Effect.gen(function* () {
   const access = yield* authorizeMaterials(input.materialIds);
   return json(yield* (yield* WorkbenchGoals).submit(projectId!, subject, input, access));
 }).pipe(Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }));
-const get = Effect.gen(function* () {
-  yield* WorkbenchActor.WorkbenchActor;
-  const request = yield* HttpServerRequest.HttpServerRequest;
-  if (new URL(request.url, "http://localhost").search)
-    return yield* new GoalError({
-      status: 400,
-      code: "invalid_request",
-      message: "Goal routes do not accept target overrides or query parameters.",
-    });
-  const { projectId, taskId } = yield* HttpRouter.params;
-  return json(yield* (yield* WorkbenchGoals).get(projectId!, taskId!));
-}).pipe(Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }));
+const read = Effect.fn("WorkbenchGoalsHttp.read")(
+  function* (kind: "goal" | "plan") {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    if (new URL(request.url, "http://localhost").search)
+      return yield* new GoalError({
+        status: 400,
+        code: "invalid_request",
+        message: "Goal routes do not accept target overrides or query parameters.",
+      });
+    const { projectId, taskId } = yield* HttpRouter.params;
+    const goals = yield* WorkbenchGoals;
+    return json(
+      kind === "plan"
+        ? yield* goals.pinnedPlan(projectId!, taskId!)
+        : yield* goals.get(projectId!, taskId!),
+    );
+  },
+  Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }),
+);
 const message = Effect.gen(function* () {
   const { subject } = yield* WorkbenchActor.WorkbenchActor;
   const { projectId, taskId } = yield* HttpRouter.params;
@@ -101,12 +108,24 @@ const message = Effect.gen(function* () {
   return json(yield* goals.message(projectId!, taskId!, subject, input, access));
 }).pipe(Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }));
 
+const retryDelivery = Effect.gen(function* () {
+  const { projectId, taskId } = yield* HttpRouter.params;
+  yield* (yield* WorkbenchGoals).retryDelivery(projectId!, taskId!);
+  return json({ taskId }, 202);
+}).pipe(Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }));
+
 export const layer = Layer.mergeAll(
   HttpRouter.addAll([
     HttpRouter.route("POST", "/api/workbench/projects/:projectId/goals", submit),
     HttpRouter.route("POST", "/api/workbench/projects/:projectId/goals/:taskId/messages", message),
+    HttpRouter.route(
+      "POST",
+      "/api/workbench/projects/:projectId/goals/:taskId/result/retry",
+      retryDelivery,
+    ),
   ]).pipe(Layer.provide(layerAuthenticatedExecutionAdmin)),
-  HttpRouter.add("GET", "/api/workbench/projects/:projectId/goals/:taskId", get).pipe(
-    Layer.provide(layerAuthenticatedTaskReader),
-  ),
+  HttpRouter.addAll([
+    HttpRouter.route("GET", "/api/workbench/projects/:projectId/goals/:taskId", read("goal")),
+    HttpRouter.route("GET", "/api/workbench/projects/:projectId/goals/:taskId/plan", read("plan")),
+  ]).pipe(Layer.provide(layerAuthenticatedTaskReader)),
 );

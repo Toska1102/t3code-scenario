@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import type {
   WorkbenchGoalSnapshot,
+  WorkbenchPinnedGoalPlan,
   SubmitWorkbenchGoal,
   SendWorkbenchGoalMessage,
 } from "@t3tools/contracts";
@@ -26,6 +27,10 @@ export class WorkbenchGoals extends Context.Service<
       projectId: string,
       taskId: string,
     ) => Effect.Effect<WorkbenchGoalSnapshot, GoalError>;
+    readonly pinnedPlan: (
+      projectId: string,
+      taskId: string,
+    ) => Effect.Effect<WorkbenchPinnedGoalPlan, GoalError>;
     readonly message: (
       projectId: string,
       taskId: string,
@@ -33,6 +38,7 @@ export class WorkbenchGoals extends Context.Service<
       input: typeof SendWorkbenchGoalMessage.Type,
       access?: { readonly allowMaterials: boolean },
     ) => Effect.Effect<{ taskId: string }, GoalError>;
+    readonly retryDelivery: (projectId: string, taskId: string) => Effect.Effect<void, GoalError>;
     readonly wakePending: Effect.Effect<void>;
     readonly awaitIdle: (taskId: string) => Effect.Effect<void>;
   }
@@ -127,6 +133,7 @@ const make = Effect.gen(function* () {
   yield* wakePending;
   return WorkbenchGoals.of({
     get: execution.get,
+    pinnedPlan: execution.pinnedPlan,
     submit: Effect.fn("WorkbenchGoals.submit")(function* (projectId, actor, input, access) {
       const task = yield* execution.submit(projectId, actor, input, access);
       const state = yield* execution.state(task.taskId);
@@ -141,6 +148,10 @@ const make = Effect.gen(function* () {
         return task;
       },
     ),
+    retryDelivery: Effect.fn("WorkbenchGoals.retryDelivery")(function* (projectId, taskId) {
+      yield* execution.retryDelivery(projectId, taskId);
+      yield* wake(taskId);
+    }),
     wakePending,
     awaitIdle: Effect.fn("WorkbenchGoals.awaitIdle")((taskId) =>
       Effect.suspend(() => {

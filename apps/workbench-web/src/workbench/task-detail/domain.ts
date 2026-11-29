@@ -4,6 +4,8 @@
  * cross-task or cross-step matching may be inferred from timestamps or actors.
  */
 
+import type { TaskDetailStatus } from "@t3tools/contracts";
+
 export type StepStatus = "pending" | "running" | "done" | "failed" | "blocked";
 
 export interface StepNode {
@@ -48,7 +50,7 @@ export interface ConversationDescriptor {
   readonly label: string;
 }
 
-export type TaskStatus = "running" | "awaiting-review" | "done" | "failed";
+export type TaskStatus = TaskDetailStatus;
 
 export type AgentTrailStatus = import("@t3tools/contracts").TaskDetailSnapshot["agentTrail"];
 
@@ -57,6 +59,8 @@ export interface TaskDetailSnapshot {
   readonly title: string;
   readonly status: TaskStatus;
   readonly workflowVersion: string;
+  readonly input?: Readonly<Record<string, string>>;
+  readonly materialIds?: ReadonlyArray<string>;
   readonly completedSteps: number;
   readonly totalSteps: number;
   readonly agentTrail: AgentTrailStatus;
@@ -68,6 +72,7 @@ export interface TaskDetailSnapshot {
 export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
   running: "进行中",
   "awaiting-review": "待评审",
+  "pending-delivery": "待保存正式结果",
   done: "已完成",
   failed: "失败",
 };

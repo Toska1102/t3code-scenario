@@ -32,6 +32,7 @@ const statusLabels: Readonly<Record<string, string>> = {
   waiting_review: "待评审",
   failed: "失败",
   saving: "保存中",
+  pending_delivery: "待保存正式结果",
   completed: "已完成",
   registered: "待执行",
   launched: "执行中",

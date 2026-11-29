@@ -254,6 +254,16 @@ it.each([401, 403, 503])(
 it("keeps an uncertain review decision retryable while refreshing the mounted manual task", async () => {
   window.history.replaceState({}, "", "/#/projects/project-a/tasks/manual-2");
   const decisions: unknown[] = [];
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: { configurable: true, value() {} },
+    close: { configurable: true, value() {} },
+  });
+  using _dialogMethods = {
+    [Symbol.dispose]() {
+      Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
+      Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
+    },
+  };
   using transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const path = String(input);
     if (path.endsWith("/projects/project-a"))
@@ -277,6 +287,15 @@ it("keeps an uncertain review decision retryable while refreshing the mounted ma
     if (path.endsWith("/reviews/decide")) {
       decisions.push(JSON.parse(String(init?.body)));
       throw new TypeError("Review connection lost");
+    }
+    if (path.endsWith("/reviews/draft/1/output"))
+      return Response.json({
+        stepId: "draft", attempt: 1, text: "本次待审草稿",
+        files: [{ materialId: "review-file", name: "待审.txt" }],
+      });
+    if (path.endsWith("/tasks/manual-2/materials/review-file")) {
+      expect(init?.credentials).toBe("include");
+      return new Response("评审附件", { headers: { "content-type": "text/plain" } });
     }
     if (path.endsWith("/review"))
       return Response.json({
@@ -304,7 +323,14 @@ it("keeps an uncertain review decision retryable while refreshing the mounted ma
   });
   await using screen = await renderDom(<ProductApp />);
   const approve = () => screen.container.querySelector<HTMLButtonElement>(".review-approve");
-  await vi.waitFor(() => expect(approve()).not.toBeNull());
+  await vi.waitFor(() => expect(approve()?.disabled).toBe(false));
+  const pendingOutput = screen.container.querySelector('[aria-label="待审产出"]');
+  expect(pendingOutput?.textContent).toContain("本次待审草稿");
+  await act(() => pendingOutput!.querySelector<HTMLButtonElement>("li button")!.click());
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector('dialog[aria-label="待审.txt"]')?.textContent).toContain("评审附件"),
+  );
+  await act(() => screen.container.querySelector<HTMLButtonElement>('dialog button[aria-label="关闭"]')!.click());
   await vi.waitFor(() => expect(screen.container.textContent).toContain("真实执行结果"));
   await act(() => approve()!.click());
   await vi.waitFor(() => expect(screen.container.textContent).toContain("Review connection lost"));
@@ -332,7 +358,12 @@ it("retries durable delivery and opens the saved file read-only through scoped t
     if (path.endsWith("/projects/project-a"))
       return Response.json({ id: "project-a", name: "招聘", teamId: null, workDirectory: null });
     if (path.endsWith("/tasks/manual-2"))
-      return Response.json({ ...task, status: saved ? "done" : "awaiting-review" });
+      return Response.json({
+        ...task,
+        status: saved ? "done" : "pending-delivery",
+        input: { title: "原始申请", resume: "resume-1" },
+        materialIds: ["resume-1"],
+      });
     if (path.endsWith("/tasks")) return Response.json([task]);
     if (path.endsWith("/workflow-version"))
       return Response.json({ workflowVersionId: "hiring/v2", projectId: "project-a", steps: [] });
@@ -343,7 +374,8 @@ it("retries durable delivery and opens the saved file read-only through scoped t
     }
     if (path.endsWith("/result"))
       return Response.json({
-        taskStatus: saved ? "completed" : "pending",
+        taskStatus: saved ? "completed" : "launched",
+        materials: [{ materialId: "resume-1", name: "原始简历.txt" }],
         receipt: {
           projectId: "project-a",
           taskId: "manual-2",
@@ -372,9 +404,14 @@ it("retries durable delivery and opens the saved file read-only through scoped t
   await vi.waitFor(() =>
     expect(button("重试保存结果"), screen.container.textContent ?? "").toBeDefined(),
   );
+  const original = [...screen.container.querySelectorAll("details")].find((entry) =>
+    entry.querySelector("summary")?.textContent === "本次派发材料",
+  )!;
+  expect(original.textContent).toContain("原始申请");
+  expect(original.textContent).toContain("原始简历.txt");
   await act(() => button("重试保存结果")!.click());
   await vi.waitFor(() => expect(screen.container.textContent).toContain("正式初审报告"));
-  await act(() => button("打开")!.click());
+  await act(() => screen.container.querySelector<HTMLButtonElement>('[aria-label="结果"] li button')!.click());
   await vi.waitFor(() =>
     expect(screen.container.querySelector('dialog[aria-label="初审.txt"]')?.textContent).toContain(
       "已保存的正式报告",
