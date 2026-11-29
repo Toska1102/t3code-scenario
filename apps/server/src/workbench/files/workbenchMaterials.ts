@@ -2,11 +2,14 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import { createFileDatabase, writeImmutable } from "./fileDatabase.ts";
 
 import { ChatAttachmentId, type ChatFileAttachment } from "@t3tools/contracts";
 
 import {
   createDeterministicAttachmentId,
+  attachmentFileExtension,
+  resolveAttachmentPath,
   toSafeThreadAttachmentSegment,
 } from "../../attachmentStore.ts";
 
@@ -14,6 +17,8 @@ import {
   WORKBENCH_MATERIAL_DEFAULT_LIMITS,
   materialExtension,
   validateWorkbenchMaterialName,
+  workbenchMaterialMimeType,
+  validateWorkbenchMaterialBytes,
   type WorkbenchMaterialLimits,
 } from "@t3tools/shared/workbenchMaterialsShared";
 
@@ -58,6 +63,8 @@ export type StageWorkbenchMaterialInput = {
   readonly scope: WorkbenchMaterialScope;
   readonly actor: WorkbenchMaterialActor;
   readonly file: { readonly name: string; readonly mimeType: string; readonly bytes: Uint8Array };
+  readonly uploadId?: string;
+  readonly previousMaterialId?: string;
 };
 
 /** Wraps the shared validator to raise the typed server-side error. */
@@ -78,16 +85,24 @@ function requireValidMaterialName(rawName: string, limits: WorkbenchMaterialLimi
  */
 export function createWorkbenchMaterialStore(input: {
   readonly storageRoot: string;
+  readonly attachmentsDir?: string;
   readonly limits?: Partial<WorkbenchMaterialLimits>;
   readonly idGenerator?: () => string;
   readonly now?: () => Date;
 }) {
   const limits: WorkbenchMaterialLimits = { ...WORKBENCH_MATERIAL_DEFAULT_LIMITS, ...input.limits };
   const root = NodePath.resolve(input.storageRoot);
+  const attachmentsDir = input.attachmentsDir ?? NodePath.join(root, "attachments");
   const idGenerator =
     input.idGenerator ?? (() => `${MATERIAL_ID_PREFIX}${NodeCrypto.randomUUID()}`);
   const now = input.now ?? (() => new Date());
-  const materials = new Map<string, WorkbenchMaterial>();
+  const database = createFileDatabase(root);
+
+  function allMaterials(actor: WorkbenchMaterialActor): WorkbenchMaterial[] {
+    requireAdmin(actor);
+    return database.open().prepare("SELECT payload FROM materials WHERE active = 1 AND ready = 1 AND owner_id = ?")
+      .all(actor.kind === "workbench-admin" ? actor.userId : "").map((row) => JSON.parse(String(row.payload)) as WorkbenchMaterial);
+  }
 
   function requireAdmin(actor: WorkbenchMaterialActor): void {
     // First workbench version: every authenticated user is an admin (spec §1 通用交互约定).
@@ -113,38 +128,15 @@ export function createWorkbenchMaterialStore(input: {
     return filePath;
   }
 
-  function writeOnce(filePath: string, bytes: Uint8Array): void {
-    NodeFS.mkdirSync(NodePath.dirname(filePath), { recursive: true });
-    const tempPath = `${filePath}.${NodeCrypto.randomUUID()}.part`;
-    const handle = NodeFS.openSync(tempPath, "wx");
-    try {
-      NodeFS.writeFileSync(handle, bytes);
-    } finally {
-      NodeFS.closeSync(handle);
-    }
-    try {
-      // Hard-link into place: fails when the target already exists, so bytes are write-once.
-      NodeFS.linkSync(tempPath, filePath);
-    } catch {
-      throw new WorkbenchMaterialAccessError("工件已存在，禁止覆盖。");
-    } finally {
-      NodeFS.rmSync(tempPath, { force: true });
-    }
-  }
-
-  function scopeCount(projectId: string): number {
-    let count = 0;
-    for (const material of materials.values()) {
-      if (material.scope.projectId === projectId) count += 1;
-    }
-    return count;
-  }
-
-  function lookupAuthorized(scope: WorkbenchMaterialScope, materialId: string): WorkbenchMaterial {
+  function lookupAuthorized(scope: WorkbenchMaterialScope, materialId: string, actor: WorkbenchMaterialActor, taskId?: string): WorkbenchMaterial {
+    requireAdmin(actor);
     if (!MATERIAL_ID_PATTERN.test(materialId)) {
       throw new WorkbenchMaterialAccessError("非法的材料标识。");
     }
-    const material = materials.get(materialId);
+    const row = database.open().prepare(`SELECT payload FROM materials WHERE id = ? AND owner_id = ? AND ready = 1
+      AND (active = 1 OR EXISTS (SELECT 1 FROM material_pins WHERE material_id = materials.id AND task_id = ? AND project_id = ?))`)
+      .get(materialId, actor.kind === "workbench-admin" ? actor.userId : "", taskId ?? "", scope.projectId);
+    const material = row ? JSON.parse(String(row.payload)) as WorkbenchMaterial : undefined;
     if (!material || material.scope.projectId !== scope.projectId) {
       throw new WorkbenchMaterialAccessError("材料不存在或不在当前范围内。");
     }
@@ -153,6 +145,7 @@ export function createWorkbenchMaterialStore(input: {
 
   return {
     limits,
+    close: database.close,
 
     stage(
       input: StageWorkbenchMaterialInput,
@@ -170,22 +163,47 @@ export function createWorkbenchMaterialStore(input: {
           `文件不能超过 ${Math.floor(limits.maxMaterialBytes / (1024 * 1024))} MiB。`,
         );
       }
-      if (scopeCount(input.scope.projectId) >= limits.maxMaterialsPerScope) {
-        throw new WorkbenchMaterialValidationError("材料数量已达上限。");
+      let mimeType: string;
+      try {
+        mimeType = workbenchMaterialMimeType(name, input.file.mimeType);
+        validateWorkbenchMaterialBytes(name, input.file.bytes);
+      } catch {
+        throw new WorkbenchMaterialValidationError("文件内容或 MIME 类型不合法。");
       }
-      const material: WorkbenchMaterial = {
-        materialId: idGenerator(),
+      if (input.uploadId !== undefined && !/^[A-Za-z0-9_-]{1,128}$/.test(input.uploadId)) throw new WorkbenchMaterialValidationError("非法的上传标识。");
+      const key = input.uploadId === undefined ? undefined : NodeCrypto.createHash("sha256").update(JSON.stringify([input.scope, input.actor, input.uploadId])).digest("hex");
+      const candidate: WorkbenchMaterial = {
+        materialId: key === undefined ? idGenerator() : `wbmat-${key.slice(0,8)}-${key.slice(8,12)}-${key.slice(12,16)}-${key.slice(16,20)}-${key.slice(20,32)}`,
         scope: input.scope,
         name,
-        mimeType: input.file.mimeType,
+        mimeType,
         sizeBytes: input.file.bytes.byteLength,
         digest: NodeCrypto.createHash("sha256").update(input.file.bytes).digest("hex"),
         stagedAt: now().toISOString(),
       };
-      // Bytes land before the record registers: a failed write never leaves a phantom material.
-      const absolutePath = materialPath(material);
-      writeOnce(absolutePath, input.file.bytes);
-      materials.set(material.materialId, material);
+      const absolutePath = materialPath(candidate);
+      const material = database.transaction((connection) => {
+        const existing = connection.prepare("SELECT * FROM materials WHERE id = ?").get(candidate.materialId);
+        if (existing) {
+          const known = JSON.parse(String(existing.payload)) as WorkbenchMaterial;
+          if (existing.active !== 1 || existing.owner_id !== (input.actor.kind === "workbench-admin" ? input.actor.userId : "") || known.scope.projectId !== input.scope.projectId || known.digest !== candidate.digest || known.name !== candidate.name || known.mimeType !== candidate.mimeType) throw new WorkbenchMaterialAccessError("上传标识冲突。");
+          return known;
+        }
+        if (input.previousMaterialId) {
+          lookupAuthorized(input.scope, input.previousMaterialId, input.actor);
+          connection.prepare("INSERT INTO material_replacements VALUES (?, ?)").run(input.previousMaterialId, candidate.materialId);
+        }
+        const count = connection.prepare(`SELECT count(*) AS count FROM materials WHERE project_id = ? AND active = 1 AND id NOT IN (SELECT previous_id FROM material_replacements)`).get(input.scope.projectId);
+        if (Number(count?.count) >= limits.maxMaterialsPerScope) throw new WorkbenchMaterialValidationError("材料数量已达上限。");
+        connection.prepare("INSERT INTO materials VALUES (?, ?, ?, 1, 0, ?)").run(candidate.materialId, input.scope.projectId, input.actor.kind === "workbench-admin" ? input.actor.userId : "", JSON.stringify(candidate));
+        return candidate;
+      });
+      writeImmutable(absolutePath, input.file.bytes);
+      database.transaction((connection) => {
+        connection.prepare("UPDATE materials SET ready = 1 WHERE id = ?").run(material.materialId);
+        connection.prepare("UPDATE materials SET active = 0 WHERE id IN (SELECT previous_id FROM material_replacements WHERE material_id = ?)").run(material.materialId);
+        connection.prepare("DELETE FROM material_replacements WHERE material_id = ?").run(material.materialId);
+      });
       return { ...material, absolutePath };
     },
 
@@ -194,7 +212,7 @@ export function createWorkbenchMaterialStore(input: {
       actor: WorkbenchMaterialActor,
     ): ReadonlyArray<WorkbenchMaterial> {
       requireAdmin(actor);
-      return [...materials.values()].filter(
+      return allMaterials(actor).filter(
         (material) => material.scope.projectId === scope.projectId,
       );
     },
@@ -205,7 +223,7 @@ export function createWorkbenchMaterialStore(input: {
       readonly materialId: string;
     }): WorkbenchMaterialRead {
       requireAdmin(input.actor);
-      const material = lookupAuthorized(input.scope, input.materialId);
+      const material = lookupAuthorized(input.scope, input.materialId, input.actor);
       const filePath = materialPath(material);
       let bytes: Buffer;
       try {
@@ -226,9 +244,8 @@ export function createWorkbenchMaterialStore(input: {
       readonly materialId: string;
     }): void {
       requireAdmin(input.actor);
-      const material = lookupAuthorized(input.scope, input.materialId);
-      NodeFS.rmSync(materialPath(material), { force: true });
-      materials.delete(material.materialId);
+      const material = lookupAuthorized(input.scope, input.materialId, input.actor);
+      database.open().prepare("UPDATE materials SET active = 0 WHERE id = ?").run(material.materialId);
     },
 
     /**
@@ -242,11 +259,31 @@ export function createWorkbenchMaterialStore(input: {
       readonly stagedMaterialId: string;
     }): void {
       requireAdmin(input.actor);
-      const previous = lookupAuthorized(input.scope, input.previousMaterialId);
-      const staged = lookupAuthorized(input.scope, input.stagedMaterialId);
-      NodeFS.rmSync(materialPath(previous), { force: true });
-      materials.delete(previous.materialId);
-      materials.set(staged.materialId, staged);
+      const previous = lookupAuthorized(input.scope, input.previousMaterialId, input.actor);
+      lookupAuthorized(input.scope, input.stagedMaterialId, input.actor);
+      if (input.previousMaterialId === input.stagedMaterialId) return;
+      database.open().prepare("UPDATE materials SET active = 0 WHERE id = ?").run(previous.materialId);
+    },
+
+    pin(input: { readonly scope: WorkbenchMaterialScope; readonly actor: WorkbenchMaterialActor; readonly taskId: string; readonly materialIds: readonly string[] }): void {
+      requireAdmin(input.actor);
+      if (!/^[A-Za-z0-9_-]{1,128}$/.test(input.taskId)) throw new WorkbenchMaterialValidationError("非法的任务标识。");
+      database.transaction((connection) => {
+        for (const materialId of input.materialIds) {
+          lookupAuthorized(input.scope, materialId, input.actor, input.taskId);
+          connection.prepare("INSERT OR IGNORE INTO material_pins VALUES (?, ?, ?)").run(input.scope.projectId, input.taskId, materialId);
+        }
+      });
+    },
+
+    readForTask(input: { readonly scope: WorkbenchMaterialScope; readonly actor: WorkbenchMaterialActor; readonly taskId: string; readonly materialId: string }): WorkbenchMaterialRead {
+      const pinned = database.open().prepare("SELECT 1 FROM material_pins WHERE project_id = ? AND task_id = ? AND material_id = ?").get(input.scope.projectId, input.taskId, input.materialId);
+      if (!pinned) throw new WorkbenchMaterialAccessError("材料不在当前任务内。");
+      const material = lookupAuthorized(input.scope, input.materialId, input.actor, input.taskId);
+      const absolutePath = materialPath(material);
+      const bytes = new Uint8Array(NodeFS.readFileSync(absolutePath));
+      if (NodeCrypto.createHash("sha256").update(bytes).digest("hex") !== material.digest) throw new WorkbenchMaterialAccessError("工件摘要不一致。");
+      return { ...material, absolutePath, bytes };
     },
 
     /** Real T3 attachment handoff: a wire-valid `ChatFileAttachment` for a T3 thread. */
@@ -268,13 +305,17 @@ export function createWorkbenchMaterialStore(input: {
       if (!attachmentId) {
         throw new WorkbenchMaterialValidationError("无法生成附件标识。");
       }
-      return {
+      const attachment: ChatFileAttachment = {
         type: "file",
-        id: ChatAttachmentId.make(attachmentId),
+        id: ChatAttachmentId.make(`${attachmentId}-${attachmentFileExtension(read.name).slice(1)}`),
         name: read.name,
         mimeType: read.mimeType,
         sizeBytes: read.sizeBytes,
       };
+      const path = resolveAttachmentPath({ attachmentsDir, attachment });
+      if (!path) throw new WorkbenchMaterialAccessError("无法解析附件路径。");
+      writeImmutable(path, read.bytes);
+      return attachment;
     },
   };
 }

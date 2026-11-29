@@ -1,6 +1,3 @@
-import { msg } from "gt-react";
-
-import { m } from "../../../i18n/messages";
 
 export type ResultPanelTaskStatus =
   | "running"
@@ -72,14 +69,14 @@ export function deriveResultPanelState(input: ResultPanelInput): ResultPanelStat
     // A completed status can never rest on a pending delivery; keep the retry affordance.
     return {
       kind: "pending-delivery",
-      failureReason: receipt.failureReason ?? m(msg("结果保存失败。")),
+      failureReason: receipt.failureReason ?? "结果保存失败。",
       retry: { deliveryId: receipt.deliveryId, summary: receipt.summary },
     };
   }
   if (input.taskStatus === "completed" && receipt?.state === "saved") {
     return {
       kind: "completed",
-      statusLabel: m(msg("已完成")),
+      statusLabel: "已完成",
       summary: receipt.summary,
       text: receipt.text,
       files: receipt.files,

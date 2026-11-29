@@ -1,5 +1,3 @@
-import { msg } from "gt-react";
-
 import {
   WORKBENCH_MATERIAL_DEFAULT_LIMITS,
   materialExtension,
@@ -7,7 +5,6 @@ import {
   type WorkbenchMaterialLimits,
 } from "@t3tools/shared/workbenchMaterialsShared";
 
-import { m } from "../../../i18n/messages";
 
 export type MaterialsDraftItem = {
   readonly localId: string;
@@ -59,20 +56,16 @@ export function createMaterialsDraftController(input?: {
     try {
       validateWorkbenchMaterialName(file.name, limits);
     } catch (error) {
-      return error instanceof Error ? error.message : m(msg("文件名不合法。"));
+      return error instanceof Error ? error.message : "文件名不合法。";
     }
     if (materialExtension(file.name, limits) === null) {
-      return m(msg("不支持的文件类型。"));
+      return "不支持的文件类型。";
     }
     if (file.size === 0) {
-      return m(msg("文件内容不能为空。"));
+      return "文件内容不能为空。";
     }
     if (file.size > limits.maxMaterialBytes) {
-      return m(
-        msg("文件不能超过 {maxMiB} MiB。", {
-          maxMiB: Math.floor(limits.maxMaterialBytes / (1024 * 1024)),
-        }),
-      );
+      return `文件不能超过 ${Math.floor(limits.maxMaterialBytes / (1024 * 1024))} MiB。`;
     }
     return "";
   }

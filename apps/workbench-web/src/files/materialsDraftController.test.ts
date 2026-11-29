@@ -20,6 +20,19 @@ function items(
 }
 
 describe("materialsDraftController", () => {
+  it("keeps a stable snapshot and retries failed uploads with the same id", async () => {
+    const controller = createMaterialsDraftController();
+    expect(controller.getState()).toBe(controller.getState());
+    controller.addFiles([textFile("notes.txt")]);
+    const first = items(controller)[0]!;
+    await controller.upload(async () => { throw new Error("offline"); });
+    controller.retry(first.localId);
+    await controller.upload(async (item) => {
+      expect(item.localId).toBe(first.localId);
+      return { materialId: "wbmat-retry" };
+    });
+    expect(items(controller)[0]?.status).toBe("uploaded");
+  });
   it("adds valid files to the in-memory draft with per-item status", () => {
     const controller = createMaterialsDraftController();
     controller.addFiles([pdfFile("简历.pdf"), textFile("说明.txt")]);
