@@ -359,6 +359,95 @@ describe("OrganizationDialog (画板 01.02)", () => {
     expect(() => getByRole(container, "button", { name: "删除" })).toThrow();
   });
 
+  it.each(["existing leaf", "new leaf", "new manager"])(
+    "restores adjacent parents after clearing them and failing validation on a %s",
+    async (kind) => {
+      const user = userEvent.setup();
+      const organization = boardOrganization();
+      organization.nodes.find((node) => node.id === "ta")!.parentIds = ["ssc", "td"];
+      const props = await renderDialog({ organization });
+      const initialSelection = kind === "existing leaf" ? "ta" : kind === "new leaf" ? "ssc" : "hr";
+      await act(() => user.click(getByTestIdInternal(initialSelection)));
+      if (kind !== "existing leaf") {
+        await act(() => user.click(getByRole(container, "button", { name: "添加节点" })));
+      }
+      const selected = container.querySelector('[data-node-id][aria-pressed="true"]')!;
+      const selectedId = selected.getAttribute("data-node-id")!;
+      const parents = getByRole(container, "listbox", { name: "汇报给" }) as HTMLSelectElement;
+      const originalParents = kind === "new manager" ? ["hr"] : ["td", "ssc"];
+      await act(() => user.selectOptions(parents, originalParents));
+      const adjacentOptions = Array.from(parents.options, (option) => option.value);
+      await act(() => user.deselectOptions(parents, originalParents));
+      await act(() => user.click(getByRole(container, "button", { name: "保存团队" })));
+      expect(props.onSave).not.toHaveBeenCalled();
+      expect(getByRole(container, "list", { name: "节点校验问题" })).toBeTruthy();
+      expect(getByTestIdInternal(selectedId).getAttribute("aria-pressed")).toBe("true");
+      expect(Array.from(parents.options, (option) => option.value)).toEqual(adjacentOptions);
+      expect(adjacentOptions).not.toContain(selectedId);
+      expect(adjacentOptions).not.toContain("onboard");
+      if (kind !== "new manager") {
+        expect(adjacentOptions).not.toContain("hr");
+        await act(() => user.click(getByRole(container, "button", { name: "添加节点" })));
+        expect(
+          within(container).getByText("第三层节点下不能再添加，请选择其他上级节点"),
+        ).toBeTruthy();
+      }
+      await act(() => user.click(getByTestIdInternal("hr")));
+      await act(() => user.click(getByTestIdInternal(selectedId)));
+      const restoredParents = getByRole(container, "listbox", {
+        name: "汇报给",
+      }) as HTMLSelectElement;
+      await act(() => user.selectOptions(restoredParents, originalParents));
+      await act(() => user.click(getByRole(container, "button", { name: "保存团队" })));
+      expect(props.onSave).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          organization: expect.objectContaining({
+            nodes: expect.arrayContaining([
+              expect.objectContaining({ id: selectedId, parentIds: originalParents }),
+            ]),
+          }),
+        }),
+      );
+    },
+  );
+
+  it.each([
+    {
+      selectedId: "ta",
+      originalParent: "ssc",
+      invalidParent: "hr",
+      issue: "节点只能汇报给相邻上层的节点",
+    },
+    {
+      selectedId: "ssc",
+      originalParent: "hr",
+      invalidParent: "ta",
+      issue: "汇报关系不能成环",
+    },
+  ])(
+    "blocks saving a repaired draft with an injected $invalidParent parent",
+    async ({ selectedId, originalParent, invalidParent, issue }) => {
+      const user = userEvent.setup();
+      const props = await renderDialog();
+      await act(() => user.click(getByTestIdInternal(selectedId)));
+      const parents = getByRole(container, "listbox", { name: "汇报给" }) as HTMLSelectElement;
+      await act(() => user.deselectOptions(parents, [originalParent]));
+      await act(() => user.click(getByRole(container, "button", { name: "保存团队" })));
+      await act(() => user.selectOptions(parents, [originalParent]));
+      expect(Array.from(parents.options, (option) => option.value)).not.toContain(invalidParent);
+      const option = document.createElement("option");
+      option.value = invalidParent;
+      parents.appendChild(option);
+      await act(() => user.selectOptions(parents, [originalParent, invalidParent]));
+      await act(() => user.click(getByRole(container, "button", { name: "保存团队" })));
+      expect(props.onSave).not.toHaveBeenCalled();
+      expect(props.onClose).not.toHaveBeenCalled();
+      expect(
+        within(getByRole(container, "list", { name: "校验问题" })).getByText(issue),
+      ).toBeTruthy();
+    },
+  );
+
   it("keeps the draft on invalid YAML import and applies after preview on success", async () => {
     const user = userEvent.setup();
     await renderDialog();

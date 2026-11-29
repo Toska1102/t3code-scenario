@@ -152,6 +152,9 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
     onClose,
   } = props;
   const [draft, setDraft] = useState<OrganizationDraft>(props.organization);
+  const [parentLayerHints, setParentLayerHints] = useState(() =>
+    organizationLayers(props.organization),
+  );
   const [ruleDrafts, setRuleDrafts] = useState<Record<string, { text: string; error?: string }>>(
     {},
   );
@@ -273,12 +276,12 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
 
   const addNode = () => {
     const parent = selected ?? root;
-    if (parent) {
-      const parentLayer = layers.get(parent.id) ?? 1;
-      if (parentLayer >= MAX_LAYERS) {
-        setLayerHint(true);
-        return;
-      }
+    const parentLayer = parent
+      ? (layers.get(parent.id) ?? parentLayerHints.get(parent.id) ?? 1)
+      : 0;
+    if (parentLayer >= MAX_LAYERS) {
+      setLayerHint(true);
+      return;
     }
     setLayerHint(false);
     const node: OrgNode = {
@@ -294,6 +297,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
       tokenLimit: null,
       models: [],
     };
+    setParentLayerHints((current) => new Map([...current, ...layers, [node.id, parentLayer + 1]]));
     setDraft((current) => ({
       rootNodeId: current.nodes.length === 0 ? node.id : current.rootNodeId,
       nodes: [...current.nodes, node],
@@ -304,6 +308,9 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
   };
 
   const updateNode = (nodeId: string, patch: Partial<OrgNode>) => {
+    if (patch.parentIds) {
+      setParentLayerHints((current) => new Map([...current, ...layers]));
+    }
     setDraft((current) => ({
       ...current,
       nodes: current.nodes.map((n) => (n.id === nodeId ? { ...n, ...patch } : n)),
@@ -423,6 +430,9 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
     if (!latest || !recovery) return;
     const next = preferLocal ? rebaseOrganization(base, edited, latest, true) : recovery;
     setBase(latest);
+    setParentLayerHints(
+      (current) => new Map([...current, ...organizationLayers(latest.organization)]),
+    );
     setDraft(next.organization);
     setTeamName(next.team.name);
     setTeamDescription(next.team.description);
@@ -512,12 +522,13 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
     }
   };
 
-  const parentCandidates = selected
-    ? draft.nodes.filter(
-        (n) =>
-          n.id !== selected.id && (layers.get(n.id) ?? 0) === (layers.get(selected.id) ?? 0) - 1,
-      )
-    : [];
+  const selectedLayer = selected
+    ? (layers.get(selected.id) ?? parentLayerHints.get(selected.id))
+    : undefined;
+  const parentCandidates =
+    selected && selectedLayer !== undefined
+      ? draft.nodes.filter((n) => n.id !== selected.id && layers.get(n.id) === selectedLayer - 1)
+      : [];
 
   const inputStyle: React.CSSProperties = {
     width: "100%",
@@ -1562,6 +1573,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
                 type="button"
                 onClick={() => {
                   setDraft(importPreview.organization);
+                  setParentLayerHints(organizationLayers(importPreview.organization));
                   setRuleDrafts({});
                   setTeamName(importPreview.team.name);
                   setTeamDescription(importPreview.team.description);

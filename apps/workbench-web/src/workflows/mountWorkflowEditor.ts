@@ -169,10 +169,11 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
   document.addEventListener("keydown", onKeyDown);
 
   const invalidFieldKeys = new WeakMap<WorkflowDraft["inputFields"][number], string>();
-  let blockedConnection: DependencyEdge | undefined;
+  let blockedConnection: (DependencyEdge & { steps: WorkflowDraft["steps"] }) | undefined;
   const render = (): void => {
     if (destroyed) return;
-    blockedConnection = undefined;
+    if (blockedConnection?.steps !== controller.getState().draft.steps)
+      blockedConnection = undefined;
     const controls = Array.from(
       container.querySelectorAll("input, textarea, select, button, [tabindex='0']"),
     );
@@ -825,7 +826,7 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
       pendingFrom = null;
       const blocked = controller.connectSteps(from, toStepId);
       if (blocked) {
-        blockedConnection = { from, to: toStepId };
+        blockedConnection = { from, to: toStepId, steps: state.draft.steps };
         canvas.title = blocked;
       } else {
         blockedConnection = undefined;
