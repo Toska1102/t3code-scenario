@@ -95,7 +95,8 @@ export const make = Effect.gen(function* () {
             instance === undefined ||
             !instance.enabled ||
             !instance.installed ||
-            instance.auth.status !== "authenticated" ||
+            instance.auth.status === "unauthenticated" ||
+            (instance.auth.status === "unknown" && instance.status !== "ready") ||
             instance.status === "error" ||
             instance.status === "disabled" ||
             instance.availability === "unavailable"

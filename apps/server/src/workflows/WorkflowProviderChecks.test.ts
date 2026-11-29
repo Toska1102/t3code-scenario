@@ -56,7 +56,10 @@ const input = {
 
 it.effect("refuses an unavailable pinned instance even without hard limits", () =>
   Effect.gen(function* () {
-    const checks = yield* WorkflowProviderChecks.make;
+    const current = yield* Ref.make<ReadonlyArray<ServerProvider>>([]);
+    const checks = yield* WorkflowProviderChecks.make.pipe(
+      Effect.provide(Layer.mock(ProviderRegistry)({ getProviders: Ref.get(current) })),
+    );
     const agents = checks.guard(
       WorkflowAgents.of({
         start: () => Effect.die("an unavailable instance must not start"),
@@ -64,12 +67,48 @@ it.effect("refuses an unavailable pinned instance even without hard limits", () 
         interrupt: () => Effect.succeed("ended"),
       }),
     );
-    const blocked = yield* agents.start({ ...input, limits: undefined }).pipe(Effect.flip);
-    assert.include(blocked.reason, "instance_unavailable");
+    for (const instances of [
+      [],
+      [{ ...provider, enabled: false }],
+      [{ ...provider, installed: false }],
+      [{ ...provider, auth: { status: "unauthenticated" as const } }],
+      [{ ...provider, status: "warning" as const, auth: { status: "unknown" as const } }],
+      [{ ...provider, status: "error" as const }],
+      [{ ...provider, status: "disabled" as const }],
+      [{ ...provider, availability: "unavailable" as const }],
+    ]) {
+      yield* Ref.set(current, instances);
+      const blocked = yield* agents.start({ ...input, limits: undefined }).pipe(Effect.flip);
+      assert.include(blocked.reason, "instance_unavailable");
+    }
+  }),
+);
+
+it.effect("starts ready instances with unknown auth when no hard limits are requested", () =>
+  Effect.gen(function* () {
+    const checks = yield* WorkflowProviderChecks.make;
+    let starts = 0;
+    const turn = { threadId: "thread-1", turnId: "turn-1" };
+    const agents = checks.guard(
+      WorkflowAgents.of({
+        start: () =>
+          Effect.sync(() => {
+            starts += 1;
+            return turn;
+          }),
+        result: () => Effect.succeed({ ending: "completed", detail: "", reply: "done" }),
+        interrupt: () => Effect.succeed("ended"),
+      }),
+    );
+    for (const thread of [undefined, "existing-thread"]) {
+      const request = { ...input, limits: undefined, thread };
+      assert.strictEqual(yield* agents.start(request), turn);
+    }
+    assert.equal(starts, 2);
   }).pipe(
     Effect.provide(
       Layer.mock(ProviderRegistry)({
-        getProviders: Effect.succeed([{ ...provider, enabled: false }]),
+        getProviders: Effect.succeed([{ ...provider, auth: { status: "unknown" } }]),
       }),
     ),
   ),
