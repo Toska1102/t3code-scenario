@@ -397,6 +397,11 @@ it.effect("reads only the pinned leaf attempt and independently reports unavaila
       activities: [{ stepId: "leaf", actor: "T3" }],
     });
     for (const suffix of ["messages", "activity"]) {
+      expect((await send(handler, "GET", `${stepPath}/${suffix}?expectedAttempt=1`, admin)).status).toBe(409);
+      expect((await send(handler, "GET", `${stepPath}/${suffix}?expectedAttempt=2`, admin)).status).toBe(200);
+      for (const invalid of ["0", "-1", "1.5", "nope"]) {
+        expect((await send(handler, "GET", `${stepPath}/${suffix}?expectedAttempt=${invalid}`, admin)).status).toBe(400);
+      }
       for (const query of ["threadId=private-root", "projectId=other-project", "attempt=3", "environmentId=other"]) {
         expect((await send(handler, "GET", `${stepPath}/${suffix}?${query}`, admin)).status).toBe(400);
       }

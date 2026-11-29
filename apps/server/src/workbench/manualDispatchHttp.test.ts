@@ -393,6 +393,7 @@ const harness = Effect.fnUntraced(function* (
       SecureRandom.layerWebCrypto,
       Layer.succeed(WorkbenchWorkflows.WorkflowDatabase, { db }),
       Layer.succeed(GoalProject, {
+        find: () => Effect.succeed(ProjectId.make("native-project")),
         resolve: (projectId, directory, title) =>
           Effect.sync(() => {
             options.onResolve?.();

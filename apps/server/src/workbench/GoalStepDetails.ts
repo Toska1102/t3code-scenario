@@ -6,8 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-import { ServerConfig } from "../config.ts";
-import { goalNativeProjectId } from "./goalProjectLocation.ts";
+import { GoalProject } from "./goalProjectLocation.ts";
 import { GoalDatabase, GoalError, openGoalStore } from "./WorkbenchGoalStore.ts";
 import * as TaskDetailThreads from "./TaskDetailThreads.ts";
 
@@ -30,17 +29,20 @@ export class GoalStepDetails extends Context.Service<
 
 const missing = () =>
   new GoalError({ status: 404, code: "not_found", message: "Goal step not found in this project." });
-const unavailable = () =>
-  new GoalError({ status: 503, code: "history_unavailable", message: "内部线程记录暂不可用，请重试。" });
+const unavailable = (cause?: unknown) =>
+  new GoalError({ status: 503, code: "history_unavailable", message: "内部线程记录暂不可用，请重试。", cause });
 const encodeBinding = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 const make = Effect.gen(function* () {
   const { database } = yield* GoalDatabase;
-  const { stateDir } = yield* ServerConfig;
+  const projects = yield* GoalProject;
   const threads = yield* TaskDetailThreads.TaskDetailThreads;
   const store = yield* Effect.try({ try: () => openGoalStore(database), catch: unavailable });
   const readStep = Effect.fn("GoalStepDetails.readStep")(function* (projectId: string, taskId: string, stepId: string) {
-    const goal = yield* Effect.try({ try: () => store.get(taskId), catch: missing });
+    const goal = yield* Effect.try({
+      try: () => store.get(taskId),
+      catch: (cause) => cause instanceof GoalError ? cause : unavailable(cause),
+    });
     if (goal.projectId !== projectId) return yield* missing();
     const step = goal.steps.find((entry) => entry.id === stepId);
     if (!step) return yield* missing();
@@ -78,8 +80,12 @@ const make = Effect.gen(function* () {
         return { messages: [], nextCursor: null };
       }
       if (!goal.executionContext) return yield* unavailable();
+      const nativeProjectId = yield* projects.find(goal.projectId, goal.executionContext.project).pipe(
+        Effect.mapError(unavailable),
+      );
+      if (!nativeProjectId) return yield* unavailable();
       const target = {
-        projectId: goalNativeProjectId(stateDir, projectId, goal.executionContext.project),
+        projectId: nativeProjectId,
         threadId: saved.activity.turn.threadId,
         environmentId: saved.activity.turn.environment ?? null,
       };

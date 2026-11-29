@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Layer from "effect/Layer";
 import * as Context from "effect/Context";
+import * as Option from "effect/Option";
 import { ServerConfig } from "../config.ts";
 import * as FileSystem from "effect/FileSystem";
 import { ProjectOperationError, ProjectService } from "../project/ProjectService.ts";
@@ -27,6 +28,10 @@ export function goalNativeProjectId(stateDir: string, projectId: string, directo
 export class GoalProject extends Context.Service<
   GoalProject,
   {
+    readonly find: (
+      projectId: string,
+      directory: string | null,
+    ) => Effect.Effect<ProjectId | undefined, ProjectOperationError>;
     readonly resolve: (
       projectId: string,
       directory: string | null,
@@ -42,6 +47,11 @@ export const layer = Layer.effect(
     const projects = yield* ProjectService;
     const fs = yield* FileSystem.FileSystem;
     return GoalProject.of({
+      find: Effect.fn("GoalProject.find")(function* (projectId, directory) {
+        const location = goalProjectLocation(stateDir, projectId, directory);
+        const project = yield* projects.getByWorkspaceRoot(location.workspaceRoot);
+        return Option.isSome(project) ? project.value.id : undefined;
+      }),
       resolve: Effect.fn("GoalProject.resolve")(function* (projectId, directory, title) {
         const location = goalProjectLocation(stateDir, projectId, directory);
         if (location.createWorkspaceRootIfMissing) {

@@ -285,12 +285,11 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
     },
     leafActivity(taskId: string, stepId: string, attempt: number) {
       const prefix = `leaf/${stepId}/${attempt}/`;
-      const rows = database
+      const row = database
         .prepare(
-          "SELECT activity_key, snapshot FROM workbench_goal_activities WHERE task_id = ? ORDER BY rowid DESC",
+          "SELECT activity_key, snapshot FROM workbench_goal_activities WHERE task_id = ? AND activity_key >= ? AND activity_key < ? ORDER BY rowid DESC LIMIT 1",
         )
-        .all(taskId) as Array<{ activity_key: string; snapshot: string }>;
-      const row = rows.find((entry) => entry.activity_key.startsWith(prefix));
+        .get(taskId, prefix, `${prefix.slice(0, -1)}0`) as { activity_key: string; snapshot: string } | undefined;
       return row
         ? { key: row.activity_key, activity: JSON.parse(row.snapshot) as GoalActivity }
         : undefined;

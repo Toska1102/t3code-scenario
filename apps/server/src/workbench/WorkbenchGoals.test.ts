@@ -155,6 +155,7 @@ const withGoals = <Value, Error>(
             Layer.provideMerge(fileLayer),
             Layer.provide(
               Layer.succeed(GoalProject, {
+                find: () => Effect.succeed(ProjectId.make("t3-project-1")),
                 resolve:
                   typeof storageRoot === "function"
                     ? storageRoot

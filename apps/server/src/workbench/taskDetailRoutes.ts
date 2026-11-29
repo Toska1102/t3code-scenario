@@ -7,13 +7,13 @@ import * as WorkflowStore from "../workflows/WorkflowStore.ts";
 import * as GoalStepDetails from "./GoalStepDetails.ts";
 import * as GoalStepRoutes from "./goalStepRoutes.ts";
 import { layerDatabase } from "./WorkbenchGoalStore.ts";
+import * as GoalProject from "./goalProjectLocation.ts";
 
 export const layer = Layer.mergeAll(TaskDetailHttp.layer, GoalStepRoutes.layer.pipe(
-  Layer.provide(GoalStepDetails.layer.pipe(Layer.provide(layerDatabase))),
+  Layer.provide(GoalStepDetails.layer.pipe(Layer.provide(layerDatabase), Layer.provide(GoalProject.layer))),
 )).pipe(
   Layer.provide(
     TaskDetail.layer.pipe(
-      Layer.provide(TaskDetailThreads.layer),
       Layer.provide(WorkflowStore.layer),
     ),
   ),
