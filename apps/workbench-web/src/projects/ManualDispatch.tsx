@@ -472,7 +472,13 @@ function DispatchForm({
     );
     const next = {
       storageKey,
-      pendingKeys: [...new Set([...(previous?.pendingKeys ?? []), storageKey])],
+      pendingKeys: [
+        ...new Set([
+          ...(previous?.pendingKeys ?? []),
+          storageKey,
+          ...(legacyKey ? [legacyKey] : []),
+        ]),
+      ],
       fields: form.fields,
       values,
       materials,
