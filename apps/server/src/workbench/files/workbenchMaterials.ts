@@ -3,7 +3,11 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { createFileDatabase, writeImmutable } from "./fileDatabase.ts";
-import { workbenchFileOwnerId } from "./fileOwner.ts";
+import {
+  WORKBENCH_ADMIN_SESSION_SUBJECTS,
+  WORKBENCH_ENVIRONMENT_ADMIN,
+  workbenchFileOwnerId,
+} from "./fileOwner.ts";
 
 import { ChatAttachmentId, type ChatFileAttachment } from "@t3tools/contracts";
 
@@ -193,17 +197,24 @@ export function createWorkbenchMaterialStore(input: {
       }
       if (input.uploadId !== undefined && !/^[A-Za-z0-9_-]{1,128}$/.test(input.uploadId))
         throw new WorkbenchMaterialValidationError("非法的上传标识。");
-      const key =
+      const uploadActors =
+        input.actor.kind === "workbench-admin" && input.actor.userId === WORKBENCH_ENVIRONMENT_ADMIN
+          ? [
+              input.actor,
+              ...WORKBENCH_ADMIN_SESSION_SUBJECTS.map((userId) => ({ ...input.actor, userId })),
+            ]
+          : [input.actor];
+      const candidateIds =
         input.uploadId === undefined
-          ? undefined
-          : NodeCrypto.createHash("sha256")
-              .update(JSON.stringify([input.scope, input.actor, input.uploadId]))
-              .digest("hex");
+          ? [idGenerator()]
+          : uploadActors.map((actor) => {
+              const key = NodeCrypto.createHash("sha256")
+                .update(JSON.stringify([input.scope, actor, input.uploadId]))
+                .digest("hex");
+              return `wbmat-${key.slice(0, 8)}-${key.slice(8, 12)}-${key.slice(12, 16)}-${key.slice(16, 20)}-${key.slice(20, 32)}`;
+            });
       const candidate: WorkbenchMaterial = {
-        materialId:
-          key === undefined
-            ? idGenerator()
-            : `wbmat-${key.slice(0, 8)}-${key.slice(8, 12)}-${key.slice(12, 16)}-${key.slice(16, 20)}-${key.slice(20, 32)}`,
+        materialId: candidateIds[0]!,
         scope: input.scope,
         name,
         mimeType,
@@ -211,12 +222,11 @@ export function createWorkbenchMaterialStore(input: {
         digest: NodeCrypto.createHash("sha256").update(input.file.bytes).digest("hex"),
         stagedAt: now().toISOString(),
       };
-      const absolutePath = materialPath(candidate);
+      const candidatePath = materialPath(candidate);
       return database.transaction((connection) => {
         let material = candidate;
-        const existing = connection
-          .prepare("SELECT * FROM materials WHERE id = ?")
-          .get(candidate.materialId);
+        const find = connection.prepare("SELECT * FROM materials WHERE id = ?");
+        const existing = candidateIds.map((id) => find.get(id)).find((row) => row !== undefined);
         if (existing) {
           const known = JSON.parse(String(existing.payload)) as WorkbenchMaterial;
           if (
@@ -253,6 +263,7 @@ export function createWorkbenchMaterialStore(input: {
               JSON.stringify(candidate),
             );
         }
+        const absolutePath = material === candidate ? candidatePath : materialPath(material);
         writeImmutable(absolutePath, input.file.bytes);
         connection.prepare("UPDATE materials SET ready = 1 WHERE id = ?").run(material.materialId);
         connection

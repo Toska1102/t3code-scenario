@@ -94,7 +94,8 @@ describe("workbench file HTTP", () => {
           }),
         );
         expect(upload.status).toBe(201);
-        materialId = (await upload.json()).material.materialId;
+        materialId = ((await upload.json()) as { material: { materialId: string } }).material
+          .materialId;
         expect(
           (
             await desktop.handler(
@@ -137,7 +138,9 @@ describe("workbench file HTTP", () => {
       const browser = openHandler(root, "one-time-token", "desktop-bootstrap");
       try {
         const list = await browser.handler(new Request(`${base}/materials`, { headers }));
-        expect((await list.json()).materials).toMatchObject([{ materialId }]);
+        expect(((await list.json()) as { materials: unknown[] }).materials).toMatchObject([
+          { materialId },
+        ]);
         const read = await browser.handler(
           new Request(`${base}/tasks/task-1/materials/${materialId}`, { headers }),
         );

@@ -2,9 +2,9 @@
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import NodeFileSystem from "node:fs";
-import { syncBuiltinESMExports } from "node:module";
+import * as NodeModule from "node:module";
 import * as NodeSqlite from "node:sqlite";
+import * as NodeCrypto from "node:crypto";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 import * as Schema from "effect/Schema";
@@ -40,6 +40,57 @@ function stageResume(store: ReturnType<typeof createWorkbenchMaterialStore>, nam
 }
 
 describe("WorkbenchMaterialStore.stage", () => {
+  it.each(["desktop-bootstrap", "one-time-token"])(
+    "preserves an existing upload key when migrating the %s owner",
+    (subject) => {
+      const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "wb-legacy-key-"));
+      const actor = { kind: "workbench-admin", userId: subject } as const;
+      const uploadId = "existing-upload";
+      const key = NodeCrypto.createHash("sha256")
+        .update(JSON.stringify([PROJECT, actor, uploadId]))
+        .digest("hex");
+      const materialId = `wbmat-${key.slice(0, 8)}-${key.slice(8, 12)}-${key.slice(12, 16)}-${key.slice(16, 20)}-${key.slice(20, 32)}`;
+      const options = { storageRoot: root, limits: { maxMaterialsPerScope: 1 } };
+      const first = createWorkbenchMaterialStore({ ...options, idGenerator: () => materialId });
+      const file = {
+        name: "notes.txt",
+        mimeType: "text/plain",
+        bytes: new TextEncoder().encode("notes"),
+      };
+      try {
+        const original = first.stage({ scope: PROJECT, actor, file });
+        first.close();
+        const legacy = new NodeSqlite.DatabaseSync(NodePath.join(root, "files.sqlite"));
+        try {
+          legacy.prepare("UPDATE materials SET owner_id = ?").run(subject);
+        } finally {
+          legacy.close();
+        }
+        const reopened = createWorkbenchMaterialStore(options);
+        try {
+          const browser = { kind: "workbench-admin", userId: "one-time-token" } as const;
+          expect(reopened.stage({ scope: PROJECT, actor: browser, file, uploadId })).toEqual(
+            original,
+          );
+          expect(reopened.list(PROJECT, browser)).toHaveLength(1);
+          expect(() =>
+            reopened.stage({
+              scope: PROJECT,
+              actor: browser,
+              uploadId,
+              file: { ...file, bytes: new TextEncoder().encode("changed notes") },
+            }),
+          ).toThrow("上传标识冲突。");
+        } finally {
+          reopened.close();
+        }
+      } finally {
+        first.close();
+        NodeFS.rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   it.each([
     { replacement: false, uploadId: "fresh-upload" },
     { replacement: true, uploadId: "fresh-upload" },
@@ -60,13 +111,14 @@ describe("WorkbenchMaterialStore.stage", () => {
       };
       try {
         {
-          using failure = vi.spyOn(NodeFileSystem, "writeFileSync").mockImplementationOnce(() => {
+          const filesystem = NodeModule.createRequire(import.meta.url)("node:fs") as typeof NodeFS;
+          using _failure = vi.spyOn(filesystem, "writeFileSync").mockImplementationOnce(() => {
             throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
           });
-          syncBuiltinESMExports();
+          NodeModule.syncBuiltinESMExports();
           expect(() => first.stage({ ...upload, uploadId: "failed-upload" })).toThrow("disk full");
         }
-        syncBuiltinESMExports();
+        NodeModule.syncBuiltinESMExports();
         first.close();
         const reopened = createWorkbenchMaterialStore(options);
         try {
@@ -87,7 +139,7 @@ describe("WorkbenchMaterialStore.stage", () => {
           reopened.close();
         }
       } finally {
-        syncBuiltinESMExports();
+        NodeModule.syncBuiltinESMExports();
         first.close();
         NodeFS.rmSync(root, { recursive: true, force: true });
       }
