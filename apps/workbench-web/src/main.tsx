@@ -7,8 +7,9 @@ import { initialLanguage, LanguageProvider } from "./i18n/LanguageProvider";
 import "./session.css";
 import "./workbench.css";
 
-const root = createRoot(document.getElementById("root")!);
-void Promise.all([initialLanguage(), getInitialSession()]).then(([language, initial]) => {
+export async function mountWorkbench(onUncaughtError: (error: unknown) => void) {
+  const [language, initial] = await Promise.all([initialLanguage(), getInitialSession()]);
+  const root = createRoot(document.getElementById("root")!, { onUncaughtError });
   root.render(
     <LanguageProvider initial={language}>
       <WorkbenchSession initial={initial}>
@@ -16,4 +17,4 @@ void Promise.all([initialLanguage(), getInitialSession()]).then(([language, init
       </WorkbenchSession>
     </LanguageProvider>,
   );
-});
+}

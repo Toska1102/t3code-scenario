@@ -27,6 +27,11 @@ const EXTRA_OWNERS = [
   [/^native\/browser-secret\//, ["@t3tools/desktop"]],
   [/^native\/kde-snap-shot\//, ["@t3tools/desktop"]],
   [/^native\/libghostty-vt\//, ["@t3tools/web"]],
+  // The bundled renderer compiles these locale sources and copies the public assets.
+  [
+    /^apps\/web\/(gt\.config\.json$|public\/|src\/(browserClientLanguage\.ts$|i18n\/(clientCatalog\.ts$|locales\.ts$|translations\/)))/,
+    ["@t3tools/workbench-web"],
+  ],
   // apps/server/src/cloud/ConnectReachability.test.ts checks the guide's headings.
   [/^docs\/user\/t3-connect-troubleshooting\.md$/, ["t3"]],
 ];
@@ -51,15 +56,12 @@ const BUILD_ONLY_DEPS = { t3: ["@t3tools/workbench-web"] };
 const MOBILE_NATIVE =
   /^apps\/mobile\/.*\.(swift|kt|kts)$|^apps\/mobile\/(\.swiftlint\.yml|detekt\.yml|\.editorconfig|Brewfile)$|^scripts\/mobile-native-static-check\.ts$|^package\.json$|^\.github\/workflows\/ci\.yml$|^\.github\/scripts\/ci-changes\.cjs$|^\.github\/actions\/ci-changes\//;
 
-// Startup, migration, settlement, and sidebar paths that decide whether an upgraded user's
-// threads show after launch. Build runs scripts/smoke-desktop-app.ts for them, so they do not
-// first fail in the release launch check.
+// Startup, migration, and Workbench paths exercised by the packaged desktop launch check.
 const DESKTOP_LAUNCH = [
-  /^apps\/desktop\/src\/((main|boot|compileCache|serverCompileCache)\.ts$|(app|backend|window)\/)/,
+  /^apps\/desktop\/src\/((main|boot|compileCache|serverCompileCache|preload)\.ts$|(app|backend|ipc|settings|window)\/)/,
   /^apps\/desktop\/src\/electron\/(ElectronApp|ElectronProtocol|ElectronWindow)\.ts$/,
-  /^apps\/web\/src\/((main|AppRoot|appInit)\.tsx|(bootstrap|router)\.ts)$/,
-  /^apps\/workbench-web\/src\/(main\.tsx|WorkbenchSession\.tsx|http\.ts)$/,
-  /^apps\/web\/src\/.*sidebar/i,
+  /^apps\/workbench-web\/(index\.html$|src\/(bootstrap\.ts|main\.tsx|WorkbenchSession\.tsx|clientSettings\.ts|http\.ts|product-shell\/))/,
+  /^apps\/web\/src\/(browserClientLanguage\.ts|i18n\/(clientCatalog|locales)\.ts)$/,
   /^apps\/server\/src\/(bin|binMain|server|serverRuntimeStartup)\.ts$/,
   /^apps\/server\/src\/persistence\/Migrations/,
   /^apps\/server\/src\/orchestration-v2\/((ThreadSettlementService|ProjectionStore)\.ts$|legacy\/)/,

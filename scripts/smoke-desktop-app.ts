@@ -59,9 +59,34 @@ try {
   step = "waiting for the first window";
   const page = await app.firstWindow({ timeout: STEP_TIMEOUT_MS });
   try {
-    await checkDesktopWorkbench(page, STEP_TIMEOUT_MS, (nextStep) => {
+    const timeout = STEP_TIMEOUT_MS;
+    step = "opening Workbench preferences from the application menu";
+    await page.getByRole("button", { name: "Preferences", exact: true }).waitFor({ timeout });
+    await app.evaluate(({ BrowserWindow, Menu }) => {
+      const window = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+      const item = Menu.getApplicationMenu()?.getMenuItemById("open-settings");
+      if (!window || !item) throw new Error("The application Settings menu is missing.");
+      item.click(item, window, {} as Parameters<typeof item.click>[2]);
+    });
+    const preferences = page.getByRole("dialog");
+    await preferences.waitFor({ timeout });
+    const quitMode = preferences.getByLabel("Quit shortcut behavior", { exact: true });
+    await quitMode.selectOption("direct", { timeout });
+    await preferences.getByLabel("Language", { exact: true }).selectOption("zh", { timeout });
+    await page.getByRole("dialog", { name: "偏好设置", exact: true }).waitFor({ timeout });
+    await page.keyboard.press("Escape");
+    await preferences.waitFor({ state: "detached", timeout });
+
+    await checkDesktopWorkbench(page, timeout, (nextStep) => {
       step = nextStep;
     });
+
+    step = "reading saved preferences after the project reload";
+    await page.getByRole("button", { name: "偏好设置", exact: true }).click({ timeout });
+    const selectedQuitMode = await preferences
+      .getByLabel("退出快捷键行为", { exact: true })
+      .inputValue({ timeout });
+    if (selectedQuitMode !== "direct") throw new Error("Quit shortcut behavior did not persist.");
   } catch (error) {
     NodeFS.mkdirSync(artifactsDir, { recursive: true });
     await page
@@ -69,7 +94,7 @@ try {
       .catch(() => {});
     throw error;
   }
-  console.log("Desktop launch check passed: the workbench saved and reopened a project.");
+  console.log("Desktop launch check passed: Workbench preferences and project survived reload.");
 } catch (error) {
   console.error(`Desktop launch check failed while ${step}.`);
   NodeFS.mkdirSync(artifactsDir, { recursive: true });

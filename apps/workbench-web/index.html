@@ -10,6 +10,12 @@
   </head>
   <body>
     <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <template id="workbench-boot-failure">
+      <main id="workbench-boot-error" role="alert">
+        <h1>Agent Team Workbench could not start</h1>
+        <button type="button">Reload</button>
+      </main>
+    </template>
+    <script type="module" src="/src/bootstrap.ts"></script>
   </body>
 </html>

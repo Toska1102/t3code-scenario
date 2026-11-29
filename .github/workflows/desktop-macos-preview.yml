@@ -56,8 +56,9 @@ jobs:
           cache: true
           run-install: false
 
+      # The workbench compiles shared locale/catalog sources from apps/web in place.
       - name: Install bundle dependencies
-        run: vp install --filter=t3... --filter=@t3tools/workbench-web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+        run: vp install --filter=t3... --filter=@t3tools/workbench-web... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
 
       # The publish workflow derives the same version from this run's number,
       # so the version baked into the bundle matches the packaged app.

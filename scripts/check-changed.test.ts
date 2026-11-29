@@ -207,13 +207,16 @@ describe("check:changed", () => {
     });
   });
 
-  it("opens the built desktop app only for startup, settlement, and sidebar changes", () => {
+  it("opens the built desktop app for startup, migration, and Workbench settings changes", () => {
     const packages = readWorkspace();
     const launches = (file: string) => decide([file], packages, false).outputs.desktop_launch;
     for (const file of [
       "apps/server/src/orchestration-v2/ThreadSettlementService.ts",
       "apps/server/src/persistence/Migrations/054_ProjectionThreadsAutoSettleDisabledAt.ts",
-      "apps/web/src/components/sidebar/SidebarThreadRow.tsx",
+      "apps/workbench-web/src/bootstrap.ts",
+      "apps/workbench-web/src/product-shell/DesktopSettings.tsx",
+      "apps/web/src/i18n/clientCatalog.ts",
+      "apps/desktop/src/preload.ts",
       "apps/desktop/src/backend/DesktopBackendManager.ts",
       "apps/desktop/src/electron/ElectronProtocol.ts",
       "packages/contracts/src/settings.ts",

@@ -249,6 +249,7 @@ export const make = Effect.gen(function* () {
           },
           { type: "separator" },
           {
+            id: "open-settings",
             label: m(msg("Settings...")),
             accelerator: "CmdOrCtrl+,",
             click: settingsClick,
@@ -276,6 +277,7 @@ export const make = Effect.gen(function* () {
             ? []
             : [
                 {
+                  id: "open-settings",
                   label: m(msg("Settings...")),
                   accelerator: "CmdOrCtrl+,",
                   click: settingsClick,

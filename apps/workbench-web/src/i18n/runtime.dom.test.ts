@@ -1,5 +1,6 @@
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts";
 import { afterEach, expect, it, vi } from "vite-plus/test";
+import { updateDesktopClientSettings } from "../clientSettings";
 import { loadTranslator, readLanguage, resolveLanguage, saveLanguage } from "./runtime";
 
 const key = "t3code:client-settings:v1";
@@ -85,4 +86,20 @@ it("loads and merges the latest desktop settings through the bridge", async () =
   getClientSettings.mockRejectedValueOnce(new Error("Unavailable"));
   await expect(saveLanguage("en")).rejects.toThrow("Unavailable");
   expect(setClientSettings).toHaveBeenCalledTimes(1);
+});
+
+it("preserves both desktop preferences when language and quit mode change together", async () => {
+  let settings: ClientSettings = { ...DEFAULT_CLIENT_SETTINGS, timestampFormat: "12-hour" };
+  vi.stubGlobal("desktopBridge", {
+    getClientSettings: async () => settings,
+    setClientSettings: async (next: ClientSettings) => {
+      settings = next;
+    },
+  });
+  await Promise.all([saveLanguage("ja"), updateDesktopClientSettings({ confirmQuit: "direct" })]);
+  expect(settings).toMatchObject({
+    language: "ja",
+    confirmQuit: "direct",
+    timestampFormat: "12-hour",
+  });
 });

@@ -8,7 +8,6 @@ it("checks the authenticated workbench through a saved project and reload instea
     waitFor: vi.fn(async () => {}),
     click: vi.fn(async () => {}),
     fill: vi.fn(async () => {}),
-    selectOption: vi.fn(async () => []),
   };
   const page = {
     getByRole: vi.fn(() => element as unknown as Locator),
@@ -21,7 +20,6 @@ it("checks the authenticated workbench through a saved project and reload instea
   };
   await checkDesktopWorkbench(page, 60_000, vi.fn());
   expect(page.getByRole.mock.calls).toEqual([
-    ["combobox"],
     ["heading", { name: "团队总览", exact: true }],
     ["link", { name: "查看全部项目 →", exact: true }],
     ["link", { name: "新建项目", exact: true }],
@@ -31,7 +29,6 @@ it("checks the authenticated workbench through a saved project and reload instea
   ]);
   expect(page.getByLabel).toHaveBeenCalledWith("项目名称 *", { exact: true });
   expect(element.fill).toHaveBeenCalledWith("Release launch check", { timeout: 60_000 });
-  expect(element.selectOption).toHaveBeenCalledWith("zh", { timeout: 60_000 });
   expect(page.reload).toHaveBeenCalledOnce();
   expect(page.locator).not.toHaveBeenCalled();
 });

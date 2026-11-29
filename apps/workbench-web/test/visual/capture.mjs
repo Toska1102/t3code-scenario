@@ -106,9 +106,10 @@ if (values["audit-only"]) {
           {
             ...snapshot,
             taskId,
-            conversations: snapshot.conversations
-              .filter((entry) => entry.scope.kind !== "project-assistant")
-              .map((entry) => ({ ...entry, scope: { ...entry.scope, taskId } })),
+            conversations: snapshot.conversations.map((entry) => ({
+              label: entry.scope.kind === "project-assistant" ? "根节点会话" : entry.label,
+              scope: { ...entry.scope, projectId: "recruiting", taskId },
+            })),
           },
         ];
       }),
@@ -141,6 +142,26 @@ if (values["audit-only"]) {
       },
     });
     const receipts = new Map();
+    const resultSummary = "简历审核与复核已完成";
+    const resultText = "已完成岗位匹配审核，建议安排符合标准的候选人进入下一轮。";
+    const resultFile = Buffer.from(`${resultSummary}\n${resultText}\n`);
+    const resultFileName = "简历审核结果.txt";
+    const rootReply = "我已汇总招聘初审和 HR 总管复核的结论。";
+    const leafMessage = "已按岗位要求形成初审记录。";
+    const followUpText = "请说明下一轮安排。";
+    const createRootConversations = () =>
+      new Map(
+        tasks.map(({ taskId }) => [
+          taskId,
+          [
+            { id: "initial", role: "user", actorId: "管理员", text: "请汇总本次简历审核。" },
+            ...(taskId === "task-1"
+              ? [{ id: "reply", role: "assistant", actorId: "root", text: rootReply }]
+              : []),
+          ],
+        ]),
+      );
+    let rootConversations = createRootConversations();
     const goals = new Map([
       [
         "task-1",
@@ -350,20 +371,79 @@ if (values["audit-only"]) {
                   steps: [],
                 });
               }
+              if (taskPath[2] === "result" && request.method === "GET") {
+                if (snapshot.status !== "done") return send({ taskStatus: "launched" });
+                return send({
+                  taskStatus: "completed",
+                  receipt: {
+                    projectId: project.id,
+                    taskId: snapshot.taskId,
+                    attemptId: "fixture-attempt-1",
+                    deliveryId: `fixture-delivery-${snapshot.taskId}`,
+                    state: "saved",
+                    summary: resultSummary,
+                    text: resultText,
+                    savedAt: "2026-11-29T08:24:00Z",
+                    files: [
+                      {
+                        materialId: "fixture-result",
+                        name: resultFileName,
+                        mimeType: "text/plain",
+                        sizeBytes: resultFile.length,
+                        digest: digest(resultFile),
+                      },
+                    ],
+                  },
+                });
+              }
+              if (
+                snapshot.status === "done" &&
+                /^materials\/fixture-result(?:\/download)?$/.test(taskPath[2]) &&
+                request.method === "GET"
+              ) {
+                response.setHeader("content-type", "text/plain; charset=utf-8");
+                response.end(resultFile);
+                return;
+              }
+              if (taskPath[2] === "root-conversation" && request.method === "GET") {
+                return send({
+                  taskId: snapshot.taskId,
+                  conversation: rootConversations.get(snapshot.taskId),
+                  replyPending: false,
+                });
+              }
+              if (taskPath[2] === "root-conversation/messages" && request.method === "POST") {
+                const input = await body(request);
+                const conversation = rootConversations.get(snapshot.taskId);
+                if (!conversation.some((message) => message.id === input.requestId)) {
+                  conversation.push({
+                    id: input.requestId,
+                    role: "user",
+                    actorId: "管理员",
+                    text: input.text,
+                  });
+                }
+                return send({ taskId: snapshot.taskId }, 202);
+              }
               if (taskPath[2] === "execution/result") return send(null);
-              if (taskPath[2] === "messages") return send({ messages: [], nextCursor: null });
+              if (taskPath[2] === "messages" && request.method === "GET") {
+                const step = snapshot.conversations.find(
+                  ({ scope }) =>
+                    scope.kind === "step-thread" && scope.stepId === url.searchParams.get("stepId"),
+                );
+                return send({
+                  messages: step
+                    ? [{ id: "leaf-output", role: "assistant", text: leafMessage, status: "sent" }]
+                    : [],
+                  nextCursor: null,
+                });
+              }
               if (taskPath[2] === "events") {
                 response.setHeader("content-type", "text/event-stream");
                 response.write("event: resync\ndata: {}\n\n");
                 return;
               }
             }
-            if (
-              /^\/api\/workbench\/projects\/recruiting\/files\/tasks\/task-\d+\/result$/.test(
-                url.pathname,
-              )
-            )
-              return send({ taskStatus: "completed" });
             if (/^\/api\/workbench\/tasks\/task-\d+\/review$/.test(url.pathname))
               return send(
                 { error: { code: "unknown_task", message: "此样本没有待处理评审" } },
@@ -485,9 +565,22 @@ if (values["audit-only"]) {
       delete result.diff;
       return result;
     }
+    async function waitForTaskDetail(page) {
+      const results = page.getByRole("region", { name: "任务结果", exact: true });
+      await results.getByRole("heading", { name: resultSummary, exact: true }).waitFor();
+      await results.getByText(resultText, { exact: true }).waitFor();
+      await results.getByText(resultFileName, { exact: true }).waitFor();
+      await page
+        .getByRole("list", { name: "根节点与用户对话历史", exact: true })
+        .getByText(rootReply, { exact: true })
+        .waitFor();
+      await page.getByRole("textbox", { name: "发给根节点", exact: true }).waitFor();
+    }
+
     const pageErrors = [];
     for (const board of report.boards) {
       native = await createNativeFixtures();
+      rootConversations = createRootConversations();
       const context = await browser.newContext({
         viewport: { width: board.width, height: board.height },
         deviceScaleFactor: 1,
@@ -531,6 +624,7 @@ if (values["audit-only"]) {
             .click();
         }
         await page.locator(board.ready).first().waitFor({ state: "visible" });
+        if (board.taskDetail) await waitForTaskDetail(page);
         await page.evaluate(async () => {
           await document.fonts.ready;
           await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
@@ -749,6 +843,7 @@ if (values["audit-only"]) {
     }
     async function check(name, route, run, viewport = { width: 1440, height: 1000 }) {
       native = await createNativeFixtures();
+      rootConversations = createRootConversations();
       const context = await browser.newContext({
         viewport,
         deviceScaleFactor: 1,
@@ -785,13 +880,48 @@ if (values["audit-only"]) {
       const leafProgress = page.getByRole("region", { name: "子任务进度（只读）" });
       await leafProgress.waitFor();
       NodeAssert.equal(await leafProgress.locator("textarea,form").count(), 0);
-      await page.goto(`${origin}/test/visual/index.html#/projects/recruiting/tasks/task-1`);
-      const progress = page.getByRole("region", { name: "任务详情（内部会话只读）" });
-      await progress.waitFor();
-      NodeAssert.equal(await progress.locator("input,textarea,form").count(), 0);
-      await page.locator("[data-step-id]").first().click();
-      NodeAssert.equal(await progress.locator("textarea,form").count(), 0);
-      await page.getByRole("link", { name: "用此流程再派一单", exact: true }).waitFor();
+    });
+    await check("manual-task-result-and-root-conversation", "#/projects/recruiting", async (page) => {
+      await page
+        .getByRole("link", { name: "查看结果", exact: true })
+        .and(page.locator('[href="#/projects/recruiting/tasks/task-1?section=results"]'))
+        .click();
+      NodeAssert.equal(new URL(page.url()).hash, "#/projects/recruiting/tasks/task-1?section=results");
+      await waitForTaskDetail(page);
+
+      const results = page.getByRole("region", { name: "任务结果", exact: true });
+      await results.getByRole("button", { name: "打开", exact: true }).click();
+      const preview = page.getByRole("dialog", { name: resultFileName, exact: true });
+      await preview.getByText(resultText, { exact: false }).waitFor();
+      await preview.getByRole("button", { name: "关闭", exact: true }).click();
+      const downloadEvent = page.waitForEvent("download");
+      await results.getByRole("button", { name: "下载", exact: true }).click();
+      const download = await downloadEvent;
+      NodeAssert.equal(download.suggestedFilename(), resultFileName);
+      NodeAssert.deepEqual(await NodeFSP.readFile(await download.path()), resultFile);
+
+      const conversations = page.locator(".task-conversations");
+      await page.locator('[data-step-id="step-review"]').click();
+      await page.getByRole("button", { name: "查看步骤记录", exact: true }).click();
+      await conversations.getByText(leafMessage, { exact: true }).waitFor();
+      NodeAssert.equal(await conversations.locator("input,textarea,form").count(), 0);
+      await conversations
+        .getByRole("combobox", { name: "切换会话", exact: true })
+        .selectOption({ label: "根节点会话" });
+      const composer = conversations.getByRole("form", { name: "根节点消息", exact: true });
+      await composer.getByRole("textbox", { name: "发给根节点", exact: true }).fill(followUpText);
+      const responseEvent = page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname.endsWith("/tasks/task-1/root-conversation/messages") &&
+          response.request().method() === "POST",
+      );
+      await composer.getByRole("button", { name: "发送给根节点", exact: true }).click();
+      const response = await responseEvent;
+      NodeAssert.equal(response.status(), 202);
+      const input = response.request().postDataJSON();
+      NodeAssert.ok(input.requestId);
+      NodeAssert.deepEqual(input, { requestId: input.requestId, text: followUpText });
+      await conversations.getByText(followUpText, { exact: true }).waitFor();
     });
     await check(
       "workflow-edit-focus-and-validation",
@@ -1007,6 +1137,7 @@ if (values["audit-only"]) {
                 .click();
             }
             await page.locator(board.ready).first().waitFor();
+            if (board.taskDetail) await waitForTaskDetail(page);
             await page.screenshot({
               path: NodePath.resolve(out, `${board.id}.${width}.png`),
               animations: "disabled",
@@ -1029,29 +1160,30 @@ if (values["audit-only"]) {
     }
     report.httpRequests = httpRequests;
     report.pageErrors = pageErrors;
-    report.status =
-      report.boards.every(
-        (board) =>
-          board.pngComparison?.changedRatio <= report.thresholds.changedRatio &&
-          board.htmlComparison?.changedRatio <= report.thresholds.changedRatio &&
-          !board.runtime.overflow &&
-          board.runtime.unlabeled.length === 0 &&
-          board.measurements.every(
-            (entry) =>
-              entry.maxDelta !== null && entry.maxDelta <= report.thresholds.geometryPixels,
-          ) &&
-          board.controlMeasurements.every(
-            (entry) => entry.heightDelta <= report.thresholds.geometryPixels,
-          ) &&
-          board.typographyMeasurements.every(
-            (entry) => entry.sizeDelta !== null && entry.sizeDelta <= 0.25 && entry.weightMatches,
-          ),
-      ) &&
-      pageErrors.length === 0 &&
-      report.checks.every((check) => check.status === "passed")
-        ? "parity-passed"
-        : "differences-found";
-    if (report.status !== "parity-passed" && !values["capture-only"]) process.exitCode = 1;
+    const incomplete =
+      report.boards.some((board) => board.captureError) ||
+      pageErrors.length > 0 ||
+      report.checks.some((check) => check.status !== "passed");
+    const parity = report.boards.every(
+      (board) =>
+        board.pngComparison?.changedRatio <= report.thresholds.changedRatio &&
+        board.htmlComparison?.changedRatio <= report.thresholds.changedRatio &&
+        !board.runtime.overflow &&
+        board.runtime.unlabeled.length === 0 &&
+        board.measurements.every(
+          (entry) => entry.maxDelta !== null && entry.maxDelta <= report.thresholds.geometryPixels,
+        ) &&
+        board.controlMeasurements.every(
+          (entry) => entry.heightDelta <= report.thresholds.geometryPixels,
+        ) &&
+        board.typographyMeasurements.every(
+          (entry) => entry.sizeDelta !== null && entry.sizeDelta <= 0.25 && entry.weightMatches,
+        ),
+    );
+    report.status = incomplete ? "checks-failed" : parity ? "parity-passed" : "differences-found";
+    if (incomplete || (!parity && !values["capture-only"])) {
+      process.exitCode = 1;
+    }
   } catch (error) {
     report.status = "blocked";
     report.error = error.stack;

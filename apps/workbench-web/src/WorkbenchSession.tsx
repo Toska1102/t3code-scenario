@@ -92,7 +92,7 @@ export function WorkbenchSession({
     }
   }
   return (
-    <main className="workbench-session">
+    <main className="workbench-session" data-workbench-ready="connection">
       <form onSubmit={connect}>
         <h1>{t("连接工作台", "Connect to the workbench")}</h1>
         <label>

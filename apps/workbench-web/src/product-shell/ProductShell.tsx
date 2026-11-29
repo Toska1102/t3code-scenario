@@ -1,9 +1,11 @@
 import { createPortal } from "react-dom";
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useState, type ReactNode } from "react";
 import { LanguageSelect, useCopy } from "../i18n/LanguageProvider";
 
 import { routeHref, type ProductRoute } from "../projects/productRoutes";
 import type { Resource } from "../projects/useResource";
+import { DesktopQuitHint } from "./DesktopQuitHint";
+import { DesktopSettings } from "./DesktopSettings";
 import "./productShell.css";
 
 const BreadcrumbTarget = createContext<HTMLElement | null>(null);
@@ -22,7 +24,14 @@ export function ProductShell({
   agentStatus?: string | undefined;
 }) {
   const [breadcrumbTarget, setBreadcrumbTarget] = useState<HTMLElement | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const t = useCopy();
+  const bridge = window.desktopBridge;
+  useLayoutEffect(() => {
+    return bridge?.onMenuAction?.((action) => {
+      if (action === "open-settings") setSettingsOpen(true);
+    });
+  }, [bridge]);
   return (
     <div className="product-shell">
       <header className="product-nav">
@@ -48,12 +57,20 @@ export function ProductShell({
             {t("Agent 连接", "Agent connections")}{" "}
             <small>{agentStatus ?? t("未检测", "Unchecked")}</small>
           </button>
-          <LanguageSelect />
+          {bridge ? (
+            <button type="button" className="product-button" onClick={() => setSettingsOpen(true)}>
+              {t("偏好设置", "Preferences")}
+            </button>
+          ) : (
+            <LanguageSelect />
+          )}
         </div>
       </header>
       <BreadcrumbTarget.Provider value={breadcrumbTarget}>
         {children}
-      </BreadcrumbTarget.Provider>{" "}
+      </BreadcrumbTarget.Provider>
+      {bridge && <DesktopQuitHint />}
+      {settingsOpen && <DesktopSettings onClose={() => setSettingsOpen(false)} />}
     </div>
   );
 }

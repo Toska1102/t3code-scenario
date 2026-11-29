@@ -8,6 +8,9 @@ declare global {
       | "getLocalEnvironmentBearerToken"
       | "getClientSettings"
       | "setClientSettings"
+      | "onMenuAction"
+      | "onQuitShortcut"
+      | "getClientPlatform"
     >;
   }
 }

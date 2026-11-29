@@ -67,6 +67,7 @@ export const boards = [
     id: "04-01-task-detail",
     route: "#/projects/recruiting/tasks/task-1",
     ready: ".workbench-task-detail [data-step-id]",
+    taskDetail: true,
     anchors: [
       ["顶部导航", ".product-nav"],
       ["执行步骤依赖图", ".task-step-graph"],

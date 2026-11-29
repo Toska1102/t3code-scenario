@@ -1,6 +1,7 @@
 import type { Translate } from "./copy";
 export type { Translate } from "./copy";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts";
+import { readDesktopClientSettings, updateDesktopClientSettings } from "../clientSettings";
 import { readGTLocale, formatGTMessage } from "../../../web/src/i18n/clientCatalog";
 import {
   readBrowserLanguageSettings,
@@ -40,16 +41,15 @@ export async function loadTranslator(locale: string): Promise<Translate> {
 }
 
 export async function readLanguage(): Promise<string> {
-  const bridge = window.desktopBridge;
-  const settings = bridge ? await bridge.getClientSettings() : readBrowserLanguageSettings();
+  const settings = window.desktopBridge
+    ? await readDesktopClientSettings()
+    : readBrowserLanguageSettings();
   return settings?.language ?? DEFAULT_CLIENT_SETTINGS.language;
 }
 
 export async function saveLanguage(language: string): Promise<void> {
-  const bridge = window.desktopBridge;
-  if (bridge) {
-    const current = await bridge.getClientSettings();
-    await bridge.setClientSettings({ ...(current ?? DEFAULT_CLIENT_SETTINGS), language });
+  if (window.desktopBridge) {
+    await updateDesktopClientSettings({ language });
   } else {
     writeBrowserClientLanguage(language);
   }

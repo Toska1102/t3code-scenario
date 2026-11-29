@@ -1,5 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - plain Node script CI runs against the built client.
-// Boots the built web client in headless Chromium and fails if it reaches showBootError.
+// Boots the built Workbench in headless Chromium and fails on its startup error screen.
 // Source-level browser tests never run the production chunk graph, where boot breaks hide.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -8,50 +8,64 @@ import { chromium } from "playwright";
 
 const distDir = NodeURL.fileURLToPath(new URL("../../workbench-web/dist/", import.meta.url));
 const origin = "http://t3-boot.test";
-// With no server, the client retries its session for about 15s before it renders.
 const timeoutMs = 60_000;
 
 if (!NodeFS.existsSync(NodePath.join(distDir, "index.html"))) {
-  console.error(`No web build at ${distDir}. Run the web build first.`);
+  console.error(`No Workbench build at ${distDir}. Build @t3tools/workbench-web first.`);
   process.exit(1);
 }
 
 const browser = await chromium.launch();
 try {
-  const page = await browser.newPage();
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.stack ?? error.message));
-  page.on("console", (message) => {
-    if (message.type() === "error") errors.push(message.text());
-  });
+  for (const { locale, systemLanguage } of [
+    { locale: "en-US", systemLanguage: false },
+    { locale: "zh-CN", systemLanguage: true },
+  ]) {
+    const page = await browser.newPage({ locale });
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.stack ?? error.message));
+    page.on("console", (message) => {
+      if (message.type() === "error") errors.push(message.text());
+    });
 
-  // Serve dist with an SPA fallback; the client has no server here, so other requests fail fast.
-  await page.route("**/*", (route) => {
-    const url = new URL(route.request().url());
-    if (url.origin !== origin) return route.abort();
-    const file = NodePath.join(distDir, decodeURIComponent(url.pathname));
-    const isAsset =
-      file.startsWith(distDir) && NodeFS.statSync(file, { throwIfNoEntry: false })?.isFile();
-    if (isAsset) return route.fulfill({ path: file });
-    if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/.well-known/")) {
-      return route.fulfill({ status: 503 });
+    if (systemLanguage) {
+      await page.addInitScript(() => {
+        localStorage.setItem("t3code:client-settings:v1", JSON.stringify({ language: "system" }));
+      });
     }
-    return route.fulfill({ path: NodePath.join(distDir, "index.html") });
-  });
+    await page.route("**/*", (route) => {
+      const url = new URL(route.request().url());
+      if (url.origin !== origin) return route.abort();
+      if (url.pathname === "/api/auth/session") {
+        return route.fulfill({ json: { authenticated: false } });
+      }
+      const file = NodePath.join(distDir, decodeURIComponent(url.pathname));
+      const isAsset =
+        file.startsWith(distDir) && NodeFS.statSync(file, { throwIfNoEntry: false })?.isFile();
+      if (isAsset) return route.fulfill({ path: file });
+      if (route.request().isNavigationRequest()) {
+        return route.fulfill({ path: NodePath.join(distDir, "index.html") });
+      }
+      return route.fulfill({ status: 404 });
+    });
 
-  await page.goto(`${origin}/`);
-  await page.getByRole("heading", { name: "连接工作台" }).waitFor({ timeout: timeoutMs });
-  // React replaces the static #boot-shell splash when it mounts; showBootError fills it instead.
-  const settled = await page.waitForSelector("#root > :not(#boot-shell), #boot-error-reload", {
-    timeout: timeoutMs,
-  });
-
-  if (await settled.evaluate((node) => node.id === "boot-error-reload")) {
-    console.error("The built web client failed to boot:");
-    for (const error of errors) console.error(error);
-    process.exitCode = 1;
-  } else {
-    console.log("The built web client booted and mounted React.");
+    try {
+      await page.goto(`${origin}/`);
+      const settled = await page.waitForSelector(
+        '[data-workbench-ready="connection"] input[name="credential"], #workbench-boot-error',
+        { timeout: timeoutMs },
+      );
+      if (await settled.evaluate((node) => node.id === "workbench-boot-error")) {
+        throw new Error("The startup error screen appeared.");
+      }
+      console.log(`The built Workbench mounted its connection form (${locale}).`);
+    } catch (error) {
+      console.error(`The built Workbench failed to boot (${locale}):`, error);
+      for (const message of errors) console.error(message);
+      process.exitCode = 1;
+    } finally {
+      await page.close();
+    }
   }
 } finally {
   await browser.close();
