@@ -187,7 +187,6 @@ export class WorkflowEditorController {
 
   // ── members (story 22) ────────────────────────────────────────────────
 
-  /** Selected members plus their auto-included ancestors; ancestors are view-only. */
   memberChips(): Array<{
     id: string;
     name: string;
@@ -197,19 +196,24 @@ export class WorkflowEditorController {
   }> {
     const { teamGraph, draft } = this.state;
     const pool = candidatePool(teamGraph, draft.memberIds);
-    return pool.map((entry) => ({
-      id: entry.node.id,
-      name: entry.node.name,
-      agentLabel: entry.node.binding?.kind === "agent" ? entry.node.binding.agentName : "",
-      selected: !entry.autoIncluded,
-      autoIncluded: entry.autoIncluded,
+    const autoIncludedIds = new Set(
+      pool.filter((entry) => entry.autoIncluded).map((entry) => entry.node.id),
+    );
+    const selectedIds = new Set(draft.memberIds);
+    return teamGraph.nodes.map((node) => ({
+      id: node.id,
+      name: node.name,
+      agentLabel: node.binding?.kind === "agent" ? node.binding.agentName : "",
+      selected: selectedIds.has(node.id),
+      autoIncluded: autoIncludedIds.has(node.id),
     }));
   }
 
   toggleMember(nodeId: string): void {
     const pool = candidatePool(this.state.teamGraph, this.state.draft.memberIds);
     const entry = pool.find((candidate) => candidate.node.id === nodeId);
-    if (!entry || entry.autoIncluded) return; // ancestors are candidates only; they cannot be deselected here
+    if (!this.state.teamGraph.nodes.some((node) => node.id === nodeId) || entry?.autoIncluded)
+      return;
     const selected = this.state.draft.memberIds.includes(nodeId)
       ? this.state.draft.memberIds.filter((id) => id !== nodeId)
       : [...this.state.draft.memberIds, nodeId];

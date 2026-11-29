@@ -39,7 +39,12 @@ export interface ProductMounts {
   ) => Promise<
     Pick<
       OrganizationDialogProps,
-      "people" | "agentInstances" | "workflowUsageByNode" | "availableTools" | "availableModels"
+      | "people"
+      | "agentInstances"
+      | "workflowUsageByNode"
+      | "availableTools"
+      | "availableModels"
+      | "agentSummary"
     >
   >;
   loadProjectActivity?: (projectId: string, signal: AbortSignal) => Promise<ProjectActivity>;

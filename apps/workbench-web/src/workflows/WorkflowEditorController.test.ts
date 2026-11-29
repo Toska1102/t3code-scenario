@@ -216,6 +216,20 @@ describe("workflow editor controller", () => {
     );
   });
 
+  it("keeps unselected members available and lets users reselect them", () => {
+    const controller = makeController();
+    controller.toggleMember("od");
+    expect(controller.memberChips().find((chip) => chip.id === "od")).toMatchObject({
+      selected: false,
+      autoIncluded: false,
+    });
+    controller.toggleMember("od");
+    expect(controller.getState().draft.memberIds).toEqual(["recruit", "od"]);
+    expect(controller.membersCaption()).toBe("已选 OD、招聘，上级 HR 总管 自动带入。");
+    controller.toggleMember("missing");
+    expect(controller.getState().draft.memberIds).toEqual(["recruit", "od"]);
+  });
+
   it("auto-layout orders by dependencies without changing them", () => {
     const controller = makeController();
     controller.addStep();

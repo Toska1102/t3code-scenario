@@ -417,8 +417,12 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
       );
       node.type = "button";
       node.disabled = chip.autoIncluded;
-      node.setAttribute("aria-pressed", chip.selected ? "true" : "false");
-      node.append(el("span", "wb-member-dot"), el("span", "wb-member-name", chip.name));
+      const included = chip.selected || chip.autoIncluded;
+      node.setAttribute("aria-pressed", included ? "true" : "false");
+      node.append(
+        el("span", "wb-member-dot", included ? "✓" : ""),
+        el("span", "wb-member-name", chip.name),
+      );
       node.append(el("span", "wb-member-tag", chip.autoIncluded ? "自动带入" : chip.agentLabel));
       node.addEventListener("click", () => controller.toggleMember(chip.id));
       chips.append(node);

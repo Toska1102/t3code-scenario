@@ -236,22 +236,22 @@ export function AgentConnectionsDialog({ gateway, open, onClose }: AgentConnecti
                   }
                 />
               </div>
+              {operationError && (
+                <p role="alert" style={{ margin: "8px 20px", color: P.text }}>
+                  {operationError}
+                </p>
+              )}
+              <DialogFooter
+                hasUnsavedChanges={vm.hasUnsavedChanges}
+                onDiscard={() => {
+                  vm.discardSelected();
+                  rerender();
+                }}
+                onSave={() => run(() => vm.saveSelected())}
+              />
             </div>
           )}
         </div>
-        {operationError && (
-          <p role="alert" style={{ margin: "8px 20px", color: P.text }}>
-            {operationError}
-          </p>
-        )}
-        <DialogFooter
-          hasUnsavedChanges={vm.hasUnsavedChanges}
-          onDiscard={() => {
-            vm.discardSelected();
-            rerender();
-          }}
-          onSave={() => run(() => vm.saveSelected())}
-        />
       </fieldset>
     </dialog>
   );
@@ -276,13 +276,14 @@ function DialogTitle({ onClose }: { onClose: () => void }) {
         display: "flex",
         alignItems: "center",
         justifyContent: "space-between",
-        padding: "16px 20px",
+        padding: "0 20px",
         minHeight: 64,
+        flexShrink: 0,
         borderBottom: `1px solid ${P.border}`,
       }}
     >
       <h2 style={{ margin: 0, fontSize: 17.5, fontWeight: 600 }}>Agent 连接</h2>
-      <button aria-label="关闭" onClick={onClose} style={ghostButtonStyle}>
+      <button aria-label="关闭" onClick={onClose} className="agent-dialog-close">
         ✕
       </button>
     </div>
@@ -434,34 +435,44 @@ function AgentDetailHeader({
     <div
       className="agent-detail-header"
       style={{
-        padding: "20px",
+        padding: "15px 20px",
         borderBottom: `1px solid ${P.border}`,
         display: "flex",
-        flexDirection: "column",
-        gap: 8,
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: 16,
+        minHeight: 90,
       }}
     >
-      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-        <h3 style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>{instance.displayName}</h3>
-        <StatusBadge instance={instance} />
-        <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 8 }}>
-          <Switch checked={instance.enabled} label="启用" onChange={onToggleEnabled} />
-          <button
-            onClick={onSetDefault}
-            disabled={!instance.available}
-            style={instance.isDefault ? primaryButtonStyle : ghostButtonStyle}
-          >
-            {instance.isDefault ? "当前默认" : "设为默认"}
-          </button>
-          <button onClick={onCheck} disabled={checking} style={ghostButtonStyle}>
-            {checking ? "检测中…" : "⟳ 检查连接"}
-          </button>
+      <div className="agent-header-summary">
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <h3 style={{ margin: 0, fontSize: 23, lineHeight: "35px", fontWeight: 600 }}>
+            {instance.displayName}
+          </h3>
+          <StatusBadge instance={instance} />
         </div>
+        <p style={{ margin: "3px 0 0", fontSize: 13, lineHeight: "20px", color: P.muted }}>
+          {checkedAt}
+          {lastCheck ? ` · ${lastCheck.message}` : ""}
+        </p>
       </div>
-      <p style={{ margin: 0, fontSize: 15, color: P.muted }}>
-        {checkedAt}
-        {lastCheck ? ` · ${lastCheck.message}` : ""}
-      </p>
+      <div
+        className="agent-header-actions"
+        style={{ display: "flex", alignItems: "center", gap: 15 }}
+      >
+        <Switch checked={instance.enabled} label="启用" onChange={onToggleEnabled} />
+        <span>启用</span>
+        <button
+          onClick={onSetDefault}
+          disabled={!instance.available || instance.isDefault}
+          style={ghostButtonStyle}
+        >
+          {instance.isDefault ? "当前默认" : "设为默认"}
+        </button>
+        <button onClick={onCheck} disabled={checking} style={ghostButtonStyle}>
+          {checking ? "检测中…" : "⟳ 检查连接"}
+        </button>
+      </div>
     </div>
   );
 }
@@ -484,7 +495,7 @@ function LaunchConfigCard({
     envSuffix?: string,
   ) => (
     <label
-      style={{ display: "flex", flexDirection: "column", gap: 8, fontSize: 15, color: P.muted }}
+      style={{ display: "flex", flexDirection: "column", gap: 8, fontSize: 13, color: P.muted }}
     >
       {label}
       {envSuffix ? ` · ${envSuffix}` : ""}
@@ -501,7 +512,7 @@ function LaunchConfigCard({
     </label>
   );
   return (
-    <section aria-label="启动配置" style={cardStyle}>
+    <section aria-label="启动配置" data-provider={instance.provider} style={cardStyle}>
       <h4 style={cardTitleStyle}>启动配置</h4>
       <div className="agent-launch-fields">
         {field("可执行文件", "executable", defaults.executablePlaceholder)}
@@ -551,9 +562,7 @@ function EnvVarsCard({
           ＋ 添加
         </button>
       </div>
-      {envVars.length === 0 ? (
-        <p style={hintStyle}>{PROVIDER_ENV_EMPTY_HINTS[instance.provider]}</p>
-      ) : (
+      {envVars.length > 0 && (
         <ul
           style={{
             listStyle: "none",
@@ -568,7 +577,7 @@ function EnvVarsCard({
             const key = `${index}`;
             const shown = envVar.secret && !secretVisible[key] ? SECRET_MASK : envVar.value;
             return (
-              <li key={key} style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <li key={key} className="agent-env-row">
                 <input
                   aria-label="变量名"
                   value={envVar.name}
@@ -577,7 +586,7 @@ function EnvVarsCard({
                     next[index] = { ...envVar, name: event.target.value };
                     setEnvVars(next);
                   }}
-                  style={{ ...inputStyle, width: 180 }}
+                  style={inputStyle}
                 />
                 <input
                   aria-label="变量值"
@@ -641,7 +650,7 @@ function ModelsCard({
   onToggleFavorite: (modelId: string, favorite: boolean) => Promise<void>;
 }) {
   return (
-    <section aria-label="模型" style={cardStyle}>
+    <section aria-label="模型" className="agent-model-card" style={cardStyle}>
       <h4 style={cardTitleStyle}>模型</h4>
       <div className="agent-model-scroll">
         <table className="agent-model-table" aria-label={`${instance.displayName} 模型`}>
@@ -684,7 +693,7 @@ function ModelsCard({
           </tbody>
         </table>
       </div>
-      <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+      <div style={{ display: "flex", gap: 8 }}>
         <input
           aria-label="添加自定义模型 ID"
           placeholder="添加自定义模型 ID"
@@ -726,7 +735,7 @@ function DialogFooter({
         display: "flex",
         alignItems: "center",
         justifyContent: "space-between",
-        padding: "12px 20px",
+        padding: "18px 20px",
         borderTop: `1px solid ${P.border}`,
       }}
     >
@@ -801,10 +810,15 @@ const cardStyle: CSSProperties = {
   padding: 26,
   display: "flex",
   flexDirection: "column",
-  gap: 24,
+  gap: 18,
 };
-const cardTitleStyle: CSSProperties = { margin: 0, fontSize: 17.5, fontWeight: 600 };
-const hintStyle: CSSProperties = { margin: 0, fontSize: 15, color: P.muted };
+const cardTitleStyle: CSSProperties = {
+  margin: 0,
+  fontSize: 17.5,
+  lineHeight: "25px",
+  fontWeight: 600,
+};
+const hintStyle: CSSProperties = { margin: 0, fontSize: 13, lineHeight: "20px", color: P.muted };
 const inputStyle: CSSProperties = {
   background: P.field,
   border: `1px solid ${P.border}`,

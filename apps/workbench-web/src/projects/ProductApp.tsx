@@ -13,6 +13,8 @@ import { TeamHome } from "./TeamHome";
 import { workflowMounts } from "./workflowMounts";
 import { rootGoalMounts } from "./rootGoalMounts";
 import { ManualTask } from "./ManualTask";
+import { browserAgentGateway } from "./agentClient";
+import { useResource } from "./useResource";
 
 const defaultMounts: ProductMounts = {};
 
@@ -73,6 +75,12 @@ export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: Pro
   };
   const [revision, setRevision] = useState(0);
   const [agentStatus, setAgentStatus] = useState<string>();
+  const agentGateway = overrides.agentGateway ?? browserAgentGateway;
+  const loadAgentSummary = useCallback(async () => {
+    const summary = await agentGateway.getSnapshot();
+    return `${summary.availableCount} / ${summary.totalCount} 可用`;
+  }, [agentGateway]);
+  const agentSummary = useResource(loadAgentSummary);
   function organization(teamId: string) {
     setDialog({ page: "organization", teamId });
   }
@@ -92,7 +100,10 @@ export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: Pro
   return (
     <ProductShell
       onAgents={openAgents}
-      agentStatus={agentStatus}
+      agentStatus={
+        agentStatus ??
+        (agentSummary.resource.status === "ready" ? agentSummary.resource.value : undefined)
+      }
       back={back}
       breadcrumb={route.page === "home" ? undefined : "Agent 团队工作台 / 项目"}
     >

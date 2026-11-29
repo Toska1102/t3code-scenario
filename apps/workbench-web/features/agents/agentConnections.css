@@ -28,8 +28,62 @@
 }
 .agent-launch-fields {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.8fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 20px;
+}
+.agent-dialog-close {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #9aa8bc;
+  cursor: pointer;
+}
+.agent-detail-header {
+  flex-shrink: 0;
+}
+.agent-header-summary {
+  min-width: 0;
+}
+.agent-header-actions {
+  flex-shrink: 0;
+}
+.agent-detail-header button[role="switch"] {
+  flex-shrink: 0;
+}
+.agent-connections-cards > section[aria-label="环境变量"] {
+  min-height: 148px;
+  gap: 15px !important;
+}
+.agent-connections-cards > .agent-model-card {
+  gap: 15px !important;
+}
+.agent-launch-fields label {
+  line-height: 20px;
+}
+[data-provider="claude-code"] .agent-launch-fields {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+[data-provider="claude-code"] .agent-launch-fields label:nth-child(-n + 3) {
+  grid-column: span 2;
+}
+.agent-env-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 280px) minmax(0, 1fr) 55px 45px 45px;
+  gap: 10px;
+  align-items: center;
+}
+.agent-env-row > button:not([role="switch"]) {
+  min-width: 0;
+  padding: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+}
+.agent-dialog-footer {
+  flex-shrink: 0;
 }
 .agent-connections-cards > section {
   flex-shrink: 0;
@@ -43,8 +97,8 @@
 .agent-model-table {
   width: 100%;
   min-width: 540px;
-  border-collapse: separate;
-  border-spacing: 0 4px;
+  border-collapse: collapse;
+  border: 1px solid #2a384b;
   text-align: left;
   font-size: 17.5px;
 }
@@ -52,11 +106,17 @@
   color: #9aa8bc;
   font-size: 15px;
   font-weight: 500;
-  padding: 4px 12px;
+  height: 60px;
+  padding: 0 12px;
 }
 .agent-model-table td {
-  background: #0a0f1a;
-  padding: 10px 12px;
+  height: 75px;
+  padding: 0 12px;
+  border-top: 1px solid #2a384b;
+}
+.agent-model-table td:first-child button {
+  border: 0 !important;
+  background: transparent !important;
 }
 .agent-model-table th:first-child,
 .agent-model-table td:first-child {
@@ -79,6 +139,15 @@
   }
   .agent-launch-fields {
     grid-template-columns: minmax(0, 1fr);
+  }
+  [data-provider="claude-code"] .agent-launch-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .agent-env-row {
+    grid-template-columns: minmax(0, 1fr) 55px 45px 45px;
+  }
+  .agent-env-row > input:first-child {
+    grid-column: 1 / -1;
   }
 }
 @media (max-width: 600px) {
@@ -109,6 +178,10 @@
   .agent-detail-header > div {
     flex-wrap: wrap;
     gap: 12px !important;
+  }
+  .agent-detail-header {
+    flex-direction: column;
+    align-items: stretch !important;
   }
   .agent-detail-header > div > div {
     flex-wrap: wrap;

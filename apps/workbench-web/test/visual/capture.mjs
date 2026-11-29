@@ -80,8 +80,7 @@ if (values["audit-only"]) {
   try {
     const { createServer } = await import("vite-plus");
     const { chromium } = await import("playwright");
-    const { boardOrganization } =
-      await import("../../../../packages/workbench-core/src/teams/organization/organization.fixture.ts");
+    const { nativeOrganization } = await import("./nativeOrganization.ts");
     const { createOrganizationService } =
       await import("../../../../packages/workbench-core/src/teams/organization/SaveOrganization.ts");
     const teams = [
@@ -97,7 +96,7 @@ if (values["audit-only"]) {
     let organization = {
       revision: 1,
       team: { name: teams[0].name, description: teams[0].description },
-      organization: boardOrganization(),
+      organization: nativeOrganization(),
     };
     const organizationService = createOrganizationService({
       repository: {
@@ -122,24 +121,31 @@ if (values["audit-only"]) {
           steps: [
             {
               id: "prepare",
-              title: "整理岗位要求",
-              executor: "招聘",
+              title: "明确岗位审核标准",
+              executor: "OD",
               status: "completed",
               dependsOn: [],
             },
             {
               id: "screen",
-              title: "审核研发岗简历",
+              title: "初审简历",
+              executor: "招聘",
+              status: "completed",
+              dependsOn: ["prepare"],
+            },
+            {
+              id: "summary",
+              title: "汇总待核实项",
               executor: "招聘",
               status: "completed",
               dependsOn: ["prepare"],
             },
             {
               id: "review",
-              title: "HR 总管复核",
-              executor: "王敏",
+              title: "复核审核建议",
+              executor: "HR 总管",
               status: "completed",
-              dependsOn: ["screen"],
+              dependsOn: ["screen", "summary"],
             },
           ],
         },
@@ -340,7 +346,7 @@ if (values["audit-only"]) {
             .click();
         }
         if (board.selectStep)
-          await page.locator(".wb-node").filter({ hasText: "审核研发岗简历" }).click();
+          await page.locator(".wb-node").filter({ hasText: "明确岗位审核标准" }).click();
         await page.locator(board.ready).first().waitFor({ state: "visible" });
         await page.evaluate(async () => {
           await document.fonts.ready;
@@ -549,9 +555,9 @@ if (values["audit-only"]) {
         });
         await modal.getByRole("button", { name: "派发并运行" }).click();
         NodeAssert.equal(attempts.length, 0);
-        await modal.getByLabel("岗位名称", { exact: false }).fill("研发工程师");
-        await modal.getByLabel("岗位要求", { exact: false }).fill("三年以上研发经验");
-        await modal.getByLabel("简历文件", { exact: false }).setInputFiles({
+        await modal.getByLabel("岗位 *", { exact: true }).fill("研发工程师");
+        await modal.getByLabel("岗位要求 *", { exact: true }).fill("三年以上研发经验");
+        await modal.getByLabel("待审核简历 *", { exact: true }).setInputFiles({
           name: "resume.txt",
           mimeType: "text/plain",
           buffer: Buffer.from("isolated fixture resume"),

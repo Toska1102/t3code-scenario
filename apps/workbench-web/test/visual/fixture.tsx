@@ -2,7 +2,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import { createRoot } from "react-dom/client";
 import { AgentConnections } from "../../../../packages/workbench-core/src/agents/application/AgentConnections";
 import type { AgentInstance } from "../../../../packages/workbench-core/src/agents/domain/AgentAvailability";
-import { boardOrganization } from "../../../../packages/workbench-core/src/teams/organization/organization.fixture";
+import { nativeOrganization } from "./nativeOrganization";
 import { createWorkflowService } from "../../../../packages/workbench-core/src/workflow/service";
 import { createMemoryWorkflowStore } from "../../../../packages/workbench-core/src/workflow/store";
 import type {
@@ -18,24 +18,46 @@ import { DispatchDialog } from "../../src/workflows/DispatchDialog";
 import { WorkbenchSession } from "../../src/WorkbenchSession";
 import "../../src/session.css";
 
-const organization = boardOrganization();
+const organization = nativeOrganization();
+const memberOrder = [
+  "hr",
+  "od",
+  "td",
+  "recruit",
+  "cb",
+  "er",
+  "culture",
+  "ssc",
+  "ta",
+  "onboard",
+  "payroll",
+  "benefit",
+];
 const graph: TeamGraphSnapshot = {
   teamId: "hr",
   teamName: "HR 团队",
   revision: 1,
-  nodes: organization.nodes.map((node) => ({
-    id: node.id,
-    name: node.name,
-    parents: node.parentIds,
-    binding:
-      node.id === "hr"
-        ? { kind: "human", personName: "王敏" }
-        : { kind: "agent", instanceId: "codex-1", agentName: "Codex" },
-    tools: "文件读取",
-    tokens: 32000,
-    model: "gpt-5.4",
-    reviewRules: [],
-  })),
+  nodes: [...organization.nodes]
+    .sort((left, right) => memberOrder.indexOf(left.id) - memberOrder.indexOf(right.id))
+    .map((node) => ({
+      id: node.id,
+      name: node.name,
+      parents: node.parentIds,
+      binding:
+        node.id === "hr"
+          ? { kind: "human", personName: "HR 总管" }
+          : node.assignee?.kind === "agent"
+            ? {
+                kind: "agent",
+                instanceId: node.assignee.instanceId,
+                agentName: node.id === "od" ? "claude" : "codex",
+              }
+            : null,
+      tools: "读取文件",
+      tokens: 8000,
+      model: "Claude Sonnet",
+      reviewRules: [],
+    })),
 };
 let instances: AgentInstance[] = (
   [
@@ -65,7 +87,7 @@ let instances: AgentInstance[] = (
     provider === "claude-code"
       ? [
           { name: "ANTHROPIC_BASE_URL", value: "https://api.example.com", secret: false },
-          { name: "ANTHROPIC_API_KEY", value: "visual-fixture-not-a-credential", secret: true },
+          { name: "ANTHROPIC_AUTH_TOKEN", value: "visual-fixture-not-a-credential", secret: true },
         ]
       : [],
   lastCheck: {
@@ -104,13 +126,13 @@ const description = "我想审核一批研发岗简历。请整理每份简历�
 const draft: WorkflowDraft = {
   id: "resume",
   revision: 1,
-  name: "研发岗简历审核",
+  name: "简历审核",
   description,
-  status: "draft",
+  status: "confirmed",
   inputFields: [
     {
       key: "position",
-      label: "岗位名称",
+      label: "岗位",
       kind: "shortText",
       required: true,
       description: "填写本次审核的岗位",
@@ -124,53 +146,61 @@ const draft: WorkflowDraft = {
     },
     {
       key: "resumes",
-      label: "简历文件",
+      label: "待审核简历",
       kind: "file",
       required: true,
       description: "上传待审核的简历",
     },
   ],
-  deliverable: "简历审核报告",
-  memberIds: ["recruit"],
+  deliverable: "经复核的审核建议",
+  memberIds: ["od", "recruit"],
   baseVersionNumber: null,
   lastConfirmedVersionNumber: 1,
   lastConfirmedRevision: 1,
   steps: [
     {
       id: "prepare",
-      title: "整理岗位要求",
-      ownerId: "recruit",
+      title: "明确岗位审核标准",
+      ownerId: "od",
       mode: "execution",
       dependsOn: [],
-      position: { x: 0, y: 140 },
+      position: { x: 0, y: 109 },
     },
     {
       id: "screen",
-      title: "审核研发岗简历",
+      title: "初审简历",
       ownerId: "recruit",
       mode: "execution",
       dependsOn: ["prepare"],
-      position: { x: 280, y: 140 },
+      position: { x: 455, y: 0 },
+    },
+    {
+      id: "summary",
+      title: "汇总待核实项",
+      ownerId: "recruit",
+      mode: "execution",
+      dependsOn: ["prepare"],
+      position: { x: 455, y: 218 },
     },
     {
       id: "review",
-      title: "HR 总管复核",
+      title: "复核审核建议",
       ownerId: "hr",
       mode: "humanReview",
-      dependsOn: ["screen"],
-      position: { x: 560, y: 140 },
+      dependsOn: ["screen", "summary"],
+      position: { x: 910, y: 109 },
     },
   ].map((step) => ({
     ...step,
     mode: step.mode as "execution" | "humanReview",
     config: {
-      prompt: description,
+      prompt: step.id === "prepare" ? "根据岗位要求拆解可核对审核标准。" : description,
       inputRefs: [{ kind: "dispatch" as const, fieldKey: "position" }],
       outputKey: step.id,
-      outputLabel: "审核结果",
-      tools: "文件读取",
-      tokens: 32000,
-      model: "gpt-5.4",
+      outputLabel: step.id === "prepare" ? "岗位审核标准" : "审核结果",
+      tools: "读取文件",
+      tokens: 6000,
+      model: "Claude Sonnet",
     },
   })),
 };
@@ -198,31 +228,36 @@ const workflows = createWorkflowService({
 const mounts: ProductMounts = {
   agentGateway: agents,
   loadOrganizationReferences: async () => ({
-    people: [{ id: "wang", name: "王敏" }],
+    people: [{ id: "hr-lead", name: "HR 总管" }],
     agentInstances: (await agents.getSnapshot()).instances.map((entry) => ({
       id: entry.instanceId,
       name: entry.displayName,
       available: entry.available,
     })),
-    availableTools: ["文件读取"],
-    availableModels: ["gpt-5.4"],
+    availableTools: ["读取文件"],
+    availableModels: ["GPT-5.4", "Claude Sonnet"],
+    agentSummary: { available: 2, total: 3 },
   }),
   loadProjectActivity: async () => ({
-    tasks: ["待复核", "执行中", "已完成"].map((statusLabel, index) => ({
+    tasks: ["已完成", "待评审", "已完成"].map((statusLabel, index) => ({
       kind: "manual",
       plan: null,
       id: `task-${index + 1}`,
-      title: ["研发岗简历审核", "招聘需求整理", "候选人评估汇总"][index]!,
+      title: ["产品经理岗简历审核", "产品经理岗简历审核", "研发岗简历审核"][index]!,
       statusLabel,
-      needsReview: index === 0,
-      workflow: { id: "resume", version: "1", name: draft.name },
+      needsReview: index === 1,
+      workflow: { id: index === 0 ? "resume2" : "resume", version: "1", name: draft.name },
     })),
-    workflows: [draft.name, "招聘需求整理", "候选人评估"].map((name, index) => ({
+    workflows: [draft.name, "新人入职清单", draft.name].map((name, index) => ({
       id: `resume${index || ""}`,
       version: "1",
       name,
-      description,
-      state: "confirmed",
+      description: [
+        "让 OD 明确岗位审核标准，招聘并行初审简历、汇总待核实项，再交 HR 总管复核。",
+        "SSC 入转调离准备入职材料，社保公积金完成登记，HR 总管确认。",
+        description,
+      ][index]!,
+      state: index === 1 ? "draft" : "confirmed",
     })),
   }),
   renderWorkflow: (context) => (
@@ -258,7 +293,7 @@ const mounts: ProductMounts = {
       <RootGoalTask project={context.project} taskId="task-1" />
       <DispatchDialog
         version={version}
-        tasks={["已完成", "执行中", "待复核"].map((statusLabel, index) => ({
+        tasks={["已完成", "待评审"].map((statusLabel, index) => ({
           id: `task-${index + 1}`,
           title: draft.name,
           statusLabel,

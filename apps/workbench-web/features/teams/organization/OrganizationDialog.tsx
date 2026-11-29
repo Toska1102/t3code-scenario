@@ -3,6 +3,8 @@
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { parseImportedOrganization, serializeOrganizationForExport } from "./organizationImport.ts";
+import { organizationLayout } from "./organizationLayout.ts";
+import "./organization.css";
 import {
   MAX_LAYERS,
   organizationLayers,
@@ -69,45 +71,9 @@ const COLORS = {
   overlayAmber: "rgb(245, 183, 76)",
 };
 
-const SLOT_WIDTH = 256;
-const CARD_WIDTH = 216;
-const CARD_HEIGHT = 78;
-const ROW_HEIGHT = 230;
-
 const DEFAULT_TOOLS = ["读取文件", "写入文件", "执行命令", "网络检索"];
 const DEFAULT_MODELS = ["GPT-5.4", "Claude Sonnet 5.5", "Luna"];
 
-/** 画布布局：按层级分行，层内按父节点聚簇水平排布（对应画板三层结构）。 */
-function computeLayout(org: OrganizationDraft) {
-  const layers = organizationLayers(org);
-  const byLayer = new Map<number, OrgNode[]>();
-  for (const node of org.nodes) {
-    const layer = layers.get(node.id) ?? MAX_LAYERS + 1;
-    if (!byLayer.has(layer)) byLayer.set(layer, []);
-    byLayer.get(layer)!.push(node);
-  }
-  const positions = new Map<string, { x: number; y: number; layer: number }>();
-  const maxLayer = Math.max(0, ...byLayer.keys());
-  let width = 0;
-  for (let layer = 1; layer <= maxLayer; layer += 1) {
-    const row = byLayer.get(layer) ?? [];
-    const rowWidth = row.length * SLOT_WIDTH;
-    width = Math.max(width, rowWidth);
-    const offset = (Math.max(width, 1200) - rowWidth) / 2;
-    row.forEach((node, index) => {
-      positions.set(node.id, {
-        x: offset + index * SLOT_WIDTH,
-        y: (layer - 1) * ROW_HEIGHT,
-        layer,
-      });
-    });
-  }
-  return {
-    positions,
-    width: Math.max(width, 1200),
-    height: maxLayer * ROW_HEIGHT + CARD_HEIGHT + 24,
-  };
-}
 
 function assigneeLabel(
   node: OrgNode,
@@ -165,7 +131,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
   const [zoom, setZoom] = useState(1);
 
   const layers = useMemo(() => organizationLayers(draft), [draft]);
-  const layout = useMemo(() => computeLayout(draft), [draft]);
+  const layout = useMemo(() => organizationLayout(draft), [draft]);
   const selected = selectedId ? (draft.nodes.find((n) => n.id === selectedId) ?? null) : null;
   const boundAgentCount = draft.nodes.filter((n) => n.assignee?.kind === "agent").length;
   const root = draft.nodes.find((n) => n.id === draft.rootNodeId) ?? null;
@@ -372,11 +338,14 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
     borderRadius: 12.5,
     color: COLORS.text,
     font: "400 17.5px Inter, system-ui, sans-serif",
+    lineHeight: "24px",
+    minHeight: 50,
     padding: "12px 17px",
   };
   const labelStyle: React.CSSProperties = {
     color: COLORS.muted,
     font: "500 15px Inter, system-ui, sans-serif",
+    lineHeight: "20px",
     marginBottom: 7,
     display: "block",
   };
@@ -501,7 +470,9 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
           padding: "48px 0 0",
         }}
       >
-        <h1 style={{ fontSize: 44, fontWeight: 600, margin: "0 0 32px" }}>组织架构</h1>
+        <h1 style={{ fontSize: 44, lineHeight: "58px", fontWeight: 600, margin: "0 0 28px" }}>
+          组织架构
+        </h1>
 
         {/* 团队配置 */}
         <section
@@ -518,7 +489,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
               display: "flex",
               alignItems: "flex-start",
               gap: 24,
-              padding: "32px 32px 24px",
+              padding: "24px 32px 32px",
               flexWrap: "wrap",
             }}
           >
@@ -540,7 +511,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
                 style={inputStyle}
               />
             </div>
-            <div style={{ flex: "1 1 420px" }}>
+            <div style={{ flex: "0 1 530px" }}>
               <label htmlFor="team-description" style={labelStyle}>
                 团队描述
               </label>
@@ -669,8 +640,9 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
             style={{
               background: COLORS.canvas,
               margin: "0 1px",
-              backgroundImage: `linear-gradient(${COLORS.border} 1px, transparent 1px), linear-gradient(90deg, ${COLORS.border} 1px, transparent 1px)`,
-              backgroundSize: "40px 40px",
+              backgroundImage:
+                "linear-gradient(#2a384b33 1px, transparent 1px), linear-gradient(90deg, #2a384b33 1px, transparent 1px)",
+              backgroundSize: "48px 48px",
               height: 640,
               overflow: "auto",
               position: "relative",
@@ -771,9 +743,9 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
                     const from = layout.positions.get(parentId);
                     const to = layout.positions.get(child.id);
                     if (!from || !to) return null;
-                    const x1 = from.x + CARD_WIDTH / 2;
-                    const y1 = from.y + CARD_HEIGHT;
-                    const x2 = to.x + CARD_WIDTH / 2;
+                    const x1 = from.x + from.width / 2;
+                    const y1 = from.y + from.height;
+                    const x2 = to.x + to.width / 2;
                     const y2 = to.y;
                     const midY = y1 + (y2 - y1) / 2;
                     return (
@@ -808,28 +780,36 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
                       position: "absolute",
                       left: pos.x,
                       top: pos.y,
-                      width: CARD_WIDTH,
-                      minHeight: CARD_HEIGHT,
+                      width: pos.width,
+                      minHeight: pos.height,
                       background: isSelected ? COLORS.nodeSelectedBg : COLORS.nodeBg,
                       border: `1px solid ${isSelected ? COLORS.connector : COLORS.nodeBorder}`,
                       borderRadius: 12,
                       color: COLORS.text,
                       textAlign: "center",
-                      padding: "14px 8px",
-                      outline: isSelected ? `2px dashed ${COLORS.overlayAmber}` : "none",
+                      padding: pos.layer === 1 ? "15px 8px" : "11px 8px",
+                      outline: isSelected ? `2px solid ${COLORS.connector}33` : "none",
                       outlineOffset: 2,
                       cursor: "pointer",
                     }}
                   >
-                    <span style={{ display: "block", fontSize: 20, fontWeight: 600 }}>
+                    <span
+                      style={{
+                        display: "block",
+                        fontSize: pos.layer === 1 ? 20 : 19,
+                        lineHeight: "26px",
+                        fontWeight: 600,
+                      }}
+                    >
                       {node.name}
                     </span>
                     <span
                       style={{
                         display: "block",
-                        fontSize: 16,
+                        fontSize: pos.layer === 1 ? 14 : 13,
+                        lineHeight: pos.layer === 1 ? "21px" : "20px",
                         marginTop: 6,
-                        color: label.bound ? COLORS.accent : COLORS.muted,
+                        color: node.assignee?.kind === "agent" ? COLORS.accent : COLORS.muted,
                       }}
                     >
                       {label.text}
@@ -941,9 +921,8 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
             background: COLORS.card,
             border: `1px solid ${COLORS.border}`,
             borderRadius: 14,
-            padding: 32,
-            marginTop: 28,
-            borderLeft: selected ? `3px dashed ${COLORS.overlayAmber}` : undefined,
+            padding: 36,
+            marginTop: 32,
           }}
         >
           {selected ? (
@@ -1474,13 +1453,7 @@ function NodeForm(props: {
         )}
       </div>
 
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
-          gap: 24,
-        }}
-      >
+      <div className="organization-role-fields">
         <div>
           <label htmlFor={`name-${node.id}`} style={labelStyle}>
             名称
@@ -1580,7 +1553,7 @@ function NodeForm(props: {
             </select>
           )}
         </div>
-        <div style={{ gridColumn: "span 1" }}>
+        <div>
           <label htmlFor={`duty-${node.id}`} style={labelStyle}>
             职责
           </label>
@@ -1626,7 +1599,7 @@ function NodeForm(props: {
           ...inputStyle,
           border: `1px solid ${COLORS.link}`,
           borderRadius: 10,
-          minHeight: 320,
+          minHeight: 528,
           resize: "vertical",
         }}
       />

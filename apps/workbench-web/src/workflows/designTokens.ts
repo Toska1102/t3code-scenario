@@ -85,21 +85,21 @@ export function workflowEditorCss(): string {
 .wb-field-error { color: ${t.danger}; font-size: 13px; }
 .wb-field-label { color: ${t.textMuted}; font-size: 13px; font-weight: 500; margin-bottom: 8px; display: block; }
 .wb-form-grid { display: grid; grid-template-columns: minmax(240px, 504px) 1fr; gap: 16px 24px; margin-bottom: 20px; }
-.wb-members { border-radius: ${t.chipRadius}; padding: 10px; display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px 12px; }
+.wb-members { border-radius: ${t.chipRadius}; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px 12px; }
 .wb-member-chip { display: flex; align-items: center; gap: 10px; background: ${t.chipBackground}; border-radius: ${t.chipRadius}; height: 46px; padding: 0 14px; text-align: left; width: 100%; }
 .wb-member-chip.is-selected { background: ${t.chipSelectedBackground}; }
 .wb-member-chip.is-auto { cursor: default; }
-.wb-member-dot { width: 16px; height: 16px; border-radius: 50%; border: 1px solid ${t.accentDim}; flex-shrink: 0; display: grid; place-items: center; }
-.wb-member-chip.is-selected .wb-member-dot { background: ${t.accent}; border-color: ${t.accent}; }
-.wb-member-name { color: ${t.text}; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wb-member-dot { width: 20px; height: 20px; border-radius: 4px; border: 1px solid ${t.accentDim}; flex-shrink: 0; display: grid; place-items: center; color: ${t.pageBackground}; font-size: 14px; }
+.wb-member-chip.is-selected .wb-member-dot, .wb-member-chip.is-auto .wb-member-dot { background: ${t.accent}; border-color: ${t.accent}; }
+.wb-member-name { color: ${t.text}; font-size: 17.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wb-member-tag { margin-left: auto; color: ${t.textMuted}; font-size: 12px; white-space: nowrap; }
 .wb-members-caption { margin-top: 10px; color: ${t.textMuted}; font-size: 13px; }
 .wb-canvas-toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
 .wb-canvas-toolbar h2 { font-size: 22px; font-weight: 600; margin-right: 8px; }
 .wb-canvas-hint { color: ${t.textMuted}; font-size: 13px; margin-left: 8px; }
 .wb-canvas { position: relative; height: 490px; background: ${t.canvasBackground}; border-radius: 10px; overflow: auto;
-  background-image: linear-gradient(${t.nodeBorder} 1px, transparent 1px), linear-gradient(90deg, ${t.nodeBorder} 1px, transparent 1px);
-  background-size: 32px 32px; background-position: center; opacity: 1; }
+  background-image: linear-gradient(#2a384b33 1px, transparent 1px), linear-gradient(90deg, #2a384b33 1px, transparent 1px);
+  background-size: 48px 48px; background-position: top left; opacity: 1; }
 .wb-canvas-grid-dim { position: absolute; inset: 0; background: rgba(13, 23, 37, 0.35); pointer-events: none; }
 .wb-canvas-world { position: absolute; left: 50%; top: 50%; transform-origin: center center; }
 .wb-node { position: absolute; width: 332px; height: 104px; box-sizing: border-box; background: ${t.nodeBackground}; border: 1px solid ${t.nodeBorder}; border-radius: 14px; padding: 22px 24px; cursor: grab; user-select: none; }
@@ -118,9 +118,9 @@ export function workflowEditorCss(): string {
 .wb-zoom button:hover { color: ${t.text}; }
 .wb-step-form-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px 24px; margin-bottom: 20px; }
 .wb-prompt-title { font-size: 17px; font-weight: 600; margin-bottom: 12px; }
-.wb-prompt-editor { min-height: 180px; resize: vertical; border-color: ${t.promptBorder} !important; border-radius: 10px !important; }
+.wb-prompt-editor { min-height: 528px; resize: vertical; border-color: ${t.promptBorder} !important; border-radius: 10px !important; }
 .wb-run-params { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px 24px; margin-top: 20px; }
-.wb-footer { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding-top: 8px; }
+.wb-footer { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding-top: 20px; border-top: 1px solid ${t.panelBorder}; }
 .wb-footer-status { color: ${t.textMuted}; font-size: 13px; }
 .wb-footer-status.has-problem { color: ${t.danger}; }
 .wb-footer-actions { display: flex; gap: 10px; margin-left: auto; }
