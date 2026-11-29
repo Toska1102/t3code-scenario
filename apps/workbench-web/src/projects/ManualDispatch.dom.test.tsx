@@ -672,12 +672,17 @@ it("switches confirmed versions, revises after refusal, and dispatches retained 
   expect(posts[1]?.payload.requestId).not.toBe(posts[0]?.payload.requestId);
 });
 
-it.each([false, true])(
-  "retains unmatched inputs for review and restoration without dispatching them (uploaded: %s)",
-  async (uploaded) => {
+it.each([
+  { uploaded: false, succeeds: false },
+  { uploaded: true, succeeds: false },
+  { uploaded: false, succeeds: true },
+  { uploaded: true, succeeds: true },
+])(
+  "retains unmatched inputs until definitive success (uploaded: $uploaded, succeeds: $succeeds)",
+  async ({ uploaded, succeeds }) => {
     using _dialog = installDialogMethods();
     const native = await createNativeFixtures();
-    const workflowId = `retained-inputs-${uploaded}`;
+    const workflowId = `retained-inputs-${uploaded}-${succeeds}`;
     window.history.replaceState(
       {},
       "",
@@ -722,7 +727,7 @@ it.each([false, true])(
         const name = (init.body as File).name;
         uploadNames.push(name);
         await uploads.promise;
-        return Response.json({ material: { materialId: `wbmat-${name}`, name } });
+        return Response.json({ material: { materialId: `wbmat-${workflowId}-${name}`, name } });
       }
       if (init?.method === "DELETE") {
         released.push(path);
@@ -730,8 +735,10 @@ it.each([false, true])(
       }
       if (path.endsWith("/dispatch") && init?.method === "POST") {
         posts.push(JSON.parse(String(init.body)));
+        if (succeeds) return Response.json({ taskId: workflowId, runId: "run" });
         return Response.json({ error: { message: "测试拒绝，保留草稿" } }, { status: 422 });
       }
+      if (path.endsWith(`/tasks/${workflowId}`)) return new Promise<Response>(() => {});
       throw new Error(`Unexpected request ${path}`);
     });
     await using screen = await renderDom(<ProductApp />);
@@ -803,6 +810,19 @@ it.each([false, true])(
         added: "new requirement",
       },
     });
+    if (succeeds) {
+      await vi.waitFor(() => expect(window.location.hash).toContain(`/tasks/${workflowId}`));
+      if (!uploaded) expect(released).toEqual([]);
+      await act(() => uploads.resolve());
+      await vi.waitFor(() =>
+        expect(released.map((path) => path.split("/").at(-1)).sort()).toEqual(
+          ["first.txt", "resume.txt", ...(uploaded ? ["second.txt"] : [])].map(
+            (name) => `wbmat-${workflowId}-${name}`,
+          ),
+        ),
+      );
+      return;
+    }
     await act(() => uploads.resolve());
     await vi.waitFor(() => expect(uploadNames).toHaveLength(3));
     expect(released).toEqual([]);
@@ -921,7 +941,116 @@ it("replays an uncertain upload submission and retains dropped files after refus
     input: { keep: "wbmat-keep-two.txt" },
     materialIds: ["wbmat-keep-two.txt"],
   });
+  expect(released.sort()).toEqual([
+    "wbmat-drop-one.txt",
+    "wbmat-drop-two.txt",
+    "wbmat-keep-one.txt",
+  ]);
 });
+
+it.each(["envelope", "legacy scalar", "legacy field bindings"])(
+  "preserves uploads referenced by another pending version or the successful replay (%s)",
+  async (shape) => {
+    using _dialog = installDialogMethods();
+    const native = await createNativeFixtures();
+    const workflowId = `concurrent-${shape.replaceAll(" ", "-")}`;
+    const base = `#/projects/project-a/workflows/${workflowId}/versions`;
+    const draftKey = `workbench:manual-dispatch:${JSON.stringify(["browser", "project-a", workflowId, "1"])}`;
+    const materialId = (name: string) => `wbmat-${workflowId}-${name}`;
+    window.history.replaceState({}, "", `/${base}/1/dispatch`);
+    const released: string[] = [];
+    const posts: unknown[] = [];
+    using _transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const path = String(input);
+      if (path.endsWith("/projects/project-a"))
+        return Response.json({ id: "project-a", name: "招聘", teamId: null, workDirectory: null });
+      if (path.endsWith("/versions"))
+        return Response.json(
+          [1, 2].map((versionNumber) => ({ ...native.version, workflowId, versionNumber })),
+        );
+      if (path.endsWith("/form"))
+        return Response.json({
+          title: "材料",
+          fields: [{ id: path.includes("/1/") ? "drop" : "keep", label: "附件", kind: "file" }],
+        });
+      if (path.endsWith("/activity")) return Response.json({ tasks: [], workflows: [] });
+      if (path.endsWith("/materials") && init?.method === "POST") {
+        const name = (init.body as File).name;
+        return Response.json({ material: { materialId: materialId(name), name } });
+      }
+      if (init?.method === "DELETE") {
+        released.push(path.split("/").at(-1)!);
+        return new Response(null, { status: 204 });
+      }
+      if (path.endsWith("/dispatch") && init?.method === "POST") {
+        posts.push(JSON.parse(String(init.body)));
+        return Response.json({ taskId: workflowId, runId: "run" });
+      }
+      if (path.endsWith(`/tasks/${workflowId}`)) return new Promise<Response>(() => {});
+      throw new Error(`Unexpected request ${path}`);
+    });
+    await using screen = await renderDom(<ProductApp />);
+    const picker = () => screen.container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    await vi.waitFor(() => expect(picker()).not.toBeNull());
+    await act(() => {
+      Object.defineProperty(picker(), "files", {
+        value: ["pending.txt", "shared.txt", "exclusive.txt"].map(
+          (name) => new File([name], name, { type: "text/plain" }),
+        ),
+      });
+      picker().dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await vi.waitFor(() =>
+      expect(screen.container.querySelectorAll(".text-success")).toHaveLength(3),
+    );
+    const pending = {
+      requestId: `pending-${workflowId}`,
+      input: { drop: shape === "legacy field bindings" ? "" : materialId("pending.txt") },
+      ...(shape === "envelope" ? { materialIds: [materialId("pending.txt")] } : {}),
+      ...(shape === "legacy field bindings"
+        ? { fieldMaterialIds: { drop: [materialId("pending.txt")] } }
+        : {}),
+    };
+    sessionStorage.setItem(
+      draftKey,
+      JSON.stringify(shape === "envelope" ? { submission: pending, uploads: {} } : pending),
+    );
+    const replay = {
+      requestId: `replay-${workflowId}`,
+      input: { keep: materialId("shared.txt") },
+      materialIds: [materialId("shared.txt")],
+    };
+    sessionStorage.setItem(
+      `${draftKey}:2`,
+      JSON.stringify({
+        submission: replay,
+        uploads: { keep: [{ materialId: materialId("shared.txt"), name: "shared.txt" }] },
+      }),
+    );
+    await act(() => {
+      window.location.hash = `${base}/2/dispatch?fromVersion=1`;
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    await vi.waitFor(() => expect(screen.container.textContent).toContain("重试本次派发"));
+    expect(released).toEqual([]);
+    await act(() => screen.container.querySelector("form")!.requestSubmit());
+    await vi.waitFor(() => expect(window.location.hash).toContain(`/tasks/${workflowId}`));
+    expect(posts).toEqual([replay]);
+    expect(released).toEqual([materialId("exclusive.txt")]);
+    expect(sessionStorage.getItem(`${draftKey}:2`)).toBeNull();
+    expect(JSON.parse(sessionStorage.getItem(draftKey)!)).toEqual(
+      shape === "envelope" ? { submission: pending, uploads: {} } : pending,
+    );
+    await act(() => {
+      window.location.hash = `${base}/1/dispatch`;
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    await vi.waitFor(() => expect(screen.container.textContent).toContain("重试本次派发"));
+    await act(() => screen.container.querySelector("form")!.requestSubmit());
+    await vi.waitFor(() => expect(posts).toEqual([replay, pending]));
+    expect(released).toEqual([materialId("exclusive.txt")]);
+  },
+);
 
 it("recovers the same uncertain dispatch after leaving and reopening the pinned form", async () => {
   using _dialog = installDialogMethods();

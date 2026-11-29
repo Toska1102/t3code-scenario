@@ -216,9 +216,23 @@ const make = Effect.gen(function* () {
         ];
       }),
     );
+    const dependents = new Map<string, string[]>();
+    const blocked = new Set<string>();
+    for (const node of nodes) {
+      const actual = currentSteps.get(node.id);
+      if (actual?.status === "failed") blocked.add(node.id);
+      if (actual) continue;
+      for (const upstream of node.dependsOn) {
+        const downstream = dependents.get(upstream) ?? [];
+        downstream.push(node.id);
+        dependents.set(upstream, downstream);
+      }
+    }
+    for (const upstream of blocked) {
+      for (const downstream of dependents.get(upstream) ?? []) blocked.add(downstream);
+    }
     const steps = nodes.map((node) => {
       const actual = currentSteps.get(node.id);
-      const failedUpstream = node.dependsOn.some((id) => currentSteps.get(id)?.status === "failed");
       return {
         id: node.id,
         title: node.title,
@@ -230,7 +244,7 @@ const make = Effect.gen(function* () {
               ? ("failed" as const)
               : actual
                 ? ("running" as const)
-                : failedUpstream
+                : blocked.has(node.id)
                   ? ("blocked" as const)
                   : ("pending" as const),
       };

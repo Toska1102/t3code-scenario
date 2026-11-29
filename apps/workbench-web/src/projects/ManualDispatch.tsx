@@ -67,6 +67,7 @@ function hasRetainedInput(input: RetainedDispatchInput) {
 
 type DispatchDraft = {
   storageKey: string;
+  pendingKeys: readonly string[];
   fields: DispatchFormDefinition["fields"];
   values: Record<string, string>;
   materials: Map<string, ReturnType<typeof createMaterialsDraftController>>;
@@ -77,6 +78,17 @@ type DispatchDraft = {
   configuredEdited?: boolean;
   rejected?: { version: string; submission: DispatchSubmission } | undefined;
 };
+
+function dispatchMaterialIds(submission: DispatchSubmission | undefined) {
+  return submission
+    ? [
+        ...Object.values(submission.input),
+        ...(submission.materialIds ?? []),
+        ...Object.values(submission.fieldMaterialIds ?? {}).flat(),
+        ...(submission.reuse?.materialIds ?? []),
+      ]
+    : [];
+}
 
 function historicalBindings(source: ManualDispatchSourceMaterials) {
   return new Map(
@@ -428,7 +440,7 @@ function DispatchForm({
         ? pendingDispatches.read(previous.storageKey)
         : undefined;
     // Direct navigation can bypass the locked version selector while another version is pending.
-    const protectedIds = new Set(previousPending?.submission.materialIds);
+    const protectedIds = new Set(dispatchMaterialIds(previousPending?.submission));
     const isProtected = (controller: ReturnType<typeof createMaterialsDraftController>) =>
       controller
         .getState()
@@ -460,6 +472,7 @@ function DispatchForm({
     );
     const next = {
       storageKey,
+      pendingKeys: [...new Set([...(previous?.pendingKeys ?? []), storageKey])],
       fields: form.fields,
       values,
       materials,
@@ -700,6 +713,48 @@ function DispatchForm({
             );
       if (controller.signal.aborted) return;
       clearSubmission();
+      const submittedIds = new Set(dispatchMaterialIds(submission.current));
+      const releasedIds = new Set<string>();
+      const release = async (materialId: string) => {
+        if (submittedIds.has(materialId) || releasedIds.has(materialId)) return;
+        const pendingKeys = new Set(draft.pendingKeys);
+        for (const [key, retained] of drafts) {
+          for (const pendingKey of retained.pendingKeys) pendingKeys.add(pendingKey);
+          const controllers = [
+            ...retained.materials.values(),
+            ...(key === draftKey && retained.materials === materials
+              ? []
+              : retained.unmatchedInputs.flatMap(({ materials }) =>
+                  materials ? [materials] : [],
+                )),
+          ];
+          if (
+            controllers.some((controller) =>
+              controller.getState().items.some((item) => item.materialId === materialId),
+            ) ||
+            retained.reusedIds.includes(materialId) ||
+            Object.values(retained.configured ?? {}).some((ids) => ids.includes(materialId))
+          )
+            return;
+        }
+        for (const key of pendingKeys) {
+          if (dispatchMaterialIds(pendingDispatches.read(key)?.submission).includes(materialId))
+            return;
+        }
+        releasedIds.add(materialId);
+        await files.remove(materialId);
+      };
+      for (const retained of new Set(
+        draft.unmatchedInputs.flatMap(({ materials }) => (materials ? [materials] : [])),
+      )) {
+        const shared = [...drafts.entries()].some(
+          ([key, other]) =>
+            [...other.materials.values()].includes(retained) ||
+            ((key !== draftKey || other.materials !== materials) &&
+              other.unmatchedInputs.some((input) => input.materials === retained)),
+        );
+        if (!shared) void retained.releaseUploaded(release);
+      }
       drafts.delete(draftKey);
       navigate({ page: "task", projectId, taskId: receipt.taskId });
     } catch (cause) {

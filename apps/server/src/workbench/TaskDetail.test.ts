@@ -211,10 +211,21 @@ it.effect("projects pending rework attempts before their replacement journal ent
       expect.objectContaining({ title: "Returned for revision", stepId: "approval" }),
     );
     yield* store.stepEnded("run-task", "step/draft/attempt/2", "failed", null);
-    expect((yield* detail.snapshot("project", "task")).graph.steps).toContainEqual(
-      expect.objectContaining({ id: "publish", status: "blocked" }),
-    );
+    const failed = yield* detail.snapshot("project", "task");
+    expect(failed.graph.steps).toMatchObject([
+      { id: "draft", status: "failed" },
+      { id: "publish", status: "blocked" },
+      { id: "independent", status: "done" },
+      { id: "approval", status: "blocked" },
+    ]);
+    expect(failed.completedSteps).toBe(1);
     yield* store.stepStarted("run-task", "step/draft/attempt/2", "agent");
+    expect((yield* detail.snapshot("project", "task")).graph.steps).toMatchObject([
+      { id: "draft", status: "running" },
+      { id: "publish", status: "pending" },
+      { id: "independent", status: "done" },
+      { id: "approval", status: "pending" },
+    ]);
     for (const stepId of ["draft", "publish"]) {
       if (stepId === "publish")
         yield* store.stepStarted("run-task", `step/${stepId}/attempt/2`, "agent");
@@ -281,7 +292,19 @@ it.effect("includes a distinct review gate and its dependencies in the selectabl
       { from: "draft", to: "editorial" },
     ]);
     yield* store.stepStarted("run-task", "step/draft", "agent");
-    yield* store.stepEnded("run-task", "step/draft", "completed", "Draft output");
+    yield* store.stepEnded("run-task", "step/draft", "failed", null);
+    expect((yield* detail.snapshot("project", "task")).graph.steps).toMatchObject([
+      { id: "draft", status: "failed" },
+      { id: "publish", status: "blocked" },
+      { id: "editorial", status: "blocked" },
+    ]);
+    yield* store.stepStarted("run-task", "step/draft/attempt/2", "agent");
+    expect((yield* detail.snapshot("project", "task")).graph.steps).toMatchObject([
+      { id: "draft", status: "running" },
+      { id: "publish", status: "pending" },
+      { id: "editorial", status: "pending" },
+    ]);
+    yield* store.stepEnded("run-task", "step/draft/attempt/2", "completed", "Draft output");
     yield* store.stepStarted("run-task", "review/editorial", "ask");
     const waiting = yield* detail.snapshot("project", "task");
     expect(waiting.graph.steps).toContainEqual(
@@ -353,6 +376,22 @@ it.effect("projects the latest step attempt without replacing untouched steps", 
       { id: "review/draft", status: "pending" },
     ]);
     expect(snapshot.completedSteps).toBe(1);
+
+    yield* store.stepEnded("run-task", "step/draft/attempt/2", "failed", null);
+    const failed = yield* detail.snapshot("project", "task");
+    expect(failed.graph.steps).toMatchObject([
+      { id: "draft", status: "failed" },
+      { id: "publish", status: "done" },
+      { id: "review/draft", status: "blocked" },
+    ]);
+    expect(failed.completedSteps).toBe(1);
+
+    yield* store.stepStarted("run-task", "step/publish/attempt/2", "agent");
+    expect((yield* detail.snapshot("project", "task")).graph.steps).toMatchObject([
+      { id: "draft", status: "failed" },
+      { id: "publish", status: "running" },
+      { id: "review/draft", status: "blocked" },
+    ]);
   }).pipe(Effect.provide(testLayer)),
 );
 
@@ -501,7 +540,9 @@ it.effect("links current attempt conversations and rejects superseded history cu
 
 it.effect("orders valid attempts numerically and blocks only on current upstream failures", () =>
   Effect.gen(function* () {
-    const { detail, store } = yield* setup();
+    const { detail, store } = yield* setup({
+      review: new SnapshotReview({ stepId: "publish", title: "Review publish" }),
+    });
     yield* store.stepStarted("run-task", "step/draft", "agent");
     yield* store.stepEnded("run-task", "step/draft", "failed", null);
     yield* store.stepStarted("run-task", "step/draft/attempt/10", "agent");
@@ -518,7 +559,7 @@ it.effect("orders valid attempts numerically and blocks only on current upstream
     expect(failed.graph.steps).toMatchObject([
       { id: "draft", status: "failed" },
       { id: "publish", status: "blocked" },
-      { id: "review/draft", status: "blocked" },
+      { id: "review/publish", status: "blocked" },
     ]);
     expect(failed.activities.filter((activity) => activity.stepId !== null)).toHaveLength(3);
     expect(failed.activities).toContainEqual(expect.objectContaining({ stepId: null }));
@@ -529,7 +570,7 @@ it.effect("orders valid attempts numerically and blocks only on current upstream
     expect(recovered.graph.steps).toMatchObject([
       { id: "draft", status: "done" },
       { id: "publish", status: "pending" },
-      { id: "review/draft", status: "pending" },
+      { id: "review/publish", status: "pending" },
     ]);
     expect(recovered.completedSteps).toBe(1);
     expect(recovered.activities.filter((activity) => activity.stepId !== null)).toHaveLength(4);
