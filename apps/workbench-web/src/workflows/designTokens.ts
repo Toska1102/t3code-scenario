@@ -43,8 +43,10 @@ export function workflowEditorCss(): string {
 .wb-workflow-editor button { cursor: pointer; border: none; background: none; color: inherit; font: inherit; }
 .wb-workflow-editor input, .wb-workflow-editor textarea, .wb-workflow-editor select {
   background: ${t.inputBackground}; border: 1px solid ${t.inputBorder}; border-radius: ${t.inputRadius};
-  color: ${t.text}; padding: 12px 16px; font-size: 15px; width: 100%; outline: none;
+  color: ${t.text}; padding: 12px 16px; font-size: 17.5px; line-height: 24px; width: 100%; outline: none;
 }
+.wb-workflow-editor input, .wb-workflow-editor select { height: 50px; }
+.wb-description-panel textarea { height: 72px; min-height: 72px; }
 .wb-workflow-editor input:focus, .wb-workflow-editor textarea:focus, .wb-workflow-editor select:focus { border-color: ${t.accent}; }
 .wb-nav { display: flex; align-items: center; justify-content: space-between; height: 80px; padding: 0 40px; background: ${t.navBackground}; border-bottom: 1px solid ${t.panelBorder}; }
 .wb-crumbs { display: flex; align-items: center; gap: 10px; font-size: 15px; }
@@ -56,12 +58,12 @@ export function workflowEditorCss(): string {
 .wb-agent-badge span { color: ${t.textMuted}; font-size: 13px; }
 .wb-page { width: calc(100% - 80px); max-width: 2240px; margin: 0 auto; padding: 48px 0 32px; display: flex; flex-direction: column; gap: 28px; }
 .wb-title-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; }
-.wb-title-row h1 { font-size: 44px; line-height: 55px; font-weight: 600; color: ${t.text}; }
+.wb-title-row h1 { font-size: 46px; line-height: 55px; font-weight: 600; color: ${t.text}; }
 .wb-subtitle { margin-top: 8px; color: ${t.textMuted}; font-size: 17px; display: flex; align-items: center; gap: 12px; }
 .wb-subtitle .wb-btn { padding: 2px 12px; min-height: 29px; line-height: 23px; }
 .wb-io-row { display: flex; gap: 20px; width: min(812px, 42%); flex-shrink: 0; }
 .wb-io-row .wb-io { flex: 1; }
-.wb-io-label { color: ${t.textMuted}; font-size: 13px; font-weight: 500; margin-bottom: 8px; }
+.wb-io-label { color: ${t.textMuted}; font-size: 15px; font-weight: 500; margin-bottom: 8px; }
 .wb-io-box { background: ${t.inputBackground}; border: 1px solid ${t.inputBorder}; border-radius: ${t.inputRadius}; padding: 12px 16px; min-height: 42px; color: ${t.text}; cursor: pointer; }
 .wb-panel { background: ${t.panelBackground}; border: 1px solid ${t.panelBorder}; border-radius: ${t.panelRadius}; padding: 32px; }
 .wb-description-panel { min-height: 444px; }
@@ -83,7 +85,7 @@ export function workflowEditorCss(): string {
 .wb-describe-panel h2 { font-size: 26px; font-weight: 600; color: ${t.text}; }
 .wb-materials { display: flex; flex-direction: column; gap: 8px; }
 .wb-field-error { color: ${t.danger}; font-size: 13px; }
-.wb-field-label { color: ${t.textMuted}; font-size: 13px; font-weight: 500; margin-bottom: 8px; display: block; }
+.wb-field-label { color: ${t.textMuted}; font-size: 15px; line-height: 20px; font-weight: 500; margin-bottom: 8px; display: block; }
 .wb-form-grid { display: grid; grid-template-columns: minmax(240px, 504px) 1fr; gap: 16px 24px; margin-bottom: 20px; }
 .wb-members { border-radius: ${t.chipRadius}; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px 12px; }
 .wb-member-chip { display: flex; align-items: center; gap: 10px; background: ${t.chipBackground}; border-radius: ${t.chipRadius}; height: 46px; padding: 0 14px; text-align: left; width: 100%; }

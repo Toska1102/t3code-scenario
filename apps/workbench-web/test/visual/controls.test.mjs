@@ -6,6 +6,7 @@ import { createMemoryWorkflowStore } from "../../../../packages/workbench-core/s
 import { AgentConnections } from "../../../../packages/workbench-core/src/agents/application/AgentConnections.ts";
 import { boardOrganization } from "../../../../packages/workbench-core/src/teams/organization/organization.fixture.ts";
 import { createOrganizationService } from "../../../../packages/workbench-core/src/teams/organization/SaveOrganization.ts";
+import { createNativeFixtures } from "./nativeFixtures.ts";
 
 NodeTest.test("manifest covers exactly the ten exports, including three provider states", () => {
   NodeAssert.equal(boards.length, 10);
@@ -16,6 +17,32 @@ NodeTest.test("manifest covers exactly the ten exports, including three provider
   );
   NodeAssert.ok(boards.every((board) => board.route.startsWith("#/") && board.anchors.length > 0));
 });
+
+NodeTest.test(
+  "native catalogs and task redispatch resolve their real pinned workflow records",
+  async () => {
+    const fixture = await createNativeFixtures();
+    for (const workflow of fixture.activity.workflows) {
+      const draft = await fixture.workflows.loadDraft(workflow.id);
+      NodeAssert.equal(draft.name, workflow.name);
+      NodeAssert.equal(draft.status, workflow.state);
+      const record = await fixture.store.getVersion(workflow.id, Number(workflow.version));
+      NodeAssert.equal(Boolean(record), workflow.state === "confirmed");
+    }
+    for (const task of fixture.activity.tasks) {
+      const record = await fixture.store.getVersion(
+        task.workflow.id,
+        Number(task.workflow.version),
+      );
+      NodeAssert.equal(record.workflowId, task.workflow.id);
+      NodeAssert.equal(record.name, task.workflow.name);
+    }
+    const agents = await fixture.agents.getSnapshot();
+    NodeAssert.equal(agents.instances.length, 3);
+    NodeAssert.equal(agents.instances.filter((instance) => instance.isDefault).length, 1);
+    NodeAssert.equal(agents.instances.find((instance) => instance.isDefault).provider, "codex");
+  },
+);
 
 NodeTest.test(
   "workflow controls preserve a failed draft and report a missing generator honestly",

@@ -233,7 +233,7 @@ export async function createNativeFixtures() {
       title: ["产品经理岗简历审核", "产品经理岗简历审核", "研发岗简历审核"][index]!,
       statusLabel,
       needsReview: index === 1,
-      workflow: { id: index === 0 ? "resume2" : "resume", version: "1", name: draft.name },
+      workflow: { id: index === 2 ? "resume2" : "resume", version: "1", name: draft.name },
     })),
     workflows: [draft.name, "新人入职清单", draft.name].map((name, index) => ({
       id: `resume${index || ""}`,
@@ -247,5 +247,21 @@ export async function createNativeFixtures() {
       state: index === 1 ? "draft" : "confirmed",
     })),
   };
+  for (const workflow of activity.workflows.filter((entry) => entry.id !== draft.id)) {
+    await store.saveDraft({
+      ...draft,
+      id: workflow.id,
+      name: workflow.name,
+      description: workflow.description,
+      status: workflow.state === "draft" ? "draft" : "confirmed",
+    });
+    if (workflow.state === "confirmed")
+      await store.appendVersion({
+        ...version,
+        workflowId: workflow.id,
+        name: workflow.name,
+        description: workflow.description,
+      });
+  }
   return { agents, graph, draft, version, workflows, store, activity };
 }

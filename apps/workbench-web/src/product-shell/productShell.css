@@ -408,7 +408,7 @@ body {
 .product-dispatch-modal legend {
   color: #f3f4f7;
   font-weight: 600;
-  margin-bottom: 20px;
+  margin-bottom: 15px;
 }
 .product-dispatch-modal fieldset {
   gap: 20px;
@@ -419,7 +419,7 @@ body {
   resize: vertical;
 }
 .product-dispatch-field-label {
-  margin-bottom: 7.5px;
+  margin: 0 0 7.5px;
   color: var(--product-muted);
   font-size: 15px;
   line-height: 20px;
@@ -507,6 +507,11 @@ body {
 .product-dispatch-modal footer small a {
   margin-left: 8px;
   color: var(--product-accent);
+}
+@media (min-width: 768px) and (min-height: 1000px) {
+  .product-dispatch-modal {
+    min-height: 888px;
+  }
 }
 @media (max-width: 767px) {
   .product-dispatch-modal {

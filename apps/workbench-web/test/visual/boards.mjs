@@ -14,7 +14,12 @@ export const boards = [
     route: "#/",
     dialog: "organization",
     ready: ".organization-dialog",
-    anchors: [["顶部导航", ".organization-dialog header"]],
+    anchors: [
+      ["顶部导航", ".organization-dialog header"],
+      ["组织汇报关系图", '.organization-dialog [data-role="canvas"]'],
+      ["所选岗位配置", '.organization-dialog [data-role="node-form"]'],
+      ["岗位提示词 / 多行编辑器", '.organization-dialog textarea[aria-label="岗位提示词"]'],
+    ],
   },
   {
     id: "02-01-project-detail",
@@ -43,7 +48,10 @@ export const boards = [
     anchors: [
       ["顶部导航", ".product-nav"],
       ["任务说明与参与成员", ".wb-description-panel"],
+      ["工作流步骤与依赖图", ".wb-canvas-panel"],
+      ["步骤提示词 / 多行编辑器", ".wb-prompt-editor"],
     ],
+    typography: [["配置任务工作流", ".wb-title-row h1"]],
   },
   {
     id: "03-02-dispatch",
@@ -59,17 +67,27 @@ export const boards = [
     id: "04-01-task-detail",
     route: "#/projects/recruiting/tasks/task-1",
     ready: ".workbench-task-detail [data-step-id]",
-    anchors: [["顶部导航", ".product-nav"]],
+    anchors: [
+      ["顶部导航", ".product-nav"],
+      ["执行步骤依赖图", ".task-step-graph"],
+      ["步骤 / 明确岗位审核标准", '.task-step-graph [data-step-id="step-standards"]'],
+      ["步骤 / 初审简历", '.task-step-graph [data-step-id="step-review"]'],
+      ["步骤 / 汇总待核实项", '.task-step-graph [data-step-id="step-summary"]'],
+      ["步骤 / 复核审核建议", '.task-step-graph [data-step-id="step-recheck"]'],
+    ],
   },
   {
     id: "05-01-agent-pi",
     route: "#/projects/recruiting/workflows/resume/versions/1",
     dialog: "agents",
     provider: "Pi",
+    selectStep: true,
     ready: ".agent-connections-dialog",
     anchors: [
       ["顶部导航", ".product-nav"],
       ["Agent 连接设置弹窗", ".agent-connections-dialog"],
+      ["本机 Agent 列表", ".agent-connections-sidebar"],
+      ["pi", '.agent-connections-dialog input[aria-label="可执行文件"]'],
     ],
   },
   {
@@ -77,10 +95,13 @@ export const boards = [
     route: "#/projects/recruiting/workflows/resume/versions/1",
     dialog: "agents",
     provider: "Codex",
+    selectStep: true,
     ready: ".agent-connections-dialog",
     anchors: [
       ["顶部导航", ".product-nav"],
       ["Agent 连接设置弹窗", ".agent-connections-dialog"],
+      ["本机 Agent 列表", ".agent-connections-sidebar"],
+      ["codex", '.agent-connections-dialog input[aria-label="可执行文件"]'],
     ],
   },
   {
@@ -88,10 +109,13 @@ export const boards = [
     route: "#/projects/recruiting/workflows/resume/versions/1",
     dialog: "agents",
     provider: "Claude",
+    selectStep: true,
     ready: ".agent-connections-dialog",
     anchors: [
       ["顶部导航", ".product-nav"],
       ["Agent 连接设置弹窗", ".agent-connections-dialog"],
+      ["本机 Agent 列表", ".agent-connections-sidebar"],
+      ["claude", '.agent-connections-dialog input[aria-label="可执行文件"]'],
     ],
   },
 ];

@@ -29,7 +29,7 @@ const out = NodePath.resolve(values.out);
 await NodeFSP.mkdir(out, { recursive: true });
 const report = {
   scope:
-    "Isolated ProductApp with production components/CSS; in-memory domain services and HTTP fixture. Not a live-server integration proof.",
+    "Unmodified ProductApp production mounts and CSS over isolated HTTP/application-service fixtures, including ManualDispatch and ManualTask. Not a live-server execution proof.",
   date: "2026-11-29",
   status: "not-captured",
   thresholds: { channel: 24, changedRatio: 0.02, geometryPixels: 2 },
@@ -181,7 +181,7 @@ if (values["audit-only"]) {
     const fixture = {
       name: "isolated-workbench-visual",
       configureServer(vite) {
-        vite.middlewares.use(async (request, response, next) => {
+        async function handleRequest(request, response, next) {
           const url = new URL(request.url, "http://fixture.invalid");
           const reference = /^\/__reference\/([\w-]+)\.html$/.exec(url.pathname);
           if (reference && boards.some((board) => board.id === reference[1])) {
@@ -320,13 +320,17 @@ if (values["audit-only"]) {
             if (taskPath && taskSnapshots.has(taskPath[1])) {
               const snapshot = taskSnapshots.get(taskPath[1]);
               if (!taskPath[2]) return send(snapshot);
-              if (taskPath[2] === "workflow-version")
+              if (taskPath[2] === "workflow-version") {
+                const pinned = native.activity.tasks.find(
+                  (task) => task.id === taskPath[1],
+                ).workflow;
                 return send({
-                  workflowVersionId: "resume/v1",
+                  workflowVersionId: `${pinned.id}/v${pinned.version}`,
                   projectId: project.id,
                   teamId: "hr",
                   steps: [],
                 });
+              }
               if (taskPath[2] === "execution/result") return send(null);
               if (taskPath[2] === "messages") return send({ messages: [], nextCursor: null });
               if (taskPath[2] === "events") {
@@ -393,6 +397,9 @@ if (values["audit-only"]) {
           } catch (error) {
             return send({ error: { message: error.message } }, 409);
           }
+        }
+        vite.middlewares.use((request, response, next) => {
+          void handleRequest(request, response, next).catch(next);
         });
       },
     };
@@ -515,7 +522,20 @@ if (values["audit-only"]) {
             const node = document.querySelector(selector);
             if (!node) return { name, selector, missing: true };
             const { x, y, width, height } = node.getBoundingClientRect();
-            return { name, selector, x, y, width, height };
+            const style = getComputedStyle(node);
+            return {
+              name,
+              selector,
+              x,
+              y,
+              width,
+              height,
+              font: style.font,
+              fontFamily: style.fontFamily,
+              fontSize: style.fontSize,
+              fontWeight: style.fontWeight,
+              lineHeight: style.lineHeight,
+            };
           });
           const unlabeled = [
             ...document.querySelectorAll("input:not([type=hidden]),textarea,select"),
@@ -527,11 +547,68 @@ if (values["audit-only"]) {
                 !node.getAttribute("aria-labelledby"),
             )
             .map((node) => ({ tag: node.tagName, name: node.getAttribute("name") }));
+          const surface =
+            document.querySelector("dialog[open]") ?? document.querySelector(".product-shell");
+          const controls = [
+            ...surface.querySelectorAll("input:not([type=hidden]), textarea, select, th, td"),
+          ].flatMap((node) => {
+            const rect = node.getBoundingClientRect();
+            if (rect.width < 2 || rect.height < 2 || getComputedStyle(node).clip !== "auto")
+              return [];
+            const style = getComputedStyle(node);
+            return [
+              {
+                tag: node.tagName,
+                type: node.getAttribute("type"),
+                name:
+                  node.getAttribute("aria-label") ??
+                  node.labels?.[0]?.textContent?.trim() ??
+                  node.getAttribute("name") ??
+                  node.textContent?.trim().slice(0, 80),
+                x: rect.x,
+                y: rect.y,
+                width: rect.width,
+                height: rect.height,
+                fontFamily: style.fontFamily,
+                fontSize: style.fontSize,
+                lineHeight: style.lineHeight,
+                disabled: node.matches(":disabled"),
+                readOnly: node.readOnly ?? null,
+              },
+            ];
+          });
+          const configuration = document.querySelector("[data-provider]");
           return {
             rectangles,
+            controls,
             unlabeled,
             overflow: document.documentElement.scrollWidth > innerWidth,
-            font: getComputedStyle(document.body).fontFamily,
+            font: getComputedStyle(document.querySelector(".product-shell")).fontFamily,
+            typography: [...surface.querySelectorAll("h1,h2,h3,h4,label")]
+              .filter((node) => node.getBoundingClientRect().width > 2)
+              .map((node) => {
+                const style = getComputedStyle(node);
+                return {
+                  text: node.textContent.trim().slice(0, 80),
+                  fontFamily: style.fontFamily,
+                  fontSize: style.fontSize,
+                  fontWeight: style.fontWeight,
+                  lineHeight: style.lineHeight,
+                };
+              }),
+            providerConfiguration: configuration
+              ? {
+                  provider: configuration.getAttribute("data-provider"),
+                  launch: [...configuration.querySelectorAll("input,select")].map((node) => ({
+                    label: node.getAttribute("aria-label"),
+                    value: node.value,
+                    placeholder: node.getAttribute("placeholder"),
+                  })),
+                  models: [...document.querySelectorAll(".agent-model-table tbody tr")].map(
+                    (node) => node.textContent.trim(),
+                  ),
+                }
+              : null,
             loadedFontFaces: [...document.fonts].map((font) => ({
               family: font.family,
               status: font.status,
@@ -541,7 +618,9 @@ if (values["audit-only"]) {
           };
         }, board.anchors);
         board.measurements = board.runtime.rectangles.map((actual) => {
-          const expected = board.geometry.find((entry) => entry.name === actual.name);
+          const expected =
+            board.geometry.find((entry) => entry.name === actual.name && !entry.text) ??
+            board.geometry.find((entry) => entry.name === actual.name);
           return {
             actual,
             expected,
@@ -555,6 +634,64 @@ if (values["audit-only"]) {
                   ),
           };
         });
+        board.typographyMeasurements = (board.typography ?? []).map(([name]) => {
+          const expected = board.geometry.find((entry) => entry.name === name)?.font;
+          const actual = board.runtime.typography.find((entry) => entry.text === name);
+          const parsed = /^(\d+) ([\d.]+)px (.+)$/.exec(expected ?? "");
+          return {
+            name,
+            expected,
+            actual,
+            sizeDelta:
+              actual && parsed ? Math.abs(parseFloat(actual.fontSize) - Number(parsed[2])) : null,
+            weightMatches: Boolean(actual && parsed && actual.fontWeight === parsed[1]),
+          };
+        });
+        board.controlMeasurements = board.runtime.controls.flatMap((actual) => {
+          const provider = board.runtime.providerConfiguration;
+          const expectedHeight = provider
+            ? actual.tag === "TH"
+              ? 60
+              : actual.tag === "TD"
+                ? 75
+                : ["INPUT", "SELECT"].includes(actual.tag)
+                  ? 50
+                  : undefined
+            : board.id === "03-02-dispatch"
+              ? actual.tag === "INPUT"
+                ? 50
+                : actual.tag === "TEXTAREA"
+                  ? 100
+                  : actual.tag === "TH"
+                    ? 62
+                    : actual.tag === "TD"
+                      ? 70
+                      : undefined
+              : undefined;
+          return expectedHeight === undefined
+            ? []
+            : [{ actual, expectedHeight, heightDelta: Math.abs(actual.height - expectedHeight) }];
+        });
+        const fonts = await context.newCDPSession(page);
+        try {
+          await fonts.send("DOM.enable");
+          await fonts.send("CSS.enable");
+          const documentNode = await fonts.send("DOM.getDocument");
+          let heading = await fonts.send("DOM.querySelector", {
+            nodeId: documentNode.root.nodeId,
+            selector: "dialog[open] h2",
+          });
+          if (!heading.nodeId)
+            heading = await fonts.send("DOM.querySelector", {
+              nodeId: documentNode.root.nodeId,
+              selector: ".product-shell h1",
+            });
+          board.renderedFonts = heading.nodeId
+            ? (await fonts.send("CSS.getPlatformFontsForNode", { nodeId: heading.nodeId })).fonts
+            : [];
+        } finally {
+          await fonts.detach();
+        }
         const png = await NodeFSP.readFile(NodePath.resolve(values.reference, `${board.id}.png`));
         board.pngComparison = await compare(
           actual,
@@ -699,6 +836,48 @@ if (values["audit-only"]) {
         "Closing the agent dialog must restore trigger focus",
       );
     });
+    for (const source of [
+      "#/projects/recruiting/tasks/task-1",
+      "#/projects/recruiting/workflows/resume/versions/1",
+    ]) {
+      await check(
+        `production-dispatch-background-${source.includes("/tasks/") ? "task" : "editor"}`,
+        source,
+        async (page) => {
+          const editor = source.includes("/workflows/");
+          const background = page.locator(
+            editor ? ".wb-workflow-editor" : ".workbench-task-detail",
+          );
+          await background.waitFor();
+          const original = await background.elementHandle();
+          const trigger = editor
+            ? page.getByRole("button", { name: "继续首次派发", exact: true })
+            : page.getByRole("link", { name: "用此流程再派一单", exact: true });
+          await trigger.focus();
+          const opener = await trigger.elementHandle();
+          await trigger.click();
+          const modal = page.locator(".product-dispatch-modal");
+          await modal.waitFor();
+          NodeAssert.equal(await original.evaluate((node) => node.isConnected), true);
+          NodeAssert.equal(
+            new URL(page.url()).hash,
+            "#/projects/recruiting/workflows/resume/versions/1/dispatch",
+          );
+          for (let index = 0; index < 12; index++) {
+            await page.keyboard.press("Tab");
+            NodeAssert.equal(
+              await modal.evaluate((node) => node.contains(document.activeElement)),
+              true,
+            );
+          }
+          await page.keyboard.press("Escape");
+          await modal.waitFor({ state: "detached" });
+          NodeAssert.equal(new URL(page.url()).hash, source);
+          NodeAssert.equal(await original.evaluate((node) => node.isConnected), true);
+          NodeAssert.equal(await opener.evaluate((node) => node === document.activeElement), true);
+        },
+      );
+    }
     await check(
       "dispatch-required-and-idempotent-retry",
       "#/projects/recruiting/workflows/resume/versions/1/dispatch",
@@ -823,6 +1002,12 @@ if (values["audit-only"]) {
           board.measurements.every(
             (entry) =>
               entry.maxDelta !== null && entry.maxDelta <= report.thresholds.geometryPixels,
+          ) &&
+          board.controlMeasurements.every(
+            (entry) => entry.heightDelta <= report.thresholds.geometryPixels,
+          ) &&
+          board.typographyMeasurements.every(
+            (entry) => entry.sizeDelta !== null && entry.sizeDelta <= 0.25 && entry.weightMatches,
           ),
       ) &&
       pageErrors.length === 0 &&

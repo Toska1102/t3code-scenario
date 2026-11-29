@@ -18,6 +18,9 @@
 .agent-connections-dialog::backdrop {
   background: rgb(4 8 14 / 80%);
 }
+.agent-connections-dialog .agent-connections-frame {
+  gap: 0;
+}
 .agent-connections-dialog *,
 .agent-connections-dialog *::before {
   box-sizing: border-box;

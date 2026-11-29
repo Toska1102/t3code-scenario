@@ -3,6 +3,7 @@ import { expect, it, vi } from "vite-plus/test";
 
 import { fillInput, renderDom } from "../../test/renderDom";
 import { ProductApp } from "./ProductApp";
+import { createNativeFixtures } from "../../test/visual/nativeFixtures";
 
 function installDialogMethods() {
   const prototype = HTMLDialogElement.prototype;
@@ -33,6 +34,70 @@ function installDialogMethods() {
     },
   };
 }
+
+it("opens confirmed-version dispatch from the production editor and blocks closing an in-flight submission", async () => {
+  using _dialog = installDialogMethods();
+  const native = await createNativeFixtures();
+  const result = Promise.withResolvers<Response>();
+  window.history.replaceState({}, "", "/#/projects/recruiting/workflows/resume/versions/1");
+  using _transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (path.endsWith("/projects/recruiting"))
+      return Response.json({
+        id: "recruiting",
+        name: "招聘运营",
+        teamId: null,
+        workDirectory: null,
+      });
+    if (path.endsWith("/agents")) return Response.json(await native.agents.getSnapshot());
+    if (path.endsWith("/workflows/resume"))
+      return Response.json({
+        project: { id: "recruiting", name: "招聘运营" },
+        draft: native.draft,
+        teamGraph: native.graph,
+        versions: [native.version],
+      });
+    if (path.endsWith("/versions/1")) return Response.json(native.version);
+    if (path.endsWith("/versions/1/form"))
+      return Response.json({ title: "简历审核", description: "", fields: [] });
+    if (path.endsWith("/activity")) return Response.json(native.activity);
+    if (path.endsWith("/versions/1/dispatch") && init?.method === "POST") return result.promise;
+    throw new Error(`Unexpected request ${path}`);
+  });
+  await using screen = await renderDom(<ProductApp />);
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector(".wb-workflow-editor")).not.toBeNull(),
+  );
+  const editor = screen.container.querySelector(".wb-workflow-editor")!;
+  const trigger = [...editor.querySelectorAll("button")].find(
+    (button) => button.textContent === "继续首次派发",
+  )!;
+  expect(trigger).toBeDefined();
+  trigger.focus();
+  await act(() => trigger.click());
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector(".product-dispatch-modal form")).not.toBeNull(),
+  );
+  expect(window.location.hash).toBe("#/projects/recruiting/workflows/resume/versions/1/dispatch");
+  expect(editor.isConnected).toBe(true);
+  const dialog = screen.container.querySelector<HTMLDialogElement>("dialog")!;
+  await act(() => dialog.querySelector("form")!.requestSubmit());
+  await act(() => {
+    dialog.querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!.click();
+    dialog.dispatchEvent(new Event("cancel", { cancelable: true, bubbles: true }));
+  });
+  expect(dialog.isConnected).toBe(true);
+  await act(async () =>
+    result.resolve(Response.json({ error: { message: "输入验证失败" } }, { status: 422 })),
+  );
+  await vi.waitFor(() => expect(dialog.textContent).toContain("输入验证失败"));
+  await act(() => dialog.querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!.click());
+  await vi.waitFor(() =>
+    expect(window.location.hash).toBe("#/projects/recruiting/workflows/resume/versions/1"),
+  );
+  expect(editor.isConnected).toBe(true);
+  expect(document.activeElement).toBe(trigger);
+});
 
 it("keeps the invoking workflow mounted and restores its input and focus when dispatch closes", async () => {
   using _dialog = installDialogMethods();

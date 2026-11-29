@@ -273,7 +273,6 @@ function DispatchForm({
                   <MaterialsPanel
                     controller={materials.get(field.id)!}
                     label={`${field.label}${field.required ? " *" : ""}`}
-                    emptyText="尚未选择简历"
                     onUpload={files.upload}
                     disabled={busy || locked}
                   />
@@ -331,7 +330,7 @@ function DispatchForm({
                       <a
                         href={routeHref({ page: "task", projectId, taskId: task.id })}
                         onClick={(event) => {
-                          if (!canLeave(storageKey)) event.preventDefault();
+                          if (sending.current || !canLeave(storageKey)) event.preventDefault();
                         }}
                       >
                         #{task.id}
@@ -362,7 +361,7 @@ function DispatchForm({
             提交后打开新任务的根节点会话。
             <a
               onClick={(event) => {
-                if (!canLeave(storageKey)) event.preventDefault();
+                if (sending.current || !canLeave(storageKey)) event.preventDefault();
               }}
               href={routeHref({
                 page: "workflow",

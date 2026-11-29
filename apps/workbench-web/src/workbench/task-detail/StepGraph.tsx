@@ -2,11 +2,11 @@ import { graphLayout } from "./graph";
 import type { StepStatus, TaskGraph } from "./domain";
 import { cn } from "./cn";
 
-const NODE_W = 200;
-const NODE_H = 64;
-const GAP_X = 120;
-const GAP_Y = 36;
-const PAD = 32;
+const NODE_W = 306;
+const NODE_H = 104;
+const GAP_X = 382;
+const GAP_Y = 120;
+const PAD = 56;
 
 const STATUS_STYLE: Record<StepStatus, string> = {
   done: "border-emerald-400/70 text-white",
@@ -22,12 +22,14 @@ function StepNodeView({
   y,
   selected,
   onSelect,
+  canvasWidth,
 }: {
   step: TaskGraph["steps"][number];
   x: number;
   y: number;
   selected: boolean;
   onSelect: (stepId: string) => void;
+  canvasWidth: number;
 }) {
   return (
     <button
@@ -35,9 +37,14 @@ function StepNodeView({
       data-step-id={step.id}
       data-selected={selected ? "true" : "false"}
       onClick={() => onSelect(step.id)}
-      style={{ left: x, top: y, width: NODE_W, height: NODE_H }}
+      style={{
+        left: `${(x / canvasWidth) * 100}%`,
+        top: y,
+        width: `${(NODE_W / canvasWidth) * 100}%`,
+        height: NODE_H,
+      }}
       className={cn(
-        "absolute rounded-lg border bg-[#101A29] px-3 py-2 text-left transition-colors",
+        "task-step-node absolute rounded-xl border bg-[#182635] px-6 py-4 text-left transition-colors",
         STATUS_STYLE[step.status],
         selected && "ring-2 ring-cyan-300",
       )}
@@ -75,14 +82,19 @@ export function StepGraph({
   }
   const maxLanes = Math.max(1, ...lanesByLayer.values());
   const blockHeight = (lanes: number) => lanes * NODE_H + Math.max(0, lanes - 1) * GAP_Y;
-  const totalHeight = blockHeight(maxLanes) + PAD * 2;
-  const totalWidth =
-    PAD * 2 + layout.layerCount * NODE_W + Math.max(0, layout.layerCount - 1) * GAP_X;
+  const totalHeight = Math.max(506, blockHeight(maxLanes) + PAD * 2);
+  const totalWidth = Math.max(
+    1794,
+    PAD * 2 + layout.layerCount * NODE_W + Math.max(0, layout.layerCount - 1) * GAP_X,
+  );
 
   const positionOf = new Map(
     layout.nodes.map((node) => {
       const lanes = lanesByLayer.get(node.layer) ?? 1;
-      const x = PAD + node.layer * (NODE_W + GAP_X);
+      const x =
+        layout.layerCount === 1
+          ? (totalWidth - NODE_W) / 2
+          : PAD + (node.layer / (layout.layerCount - 1)) * (totalWidth - PAD * 2 - NODE_W);
       const y =
         PAD + (totalHeight - PAD * 2 - blockHeight(lanes)) / 2 + node.lane * (NODE_H + GAP_Y);
       return [node.step.id, { x, y }] as const;
@@ -91,27 +103,38 @@ export function StepGraph({
 
   return (
     <div
-      className="relative overflow-auto rounded-lg border border-[#2A384B] bg-[#0A111E]"
-      style={{ height: 420 }}
+      className="task-step-graph relative flex-1 overflow-auto bg-[#0c1723]"
+      style={{ minHeight: totalHeight }}
     >
-      <div className="relative" style={{ width: totalWidth, height: totalHeight }}>
-        <svg className="absolute inset-0" width={totalWidth} height={totalHeight} aria-hidden>
+      <div
+        className="relative h-full w-full"
+        style={{ minWidth: Math.min(totalWidth, 1000), height: totalHeight }}
+      >
+        <svg
+          className="absolute inset-0"
+          width="100%"
+          height={totalHeight}
+          viewBox={`0 0 ${totalWidth} ${totalHeight}`}
+          preserveAspectRatio="none"
+          aria-hidden
+        >
           {layout.edges.map(({ from, to }) => {
-            const a = positionOf.get(from.step.id);
-            const b = positionOf.get(to.step.id);
-            if (!a || !b) return null;
-            const x1 = a.x + NODE_W;
-            const y1 = a.y + NODE_H / 2;
-            const x2 = b.x;
-            const y2 = b.y + NODE_H / 2;
+            const source = positionOf.get(from.step.id);
+            const target = positionOf.get(to.step.id);
+            if (!source || !target) return null;
+            const x1 = source.x + NODE_W;
+            const y1 = source.y + NODE_H / 2;
+            const x2 = target.x;
+            const y2 = target.y + NODE_H / 2;
             const mid = (x1 + x2) / 2;
             return (
               <path
                 key={`${from.step.id}-${to.step.id}`}
                 d={`M ${x1} ${y1} C ${mid} ${y1}, ${mid} ${y2}, ${x2} ${y2}`}
                 fill="none"
-                stroke="#2F8F6B"
-                strokeWidth={1.5}
+                stroke="#43b38e"
+                strokeWidth={3}
+                vectorEffect="non-scaling-stroke"
               />
             );
           })}
@@ -124,6 +147,7 @@ export function StepGraph({
               step={node.step}
               x={position.x}
               y={position.y}
+              canvasWidth={totalWidth}
               selected={selectedStepId === node.step.id}
               onSelect={onSelectStep}
             />
