@@ -501,7 +501,8 @@ it.effect(
         turn: { threadId: "future-leaf", turnId: "future-turn" },
       });
       store.saveActivity(taskId, "leaf/leaf/2/nested/1/hash", {
-        attempt: 1, turn: { threadId: "nested", turnId: "nested" },
+        attempt: 1,
+        turn: { threadId: "nested", turnId: "nested" },
       });
       store.saveActivity(taskId, "plan/root", {
         attempt: 1,

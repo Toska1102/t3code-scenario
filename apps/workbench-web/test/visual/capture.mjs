@@ -707,13 +707,10 @@ if (values["audit-only"]) {
         await modal.waitFor();
         const attempts = [];
         const uploads = [];
-        await page.route(
-          "**/api/workbench/projects/recruiting/materials",
-          async (request) => {
-            uploads.push(request.request().postDataBuffer());
-            await request.continue();
-          },
-        );
+        await page.route("**/api/workbench/projects/recruiting/materials", async (request) => {
+          uploads.push(request.request().postDataBuffer());
+          await request.continue();
+        });
         await page.route(
           "**/api/workbench/projects/recruiting/workflows/resume/versions/1/dispatch",
           async (request) => {
