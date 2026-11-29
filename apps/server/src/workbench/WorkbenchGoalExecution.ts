@@ -34,8 +34,7 @@ import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
 import * as WorkflowProviderChecks from "../workflows/WorkflowProviderChecks.ts";
 import { jsonSchemaOf, RunContext, step, type InRun } from "../workflows/workflow.ts";
 import { layersOf } from "../workflows/workbenchExecutor.ts";
-import { checkDispatch } from "./WorkbenchDispatch.ts";
-import { ExecutionSnapshot, SnapshotStep } from "./WorkbenchSchema.ts";
+import { SnapshotStep } from "./WorkbenchSchema.ts";
 import { GoalProject } from "./goalProjectLocation.ts";
 import { WorkbenchFiles, type WorkbenchFilesError } from "./files/WorkbenchFiles.ts";
 import { isSqliteBusy } from "./workbenchSqlite.ts";
@@ -691,18 +690,9 @@ const make = Effect.gen(function* () {
         });
       }),
     );
-    const gate = checkDispatch({
-      form: [],
-      input: {},
-      snapshot: new ExecutionSnapshot({
-        workflowVersionId: task.execution!.workflowVersionId!,
-        teamId: context.teamId,
-        projectId: task.projectId,
-        steps,
-      }),
-      capabilities: { instanceAvailable: () => true, enforces: () => false },
-    });
-    if (gate) return yield* invalid(gate.message);
+    if (steps.length === 0) return yield* invalid("The plan has no steps to run.");
+    if (new Set(steps.map((step) => step.id)).size !== steps.length)
+      return yield* invalid("Each planned subtask must have a unique identifier.");
     const layers = layersOf(steps);
     if (typeof layers === "string") return yield* invalid(layers);
 

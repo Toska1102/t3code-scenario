@@ -1169,7 +1169,11 @@ it.effect("reviews the successful output attempt after a failed leaf retry", () 
     const agents = scriptedAgents((input) =>
       Effect.succeed(
         input.origin.step === "plan"
-          ? { message: "Draft report", needsInput: false, steps: [plannedStep("draft")] }
+          ? {
+              message: "Draft report",
+              needsInput: false,
+              steps: [{ ...plannedStep("draft"), input: "Document the literal {customer_name}." }],
+            }
           : input.origin.step === "draft" && fail
             ? null
             : "Verified report",
