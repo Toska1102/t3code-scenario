@@ -441,7 +441,12 @@ it.effect("reads a persisted goal's leaf history through authenticated project s
     const { taskId } = (await submitted.json()) as { taskId: string };
     await expect
       .poll(
-        async () => (await (await send(handler, "GET", `${path}/${taskId}`, admin)).json()).status,
+        async () =>
+          (
+            (await (await send(handler, "GET", `${path}/${taskId}`, admin)).json()) as {
+              status: string;
+            }
+          ).status,
       )
       .toBe("completed");
     const historyPath = `${path}/${taskId}/steps/leaf/messages`;
@@ -475,7 +480,11 @@ it.effect(
       await expect
         .poll(
           async () =>
-            (await (await send(handler, "GET", `${path}/${taskId}`, admin)).json()).status,
+            (
+              (await (await send(handler, "GET", `${path}/${taskId}`, admin)).json()) as {
+                status: string;
+              }
+            ).status,
         )
         .toBe("completed");
       const store = persisted();
@@ -560,7 +569,11 @@ it.effect("reads historical leaf threads in an already registered native workspa
       await expect
         .poll(
           async () =>
-            (await (await send(handler, "GET", `${path}/${taskId}`, admin)).json()).status,
+            (
+              (await (await send(handler, "GET", `${path}/${taskId}`, admin)).json()) as {
+                status: string;
+              }
+            ).status,
         )
         .toBe("completed");
       const response = await send(handler, "GET", `${path}/${taskId}/steps/leaf/messages`, admin);
@@ -585,7 +598,11 @@ it.effect("pages pinned history and rejects cursors after rebinding a leaf attem
       await expect
         .poll(
           async () =>
-            (await (await send(handler, "GET", `${path}/${taskId}`, admin)).json()).status,
+            (
+              (await (await send(handler, "GET", `${path}/${taskId}`, admin)).json()) as {
+                status: string;
+              }
+            ).status,
         )
         .toBe("completed");
       const historyPath = `${path}/${taskId}/steps/leaf/messages`;
@@ -657,7 +674,11 @@ it.effect("never reads a linked native thread owned by a different project", () 
       await expect
         .poll(
           async () =>
-            (await (await send(handler, "GET", `${path}/${taskId}`, admin)).json()).status,
+            (
+              (await (await send(handler, "GET", `${path}/${taskId}`, admin)).json()) as {
+                status: string;
+              }
+            ).status,
         )
         .toBe("completed");
       expect(

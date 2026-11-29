@@ -623,6 +623,10 @@ if (values["audit-only"]) {
       await page.getByRole("heading", { name: "根节点会话", exact: true }).waitFor();
       NodeAssert.match(page.url(), /\/goals\/goal-/);
       await page.goto(`${origin}/test/visual/index.html#/projects/recruiting/goals/task-1`);
+      const leafProgress = page.getByRole("region", { name: "子任务进度（只读）" });
+      await leafProgress.waitFor();
+      NodeAssert.equal(await leafProgress.locator("textarea,form").count(), 0);
+      await page.goto(`${origin}/test/visual/index.html#/projects/recruiting/tasks/task-1`);
       const progress = page.getByRole("region", { name: "任务详情（内部会话只读）" });
       await progress.waitFor();
       NodeAssert.equal(await progress.locator("input,textarea,form").count(), 0);
@@ -728,7 +732,7 @@ if (values["audit-only"]) {
           buffer: Buffer.from("isolated fixture resume"),
         });
         await modal.getByRole("button", { name: "派发并运行" }).click();
-        await modal.getByRole("alert").waitFor();
+        await modal.getByRole("button", { name: "重试本次派发" }).waitFor();
         NodeAssert.equal(await modal.getByLabel("岗位 *", { exact: true }).isDisabled(), true);
         await modal.getByRole("button", { name: "重试本次派发" }).click();
         await modal.waitFor({ state: "detached" });
@@ -797,7 +801,13 @@ if (values["audit-only"]) {
             NodeAssert.equal(
               await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
               false,
-              "page overflows horizontally",
+              await page.evaluate(() =>
+                Array.from(document.querySelectorAll("main *"))
+                  .filter((el) => el.getBoundingClientRect().right > innerWidth + 1)
+                  .slice(0, 6)
+                  .map((el) => `${el.tagName}.${el.className}`)
+                  .join(", "),
+              ),
             );
           },
           { width, height: 844 },

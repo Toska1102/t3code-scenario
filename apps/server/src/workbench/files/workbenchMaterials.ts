@@ -171,7 +171,7 @@ export function createWorkbenchMaterialStore(input: {
         actor.kind === "workbench-admin" ? workbenchFileOwnerId(actor.userId) : "",
         taskId ?? "",
         scope.projectId,
-        actor.kind === "workbench-admin" ? actor.userId : "",
+        actor.kind === "workbench-admin" ? workbenchFileOwnerId(actor.userId) : "",
         permitsWorkbenchTaskFiles(authorizedTask, scope.projectId, taskId) ? 1 : 0,
       );
     const material = row ? (JSON.parse(String(row.payload)) as WorkbenchMaterial) : undefined;
@@ -376,7 +376,7 @@ export function createWorkbenchMaterialStore(input: {
           connection
             .prepare("INSERT OR IGNORE INTO material_pins VALUES (?, ?, ?)")
             .run(input.scope.projectId, input.taskId, materialId);
-          this.readForTask({ ...input, materialId });
+          this.readForTask({ ...input, materialId }, authorizedTask);
         }
       });
     },

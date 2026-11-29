@@ -9,7 +9,10 @@ it("opens step history from the real project task entry and retries AgentTrail w
   const reads: string[] = [];
   let activityAttempts = 0;
   using _transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-    const path = String(input);
+    const url = new URL(String(input), window.location.origin);
+    const path = url.pathname;
+    if (path.includes("/steps/"))
+      expect(url.searchParams.get("expectedAttempt")).toBe(path.includes("/research/") ? "2" : "1");
     expect(init?.method ?? "GET").toBe("GET");
     reads.push(path);
     const base = "/api/workbench/projects/project-a";

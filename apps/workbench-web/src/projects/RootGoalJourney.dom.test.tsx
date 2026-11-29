@@ -433,7 +433,11 @@ it.each(["completed", "succeeded"])(
     );
     const progress = screen.container.querySelector('[aria-label="子任务进度（只读）"]')!;
     expect(progress.textContent).toContain("资料研究");
-    expect(progress.querySelector("textarea, input, button, a")).toBeNull();
+    expect(progress.querySelector("textarea, input, form")).toBeNull();
+    expect(
+      [...progress.querySelectorAll("button")].map((button) => button.getAttribute("aria-label")),
+    ).toEqual(["查看资料研究"]);
+    expect(writes).toHaveLength(0);
     await fillText(screen.container, "发给根节点", "请重试保存正式结果，保留有效产出");
     await act(() => screen.container.querySelector("form")!.requestSubmit());
     await vi.waitFor(() =>

@@ -232,7 +232,7 @@ it.effect("lets other admins retry and read formal results without taking owners
     ).toBe(404);
     failing = false;
     const retried = yield* request("project/tasks/task/result/retry", reviewer.userId, {});
-    expect(retried.status).toBe(200);
+    expect(retried.status, yield* Effect.promise(() => retried.clone().text())).toBe(200);
     expect(yield* Effect.promise(() => retried.json())).toEqual({
       receipt: expect.objectContaining({
         deliveryId: pending.receipt.deliveryId,

@@ -156,7 +156,10 @@ export const layerAt = (config: {
         (service) => Effect.sync(() => service.close()),
       );
 
-      const access = Effect.fn("WorkbenchFiles.access")(function* (input: ScopeRequest) {
+      const access = Effect.fn("WorkbenchFiles.access")(function* (
+        input: ScopeRequest,
+        shared = false,
+      ) {
         if (input.actor.kind !== "workbench-admin" || !input.actor.userId.trim())
           return yield* new WorkbenchFilesError({ code: "not_found", message: "需要管理员身份。" });
         if (
@@ -180,7 +183,8 @@ export const layerAt = (config: {
         const task = yield* tasks.get(input.taskId);
         if (
           task.projectId !== input.projectId ||
-          (task.ownerId !== undefined &&
+          (!shared &&
+            task.ownerId !== undefined &&
             workbenchFileOwnerId(task.ownerId) !== workbenchFileOwnerId(input.actor.userId))
         )
           return yield* new WorkbenchFilesError({
@@ -192,8 +196,9 @@ export const layerAt = (config: {
 
       const finalize = Effect.fn("WorkbenchFiles.finalize")(function* (
         input: Omit<SaveFormalResultInput, "commit">,
+        retrySaved = false,
       ) {
-        const task = yield* access(input);
+        const task = yield* access(input, retrySaved);
         if (
           !task ||
           task.attemptId !== input.attemptId ||
@@ -238,7 +243,7 @@ export const layerAt = (config: {
           );
         }),
         read: Effect.fn("WorkbenchFiles.read")(function* (input) {
-          const authorizedTask = yield* access(input);
+          const authorizedTask = yield* access(input, true);
           const request = {
             ...input,
             scope: { kind: "project", projectId: input.projectId } as const,
@@ -279,7 +284,7 @@ export const layerAt = (config: {
         }),
         finalize,
         result: Effect.fn("WorkbenchFiles.result")(function* (input) {
-          const task = yield* access(input);
+          const task = yield* access(input, true);
           const receipt = yield* attempt(() =>
             delivery.getReceipt(input.taskId, input.actor, input.projectId, task),
           );
@@ -294,7 +299,7 @@ export const layerAt = (config: {
           };
         }),
         retry: Effect.fn("WorkbenchFiles.retry")(function* (input) {
-          const task = yield* access(input);
+          const task = yield* access(input, true);
           const receipt = yield* attempt(() =>
             delivery.getReceipt(input.taskId, input.actor, input.projectId, task),
           );
@@ -303,15 +308,18 @@ export const layerAt = (config: {
               code: "not_found",
               message: "没有可重试的交付。",
             });
-          return yield* finalize({
-            projectId: receipt.projectId,
-            taskId: receipt.taskId,
-            attemptId: receipt.attemptId,
-            summary: receipt.summary,
-            files: receipt.files,
-            ...(receipt.text === undefined ? {} : { text: receipt.text }),
-            actor: input.actor,
-          });
+          return yield* finalize(
+            {
+              projectId: receipt.projectId,
+              taskId: receipt.taskId,
+              attemptId: receipt.attemptId,
+              summary: receipt.summary,
+              files: receipt.files,
+              ...(receipt.text === undefined ? {} : { text: receipt.text }),
+              actor: input.actor,
+            },
+            true,
+          );
         }),
       });
     }),
