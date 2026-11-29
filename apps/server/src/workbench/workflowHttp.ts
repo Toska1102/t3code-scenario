@@ -32,7 +32,10 @@ const decodeFirstDispatchRequest = Schema.decodeUnknownResult(FirstDispatchReque
   onExcessProperty: "error",
 });
 const dispatchUnavailable = () =>
-  json({ error: { code: "dispatch.unavailable", message: "Manual dispatch is unavailable." } }, 503);
+  json(
+    { error: { code: "dispatch.unavailable", message: "Manual dispatch is unavailable." } },
+    503,
+  );
 const dispatchResponse = <A>(operation: Effect.Effect<A, ManualDispatch.ManualDispatchError>) =>
   operation.pipe(
     Effect.map((result) => json(result)),
@@ -40,13 +43,17 @@ const dispatchResponse = <A>(operation: Effect.Effect<A, ManualDispatch.ManualDi
       Effect.succeed(json({ error: { code, message, taskId, stepId, repair } }, status)),
     ),
   );
-const operateScopeRequired = () => json({
-  error: {
-    code: "scope_required",
-    requiredScope: AuthOrchestrationOperateScope,
-    message: "当前会话没有派发执行权限。",
-  },
-}, 403);
+const operateScopeRequired = () =>
+  json(
+    {
+      error: {
+        code: "scope_required",
+        requiredScope: AuthOrchestrationOperateScope,
+        message: "当前会话没有派发执行权限。",
+      },
+    },
+    403,
+  );
 
 const handle = Effect.fn("workbench.workflows.http")(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
@@ -88,7 +95,11 @@ const handle = Effect.fn("workbench.workflows.http")(function* () {
         path.indexOf("/workflows/") + "/workflows/".length + encodeURIComponent(workflowId).length,
       )
     : "";
-  if (workflowId && suffix === "/first-dispatch" && (request.method === "GET" || request.method === "POST")) {
+  if (
+    workflowId &&
+    suffix === "/first-dispatch" &&
+    (request.method === "GET" || request.method === "POST")
+  ) {
     if (!session.scopes.includes(AuthOrchestrationOperateScope)) return operateScopeRequired();
     if (url.search) return invalid();
     const dispatcher = yield* Effect.serviceOption(ManualDispatch.ManualDispatch);
@@ -101,12 +112,17 @@ const handle = Effect.fn("workbench.workflows.http")(function* () {
     const decoded = decodeFirstDispatchRequest(parsed.success);
     if (decoded._tag === "Failure") return invalid();
     if (decoded.success.reuse && !session.scopes.includes(AuthOrchestrationReadScope))
-      return json({ error: { code: "scope_required", requiredScope: AuthOrchestrationReadScope } }, 403);
-    return yield* dispatchResponse(dispatcher.value.submitFirst(
-      { ...scope, ...decoded.success },
-      session.subject,
-      `${session.subject}:${session.sessionId}`,
-    ));
+      return json(
+        { error: { code: "scope_required", requiredScope: AuthOrchestrationReadScope } },
+        403,
+      );
+    return yield* dispatchResponse(
+      dispatcher.value.submitFirst(
+        { ...scope, ...decoded.success },
+        session.subject,
+        `${session.subject}:${session.sessionId}`,
+      ),
+    );
   }
   let command: WorkbenchWorkflows.WorkflowCommand;
   if (request.method === "GET") {
@@ -172,10 +188,12 @@ const handle = Effect.fn("workbench.workflows.http")(function* () {
         );
       const dispatcher = yield* Effect.serviceOption(ManualDispatch.ManualDispatch);
       if (Option.isNone(dispatcher)) return dispatchUnavailable();
-      return yield* dispatchResponse(dispatcher.value.submit(
-        { ...decoded.success, projectId, workflowId, version: Number(dispatchVersion[1]) },
-        session.subject,
-      ));
+      return yield* dispatchResponse(
+        dispatcher.value.submit(
+          { ...decoded.success, projectId, workflowId, version: Number(dispatchVersion[1]) },
+          session.subject,
+        ),
+      );
     }
     if (!workflowId && request.method === "POST") {
       if (

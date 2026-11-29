@@ -43,13 +43,16 @@ export class ManualDispatchError extends Schema.TaggedError<ManualDispatchError>
     message: Schema.String,
     taskId: Schema.optional(Schema.String),
     stepId: Schema.optional(Schema.String),
-    repair: Schema.optional(Schema.Literals(["workflow", "agents", "project", "organization", "inputs"])),
+    repair: Schema.optional(
+      Schema.Literals(["workflow", "agents", "project", "organization", "inputs"]),
+    ),
     cause: Schema.optional(Schema.Unknown),
   },
 ) {}
 
 type WorkflowScope = { readonly projectId: string; readonly workflowId: string };
-type ConfirmedSubmission = WorkflowScope & typeof ManualDispatchRequest.Type & { readonly version: number };
+type ConfirmedSubmission = WorkflowScope &
+  typeof ManualDispatchRequest.Type & { readonly version: number };
 type FirstSubmission = WorkflowScope & typeof FirstDispatchRequest.Type;
 type Submission = ConfirmedSubmission | FirstSubmission;
 
@@ -92,7 +95,9 @@ const invalid = (
   });
 const fingerprint = (command: Submission) =>
   JSON.stringify({
-    ...("version" in command ? { version: command.version } : { draftRevision: command.draftRevision }),
+    ...("version" in command
+      ? { version: command.version }
+      : { draftRevision: command.draftRevision }),
     input: Object.entries(command.input).sort(([left], [right]) => left.localeCompare(right)),
     materialIds: [...new Set(command.materialIds ?? [])].sort(),
     ...(command.reuse && {
@@ -230,18 +235,20 @@ const make = Effect.gen(function* () {
   ) {
     const draft = yield* Effect.tryPromise({
       try: () => workflowStore.getDraft(scope.workflowId),
-      catch: (cause) => new ManualDispatchError({
-        status: 500,
-        code: "dispatch.storage.failed",
-        message: "Cannot read the workflow draft.",
-        cause,
-      }),
+      catch: (cause) =>
+        new ManualDispatchError({
+          status: 500,
+          code: "dispatch.storage.failed",
+          message: "Cannot read the workflow draft.",
+          cause,
+        }),
     });
-    if (!draft) return yield* new ManualDispatchError({
-      status: 404,
-      code: "workflow.notFound",
-      message: "This workflow draft does not exist in this project.",
-    });
+    if (!draft)
+      return yield* new ManualDispatchError({
+        status: 404,
+        code: "workflow.notFound",
+        message: "This workflow draft does not exist in this project.",
+      });
     return draft;
   });
   const methods = {
@@ -256,7 +263,9 @@ const make = Effect.gen(function* () {
       if (
         !actor.trim() ||
         ("version" in command
-          ? !Number.isSafeInteger(command.version) || command.version < 1 || !isManualDispatchRequest(command)
+          ? !Number.isSafeInteger(command.version) ||
+            command.version < 1 ||
+            !isManualDispatchRequest(command)
           : !isFirstDispatchRequest(command))
       )
         return yield* new ManualDispatchError({
@@ -295,35 +304,42 @@ const make = Effect.gen(function* () {
               if (duplicate) return { task: duplicate, form: [] };
               return yield* staleDraft();
             }
-            const version = "version" in command
-              ? yield* loadVersion(command, workflowStore)
-              : yield* Effect.gen(function* () {
-                  const current = draft!;
-                  const problem = confirmProblems(current, context.teamGraph)[0];
-                  if (problem) {
-                    const repair = !context.project.teamId
-                      ? "project"
-                      : problem.code === "organization.required" || problem.code === "step.owner.unbound"
-                        ? "organization"
-                        : "workflow";
-                    return yield* invalid(
-                      problem.message,
-                      problem.target.kind === "step" ? problem.target.id : undefined,
-                      undefined,
-                      repair,
+            const version =
+              "version" in command
+                ? yield* loadVersion(command, workflowStore)
+                : yield* Effect.gen(function* () {
+                    const current = draft!;
+                    const problem = confirmProblems(current, context.teamGraph)[0];
+                    if (problem) {
+                      const repair = !context.project.teamId
+                        ? "project"
+                        : problem.code === "organization.required" ||
+                            problem.code === "step.owner.unbound"
+                          ? "organization"
+                          : "workflow";
+                      return yield* invalid(
+                        problem.message,
+                        problem.target.kind === "step" ? problem.target.id : undefined,
+                        undefined,
+                        repair,
+                      );
+                    }
+                    const versionNumber = yield* io(() =>
+                      workflowStore.nextVersionNumber(command.workflowId),
                     );
-                  }
-                  const versionNumber = yield* io(() =>
-                    workflowStore.nextVersionNumber(command.workflowId),
-                  );
-                  const confirmedAt = DateTime.formatIso(yield* DateTime.now);
-                  return {
-                    ...workflowVersionContent(current, context.teamGraph, confirmedAt, confirmedBy),
-                    projectId: command.projectId,
-                    versionNumber,
-                    versionId: `${command.workflowId}/v${versionNumber}`,
-                  };
-                });
+                    const confirmedAt = DateTime.formatIso(yield* DateTime.now);
+                    return {
+                      ...workflowVersionContent(
+                        current,
+                        context.teamGraph,
+                        confirmedAt,
+                        confirmedBy,
+                      ),
+                      projectId: command.projectId,
+                      versionNumber,
+                      versionId: `${command.workflowId}/v${versionNumber}`,
+                    };
+                  });
             const reusedIds = new Set(reuse?.materialIds);
             const newIds = new Set(command.materialIds);
             const materialIds = [...new Set([...newIds, ...reusedIds])];
@@ -340,11 +356,13 @@ const make = Effect.gen(function* () {
             }
             const definition = yield* io(() =>
               workflowDispatchDefinition(version, context.teamGraph),
-            ).pipe(Effect.mapError((error) =>
-              first && error.code === "dispatch.revision.required"
-                ? new ManualDispatchError({ ...error, repair: "workflow" })
-                : error,
-            ));
+            ).pipe(
+              Effect.mapError((error) =>
+                first && error.code === "dispatch.revision.required"
+                  ? new ManualDispatchError({ ...error, repair: "workflow" })
+                  : error,
+              ),
+            );
             const snapshot = new ExecutionSnapshot(definition.snapshot);
             const allowedFields = new Set(definition.form.fields.map((field) => field.id));
             if (Object.keys(command.input).some((key) => !allowedFields.has(key)))
@@ -360,7 +378,11 @@ const make = Effect.gen(function* () {
                 );
             }
             const stepIds = first
-              ? new Map([...workflowDispatchStepIds(version)].map(([id, runtimeId]) => [runtimeId, id] as const))
+              ? new Map(
+                  [...workflowDispatchStepIds(version)].map(
+                    ([id, runtimeId]) => [runtimeId, id] as const,
+                  ),
+                )
               : undefined;
             const editorStepId = (id: string | undefined) =>
               id === undefined ? undefined : (stepIds?.get(id) ?? id);
@@ -369,14 +391,26 @@ const make = Effect.gen(function* () {
                 (field) => field.required && !command.input[field.id]?.trim(),
               );
               if (missing)
-                return yield* invalid(`"${missing.label}" is required.`, undefined, undefined, "inputs");
+                return yield* invalid(
+                  `"${missing.label}" is required.`,
+                  undefined,
+                  undefined,
+                  "inputs",
+                );
             }
             for (const step of snapshot.steps) {
-              yield* providers.checkStep(step).pipe(
-                Effect.mapError((error) =>
-                  invalid(error.message, editorStepId(step.id), error, first ? "agents" : undefined),
-                ),
-              );
+              yield* providers
+                .checkStep(step)
+                .pipe(
+                  Effect.mapError((error) =>
+                    invalid(
+                      error.message,
+                      editorStepId(step.id),
+                      error,
+                      first ? "agents" : undefined,
+                    ),
+                  ),
+                );
             }
             const refused = WorkbenchDispatch.checkDispatch({
               form: definition.form.fields,
@@ -440,7 +474,8 @@ const make = Effect.gen(function* () {
                   if (
                     draft &&
                     !(yield* writeDispatchConfirmation(sql, command.projectId, draft, version))
-                  ) return yield* staleDraft();
+                  )
+                    return yield* staleDraft();
                   const created = yield* store.register({
                     dispatchKey,
                     workflowVersionId: snapshot.workflowVersionId,
@@ -463,8 +498,9 @@ const make = Effect.gen(function* () {
                 }),
               )
               .pipe(
-                Effect.catchTags({
-                  SqlError: (cause) =>
+                Effect.catchIf(
+                  (cause) => cause._tag === "SqlError" || cause._tag === "SchemaError",
+                  (cause) =>
                     Effect.fail(
                       new ManualDispatchError({
                         status: 500,
@@ -473,7 +509,7 @@ const make = Effect.gen(function* () {
                         cause,
                       }),
                     ),
-                }),
+                ),
               );
           });
       if (!registered.task.runId) yield* enabled;
@@ -536,7 +572,10 @@ const make = Effect.gen(function* () {
         materials,
       };
     }),
-    previewFirst: Effect.fn("ManualDispatch.previewFirst")(function* (scope: WorkflowScope, actor: string) {
+    previewFirst: Effect.fn("ManualDispatch.previewFirst")(function* (
+      scope: WorkflowScope,
+      actor: string,
+    ) {
       const workflowStore = yield* io(() => openSqliteWorkflowStore(db, scope.projectId));
       const draft = yield* loadDraft(scope, workflowStore);
       const { teamGraph } = yield* io(() => workflowStore.context());
@@ -547,7 +586,10 @@ const make = Effect.gen(function* () {
       const available =
         ids.size && Option.isSome(files)
           ? yield* files.value
-              .list({ projectId: scope.projectId, actor: { kind: "workbench-admin", userId: actor } })
+              .list({
+                projectId: scope.projectId,
+                actor: { kind: "workbench-admin", userId: actor },
+              })
               .pipe(Effect.mapError(materialUnavailable))
           : [];
       return {

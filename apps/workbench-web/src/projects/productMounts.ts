@@ -68,7 +68,11 @@ export interface ProductMounts {
   renderAssistant?: (context: ProductMountContext) => ReactNode;
   renderNewWorkflow?: (context: ProductMountContext) => ReactNode;
   renderWorkflow?: (
-    context: ProductMountContext & { workflow: WorkflowLink; dispatchOrigin?: DispatchOrigin; stepId?: string },
+    context: ProductMountContext & {
+      workflow: WorkflowLink;
+      dispatchOrigin?: DispatchOrigin;
+      stepId?: string;
+    },
   ) => ReactNode;
   renderDispatch?: (
     context: ProductMountContext & { workflow: WorkflowLink; dispatchOrigin?: DispatchOrigin },

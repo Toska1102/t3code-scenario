@@ -962,7 +962,8 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
     tokens.type = "number";
     tokens.min = "1";
     const uncapped = ownerNode?.tokenLimit === null;
-    if (uncapped) tokens.placeholder = t("无 Token 硬上限（留空）", "No hard token limit (leave blank)");
+    if (uncapped)
+      tokens.placeholder = t("无 Token 硬上限（留空）", "No hard token limit (leave blank)");
     tokens.value =
       uncapped && step.config.tokens === Number.MAX_SAFE_INTEGER ? "" : String(step.config.tokens);
     tokens.addEventListener("change", () =>

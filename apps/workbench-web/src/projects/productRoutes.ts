@@ -46,7 +46,9 @@ export function routeHref(route: ProductRoute): string {
     case "dispatch": {
       const origin = route.dispatchOrigin;
       const params = new URLSearchParams({
-        ...(origin ? { fromVersion: origin.version, ...(origin.taskId ? { fromTask: origin.taskId } : {}) } : {}),
+        ...(origin
+          ? { fromVersion: origin.version, ...(origin.taskId ? { fromTask: origin.taskId } : {}) }
+          : {}),
         ...(route.page === "workflow" && route.stepId ? { step: route.stepId } : {}),
       });
       const query = params.size ? `?${params}` : "";

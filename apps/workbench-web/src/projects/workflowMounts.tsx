@@ -175,7 +175,8 @@ function WorkflowEditorSession({
               if (!(await editor.controller.saveDraft())) return;
             }
             const saved = editor?.controller.getState().draft ?? current;
-            const targetVersion = version?.versionNumber ??
+            const targetVersion =
+              version?.versionNumber ??
               (saved.status === "confirmed" ? saved.lastConfirmedVersionNumber : null);
             if (active)
               window.location.hash = routeHref({
@@ -189,7 +190,14 @@ function WorkflowEditorSession({
           void continueDispatch()
             .catch((cause: unknown) => {
               if (active)
-                setError(cause instanceof Error ? cause.message : translateRef.current("无法打开派发表单，请重试。", "Could not open the dispatch form. Try again."));
+                setError(
+                  cause instanceof Error
+                    ? cause.message
+                    : translateRef.current(
+                        "无法打开派发表单，请重试。",
+                        "Could not open the dispatch form. Try again.",
+                      ),
+                );
             })
             .finally(() => {
               dispatching = false;
@@ -197,7 +205,8 @@ function WorkflowEditorSession({
             });
         },
       });
-      if (stepId && draft.steps.some((step) => step.id === stepId)) editor.controller.selectStep(stepId);
+      if (stepId && draft.steps.some((step) => step.id === stepId))
+        editor.controller.selectStep(stepId);
       editorRef.current = editor;
     }
     void open().catch((cause) => {
@@ -222,7 +231,10 @@ function WorkflowEditorSession({
   );
 }
 
-export function workflowMounts(openAgents: () => void, openOrganization?: (teamId: string) => void): ProductMounts {
+export function workflowMounts(
+  openAgents: () => void,
+  openOrganization?: (teamId: string) => void,
+): ProductMounts {
   return {
     createWorkflow,
     reviseWorkflow: async (projectId, workflow, t) => {

@@ -40,8 +40,12 @@ export async function readResponse<Body>(response: Response): Promise<Body> {
     throw Object.assign(new Error(message), {
       status: response.status,
       code,
-      ...("stepId" in details && typeof details.stepId === "string" ? { stepId: details.stepId } : {}),
-      ...("repair" in details && typeof details.repair === "string" ? { repair: details.repair } : {}),
+      ...("stepId" in details && typeof details.stepId === "string"
+        ? { stepId: details.stepId }
+        : {}),
+      ...("repair" in details && typeof details.repair === "string"
+        ? { repair: details.repair }
+        : {}),
     });
   }
   if (body === null) throw new Error("服务返回了无法读取的数据，请重试。");

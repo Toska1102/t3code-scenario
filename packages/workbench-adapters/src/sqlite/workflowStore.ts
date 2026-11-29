@@ -38,7 +38,8 @@ export const writeDispatchConfirmation = Effect.fn("WorkflowStore.writeDispatchC
     version: WorkflowVersionRecord,
   ) {
     const next = confirmedDraft(draft, version);
-    const updated = yield* sql`UPDATE workbench_workflow_drafts SET revision = ${next.revision}, snapshot = ${yield* encodeSnapshot(next)} WHERE id = ${draft.id} AND project_id = ${projectId} AND revision = ${draft.revision} RETURNING id`;
+    const updated =
+      yield* sql`UPDATE workbench_workflow_drafts SET revision = ${next.revision}, snapshot = ${yield* encodeSnapshot(next)} WHERE id = ${draft.id} AND project_id = ${projectId} AND revision = ${draft.revision} RETURNING id`;
     if (!updated.length) return false;
     yield* sql`INSERT INTO workbench_workflow_versions VALUES(${draft.id}, ${version.versionNumber}, ${draft.revision}, ${version.versionId!}, ${yield* encodeSnapshot(version)})`;
     return true;
@@ -317,5 +318,8 @@ export function openSqliteWorkflowStore(db: NodeSqlite.DatabaseSync, projectId: 
     getVersionByDraftRevision: async (id, revision) => getVersionByDraftRevision(id, revision),
     listVersions: async (id, before) => readVersions(id, before),
     allVersions: async () => readVersions(),
-  } satisfies WorkflowStore & { context: typeof context; nextVersionNumber: typeof nextVersionNumber };
+  } satisfies WorkflowStore & {
+    context: typeof context;
+    nextVersionNumber: typeof nextVersionNumber;
+  };
 }

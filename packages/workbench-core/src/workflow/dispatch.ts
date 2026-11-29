@@ -115,7 +115,9 @@ export function workflowDispatchForm(
   };
 }
 
-export function workflowDispatchStepIds(version: Pick<WorkflowVersionRecord, "steps" | "inputFields">) {
+export function workflowDispatchStepIds(
+  version: Pick<WorkflowVersionRecord, "steps" | "inputFields">,
+) {
   const used = new Set(version.inputFields.map((field) => field.key));
   const ordered = [
     ...version.steps.filter((step) => step.mode === "execution"),

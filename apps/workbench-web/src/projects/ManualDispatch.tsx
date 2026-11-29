@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { FirstDispatchRequest, ManualDispatchRequest, type ManualDispatchSourceMaterials } from "@t3tools/contracts";
+import {
+  FirstDispatchRequest,
+  ManualDispatchRequest,
+  type ManualDispatchSourceMaterials,
+} from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
 import {
@@ -36,7 +40,11 @@ import { startWorkflowRevision } from "./workflowRevision";
 import type { FirstDispatchPreview } from "../../../../packages/workbench-contracts/src/workflow/dispatch";
 
 type DispatchSubmission = FirstDispatchInput | ManualDispatchInput;
-type Repair = { openAgents?: () => void; openOrganization?: (teamId: string) => void; teamId: string | null };
+type Repair = {
+  openAgents?: () => void;
+  openOrganization?: (teamId: string) => void;
+  teamId: string | null;
+};
 
 type DispatchFormDefinition = Awaited<
   ReturnType<ReturnType<typeof createWorkflowHttpClient>["getDispatchForm"]>
@@ -56,7 +64,9 @@ type DispatchDraft = {
 };
 
 const drafts = new Map<string, DispatchDraft>();
-const decodeSubmission = Schema.decodeUnknownSync(Schema.Union([FirstDispatchRequest, ManualDispatchRequest]));
+const decodeSubmission = Schema.decodeUnknownSync(
+  Schema.Union([FirstDispatchRequest, ManualDispatchRequest]),
+);
 
 function canLeave(key: string, t: Translate) {
   const draft = drafts.get(key);
@@ -106,8 +116,13 @@ function readSubmission(key: string): PendingDispatch | undefined {
     } catch {
       // Missing field metadata must not prevent replaying an otherwise valid request.
     }
-    const configured = envelope && "configured" in envelope ? Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Array(Schema.String)))(envelope.configured) : undefined;
-    return { submission, uploads, ...(configured && {configured}) };
+    const configured =
+      envelope && "configured" in envelope
+        ? Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Array(Schema.String)))(
+            envelope.configured,
+          )
+        : undefined;
+    return { submission, uploads, ...(configured && { configured }) };
   } catch {
     return;
   }
@@ -201,7 +216,9 @@ export function ManualDispatch({
   );
   const source = useResource(loadSource);
   const load = useCallback(
-    async (signal: AbortSignal): Promise<{ form: DispatchFormDefinition; preview?: FirstDispatchPreview }> => {
+    async (
+      signal: AbortSignal,
+    ): Promise<{ form: DispatchFormDefinition; preview?: FirstDispatchPreview }> => {
       if (first) {
         const preview = await loadFirstDispatch(project.id, workflow.id, signal);
         return { form: preview.form, preview };
@@ -235,14 +252,22 @@ export function ManualDispatch({
       {resource.status === "ready" && confirmedPreview && !canRecover ? (
         <>
           <p role="alert">
-            {t("草稿已确认，请使用已确认版本派发。", "This draft is already confirmed. Dispatch the confirmed version instead.")}
+            {t(
+              "草稿已确认，请使用已确认版本派发。",
+              "This draft is already confirmed. Dispatch the confirmed version instead.",
+            )}
           </p>
           <button
             type="button"
             className="product-button"
             onClick={() => {
               if (!canLeave(draftKey, t)) return;
-              navigate({ page: "dispatch", projectId: project.id, workflowId: workflow.id, version: String(resource.value.preview!.versionNumber) });
+              navigate({
+                page: "dispatch",
+                projectId: project.id,
+                workflowId: workflow.id,
+                version: String(resource.value.preview!.versionNumber),
+              });
             }}
           >
             {t("用此流程派发", "Dispatch using this workflow")}
@@ -268,7 +293,11 @@ export function ManualDispatch({
           form={resource.value.form}
           preview={resource.value.preview}
           retryPreview={retry}
-          repair={{ teamId: project.teamId, ...(openAgents ? { openAgents } : {}), ...(openOrganization ? { openOrganization } : {}) }}
+          repair={{
+            teamId: project.teamId,
+            ...(openAgents ? { openAgents } : {}),
+            ...(openOrganization ? { openOrganization } : {}),
+          }}
           navigate={navigate}
           onClose={onClose}
           mayLeave={() => !sending.current && canLeave(draftKey, t)}
@@ -369,7 +398,10 @@ function DispatchForm({
           // Older submissions only identified the primary file. Replay the original payload, but
           // never rematch secondary IDs whose field is unknown.
           const legacy =
-            primary && !eligible.includes(primary) && pending?.materialIds?.includes(primary) && !staged
+            primary &&
+            !eligible.includes(primary) &&
+            pending?.materialIds?.includes(primary) &&
+            !staged
               ? [{ materialId: primary, name: primary }]
               : [];
           return [
@@ -394,18 +426,21 @@ function DispatchForm({
       ],
       ...(preview && {
         configuredEdited: previous?.configuredEdited ?? false,
-        configured: Object.fromEntries(matchingFiles.map((field) => {
-          const selected = restored?.configured?.[field.id] ?? previous?.configured?.[field.id] ?? (
-            savedInput
-              ? canAutoAssign
-                ? (savedInput.materialIds ?? [])
-                : [savedInput.input[field.id] ?? ""]
-              : previous?.configured || !canAutoAssign
-                ? []
-                : eligible
-          );
-          return [field.id, selected.filter((id) => eligible.includes(id))] as const;
-        })),
+        configured: Object.fromEntries(
+          matchingFiles.map((field) => {
+            const selected =
+              restored?.configured?.[field.id] ??
+              previous?.configured?.[field.id] ??
+              (savedInput
+                ? canAutoAssign
+                  ? (savedInput.materialIds ?? [])
+                  : [savedInput.input[field.id] ?? ""]
+                : previous?.configured || !canAutoAssign
+                  ? []
+                  : eligible);
+            return [field.id, selected.filter((id) => eligible.includes(id))] as const;
+          }),
+        ),
       }),
       newRequired: new Set(
         [...newRequired.map((field) => field.id), ...(previous?.newRequired ?? [])].filter((id) =>
@@ -429,7 +464,8 @@ function DispatchForm({
   }, [draft.droppedMaterials, draftKey, files, locked]);
   const first = !!preview;
   const loadActivity = useCallback(
-    (signal: AbortSignal) => first ? Promise.resolve(undefined) : productClient.projectActivity(projectId, signal),
+    (signal: AbortSignal) =>
+      first ? Promise.resolve(undefined) : productClient.projectActivity(projectId, signal),
     [first, projectId],
   );
   const activity = useResource(loadActivity);
@@ -465,7 +501,12 @@ function DispatchForm({
     updateReusedIds(checked ? [...reusedIds, id] : reusedIds.filter((value) => value !== id));
   }
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<{ message: string; revisionRequired?: boolean; stepId?: string; repair?: string }>();
+  const [error, setError] = useState<{
+    message: string;
+    revisionRequired?: boolean;
+    stepId?: string;
+    repair?: string;
+  }>();
   const submission = useRef<DispatchSubmission>(replayed);
   const uncertain = useRef(Boolean(replayed));
   const request = useRef<AbortController>(undefined);
@@ -537,7 +578,8 @@ function DispatchForm({
             );
             const historicalId = previousMaterials?.fields[field.id];
             input[field.id] =
-              staged[0]?.materialId ?? configured[field.id]?.[0] ??
+              staged[0]?.materialId ??
+              configured[field.id]?.[0] ??
               (historicalId && selected.includes(historicalId) ? historicalId : "");
             uploads.set(field.id, staged);
             for (const id of configured[field.id] ?? []) materialIds.add(id);
@@ -573,9 +615,16 @@ function DispatchForm({
         });
       }
       setLocked(true);
-      const receipt = "draftRevision" in submission.current
-        ? await dispatchDraft(projectId, workflow.id, submission.current, controller.signal)
-        : await dispatchWorkflow(projectId, workflow.id, workflow.version, submission.current, controller.signal);
+      const receipt =
+        "draftRevision" in submission.current
+          ? await dispatchDraft(projectId, workflow.id, submission.current, controller.signal)
+          : await dispatchWorkflow(
+              projectId,
+              workflow.id,
+              workflow.version,
+              submission.current,
+              controller.signal,
+            );
       if (controller.signal.aborted) return;
       storeSubmission(storageKey);
       drafts.delete(draftKey);
@@ -587,7 +636,8 @@ function DispatchForm({
         cause && typeof cause === "object" && "status" in cause ? cause.status : undefined;
       if (
         submission.current &&
-        (([400, 403, 404, 422].includes(Number(status)) && (!uncertain.current || status === 422)) ||
+        (([400, 403, 404, 422].includes(Number(status)) &&
+          (!uncertain.current || status === 422)) ||
           (first && code === "dispatch.draft.changed"))
       ) {
         saveDraft({ rejected: { version: workflow.version, submission: submission.current } });
@@ -601,10 +651,17 @@ function DispatchForm({
       if (code === "dispatch.material.unavailable" && taskId) source.retry();
       const details = typeof cause === "object" && cause !== null ? cause : {};
       setError({
-        message: cause instanceof Error ? cause.message : t("派发失败，请重试。", "Dispatch failed. Try again."),
+        message:
+          cause instanceof Error
+            ? cause.message
+            : t("派发失败，请重试。", "Dispatch failed. Try again."),
         revisionRequired: !first && code === "dispatch.revision.required",
-        ...("stepId" in details && typeof details.stepId === "string" ? { stepId: details.stepId } : {}),
-        ...("repair" in details && typeof details.repair === "string" ? { repair: details.repair } : {}),
+        ...("stepId" in details && typeof details.stepId === "string"
+          ? { stepId: details.stepId }
+          : {}),
+        ...("repair" in details && typeof details.repair === "string"
+          ? { repair: details.repair }
+          : {}),
       });
     } finally {
       endSubmit();
@@ -637,12 +694,21 @@ function DispatchForm({
     <>
       {preview ? (
         <section className="product-dispatch-tasks">
-          <h3>{t("确认版本预览 · v{version}", "Version preview · v{version}", { version: preview.versionNumber })}</h3>
+          <h3>
+            {t("确认版本预览 · v{version}", "Version preview · v{version}", {
+              version: preview.versionNumber,
+            })}
+          </h3>
           <p>{form.description}</p>
-          <p><strong>{t("交付物", "Deliverable")}</strong> · {preview.deliverable}</p>
+          <p>
+            <strong>{t("交付物", "Deliverable")}</strong> · {preview.deliverable}
+          </p>
           <ul>
             {preview.steps.map((step) => (
-              <li key={step.id}>{step.title} · {step.owner} · {step.mode === "execution" ? t("执行", "Execute") : t("人工必审", "Human review")}</li>
+              <li key={step.id}>
+                {step.title} · {step.owner} ·{" "}
+                {step.mode === "execution" ? t("执行", "Execute") : t("人工必审", "Human review")}
+              </li>
             ))}
           </ul>
           <h3>{t("结构校验", "Structure validation")}</h3>
@@ -656,7 +722,10 @@ function DispatchForm({
             <p>{t("结构校验通过。", "Structure checks passed.")}</p>
           )}
           <p className="product-muted">
-            {t("运行校验将在确认并派发时执行。取消或校验不通过不会确认版本。", "Runtime checks run on submission. Canceling or failing validation does not confirm the version.")}
+            {t(
+              "运行校验将在确认并派发时执行。取消或校验不通过不会确认版本。",
+              "Runtime checks run on submission. Canceling or failing validation does not confirm the version.",
+            )}
           </p>
         </section>
       ) : (
@@ -759,15 +828,23 @@ function DispatchForm({
                 </h3>
                 {preview && preview.materials.length > 0 && (
                   <div>
-                    <p className="product-muted">{t("工作流草稿材料", "Workflow draft materials")}</p>
+                    <p className="product-muted">
+                      {t("工作流草稿材料", "Workflow draft materials")}
+                    </p>
                     {preview.materials.map(({ materialId, name }) => (
                       <label key={materialId} className="product-dispatch-material-choice">
                         <input
                           type="checkbox"
+                          disabled={busy || locked}
                           checked={configured[field.id]?.includes(materialId) ?? false}
                           onChange={(event) => {
                             const current = configured[field.id] ?? [];
-                            const next = { ...configured, [field.id]: event.target.checked ? [...current, materialId] : current.filter((id) => id !== materialId) };
+                            const next = {
+                              ...configured,
+                              [field.id]: event.target.checked
+                                ? [...current, materialId]
+                                : current.filter((id) => id !== materialId),
+                            };
                             setConfigured(next);
                             saveDraft({ configured: next, configuredEdited: true });
                           }}
@@ -777,15 +854,7 @@ function DispatchForm({
                     ))}
                   </div>
                 )}
-                {locked && !materials.get(field.id)!.getState().items.length && values[field.id] ? (
-                  <p>
-                    {t(
-                      "已上传材料已保留。重试将使用原材料，无需再次上传。",
-                      "Your uploads are retained and will be used on retry.",
-                    )}
-                  </p>
-                ) : (
-                  <MaterialsPanel
+                <MaterialsPanel
                   controller={materials.get(field.id)!}
                   label={`${field.label}${field.required ? " *" : ""}`}
                   onUpload={files.upload}
@@ -825,53 +894,55 @@ function DispatchForm({
             ),
           )}
         </fieldset>
-        {!first && <section
-          className="product-dispatch-tasks"
-          aria-label={t("同一版本的已有任务", "Existing tasks for this version")}
-        >
-          <h3>
-            {t("同一版本的已有任务 · v{version}", "Existing tasks · v{version}", {
-              version: workflow.version,
-            })}
-          </h3>
-          {activity.resource.status !== "ready" ? (
-            <ResourceMessage resource={activity.resource} retry={activity.retry} />
-          ) : sameVersion.length ? (
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">{t("任务", "Task")}</th>
-                  <th scope="col">{t("岗位", "Role")}</th>
-                  <th scope="col">{t("状态", "Status")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {sameVersion.map((task) => (
-                  <tr key={task.id}>
-                    <td>
-                      <a
-                        href={routeHref({ page: "task", projectId, taskId: task.id })}
-                        onClick={(event) => {
-                          if (!mayLeave()) event.preventDefault();
-                        }}
-                      >
-                        #{task.id}
-                      </a>
-                    </td>
-                    <td>{task.title}</td>
-                    <td>
-                      <span className="product-badge">{task.statusLabel}</span>
-                    </td>
+        {!first && (
+          <section
+            className="product-dispatch-tasks"
+            aria-label={t("同一版本的已有任务", "Existing tasks for this version")}
+          >
+            <h3>
+              {t("同一版本的已有任务 · v{version}", "Existing tasks · v{version}", {
+                version: workflow.version,
+              })}
+            </h3>
+            {activity.resource.status !== "ready" ? (
+              <ResourceMessage resource={activity.resource} retry={activity.retry} />
+            ) : sameVersion.length ? (
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">{t("任务", "Task")}</th>
+                    <th scope="col">{t("岗位", "Role")}</th>
+                    <th scope="col">{t("状态", "Status")}</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          ) : (
-            <p className="product-muted">
-              {t("此版本尚无任务。", "No tasks for this version yet.")}
-            </p>
-          )}
-        </section>}
+                </thead>
+                <tbody>
+                  {sameVersion.map((task) => (
+                    <tr key={task.id}>
+                      <td>
+                        <a
+                          href={routeHref({ page: "task", projectId, taskId: task.id })}
+                          onClick={(event) => {
+                            if (!mayLeave()) event.preventDefault();
+                          }}
+                        >
+                          #{task.id}
+                        </a>
+                      </td>
+                      <td>{task.title}</td>
+                      <td>
+                        <span className="product-badge">{task.statusLabel}</span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <p className="product-muted">
+                {t("此版本尚无任务。", "No tasks for this version yet.")}
+              </p>
+            )}
+          </section>
+        )}
         {error && (
           <p role="alert" className="product-error">
             {error.message}
@@ -890,18 +961,28 @@ function DispatchForm({
               </button>
             )}
             {error.repair === "organization" && repair.openOrganization && repair.teamId && (
-              <button type="button" className="product-button" onClick={() => repair.openOrganization?.(repair.teamId!)}>
+              <button
+                type="button"
+                className="product-button"
+                onClick={() => repair.openOrganization?.(repair.teamId!)}
+              >
                 {t("组织架构", "Organization")}
               </button>
             )}
             {error.repair === "project" && (
-              <button type="button" className="product-button" onClick={() => navigate({ page: "settings", projectId })}>
+              <button
+                type="button"
+                className="product-button"
+                onClick={() => navigate({ page: "settings", projectId })}
+              >
                 {t("项目设置", "Project settings")}
               </button>
             )}
             {(error.stepId || error.repair === "workflow") && (
               <button type="button" className="product-button" onClick={openDraftStep}>
-                {error.stepId ? t("返回编辑此步骤", "Edit this step") : t("返回编辑工作流", "Back to workflow editor")}
+                {error.stepId
+                  ? t("返回编辑此步骤", "Edit this step")
+                  : t("返回编辑工作流", "Back to workflow editor")}
               </button>
             )}
           </div>
@@ -932,19 +1013,21 @@ function DispatchForm({
               "提交后打开新任务的根节点会话。",
               "After submission, open the new task’s root conversation.",
             )}
-            {!first && <a
-              onClick={(event) => {
-                if (!mayLeave()) event.preventDefault();
-              }}
-              href={routeHref({
-                page: "workflow",
-                projectId,
-                workflowId: workflow.id,
-                version: workflow.version,
-              })}
-            >
-              {t("查看此版本", "View this version")}
-            </a>}
+            {!first && (
+              <a
+                onClick={(event) => {
+                  if (!mayLeave()) event.preventDefault();
+                }}
+                href={routeHref({
+                  page: "workflow",
+                  projectId,
+                  workflowId: workflow.id,
+                  version: workflow.version,
+                })}
+              >
+                {t("查看此版本", "View this version")}
+              </a>
+            )}
           </small>
           <div className="product-actions">
             <button

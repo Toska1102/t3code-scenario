@@ -112,7 +112,11 @@ export async function verifyManualDispatch({
       detail: `${workflows}/${draft.id}/versions/1`,
     };
   };
-  const { dispatch, editor, firstDispatch, route, workflowId, detail } = await createWorkflow({}, historical, true);
+  const { dispatch, editor, firstDispatch, route, workflowId, detail } = await createWorkflow(
+    {},
+    historical,
+    true,
+  );
   let sourceMaterial;
   const taskIds = new Set();
   const runIds = new Set();
@@ -162,9 +166,13 @@ export async function verifyManualDispatch({
         });
     }
     const accepted = page.waitForResponse(
-      (response) => response.url() === (index === 0 ? firstDispatch : dispatch) && response.request().method() === "POST",
+      (response) =>
+        response.url() === (index === 0 ? firstDispatch : dispatch) &&
+        response.request().method() === "POST",
     );
-    await page.getByRole("button", { name: index === 0 ? "确认并派发" : "派发并运行", exact: true }).click();
+    await page
+      .getByRole("button", { name: index === 0 ? "确认并派发" : "派发并运行", exact: true })
+      .click();
     const response = await accepted;
     const receipt = await response.json();
     NodeAssert.ok(

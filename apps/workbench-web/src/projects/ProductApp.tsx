@@ -201,9 +201,9 @@ export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: Pro
           mounts={mounts}
           identity={identity}
           onClose={() => {
-            window.location.hash = location.background?.hash ?? (route.version === "draft"
-              ? routeHref({ ...route, page: "workflow" })
-              : contentHash);
+            window.location.hash =
+              location.background?.hash ??
+              (route.version === "draft" ? routeHref({ ...route, page: "workflow" }) : contentHash);
           }}
         />
       )}

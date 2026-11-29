@@ -1,4 +1,8 @@
-import type { FirstDispatchRequest, ManualDispatchRequest, ManualDispatchSourceMaterials } from "@t3tools/contracts";
+import type {
+  FirstDispatchRequest,
+  ManualDispatchRequest,
+  ManualDispatchSourceMaterials,
+} from "@t3tools/contracts";
 import { workflowApiPath } from "../../../../packages/workbench-contracts/src/workflow/api";
 import type { FirstDispatchPreview } from "../../../../packages/workbench-contracts/src/workflow/dispatch";
 import { workbenchFetch } from "../http";
@@ -10,13 +14,22 @@ export type FirstDispatchInput = typeof FirstDispatchRequest.Type;
 const firstDispatchPath = (projectId: string, workflowId: string) =>
   `${workflowApiPath(projectId, workflowId)}/first-dispatch`;
 
-export async function loadFirstDispatch(projectId: string, workflowId: string, signal: AbortSignal) {
+export async function loadFirstDispatch(
+  projectId: string,
+  workflowId: string,
+  signal: AbortSignal,
+) {
   return readResponse<FirstDispatchPreview>(
     await workbenchFetch(firstDispatchPath(projectId, workflowId), { signal, cache: "no-store" }),
   );
 }
 
-export function dispatchDraft(projectId: string, workflowId: string, input: FirstDispatchInput, signal: AbortSignal) {
+export function dispatchDraft(
+  projectId: string,
+  workflowId: string,
+  input: FirstDispatchInput,
+  signal: AbortSignal,
+) {
   return submit(firstDispatchPath(projectId, workflowId), input, signal);
 }
 
@@ -54,7 +67,11 @@ export async function dispatchWorkflow(
   return submit(dispatchPath(projectId, workflowId, version), input, signal);
 }
 
-async function submit(path: string, input: FirstDispatchInput | ManualDispatchInput, signal?: AbortSignal) {
+async function submit(
+  path: string,
+  input: FirstDispatchInput | ManualDispatchInput,
+  signal?: AbortSignal,
+) {
   const receipt = await readResponse<{ taskId: string; runId: string }>(
     await workbenchFetch(path, {
       method: "POST",
