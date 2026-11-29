@@ -7,6 +7,9 @@ const { Context } = await init();
 const z = new Context("workbench");
 
 const scenarios = [
+  ["G01", ["internalThread", "userSendAccepted"], (a, b) => a.implies(b.not()), "Only the root conversation accepts a user send, even when a leaf shares its provider instance."],
+  ["G02", ["validatedGoalWithNoPendingReview", "manualDispatchRequired"], (a, b) => a.implies(b.not()), "A ready goal authorizes automatic dispatch."],
+  ["G03", ["missingRequiredLeafOutput", "rootDeliveredFinal"], (a, b) => a.implies(b.not()), "Root delivery waits for every required current output."],
   [
     "P01",
     ["blankName", "validProject"],

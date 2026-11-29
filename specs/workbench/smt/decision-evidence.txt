@@ -1,3 +1,6 @@
+G01 UNSAT (G01_internalThread_given, G01_userSendAccepted_given, G01_decision); revised scenario SAT. Only the root conversation accepts a user send, even when a leaf shares its provider instance.
+G02 UNSAT (G02_validatedGoalWithNoPendingReview_given, G02_manualDispatchRequired_given, G02_decision); revised scenario SAT. A ready goal authorizes automatic dispatch.
+G03 UNSAT (G03_missingRequiredLeafOutput_given, G03_rootDeliveredFinal_given, G03_decision); revised scenario SAT. Root delivery waits for every required current output.
 P01 UNSAT (P01_blankName_given, P01_validProject_given, P01_decision); revised scenario SAT. A whitespace-only name cannot produce a project. A team is optional.
 P02 UNSAT (P02_movedTeam_given, P02_historicalTeamChanged_given, P02_decision); revised scenario SAT. Moving the project affects new tasks and preserves historical attribution.
 P03 UNSAT (P03_unauthenticated_given, P03_writeAccepted_given, P03_decision); revised scenario SAT. Every authenticated admin may write. Anonymous calls may not.
