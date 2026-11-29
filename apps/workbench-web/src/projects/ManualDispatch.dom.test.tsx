@@ -89,7 +89,9 @@ it("uploads required file bytes once and dispatches durable material IDs instead
       });
     if (path.endsWith("/materials")) {
       uploads.push({ body: init?.body, key: new Headers(init?.headers).get("idempotency-key") });
-      return Response.json({ material: { materialId: "wbmat-durable", name: "resume.txt" } });
+      return Response.json({
+        material: { materialId: `wbmat-${uploads.length}`, name: "resume.txt" },
+      });
     }
     if (path.endsWith("/dispatch") && init?.method === "POST") {
       submissions.push(JSON.parse(String(init.body)));
@@ -106,9 +108,10 @@ it("uploads required file bytes once and dispatches durable material IDs instead
   await vi.waitFor(() => expect(screen.container.textContent).toContain("请填写「简历」"));
   expect(submissions).toHaveLength(0);
   const file = new File(["真实文件内容"], "resume.txt", { type: "text/plain" });
+  const secondFile = new File(["第二份简历"], "second.txt", { type: "text/plain" });
   await act(() => {
     const input = screen.container.querySelector<HTMLInputElement>('input[type="file"]')!;
-    Object.defineProperty(input, "files", { configurable: true, value: [file] });
+    Object.defineProperty(input, "files", { configurable: true, value: [file, secondFile] });
     input.dispatchEvent(new Event("change", { bubbles: true }));
   });
   await vi.waitFor(() => expect(screen.container.textContent).toContain("已附上"));
@@ -116,11 +119,83 @@ it("uploads required file bytes once and dispatches durable material IDs instead
   expect(screen.container.textContent).not.toContain("其他版本任务");
   await act(() => screen.container.querySelector("form")!.requestSubmit());
   await vi.waitFor(() => expect(submissions).toHaveLength(1));
-  expect(uploads).toEqual([{ body: file, key: expect.any(String) }]);
+  expect(uploads).toEqual([
+    { body: file, key: expect.any(String) },
+    { body: secondFile, key: expect.any(String) },
+  ]);
   expect(submissions[0]).toMatchObject({
-    input: { resume: "wbmat-durable" },
-    materialIds: ["wbmat-durable"],
+    input: { resume: "wbmat-1" },
+    materialIds: ["wbmat-1", "wbmat-2"],
   });
+});
+
+it("checks before leaving and retains unsubmitted inputs and selected files on return", async () => {
+  window.history.replaceState({}, "", "/#/projects/project-a/workflows/hiring/versions/9/dispatch");
+  using confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  using _transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const path = String(input);
+    if (path.endsWith("/projects/project-a"))
+      return Response.json({ id: "project-a", name: "招聘", teamId: null, workDirectory: null });
+    if (path.endsWith("/form"))
+      return Response.json({
+        title: "审核",
+        description: "",
+        fields: [
+          { id: "role", label: "岗位", kind: "text", required: true, help: "" },
+          { id: "resume", label: "简历", kind: "file", required: true, help: "" },
+        ],
+      });
+    if (path.endsWith("/activity"))
+      return Response.json({
+        workflows: [],
+        tasks: [
+          {
+            kind: "manual",
+            id: "existing",
+            title: "已有任务",
+            statusLabel: "已完成",
+            workflow: { id: "hiring", version: "9" },
+          },
+        ],
+      });
+    if (path.endsWith("/tasks/existing")) return new Promise<Response>(() => {});
+    throw new Error(`Unexpected request ${path}`);
+  });
+  await using screen = await renderDom(<ProductApp />);
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector('input[name="role"]')).not.toBeNull(),
+  );
+  await fillInput(
+    screen.container.querySelector<HTMLInputElement>('input[name="role"]')!,
+    "工程师",
+  );
+  await act(() => {
+    const input = screen.container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(input, "files", {
+      configurable: true,
+      value: [new File(["简历"], "kept.txt", { type: "text/plain" })],
+    });
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  const existing = () =>
+    screen.container.querySelector<HTMLAnchorElement>(
+      'a[href="#/projects/project-a/tasks/existing"]',
+    )!;
+  await act(() => existing().click());
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(window.location.hash).toContain("/versions/9/dispatch");
+  confirm.mockReturnValue(true);
+  await act(() => existing().click());
+  await vi.waitFor(() => expect(window.location.hash).toBe("#/projects/project-a/tasks/existing"));
+  await act(() => {
+    window.location.hash = "#/projects/project-a/workflows/hiring/versions/9/dispatch";
+  });
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector<HTMLInputElement>('input[name="role"]')?.value).toBe(
+      "工程师",
+    ),
+  );
+  expect(screen.container.textContent).toContain("kept.txt");
 });
 
 it("recovers the same uncertain dispatch after leaving and reopening the pinned form", async () => {

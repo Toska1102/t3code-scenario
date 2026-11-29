@@ -1,10 +1,13 @@
-import type { TaskDetailHistoryPage, TaskDetailResult } from "@t3tools/contracts";
+import type {
+  TaskDetailHistoryCursor,
+  TaskDetailHistoryPage,
+  TaskDetailResult,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import type { WorkflowDispatchDefinition } from "../../../../../packages/workbench-contracts/src/workflow/dispatch";
 import { workbenchFetch } from "../../http";
 import { readResponse } from "../../projects/productClient";
 import type { ConversationScope, TaskDetailSnapshot } from "./domain";
-import type { ChatMessage } from "./conversations";
 import type { TaskDetailEventPort, TaskDetailPorts, TaskSummary } from "./ports";
 
 export function createTaskDetailClient(
@@ -36,25 +39,31 @@ export function createTaskDetailClient(
       throw new Error("任务数据不完整或不属于当前任务，请重新读取。");
     return value;
   }
-  async function listMessages(scope: ConversationScope) {
+  async function readHistoryPage(
+    scope: ConversationScope,
+    cursor?: TaskDetailHistoryCursor,
+    signal?: AbortSignal,
+  ) {
     if (scope.kind === "project-assistant") throw new Error("内部任务会话只读，请返回项目助手。");
     const query = new URLSearchParams({ kind: scope.kind });
     if (scope.stepId !== null) query.set("stepId", scope.stepId);
-    const messages = new Map<string, ChatMessage>();
-    const cursors = new Set<string>();
-    for (;;) {
-      const page = await read<TaskDetailHistoryPage>(`${taskPath(scope.taskId)}/messages?${query}`);
-      if (!Array.isArray(page.messages) || !("nextCursor" in page))
-        throw new Error("会话记录不完整，请重试。");
-      for (const message of page.messages) messages.set(message.id, message);
-      if (page.nextCursor === null) return [...messages.values()];
-      const cursor = JSON.stringify(page.nextCursor);
-      if (cursors.has(cursor)) throw new Error("会话分页未前进，请重新读取。");
-      cursors.add(cursor);
-      query.set("stepIndex", String(page.nextCursor.stepIndex));
-      query.set("afterPosition", String(page.nextCursor.afterPosition));
-      query.set("binding", page.nextCursor.binding);
+    if (cursor) {
+      query.set("stepIndex", String(cursor.stepIndex));
+      query.set("afterPosition", String(cursor.afterPosition));
+      query.set("binding", cursor.binding);
     }
+    const page = await read<TaskDetailHistoryPage>(
+      `${taskPath(scope.taskId)}/messages?${query}`,
+      signal,
+    );
+    if (!Array.isArray(page.messages) || !("nextCursor" in page))
+      throw new Error("会话记录不完整，请重试。");
+    if (page.nextCursor && JSON.stringify(page.nextCursor) === JSON.stringify(cursor))
+      throw new Error("会话分页未前进，请重新读取。");
+    return {
+      ...page,
+      messages: [...new Map(page.messages.map((message) => [message.id, message])).values()],
+    };
   }
   const events: TaskDetailEventPort = {
     subscribe(taskId, handlers) {
@@ -183,7 +192,9 @@ export function createTaskDetailClient(
       snapshot: { fetchSnapshot: snapshot },
       events,
       conversations: {
-        listMessages,
+        listMessages: async (scope: ConversationScope, signal?: AbortSignal) =>
+          (await readHistoryPage(scope, undefined, signal)).messages,
+        readHistoryPage,
         sendMessage: async (_scope: ConversationScope, _text: string) => {
           throw new Error("内部任务会话只读。");
         },

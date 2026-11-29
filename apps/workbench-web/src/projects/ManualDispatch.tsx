@@ -13,6 +13,23 @@ import type { ProductMountContext, WorkflowLink } from "./productMounts";
 import { routeHref } from "./productRoutes";
 import { useResource } from "./useResource";
 
+const drafts = new Map<
+  string,
+  {
+    values: Record<string, string>;
+    materials: Map<string, ReturnType<typeof createMaterialsDraftController>>;
+  }
+>();
+
+function canLeave(key: string) {
+  const draft = drafts.get(key);
+  const dirty =
+    draft &&
+    (Object.values(draft.values).some(Boolean) ||
+      [...draft.materials.values()].some((controller) => controller.getState().items.length));
+  return !dirty || window.confirm("保留本次输入和材料并离开？取消则继续填写。");
+}
+
 function readSubmission(key: string): ManualDispatchInput | undefined {
   try {
     const value: unknown = JSON.parse(sessionStorage.getItem(key) ?? "null");
@@ -75,7 +92,12 @@ export function ManualDispatch({
     <main className="product-workspace">
       <div className="product-title-row">
         <h1>派发任务 · {project.name}</h1>
-        <button className="product-button" onClick={onClose}>
+        <button
+          className="product-button"
+          onClick={() => {
+            if (canLeave(storageKey)) onClose();
+          }}
+        >
           返回项目
         </button>
       </div>
@@ -112,22 +134,35 @@ function DispatchForm({
   storageKey: string;
 }) {
   const files = useMemo(() => createWorkbenchFilesClient(projectId), [projectId]);
-  const materials = useMemo(
-    () =>
-      new Map(
+  const [draft] = useState(() => {
+    const existing = drafts.get(storageKey);
+    if (existing) return existing;
+    const next = {
+      values: { ...readSubmission(storageKey)?.input },
+      materials: new Map(
         form.fields
           .filter((field) => field.kind === "file")
           .map((field) => [field.id, createMaterialsDraftController()]),
       ),
-    [form],
-  );
+    };
+    drafts.set(storageKey, next);
+    return next;
+  });
+  const materials = draft.materials;
   const loadActivity = useCallback(
     (signal: AbortSignal) => productClient.projectActivity(projectId, signal),
     [projectId],
   );
   const activity = useResource(loadActivity);
   const [restored] = useState(() => readSubmission(storageKey));
-  const [values, setValues] = useState<Record<string, string>>(() => ({ ...restored?.input }));
+  const [values, setValues] = useState<Record<string, string>>(() => ({
+    ...restored?.input,
+    ...draft.values,
+  }));
+  function updateValues(next: Record<string, string>) {
+    drafts.set(storageKey, { ...draft, values: next });
+    setValues(next);
+  }
   const [busy, setBusy] = useState(false);
   const [locked, setLocked] = useState(Boolean(restored));
   const [error, setError] = useState<string>();
@@ -157,7 +192,7 @@ function DispatchForm({
             if (items.some((item) => item.status !== "uploaded" || !item.materialId))
               throw new Error(`请完成「${field.label}」的文件上传后重试。`);
             const ids = items.flatMap((item) => (item.materialId ? [item.materialId] : []));
-            input[field.id] = ids.join(",");
+            input[field.id] = ids[0] ?? "";
             materialIds.push(...ids);
           }
           if (field.required && !input[field.id]?.trim())
@@ -168,6 +203,7 @@ function DispatchForm({
           input,
           ...(materialIds.length ? { materialIds } : {}),
         };
+        drafts.set(storageKey, { ...draft, values: input });
         storeSubmission(storageKey, submission.current);
       }
       setLocked(true);
@@ -180,6 +216,7 @@ function DispatchForm({
       );
       if (controller.signal.aborted) return;
       storeSubmission(storageKey);
+      drafts.delete(storageKey);
       navigate({ page: "task", projectId, taskId: receipt.taskId });
     } catch (cause) {
       if (controller.signal.aborted) return;
@@ -222,6 +259,9 @@ function DispatchForm({
         </p>
         <a
           className="product-button"
+          onClick={(event) => {
+            if (!canLeave(storageKey)) event.preventDefault();
+          }}
           href={routeHref({
             page: "workflow",
             projectId,
@@ -263,14 +303,18 @@ function DispatchForm({
                     name={field.id}
                     value={values[field.id] ?? ""}
                     required={field.required}
-                    onChange={(event) => setValues({ ...values, [field.id]: event.target.value })}
+                    onChange={(event) =>
+                      updateValues({ ...values, [field.id]: event.target.value })
+                    }
                   />
                 ) : (
                   <input
                     name={field.id}
                     value={values[field.id] ?? ""}
                     required={field.required}
-                    onChange={(event) => setValues({ ...values, [field.id]: event.target.value })}
+                    onChange={(event) =>
+                      updateValues({ ...values, [field.id]: event.target.value })
+                    }
                   />
                 )}
                 <small className="product-muted">{field.help}</small>
@@ -287,7 +331,14 @@ function DispatchForm({
           <p role="status">提交结果尚未确认。重试会使用同一提交标识找回任务，不会再建一单。</p>
         )}
         <footer className="product-actions">
-          <button type="button" className="product-button" disabled={busy} onClick={onClose}>
+          <button
+            type="button"
+            className="product-button"
+            disabled={busy}
+            onClick={() => {
+              if (canLeave(storageKey)) onClose();
+            }}
+          >
             取消
           </button>
           <button type="submit" className="product-button product-primary" disabled={busy}>
@@ -303,7 +354,12 @@ function DispatchForm({
           <ul>
             {sameVersion.map((task) => (
               <li key={task.id}>
-                <a href={routeHref({ page: "task", projectId, taskId: task.id })}>
+                <a
+                  href={routeHref({ page: "task", projectId, taskId: task.id })}
+                  onClick={(event) => {
+                    if (!canLeave(storageKey)) event.preventDefault();
+                  }}
+                >
                   {task.title} · {task.statusLabel}
                 </a>
               </li>

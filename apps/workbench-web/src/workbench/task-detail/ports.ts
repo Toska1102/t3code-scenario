@@ -1,6 +1,7 @@
 import type { ConversationScope, TaskDetailSnapshot, TaskStatus } from "./domain";
 import type { ChatMessage } from "./conversations";
 import type { TaskDetailEvent } from "./runtime";
+import type { TaskDetailHistoryCursor, TaskDetailHistoryPage } from "@t3tools/contracts";
 
 export interface TaskSummary {
   readonly taskId: string;
@@ -42,7 +43,12 @@ export interface TaskDetailEventPort {
 
 export interface ConversationPort {
   /** Reads the message history of exactly this conversation scope. */
-  listMessages(scope: ConversationScope): Promise<readonly ChatMessage[]>;
+  listMessages(scope: ConversationScope, signal?: AbortSignal): Promise<readonly ChatMessage[]>;
+  readHistoryPage?(
+    scope: ConversationScope,
+    cursor?: TaskDetailHistoryCursor,
+    signal?: AbortSignal,
+  ): Promise<TaskDetailHistoryPage>;
   /** Sends a non-empty message in exactly this conversation scope. */
   sendMessage(scope: ConversationScope, text: string): Promise<{ messageId: string }>;
 }

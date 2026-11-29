@@ -58,7 +58,9 @@ it("mounts the real task detail with scoped reads, read-only history, pinned red
         messages: [
           { id: "message-1", role: "assistant", text: `初审记录 ${historyReads}`, status: "sent" },
         ],
-        nextCursor: null,
+        nextCursor: path.includes("afterPosition=")
+          ? null
+          : { stepIndex: 0, afterPosition: 99, binding: "thread" },
       });
     }
     if (path.endsWith("/events"))
@@ -91,6 +93,26 @@ it("mounts the real task detail with scoped reads, read-only history, pinned red
     await act(() => events!.enqueue(new TextEncoder().encode("event: resync\ndata: {}\n\n")));
     await vi.waitFor(() => expect(reads).toBeGreaterThan(before));
     await vi.waitFor(() => expect(historyReads).toBeGreaterThan(1));
+    expect(transport.mock.calls.some(([path]) => String(path).includes("afterPosition="))).toBe(
+      false,
+    );
+    const next = [...screen.container.querySelectorAll<HTMLButtonElement>("button")].find(
+      (button) => button.textContent === "后续记录",
+    );
+    await act(() => next!.click());
+    await vi.waitFor(() =>
+      expect(transport.mock.calls.some(([path]) => String(path).includes("afterPosition=99"))).toBe(
+        true,
+      ),
+    );
+    const beforeNextRefresh = historyReads;
+    await act(() => events!.enqueue(new TextEncoder().encode("event: resync\ndata: {}\n\n")));
+    await vi.waitFor(() => expect(historyReads).toBeGreaterThan(beforeNextRefresh));
+    expect(
+      String(
+        transport.mock.calls.filter(([path]) => String(path).includes("/messages?")).at(-1)?.[0],
+      ),
+    ).toContain("afterPosition=99");
     expect(transport.mock.calls.some(([path]) => String(path).includes("/goals/"))).toBe(false);
     expect(transport.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
   }

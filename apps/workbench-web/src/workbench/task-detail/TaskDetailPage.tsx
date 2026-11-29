@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import type { TaskDetailHistoryCursor } from "@t3tools/contracts";
 
 import type { ConversationScope } from "./domain";
 import { conversationScopeKey, TASK_STATUS_LABEL } from "./domain";
@@ -87,6 +88,10 @@ export function TaskDetailPage({
   const [scopeByTask, setScopeByTask] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [historyError, setHistoryError] = useState<string>();
   const [historyAttempt, setHistoryAttempt] = useState(0);
+  const [historyPages, setHistoryPages] = useState<{
+    scopeKey: string;
+    cursors: readonly (TaskDetailHistoryCursor | undefined)[];
+  }>();
   const [snapshotAttempt, setSnapshotAttempt] = useState(0);
   const snapshotRequest = useMemo(
     () => ({ taskId: selectedTaskId, refreshToken, attempt: snapshotAttempt }),
@@ -169,18 +174,33 @@ export function TaskDetailPage({
     );
   }, [snapshot, activeScopeKey]);
   const historyRequest = useMemo(
-    () => ({ scope: activeScope, attempt: historyAttempt }),
-    [activeScope, historyAttempt],
+    () => ({
+      scope: activeScope,
+      attempt: historyAttempt,
+      cursor: historyPages?.scopeKey === activeScopeKey ? historyPages.cursors.at(-1) : undefined,
+    }),
+    [activeScope, historyAttempt, historyPages, activeScopeKey],
   );
+  const [historyPage, setHistoryPage] = useState<{
+    request: typeof historyRequest;
+    nextCursor: TaskDetailHistoryCursor | null;
+  }>();
 
   useEffect(() => {
     const activeScope = historyRequest.scope;
     if (!activeScope) return;
     let active = true;
-    void ports.conversations.listMessages(activeScope).then(
-      (messages) => {
+    const controller = new AbortController();
+    const page = ports.conversations.readHistoryPage
+      ? ports.conversations.readHistoryPage(activeScope, historyRequest.cursor, controller.signal)
+      : ports.conversations
+          .listMessages(activeScope, controller.signal)
+          .then((messages) => ({ messages, nextCursor: null }));
+    void page.then(
+      ({ messages, nextCursor }) => {
         if (!active) return;
         setHistoryError(undefined);
+        setHistoryPage({ request: historyRequest, nextCursor });
         store.replaceMessages(activeScope, messages);
         bumpStore();
       },
@@ -190,6 +210,7 @@ export function TaskDetailPage({
     );
     return () => {
       active = false;
+      controller.abort();
     };
   }, [historyRequest, ports, store, bumpStore]);
 
@@ -519,6 +540,63 @@ export function TaskDetailPage({
                         重新读取会话
                       </button>
                     </div>
+                  )}
+                  {ports.conversations.readHistoryPage && (
+                    <nav aria-label="会话分页" className="flex items-center gap-3 py-2">
+                      <button
+                        type="button"
+                        className="rounded-lg border border-[#2A384B] px-3 py-1 text-xs hover:bg-[#16233A] disabled:opacity-50"
+                        disabled={
+                          historyPages?.scopeKey !== activeScopeKey ||
+                          historyPages.cursors.length < 2
+                        }
+                        onClick={() =>
+                          setHistoryPages(
+                            (current) =>
+                              current && { ...current, cursors: current.cursors.slice(0, -1) },
+                          )
+                        }
+                      >
+                        较早记录
+                      </button>
+                      <span>
+                        第{" "}
+                        {historyPages?.scopeKey === activeScopeKey
+                          ? historyPages.cursors.length
+                          : 1}{" "}
+                        页
+                      </span>
+                      <button
+                        type="button"
+                        className="rounded-lg border border-[#2A384B] px-3 py-1 text-xs hover:bg-[#16233A] disabled:opacity-50"
+                        disabled={
+                          historyPage?.request !== historyRequest || !historyPage.nextCursor
+                        }
+                        onClick={() => {
+                          const next =
+                            historyPage?.request === historyRequest ? historyPage.nextCursor : null;
+                          if (!next) return;
+                          const cursors =
+                            historyPages?.scopeKey === activeScopeKey
+                              ? historyPages.cursors
+                              : [undefined];
+                          if (
+                            cursors.some(
+                              (cursor) => JSON.stringify(cursor) === JSON.stringify(next),
+                            )
+                          ) {
+                            setHistoryError("会话分页未前进，请重新读取。");
+                            return;
+                          }
+                          setHistoryPages({
+                            scopeKey: activeScopeKey,
+                            cursors: [...cursors, next],
+                          });
+                        }}
+                      >
+                        后续记录
+                      </button>
+                    </nav>
                   )}
                   <ConversationPanel
                     readOnly={readOnly}

@@ -2,7 +2,7 @@ import { expect, it, vi } from "vite-plus/test";
 
 import { createTaskDetailClient } from "./httpAdapter";
 
-it("reads every scoped history page, deduplicates overlap and never sends to internal conversations", async () => {
+it("reads one bounded scoped history page at a time and never sends to internal conversations", async () => {
   const transport = vi
     .fn<typeof fetch>()
     .mockResolvedValueOnce(
@@ -22,9 +22,21 @@ it("reads every scoped history page, deduplicates overlap and never sends to int
     );
   const client = createTaskDetailClient("project /one", transport);
   const scope = { taskId: "task/two", kind: "step-thread" as const, stepId: "draft/one" };
-  expect(
-    (await client.ports.conversations.listMessages(scope)).map((message) => message.id),
-  ).toEqual(["message-1", "message-2"]);
+  const controller = new AbortController();
+  const first = await client.ports.conversations.readHistoryPage(
+    scope,
+    undefined,
+    controller.signal,
+  );
+  expect(first.messages.map((message) => message.id)).toEqual(["message-1"]);
+  expect(transport).toHaveBeenCalledTimes(1);
+  const second = await client.ports.conversations.readHistoryPage(
+    scope,
+    first.nextCursor!,
+    controller.signal,
+  );
+  expect(second.messages.map((message) => message.id)).toEqual(["message-1", "message-2"]);
+  expect(transport.mock.calls[0]?.[1]?.signal).toBe(controller.signal);
   expect(transport.mock.calls.map(([url]) => String(url))).toEqual([
     "/api/workbench/projects/project%20%2Fone/tasks/task%2Ftwo/messages?kind=step-thread&stepId=draft%2Fone",
     "/api/workbench/projects/project%20%2Fone/tasks/task%2Ftwo/messages?kind=step-thread&stepId=draft%2Fone&stepIndex=2&afterPosition=5&binding=exact-thread",
@@ -45,7 +57,10 @@ it("rejects non-advancing history and foreign workflow snapshots while accepting
   await expect(client.result("manual")).resolves.toBeNull();
   await expect(client.version("manual")).rejects.toThrow("不属于当前项目");
   await expect(
-    client.ports.conversations.listMessages({ taskId: "manual", kind: "observer", stepId: null }),
+    client.ports.conversations.readHistoryPage(
+      { taskId: "manual", kind: "observer", stepId: null },
+      cursor,
+    ),
   ).rejects.toThrow("分页未前进");
 });
 
