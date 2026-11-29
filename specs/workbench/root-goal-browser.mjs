@@ -277,6 +277,21 @@ try {
         .getByText(/How many hires/i)
         .first()
         .waitFor();
+      if (process.env.WORKBENCH_TEST_ROOT_REBIND === "1") {
+        NodeAssert.ok(recoveryDatabase, "Root rebind acceptance requires --branch-recovery");
+        const { verifyRootRebinding } = await import("./root-rebinding-browser.mjs");
+        await verifyRootRebinding({
+          api,
+          page,
+          base,
+          orgUrl,
+          taskUrl,
+          taskId,
+          database: recoveryDatabase,
+          selected,
+          model,
+        });
+      }
       await page.getByRole("textbox", { name: "发给根节点" }).fill("Plan for 12 hires.");
       await page.getByRole("button", { name: "发送给根节点" }).click();
       clarificationSent = true;
