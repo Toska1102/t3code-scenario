@@ -2,20 +2,11 @@
 // reads, what the task record keeps, and the HTTP surface the web and mobile clients use.
 // Business workflow versions and the T3 executor version are both pinned on the record; nothing
 // here may default to "latest".
-import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
-import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Schema from "effect/Schema";
 
 import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
 
-import {
-  EnvironmentAuthInvalidError,
-  EnvironmentAuthenticatedAuth,
-  EnvironmentInternalError,
-  EnvironmentScopeRequiredError,
-  OptionalBearerHeaders,
-} from "./environmentHttp.ts";
 
 /** The exact trusted T3 executor this workbench runs every task with. */
 export const WORKBENCH_EXECUTOR_NAME = "t3-workbench/task-executor";
@@ -217,45 +208,3 @@ export class WorkbenchDispatchReceipt extends Schema.Class<WorkbenchDispatchRece
   created: Schema.Boolean,
   runId: Schema.optional(Schema.String),
 }) {}
-
-const WORKBENCH_HTTP_ERRORS = [
-  EnvironmentAuthInvalidError,
-  EnvironmentScopeRequiredError,
-  EnvironmentInternalError,
-];
-
-/** The workbench HTTP surface: dispatch, resolve a dispatch by key, read a task and its result. */
-export class EnvironmentWorkbenchHttpApi extends HttpApiGroup.make("workbench")
-  .add(
-    HttpApiEndpoint.post("dispatch", "/api/workbench/dispatch", {
-      headers: OptionalBearerHeaders,
-      payload: WorkbenchDispatchCommand,
-      success: WorkbenchDispatchReceipt,
-      error: [WorkbenchDispatchRefusedError, ...WORKBENCH_HTTP_ERRORS],
-    }).middleware(EnvironmentAuthenticatedAuth),
-  )
-  .add(
-    HttpApiEndpoint.get("taskByKey", "/api/workbench/by-key/{dispatchKey}", {
-      headers: OptionalBearerHeaders,
-      params: Schema.Struct({ dispatchKey: Schema.String }),
-      success: WorkbenchDispatchReceipt,
-      error: [WorkbenchTaskNotFoundError, ...WORKBENCH_HTTP_ERRORS],
-    }).middleware(EnvironmentAuthenticatedAuth),
-  )
-  .add(
-    HttpApiEndpoint.get("task", "/api/workbench/tasks/{taskId}", {
-      headers: OptionalBearerHeaders,
-      params: Schema.Struct({ taskId: Schema.String }),
-      success: WorkbenchTask,
-      error: [WorkbenchTaskNotFoundError, ...WORKBENCH_HTTP_ERRORS],
-    }).middleware(EnvironmentAuthenticatedAuth),
-  )
-  .add(
-    HttpApiEndpoint.get("taskResult", "/api/workbench/tasks/{taskId}/result", {
-      headers: OptionalBearerHeaders,
-      params: Schema.Struct({ taskId: Schema.String }),
-      /** No formal result yet is a normal state for a registered or launched task, not an error. */
-      success: Schema.NullOr(FormalResult),
-      error: [WorkbenchTaskNotFoundError, ...WORKBENCH_HTTP_ERRORS],
-    }).middleware(EnvironmentAuthenticatedAuth),
-  ) {}
