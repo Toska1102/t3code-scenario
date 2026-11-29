@@ -16,6 +16,20 @@ const requireWeb = NodeModule.createRequire(NodePath.join(web, "package.json"));
 const ip = "127.0.0.1";
 const story46 = process.argv.includes("--story-46");
 const withAgentTrail = process.argv.includes("--agenttrail");
+const executionClarification = process.argv.includes("--execution-clarification");
+NodeAssert.ok(
+  !executionClarification ||
+    (!story46 &&
+      !withAgentTrail &&
+      !process.argv.includes("--manual-dispatch") &&
+      !process.argv.includes("--branch-recovery") &&
+      ![
+        "WORKBENCH_TEST_CLARIFICATION",
+        "WORKBENCH_TEST_GOAL_REVIEW",
+        "WORKBENCH_TEST_DELIVERY_RECOVERY",
+      ].some((name) => process.env[name] === "1")),
+  "--execution-clarification runs separately from planning clarification, manual dispatch, review and recovery variants",
+);
 NodeAssert.ok(
   !story46 || !withAgentTrail,
   "--story-46 and --agenttrail require different Pi setups",
@@ -253,7 +267,7 @@ try {
     [
       NodePath.join(
         import.meta.dirname,
-        process.argv.includes("--root-goal") || manualDispatch
+        process.argv.includes("--root-goal") || manualDispatch || executionClarification
           ? "root-goal-browser.mjs"
           : "session-browser.mjs",
       ),
@@ -275,6 +289,10 @@ try {
         WORKBENCH_PLAYWRIGHT: requireWeb.resolve("playwright"),
         WORKBENCH_TEST_STORY_46: story46Config ? JSON.stringify(story46Config) : "",
         WORKBENCH_TEST_ORIGIN: origin,
+        WORKBENCH_TEST_EXECUTION_CLARIFICATION: executionClarification ? "1" : "",
+        ...(executionClarification && {
+          WORKBENCH_TEST_EXECUTION_DB: NodePath.join(state, "userdata", "statev2.sqlite"),
+        }),
         ...(manualDispatch && { WORKBENCH_TEST_MANUAL_WORKSPACE: manualWorkspace }),
         WORKBENCH_TEST_AGENTTRAIL: agentTrail
           ? JSON.stringify({

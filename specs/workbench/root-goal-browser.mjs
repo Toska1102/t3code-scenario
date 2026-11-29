@@ -18,6 +18,8 @@ const story46 = process.env.WORKBENCH_TEST_STORY_46
   ? JSON.parse(process.env.WORKBENCH_TEST_STORY_46)
   : null;
 const clarify = !agentTrail && process.env.WORKBENCH_TEST_CLARIFICATION === "1";
+const executionClarification =
+  !agentTrail && process.env.WORKBENCH_TEST_EXECUTION_CLARIFICATION === "1";
 const failDelivery = !agentTrail && process.env.WORKBENCH_TEST_DELIVERY_RECOVERY === "1";
 const recoveryPath = agentTrail ? undefined : process.env.WORKBENCH_TEST_RECOVERY_DB;
 NodeAssert.ok(!failDelivery || recoveryPath, "Delivery recovery requires --branch-recovery");
@@ -129,6 +131,9 @@ async function run() {
   const delegation = reviewGoal
     ? "Recruiting recommends hiring channels first. Payroll must estimate the budget for those specific channels, so its step must depend on the recruiting step."
     : "Delegate one independent step to recruiting and one to payroll.";
+  const executionInstructions = executionClarification
+    ? "Plan both independent branches immediately with needsInput=false; the goal is sufficient for planning. The payroll role discovers its missing approval identifier during execution, so do not ask for it before dispatch or invent it in step input. When payroll asks, relay its question to the user. Route the user's approval identifier only to that waiting step using answers with stepId and input, not a new plan. "
+    : "";
   const nodes = ["root", "recruiting", "payroll"].map((id) => ({
     id,
     name: id,
@@ -146,8 +151,11 @@ async function run() {
         ? (clarify
             ? "The planned hire count is essential. If the user has not specified a hire count, set needsInput=true and ask exactly 'How many hires?' with no steps. Once the user provides a number, set needsInput=false and plan both branches. "
             : "") +
+          executionInstructions +
           `${delegation} Synthesize both replies, preserving each evidence identifier. Submit each requested structured result with t3_submit_output.`
-        : `Give one short recommendation and include this evidence identifier verbatim: ${marker[id]}. ${attachmentCode ? "Read the attached image and include its eight-digit number verbatim in your answer." : "Submit the requested structured result with t3_submit_output."}`,
+        : executionClarification && id === "payroll"
+          ? "During execution you must obtain the payroll budget approval identifier from the user. It is not supplied in the original goal or any other role's evidence identifier. Never invent one or reuse recruiting's identifier. If Clarifications contains no user-supplied payroll approval identifier, call t3_submit_output with needsInput=true and text='What is the payroll budget approval identifier?'; do not deliver a budget yet. Once Clarifications supplies it, call t3_submit_output with needsInput=false and text containing a short payroll budget recommendation and that exact identifier."
+          : `Give one short recommendation and include this evidence identifier verbatim: ${marker[id]}. ${attachmentCode ? "Read the attached image and include its eight-digit number verbatim in your answer." : "Submit the requested structured result with t3_submit_output."}`,
   }));
   const goalUrl = `${base}/projects/${project.id}/goals`;
   if (recoveryPath) {
@@ -318,6 +326,7 @@ async function run() {
   NodeAssert.equal(override.status(), 400);
   let completedSteps;
   let clarificationSent = false;
+  let executionEvidence;
   let task;
   let retained;
   let failedAttempt;
@@ -326,6 +335,18 @@ async function run() {
   do {
     task = await (await api.get(taskUrl)).json();
     if (task.status === "completed") break;
+    if (executionClarification && !executionEvidence && task.status === "waiting_input") {
+      const { answerExecutionClarification } =
+        await import("./execution-clarification-browser.mjs");
+      executionEvidence = await answerExecutionClarification({
+        api,
+        page,
+        task,
+        taskUrl,
+        marker,
+        databasePath: process.env.WORKBENCH_TEST_EXECUTION_DB,
+      });
+    }
     if (reviewGoal && task.status === "waiting_review") {
       NodeAssert.equal(task.result, null);
       if (!approvedPayrollAttempt) {
@@ -443,6 +464,20 @@ async function run() {
     await NodeTimersPromises.setTimeout(1500);
   } while (Date.now() < deadline);
   NodeAssert.equal(task.status, "completed");
+  if (executionClarification) {
+    const { verifyExecutionClarification } = await import("./execution-clarification-browser.mjs");
+    await verifyExecutionClarification({
+      api,
+      task,
+      taskUrl,
+      marker,
+      before: executionEvidence,
+      databasePath: process.env.WORKBENCH_TEST_EXECUTION_DB,
+    });
+    console.log(
+      "PASS story 50: running leaf asked via root, completed leaf reused, only waiting leaf resumed in the original task with formal delivery",
+    );
+  }
   if (reviewGoal) {
     NodeAssert.equal(
       approvedPayrollAttempt,
