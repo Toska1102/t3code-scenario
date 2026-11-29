@@ -355,7 +355,10 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
         "wb-btn wb-btn-outline",
         "添加输入字段",
         () => {
-          const key = `field-${state.draft.inputFields.length + 1}`;
+          const keys = new Set(state.draft.inputFields.map((field) => field.key));
+          let index = 1;
+          while (keys.has(`field-${index}`)) index++;
+          const key = `field-${index}`;
           controller.setInputFields([
             ...state.draft.inputFields,
             { key, label: "新字段", kind: "shortText", required: false, description: "" },

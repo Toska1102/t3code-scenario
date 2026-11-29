@@ -24,7 +24,7 @@ export const WORKBENCH_EXECUTOR_VERSION = 1;
 /** One field of a dispatch form, as the workflow author defined it. */
 export class DispatchFormField extends Schema.Class<DispatchFormField>("DispatchFormField")({
   /** Stable identifier; also the placeholder name a step brief may interpolate. */
-  id: Schema.String.check(Schema.isPattern(/^[A-Za-z][A-Za-z0-9_]*$/)),
+  id: Schema.String.check(Schema.isPattern(/^[A-Za-z][A-Za-z0-9_-]*$/)),
   label: Schema.String,
   kind: Schema.Literals(["shortText", "longText", "file"]),
   required: Schema.optional(Schema.Boolean),

@@ -146,7 +146,7 @@ export const checkDispatch = (options: {
   // output, or a step would run with a template still in it.
   for (const step of options.snapshot.steps) {
     const upstream = new Set(step.dependsOn ?? []);
-    for (const match of step.brief.matchAll(/\{([A-Za-z][A-Za-z0-9_]*)\}/g)) {
+    for (const match of step.brief.matchAll(/\{([A-Za-z][A-Za-z0-9_-]*)\}/g)) {
       const id = match[1];
       if (id === undefined) continue;
       if (options.input[id] === undefined && !upstream.has(id)) {
@@ -195,12 +195,7 @@ export class WorkbenchDispatch extends Context.Service<
 >()("t3/workbench/WorkbenchDispatch") {}
 
 /** A run status that will not change again unless a person resumes it. */
-const SETTLES = new Set<WorkflowRunStatus>([
-  "completed",
-  "stopped",
-  "skipped",
-  "cancelled",
-]);
+const SETTLES = new Set<WorkflowRunStatus>(["completed", "stopped", "skipped", "cancelled"]);
 const settles = (status: WorkflowRunStatus) => SETTLES.has(status);
 
 export const layer = Layer.effect(
@@ -316,10 +311,16 @@ export const layer = Layer.effect(
     const watch = Effect.fn("WorkbenchDispatch.watch")(function* (taskId: string, runId: string) {
       if (watching.has(taskId)) return;
       watching.add(taskId);
-      yield* Effect.forkIn(settleFromRun(taskId, runId).pipe(
-        Effect.catch((error) => Effect.logWarning("Workbench task settlement remains pending", error)),
-        Effect.ensuring(Effect.sync(() => watching.delete(taskId))),
-      ), watchScope, { startImmediately: true });
+      yield* Effect.forkIn(
+        settleFromRun(taskId, runId).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Workbench task settlement remains pending", error),
+          ),
+          Effect.ensuring(Effect.sync(() => watching.delete(taskId))),
+        ),
+        watchScope,
+        { startImmediately: true },
+      );
     });
 
     return WorkbenchDispatch.of({

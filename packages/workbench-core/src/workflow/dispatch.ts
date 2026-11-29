@@ -6,6 +6,7 @@ import type {
   WorkflowVersionRecord,
 } from "../../../workbench-contracts/src/workflow/types.ts";
 import * as Schema from "effect/Schema";
+import { fieldKeyPattern } from "./validation.ts";
 import type { WorkflowDispatchDefinition } from "../../../workbench-contracts/src/workflow/dispatch.ts";
 import { findGraphProblems } from "./graph.ts";
 import { applicableReviewRules, candidatePool } from "./members.ts";
@@ -91,11 +92,11 @@ export function workflowDispatchForm(
 ): WorkflowDispatchDefinition["form"] {
   if (
     version.inputFields.some(
-      (field) => typeof field.key !== "string" || !/^[A-Za-z][A-Za-z0-9_]*$/.test(field.key),
+      (field) => typeof field.key !== "string" || !fieldKeyPattern.test(field.key),
     )
   )
     throw new WorkflowDispatchUnsupported({
-      message: "派发输入字段标识须由字母开头，只能包含字母、数字和下划线。",
+      message: "派发输入字段标识须由字母开头，只能包含字母、数字、连字符和下划线。",
     });
   if (new Set(version.inputFields.map((field) => field.key)).size !== version.inputFields.length)
     refuse("派发输入字段标识不能重复，请重新确认。");

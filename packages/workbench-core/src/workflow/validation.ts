@@ -36,6 +36,8 @@ function transitiveAncestors(steps: WorkflowStep[], stepId: string): Set<string>
  * outputs, members and review rules. Deliberately no agent health, dispatch
  * materials or working directory here — those are dispatch concerns (D01).
  */
+export const fieldKeyPattern = /^[A-Za-z][A-Za-z0-9_-]*$/;
+
 export function confirmProblems(draft: WorkflowDraft, graph: TeamGraphSnapshot): WorkflowProblem[] {
   const problems: WorkflowProblem[] = [];
   if (!graph.teamId || graph.nodes.length === 0)
@@ -74,11 +76,11 @@ export function confirmProblems(draft: WorkflowDraft, graph: TeamGraphSnapshot):
   }
   const seenKeys = new Set<string>();
   for (const field of draft.inputFields) {
-    if (!field.key.trim() || !field.label.trim()) {
+    if (!fieldKeyPattern.test(field.key) || !field.label.trim()) {
       problems.push({
         code: "workflow.inputFields.invalid",
         target: field.key ? { kind: "inputField", id: field.key } : { kind: "inputField" },
-        message: "输入字段的稳定标识和标签都必须填写。",
+        message: "请填写字段名称。标识须以字母开头，可包含字母、数字、连字符和下划线。",
       });
     }
     if (seenKeys.has(field.key)) {

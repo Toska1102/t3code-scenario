@@ -593,6 +593,19 @@ describe("confirmed workflow dispatch handoff", () => {
     expect(generated.steps[2]!.dependsOn).toContain(upstreamId);
   });
 
+  it("dispatches a version using the editor's generated field identifier", () => {
+    const confirmed = version();
+    confirmed.inputFields[0]!.key = "field-1";
+    for (const step of confirmed.steps) {
+      step.config.inputRefs = step.config.inputRefs.map((ref) =>
+        ref.kind === "dispatch" ? { ...ref, fieldKey: "field-1" } : ref,
+      );
+    }
+    const definition = workflowDispatchDefinition(confirmed);
+    expect(definition.form.fields[0]?.id).toBe("field-1");
+    expect(definition.snapshot.steps[0]?.brief).toContain("{field-1}");
+  });
+
   it("refuses forms and review graphs the production executor cannot represent", () => {
     const confirmed = version();
     confirmed.inputFields[0]!.key = "not a field id";

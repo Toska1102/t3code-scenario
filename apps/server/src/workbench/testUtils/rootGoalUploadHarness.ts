@@ -29,6 +29,7 @@ import { resolveAttachmentPathById } from "../../attachmentStore.ts";
 import * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as AuthHttp from "../../auth/http.ts";
+import * as AgentDeltas from "../t3AgentDeltaFile.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import { ThreadIssueService } from "../../orchestration-v2/ThreadIssueService.ts";
@@ -112,7 +113,10 @@ export async function createRootGoalUploadHarness() {
         auth: { status: "authenticated" },
         status: "ready",
         availability: "available",
-        models: [{ slug: "model-1" }],
+        driver: "codex",
+        models: [
+          { slug: "model-1", name: "Test", isDefault: true, isCustom: false, capabilities: null },
+        ],
       } as never,
     ]),
   });
@@ -249,6 +253,10 @@ export async function createRootGoalUploadHarness() {
     ),
   );
   const goalLayer = Goals.layer.pipe(
+    Layer.provide(AgentDeltas.layerConfig),
+    Layer.provide(
+      Layer.mock(ServerSettingsService)({ getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS) }),
+    ),
     Layer.provide(Files.layerService),
     Layer.provide(GoalStore.layerDatabase),
     Layer.provide(agents),
