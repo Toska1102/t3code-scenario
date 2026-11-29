@@ -368,18 +368,20 @@ const entry = <A, I>(key: string, schema: Schema.Codec<A, I>) => {
       Effect.flatMap(KeyValues, (store) => store.delete(key)),
     ),
     update: (change: (current: Option.Option<A>) => A | undefined) =>
-      Effect.flatMap(KeyValues, (store) =>
-        store.transaction(
-          Effect.gen(function* () {
-            yield* writable;
-            const next = change(yield* read(store));
-            if (next === undefined) {
-              yield* store.delete(key);
-              return Option.none<A>();
-            }
-            yield* write(store, next);
-            return Option.some(next);
-          }),
+      Effect.andThen(
+        writable,
+        Effect.flatMap(KeyValues, (store) =>
+          store.transaction(
+            Effect.gen(function* () {
+              const next = change(yield* read(store));
+              if (next === undefined) {
+                yield* store.delete(key);
+                return Option.none<A>();
+              }
+              yield* write(store, next);
+              return Option.some(next);
+            }),
+          ),
         ),
       ),
   };

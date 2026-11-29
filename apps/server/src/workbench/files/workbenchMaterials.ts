@@ -41,6 +41,14 @@ export type WorkbenchTaskFileAccess = {
   readonly taskId: string;
 };
 
+export function permitsWorkbenchTaskFiles(
+  access: WorkbenchTaskFileAccess | undefined,
+  projectId: string,
+  taskId: string | undefined,
+): boolean {
+  return access?.projectId === projectId && access.taskId === taskId;
+}
+
 export type WorkbenchMaterialActor =
   | { readonly kind: "workbench-admin"; readonly userId: string }
   | { readonly kind: "unauthenticated" };
@@ -164,7 +172,7 @@ export function createWorkbenchMaterialStore(input: {
         taskId ?? "",
         scope.projectId,
         actor.kind === "workbench-admin" ? actor.userId : "",
-        authorizedTask?.projectId === scope.projectId && authorizedTask.taskId === taskId ? 1 : 0,
+        permitsWorkbenchTaskFiles(authorizedTask, scope.projectId, taskId) ? 1 : 0,
       );
     const material = row ? (JSON.parse(String(row.payload)) as WorkbenchMaterial) : undefined;
     if (!material || material.scope.projectId !== scope.projectId) {
@@ -350,18 +358,21 @@ export function createWorkbenchMaterialStore(input: {
         .run(previous.materialId);
     },
 
-    pin(input: {
-      readonly scope: WorkbenchMaterialScope;
-      readonly actor: WorkbenchMaterialActor;
-      readonly taskId: string;
-      readonly materialIds: readonly string[];
-    }): void {
+    pin(
+      input: {
+        readonly scope: WorkbenchMaterialScope;
+        readonly actor: WorkbenchMaterialActor;
+        readonly taskId: string;
+        readonly materialIds: readonly string[];
+      },
+      authorizedTask?: WorkbenchTaskFileAccess,
+    ): void {
       requireAdmin(input.actor);
       if (!/^[A-Za-z0-9_-]{1,128}$/.test(input.taskId))
         throw new WorkbenchMaterialValidationError("非法的任务标识。");
       database.transaction((connection) => {
         for (const materialId of input.materialIds) {
-          lookupAuthorized(input.scope, materialId, input.actor, input.taskId);
+          lookupAuthorized(input.scope, materialId, input.actor, input.taskId, authorizedTask);
           connection
             .prepare("INSERT OR IGNORE INTO material_pins VALUES (?, ?, ?)")
             .run(input.scope.projectId, input.taskId, materialId);

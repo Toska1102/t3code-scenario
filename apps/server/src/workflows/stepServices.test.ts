@@ -91,3 +91,66 @@ it.effect.each([
     }),
   ),
 );
+
+it.effect.each(["switch", "workbench", "workbench-custom/task", "my/workbench/task"])(
+  "public definition store retains normal mutations for %s",
+  (key) =>
+    withStore(
+      Effect.gen(function* () {
+        const entry = T3.store.entry(key, T3.Schema.Number);
+        yield* entry.set(1);
+        assert.deepStrictEqual(yield* entry.get, Option.some(1));
+        yield* entry.set(2);
+        assert.deepStrictEqual(
+          yield* T3.store.transaction(
+            entry.update((current) => Option.getOrElse(current, () => 0) + 1),
+          ),
+          Option.some(3),
+        );
+        assert.deepStrictEqual(yield* T3.store.entries(key, T3.Schema.Number), [{ key, value: 3 }]);
+        assert.deepStrictEqual(yield* entry.update(() => undefined), Option.none());
+        assert.deepStrictEqual(yield* entry.get, Option.none());
+        assert.deepStrictEqual(yield* entry.update(() => 4), Option.some(4));
+        yield* entry.delete;
+        assert.deepStrictEqual(yield* entry.get, Option.none());
+      }),
+    ),
+);
+
+it.effect("raw KeyValues retains privileged internal dispatch mutations", () =>
+  withStore(
+    Effect.gen(function* () {
+      const keyValues = yield* KeyValues;
+      const key = "workbench/task/trusted";
+      yield* keyValues.transaction(keyValues.set(key, '{"submittedBy":"trusted"}'));
+      assert.deepStrictEqual(
+        yield* T3.store.entry(key, T3.Schema.Json).get,
+        Option.some({ submittedBy: "trusted" }),
+      );
+      yield* keyValues.set(key, '{"state":"running"}');
+      assert.equal(yield* keyValues.get(key), '{"state":"running"}');
+      yield* keyValues.delete(key);
+      assert.deepStrictEqual(yield* T3.store.entries("workbench/", T3.Schema.Json), []);
+    }),
+  ),
+);
+
+it.effect("a refused public mutation rolls back its enclosing store transaction", () =>
+  withStore(
+    Effect.gen(function* () {
+      const ordinary = T3.store.entry("ordinary", T3.Schema.Number);
+      yield* ordinary.set(1);
+      const result = yield* T3.store
+        .transaction(
+          Effect.gen(function* () {
+            yield* ordinary.set(2);
+            yield* T3.store.entry("workbench/task/forged", T3.Schema.String).set("forged");
+          }),
+        )
+        .pipe(Effect.result);
+      assertRefused(result);
+      assert.deepStrictEqual(yield* ordinary.get, Option.some(1));
+      assert.deepStrictEqual(yield* T3.store.entries("workbench/", T3.Schema.Json), []);
+    }),
+  ),
+);

@@ -66,7 +66,7 @@ describe("WorkbenchDeliveryService.saveFormalResult", () => {
     try {
       const { receipt } = service.saveFormalResult(saveInput());
       NodeFS.writeFileSync(artifactPath0(root), "tampered");
-      expect(service.canMarkCompleted(receipt)).toBe(false);
+      expect(service.canMarkCompleted(receipt, ADMIN)).toBe(false);
       expect(() =>
         service.readFormalResult({ projectId: "proj-1", taskId: "task-025", actor: ADMIN }),
       ).toThrow(WorkbenchDeliveryReadError);
@@ -104,7 +104,7 @@ describe("WorkbenchDeliveryService.saveFormalResult", () => {
     expect(losing.getReceipt("task-025", ADMIN, "proj-1")).toEqual(
       service.getReceipt("task-025", ADMIN, "proj-1"),
     );
-    expect(service.canMarkCompleted({ ...outcome.receipt, summary: "forged" })).toBe(false);
+    expect(service.canMarkCompleted({ ...outcome.receipt, summary: "forged" }, ADMIN)).toBe(false);
     losing.close();
     service.close();
     NodeFS.rmSync(root, { recursive: true, force: true });
@@ -268,7 +268,7 @@ describe("WorkbenchDeliveryService.saveFormalResult", () => {
     expect(receipt.failureReason).toContain("disk full");
     expect(committed).toBe(false);
     expect(commits).toBe(0);
-    expect(service.canMarkCompleted(receipt)).toBe(false);
+    expect(service.canMarkCompleted(receipt, ADMIN)).toBe(false);
   });
 
   it("retry after failure saves the same generated result without re-executing steps", () => {
@@ -290,7 +290,7 @@ describe("WorkbenchDeliveryService.saveFormalResult", () => {
     expect(retried.receipt.deliveryId).toBe(pending.deliveryId);
     expect(retried.receipt.state).toBe("saved");
     expect(retried.committed).toBe(true);
-    expect(service.canMarkCompleted(retried.receipt)).toBe(true);
+    expect(service.canMarkCompleted(retried.receipt, ADMIN)).toBe(true);
   });
 
   it("commit failure surfaces as uncommitted while the receipt stays saved; retry re-commits", () => {
@@ -359,9 +359,9 @@ describe("WorkbenchDeliveryService.readFormalResult", () => {
       service.readFormalResult({ projectId: "proj-1", taskId: "task-025", actor: ADMIN }),
     ).toThrow(WorkbenchDeliveryReadError);
     expect(service.getReceipt("task-025", ADMIN, "proj-1")?.state).toBe("saved");
-    expect(service.canMarkCompleted(receipt)).toBe(false);
+    expect(service.canMarkCompleted(receipt, ADMIN)).toBe(false);
     failing = false;
-    expect(service.canMarkCompleted(receipt)).toBe(true);
+    expect(service.canMarkCompleted(receipt, ADMIN)).toBe(true);
     expect(
       service.readFormalResult({ projectId: "proj-1", taskId: "task-025", actor: ADMIN }).receipt
         .savedAt,

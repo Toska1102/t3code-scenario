@@ -5,7 +5,11 @@ import * as NodePath from "node:path";
 import { createFileDatabase, writeImmutable } from "./fileDatabase.ts";
 import { workbenchFileOwnerId } from "./fileOwner.ts";
 import type { WorkbenchOutputReference, WorkbenchSavedReceipt } from "@t3tools/contracts";
-import { createWorkbenchMaterialStore } from "./workbenchMaterials.ts";
+import {
+  createWorkbenchMaterialStore,
+  permitsWorkbenchTaskFiles,
+  type WorkbenchTaskFileAccess,
+} from "./workbenchMaterials.ts";
 
 /**
  * Formal delivery for the unified result area (spec 04.01 统一结果交付, stories 39–40).
@@ -191,19 +195,27 @@ export function createWorkbenchDeliveryService(input: {
     });
   }
 
-  function verify(receipt: WorkbenchDeliveryReceipt, actor: WorkbenchDeliveryActor): void {
+  function verify(
+    receipt: WorkbenchDeliveryReceipt,
+    actor: WorkbenchDeliveryActor,
+    authorizedTask?: WorkbenchTaskFileAccess,
+  ): void {
+    requireAdmin(actor);
     if (
       sink.readOrFail(artifactPath(receipt.taskId, receipt.deliveryId)) !== artifactJson(receipt)
     ) {
       throw new WorkbenchDeliveryReadError("正式结果内容不一致。");
     }
     for (const file of receipt.files) {
-      const material = materials.readForTask({
-        scope: { kind: "project", projectId: receipt.projectId },
-        actor,
-        taskId: receipt.taskId,
-        materialId: file.materialId,
-      });
+      const material = materials.readForTask(
+        {
+          scope: { kind: "project", projectId: receipt.projectId },
+          actor,
+          taskId: receipt.taskId,
+          materialId: file.materialId,
+        },
+        authorizedTask,
+      );
       if (
         file.projectId !== receipt.projectId ||
         file.taskId !== receipt.taskId ||
@@ -224,20 +236,26 @@ export function createWorkbenchDeliveryService(input: {
       materials.close();
     },
 
-    saveFormalResult(input: SaveFormalResultInput): SaveFormalResultOutcome {
+    saveFormalResult(
+      input: SaveFormalResultInput,
+      authorizedTask?: WorkbenchTaskFileAccess,
+    ): SaveFormalResultOutcome {
       requireAdmin(input.actor);
       validate(input);
       const deliveryId = workbenchDeliveryId(input.taskId, input.attemptId);
+      const taskAuthorized = permitsWorkbenchTaskFiles(
+        authorizedTask,
+        input.projectId,
+        input.taskId,
+      );
       const owner = database
         .open()
         .prepare("SELECT owner_id, project_id FROM deliveries WHERE id = ?")
         .get(deliveryId);
       if (
         owner &&
-        (owner.owner_id !==
-          (input.actor.kind === "workbench-admin"
-            ? workbenchFileOwnerId(input.actor.userId)
-            : "") ||
+        ((!taskAuthorized &&
+          owner.owner_id !== (input.actor.kind === "workbench-admin" ? workbenchFileOwnerId(input.actor.userId) : "")) ||
           owner.project_id !== input.projectId)
       )
         throw new WorkbenchDeliveryAccessError("交付标识冲突。");
@@ -245,12 +263,15 @@ export function createWorkbenchDeliveryService(input: {
       const files = input.files.map(({ materialId }): WorkbenchOutputReference => {
         let material;
         try {
-          material = materials.readForTask({
-            scope,
-            actor: input.actor,
-            taskId: input.taskId,
-            materialId,
-          });
+          material = materials.readForTask(
+            {
+              scope,
+              actor: input.actor,
+              taskId: input.taskId,
+              materialId,
+            },
+            authorizedTask,
+          );
         } catch {
           material = materials.read({ scope, actor: input.actor, materialId });
         }
@@ -264,12 +285,15 @@ export function createWorkbenchDeliveryService(input: {
           digest: material.digest,
         };
       });
-      materials.pin({
-        scope,
-        actor: input.actor,
-        taskId: input.taskId,
-        materialIds: files.map((file) => file.materialId),
-      });
+      materials.pin(
+        {
+          scope,
+          actor: input.actor,
+          taskId: input.taskId,
+          materialIds: files.map((file) => file.materialId),
+        },
+        authorizedTask,
+      );
       const base = {
         projectId: input.projectId,
         deliveryId,
@@ -286,10 +310,8 @@ export function createWorkbenchDeliveryService(input: {
         const known = getById(deliveryId);
         if (
           known &&
-          (row?.owner_id !==
-            (input.actor.kind === "workbench-admin"
-              ? workbenchFileOwnerId(input.actor.userId)
-              : "") ||
+          ((!taskAuthorized &&
+            row?.owner_id !== (input.actor.kind === "workbench-admin" ? workbenchFileOwnerId(input.actor.userId) : "")) ||
             known.projectId !== input.projectId ||
             artifactJson(known) !== artifactJson({ ...base, state: "pending-delivery" }))
         )
@@ -298,7 +320,7 @@ export function createWorkbenchDeliveryService(input: {
         return known;
       });
       if (existing?.state === "saved") {
-        verify(existing, input.actor);
+        verify(existing, input.actor, authorizedTask);
         // D07: retry only re-saves the generated result; never rewrite, never re-execute.
         if (input.commit) {
           try {
@@ -330,7 +352,7 @@ export function createWorkbenchDeliveryService(input: {
           }
           if (recovered !== content) throw error;
         }
-        verify({ ...base, state: "saved" }, input.actor);
+        verify({ ...base, state: "saved" }, input.actor, authorizedTask);
         receipt = { ...base, state: "saved", savedAt: now().toISOString() };
       } catch (error) {
         // D06: keep the task pending delivery; the staged result is preserved for retry.
@@ -344,7 +366,7 @@ export function createWorkbenchDeliveryService(input: {
       }
       receipt = saveReceipt(receipt, input.actor);
       try {
-        verify(receipt, input.actor);
+        verify(receipt, input.actor, authorizedTask);
       } catch (error) {
         return {
           receipt,
@@ -370,53 +392,58 @@ export function createWorkbenchDeliveryService(input: {
       taskId: string,
       actor: WorkbenchDeliveryActor,
       projectId: string,
+      authorizedTask?: WorkbenchTaskFileAccess,
     ): WorkbenchDeliveryReceipt | undefined {
       requireAdmin(actor);
       const row = database
         .open()
         .prepare(
-          "SELECT payload FROM deliveries WHERE task_id = ? AND project_id = ? AND owner_id = ? ORDER BY rowid DESC LIMIT 1",
+          "SELECT payload FROM deliveries WHERE task_id = ? AND project_id = ? AND (owner_id = ? OR ? = 1) ORDER BY rowid DESC LIMIT 1",
         )
         .get(
           taskId,
           projectId,
           actor.kind === "workbench-admin" ? workbenchFileOwnerId(actor.userId) : "",
+          permitsWorkbenchTaskFiles(authorizedTask, projectId, taskId) ? 1 : 0,
         );
       return row ? (JSON.parse(String(row.payload)) as WorkbenchDeliveryReceipt) : undefined;
     },
 
-    canMarkCompleted(receipt: WorkbenchDeliveryReceipt): boolean {
+    canMarkCompleted(
+      receipt: WorkbenchDeliveryReceipt,
+      actor: WorkbenchDeliveryActor,
+      authorizedTask?: WorkbenchTaskFileAccess,
+    ): boolean {
       const known = getById(receipt.deliveryId);
       if (known?.state !== "saved" || JSON.stringify(known) !== JSON.stringify(receipt))
         return false;
-      const owner = database
-        .open()
-        .prepare("SELECT owner_id FROM deliveries WHERE id = ?")
-        .get(receipt.deliveryId);
       try {
-        verify(known, { kind: "workbench-admin", userId: String(owner?.owner_id ?? "") });
+        verify(known, actor, authorizedTask);
         return true;
       } catch {
         return false;
       }
     },
 
-    readFormalResult(input: {
-      readonly projectId: string;
-      readonly taskId: string;
-      readonly actor: WorkbenchDeliveryActor;
-    }): {
+    readFormalResult(
+      input: {
+        readonly projectId: string;
+        readonly taskId: string;
+        readonly actor: WorkbenchDeliveryActor;
+      },
+      authorizedTask?: WorkbenchTaskFileAccess,
+    ): {
       readonly receipt: WorkbenchDeliveryReceipt;
       readonly artifactJson: string;
     } {
       requireAdmin(input.actor);
-      const receipt = this.getReceipt(input.taskId, input.actor, input.projectId);
+      const receipt = this.getReceipt(input.taskId, input.actor, input.projectId, authorizedTask);
       if (!receipt || receipt.state !== "saved") {
         throw new WorkbenchDeliveryReadError("尚未取得正式结果。");
       }
       let artifactJson: string;
       try {
-        verify(receipt, input.actor);
+        verify(receipt, input.actor, authorizedTask);
         artifactJson = sink.readOrFail(artifactPath(receipt.taskId, receipt.deliveryId));
       } catch (error) {
         // D11: display-only failure; the receipt and completion ownership stay untouched.

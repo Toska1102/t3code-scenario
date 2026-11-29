@@ -138,7 +138,7 @@ const waitForQuestions = (
   workflows: Workflows.Workflows["Service"],
   names: ReadonlyArray<string>,
 ) =>
-  workflows.watch.pipe(
+  Workflows.wholeLists(workflows.watch).pipe(
     Stream.filter((state) =>
       names.every((name) => state.questions.some((question) => question.name === name)),
     ),
@@ -188,12 +188,14 @@ it.effect("mid-graph review approvals unlock only their own ready descendants", 
           }),
           { idempotencyKey: "review-dag" },
         );
+        yield* Effect.forkChild(Workflows.wholeLists(workflows.watch).pipe(Stream.tap((state) => Effect.sync(() => console.log("DAG state", JSON.stringify({questions: state.questions.map((question) => question.name), starts: starts.map((entry) => entry.origin.step), runs: state.runs.map((run) => [run.status, run.detail])})))), Stream.runDrain));
         yield* waitForQuestions(workflows, ["review/editorial", "review/legal"]);
         assert.equal(starts.length, 2);
         yield* workflows.answer(started.runId, "review/editorial", { choice: "approve" });
         yield* workflows.waitFor(
           started.runId,
-          (run) => run.detail === "agent step/publish" || run.endedAt !== null,
+          (run) =>
+            starts.some((entry) => entry.origin.step === "step/publish") || run.endedAt !== null,
         );
         assert.equal(starts.filter((entry) => entry.origin.step === "step/publish").length, 1);
         assert.equal(starts.filter((entry) => entry.origin.step === "step/archive").length, 0);

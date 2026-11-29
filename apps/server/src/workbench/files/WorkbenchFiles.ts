@@ -203,8 +203,11 @@ export const layerAt = (config: {
             code: "conflict",
             message: "任务尝试已变更或尚未执行。",
           });
-        const outcome = yield* attempt(() => delivery.saveFormalResult(input));
-        if (outcome.receipt.state !== "saved" || !delivery.canMarkCompleted(outcome.receipt))
+        const outcome = yield* attempt(() => delivery.saveFormalResult(input, task));
+        if (
+          outcome.receipt.state !== "saved" ||
+          !delivery.canMarkCompleted(outcome.receipt, input.actor, task)
+        )
           return { receipt: outcome.receipt, committed: false };
         const committed = yield* tasks.complete(outcome.receipt).pipe(
           Effect.as(true),
@@ -278,9 +281,10 @@ export const layerAt = (config: {
         result: Effect.fn("WorkbenchFiles.result")(function* (input) {
           const task = yield* access(input);
           const receipt = yield* attempt(() =>
-            delivery.getReceipt(input.taskId, input.actor, input.projectId),
+            delivery.getReceipt(input.taskId, input.actor, input.projectId, task),
           );
-          if (receipt?.state === "saved") yield* attempt(() => delivery.readFormalResult(input));
+          if (receipt?.state === "saved")
+            yield* attempt(() => delivery.readFormalResult(input, task));
           return {
             ...(receipt === undefined ? {} : { receipt }),
             taskStatus:
@@ -290,9 +294,9 @@ export const layerAt = (config: {
           };
         }),
         retry: Effect.fn("WorkbenchFiles.retry")(function* (input) {
-          yield* access(input);
+          const task = yield* access(input);
           const receipt = yield* attempt(() =>
-            delivery.getReceipt(input.taskId, input.actor, input.projectId),
+            delivery.getReceipt(input.taskId, input.actor, input.projectId, task),
           );
           if (!receipt)
             return yield* new WorkbenchFilesError({

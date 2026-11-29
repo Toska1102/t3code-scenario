@@ -3,6 +3,7 @@
 // the executor never sees the business workflow's code, only validated data. A change to how
 // tasks execute is a new version registered beside this one, never an edit here.
 import * as Effect from "effect/Effect";
+import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -504,28 +505,39 @@ export const makeWorkbenchExecutor = (
       }>();
       const running = new Map<string, Fiber.Fiber<void>>();
       const invalidated = new Map<string, number>();
+      const suspended = new Map<string, Cause.Cause<WorkflowStop>>();
       while (outputs.size < nodes.length) {
         for (const node of ordered) {
           const attempt = attempts.get(node.id) ?? 1;
           if (
             outputs.has(node.id) ||
             running.has(node.id) ||
+            suspended.has(node.id) ||
             invalidated.get(node.id) === attempt ||
             !node.dependsOn.every((upstream) => outputs.has(upstream))
           )
             continue;
           const work = executeNode(node, attempt).pipe(
-            Effect.exit,
-            Effect.flatMap((exit) => Queue.offer(completed, { id: node.id, attempt, exit })),
+            Effect.onExit((exit) => Queue.offer(completed, { id: node.id, attempt, exit })),
+            Effect.ignoreCause,
             Effect.asVoid,
           );
           running.set(node.id, yield* Effect.forkChild(work));
         }
-        if (running.size === 0) return yield* stop("The review graph cannot make progress.");
+        if (running.size === 0) {
+          const cause = suspended.values().next().value;
+          if (cause !== undefined) return yield* Effect.failCause(cause);
+          return yield* stop("The review graph cannot make progress.");
+        }
         const event = yield* Queue.take(completed);
         if (event.attempt !== (attempts.get(event.id) ?? 1)) continue;
         running.delete(event.id);
-        if (Exit.isFailure(event.exit)) return yield* Effect.failCause(event.exit.cause);
+        if (Exit.isFailure(event.exit)) {
+          if (!Cause.hasInterruptsOnly(event.exit.cause))
+            return yield* Effect.failCause(event.exit.cause);
+          suspended.set(event.id, event.exit.cause);
+          continue;
+        }
         const result = event.exit.value;
         if (result.kind === "invalidated") {
           invalidated.set(event.id, event.attempt);
@@ -545,6 +557,7 @@ export const makeWorkbenchExecutor = (
             previousOutput: previous === undefined ? "" : serializeOutput(previous),
           });
           outputs.delete(id);
+          suspended.delete(id);
           attempts.set(id, (attempts.get(id) ?? 1) + 1);
         }
         for (const id of affected) {

@@ -55,7 +55,7 @@ describe("durable workbench files across separate processes", () => {
         assert.equal(fs.readFileSync(resolveAttachmentPathById({ attachmentsDir: root + "/attachments", attachmentId: attachment.id }), "utf8"), "real durable content");
         const result = delivery.readFormalResult({ projectId: "project", taskId: "task", actor });
         assert.equal(result.receipt.deliveryId, reference.deliveryId);
-        assert.equal(delivery.canMarkCompleted(result.receipt), true);
+        assert.equal(delivery.canMarkCompleted(result.receipt, actor), true);
         assert.equal(JSON.parse(result.artifactJson).text, "formal result");
         assert.throws(() => materials.readForTask({ scope, actor: { kind: "workbench-admin", userId: "other" }, taskId: "task", materialId: reference.materialId }));
         console.log(JSON.stringify(reference));
