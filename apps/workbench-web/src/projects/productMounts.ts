@@ -4,6 +4,11 @@ import type { AgentConnectionsGateway } from "../../../../packages/workbench-cor
 import type { OrganizationDialogProps } from "../../features/teams/organization";
 import type { Project } from "./productClient";
 import type { ProductRoute } from "./productRoutes";
+import type {
+  ProjectActivity,
+  ProjectActivityTask,
+  ProjectActivityWorkflow,
+} from "../../../../packages/workbench-contracts/src/projectActivity";
 
 export interface ProductIdentity {
   authenticated: boolean;
@@ -16,19 +21,8 @@ export interface WorkflowLink {
   version: string;
 }
 
-export interface ProjectTask {
-  id: string;
-  title: string;
-  statusLabel: string;
-  needsReview: boolean;
-  workflow: WorkflowLink & { name: string };
-}
-
-export interface ProjectWorkflow extends WorkflowLink {
-  name: string;
-  description: string;
-  state: "draft" | "confirmed";
-}
+export type ProjectTask = ProjectActivityTask;
+export type ProjectWorkflow = ProjectActivityWorkflow;
 
 export interface ProductMountContext {
   project: Project;
@@ -48,10 +42,7 @@ export interface ProductMounts {
       "people" | "agentInstances" | "workflowUsageByNode" | "availableTools" | "availableModels"
     >
   >;
-  loadProjectActivity?: (
-    projectId: string,
-    signal: AbortSignal,
-  ) => Promise<{ tasks: ProjectTask[]; workflows: ProjectWorkflow[] }>;
+  loadProjectActivity?: (projectId: string, signal: AbortSignal) => Promise<ProjectActivity>;
   createWorkflow?: (input: {
     projectId: string;
     prompt: string;
@@ -62,4 +53,5 @@ export interface ProductMounts {
   renderWorkflow?: (context: ProductMountContext & { workflow: WorkflowLink }) => ReactNode;
   renderDispatch?: (context: ProductMountContext & { workflow: WorkflowLink }) => ReactNode;
   renderTask?: (context: ProductMountContext & { taskId: string }) => ReactNode;
+  renderGoalTask?: (context: ProductMountContext & { taskId: string }) => ReactNode;
 }

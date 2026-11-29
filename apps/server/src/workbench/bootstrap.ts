@@ -12,7 +12,7 @@ const { SqliteWorkbenchStore, WorkbenchHttp } = WorkbenchAdapters;
 export const layer = WorkbenchHttp.layer.pipe(
   Layer.provide(auth.layerAuthenticatedAdmin),
   HttpRouter.provideRequest(
-    Layer.merge(Teams.layer, Projects.layer).pipe(Layer.provide(SqliteWorkbenchStore.layer)),
+    Layer.mergeAll(Teams.layer, Projects.layer).pipe(Layer.provide(SqliteWorkbenchStore.layer)),
   ),
   Layer.provide(ServerHttp.layerApiBodyLimit),
 );

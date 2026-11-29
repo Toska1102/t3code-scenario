@@ -64,6 +64,17 @@ provider cannot roll back its conversation, reject the revert before touching th
 Thread settlement is server-owned. Clients render persisted settlement state rather than deriving it
 from local clocks or PR caches.
 
+## Workbench activity storage ownership
+
+The project activity reader does not initialize another module's storage. The root runtime owns
+`workbench_goals`, the workflow adapter owns draft and immutable version storage, and the review
+store owns its review tables. The T3 migration runner owns `workflow_store`.
+An optional owner may not have started when the project page first loads. The reader checks which
+sources exist on each read, so a missing owner contributes an empty source and later initialization
+becomes visible without restarting. Errors in an installed source still fail the read; they must
+not be disguised as an empty project. Project and team storage always runs its own migrations
+before serving requests.
+
 ## Desktop process isolation
 
 Native modules never load on the Electron main process startup path. Native capabilities that can

@@ -10,6 +10,8 @@ import * as HttpPlatform from "effect/http/HttpPlatform";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpRouter from "effect/http/HttpRouter";
+import * as SqlClient from "effect/sql/SqlClient";
+import { layerSchema } from "../../../../packages/workbench-adapters/src/sqlite/schema.ts";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -116,11 +118,16 @@ const signIn = (handler: (request: Request) => Promise<Response>, credential: st
 
 /** Runs `test` against one workbench behind the real auth routes and an in-memory database. */
 const withCallers = <A>(
-  test: (callers: Callers) => Generator<Effect.Effect<A>, A>,
+  test: (callers: Callers) => Generator<Effect.Effect<Reply>, A>,
+  fixture?: Layer.Layer<never>,
 ): Effect.Effect<A, never, NodeServices.NodeServices> =>
   Effect.gen(function* () {
     const { handler, dispose } = yield* Effect.acquireRelease(
-      Effect.sync(() => HttpRouter.toWebHandler(layerRoutes, { disableLogger: false })),
+      Effect.sync(() =>
+        HttpRouter.toWebHandler(fixture ? Layer.merge(layerRoutes, fixture) : layerRoutes, {
+          disableLogger: false,
+        }),
+      ),
       (_) => Effect.promise(dispose),
     );
     const admin = yield* signIn(handler, DEV_TOKEN);
@@ -181,6 +188,127 @@ const projectInput = {
   name: "  招聘运营  ",
   teamId: "missing-by-default",
 };
+
+it.effect(
+  "project activity requires an admin and an existing project, including before optional stores start",
+  () =>
+    withCallers(function* (callers) {
+      const project = yield* callers.admin({
+        method: "POST",
+        path: "/api/workbench/projects",
+        body: { requestId: "activity-project", name: "Activity" },
+      });
+      const path = `/api/workbench/projects/${(project.body as { id: string }).id}/activity`;
+      expect((yield* callers.anonymous({ method: "GET", path })).status).toBe(401);
+      expect((yield* callers.reader({ method: "GET", path })).status).toBe(403);
+      const activity = yield* callers.admin({ method: "GET", path });
+      expect(activity).toEqual({ status: 200, body: { tasks: [], workflows: [] } });
+      expect(
+        (yield* callers.admin({ method: "GET", path: "/api/workbench/projects/missing/activity" }))
+          .status,
+      ).toBe(404);
+    }),
+);
+
+const activityFixture = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    for (const id of ["activity-a", "activity-b"]) {
+      yield* sql`INSERT INTO workbench_projects(id,request_id,name,created_at,updated_at,created_by,updated_by)
+      VALUES (${id}, ${id}, ${id}, '2026-11-29', '2026-11-29', 'fixture', 'fixture')`;
+    }
+    yield* sql`CREATE TABLE workbench_goals(task_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, request_id TEXT NOT NULL, goal TEXT NOT NULL, snapshot TEXT NOT NULL, UNIQUE(project_id,request_id))`;
+    yield* sql`CREATE TABLE workbench_workflow_drafts(id TEXT PRIMARY KEY, project_id TEXT NOT NULL, revision INTEGER NOT NULL, snapshot TEXT NOT NULL)`;
+    yield* sql`CREATE TABLE workbench_workflow_versions(workflow_id TEXT NOT NULL, version_number INTEGER NOT NULL, draft_revision INTEGER NOT NULL, version_id TEXT NOT NULL UNIQUE, snapshot TEXT NOT NULL, PRIMARY KEY(workflow_id,version_number))`;
+    yield* sql`CREATE TABLE workbench_reviews(task_id TEXT, step_id TEXT, attempt INTEGER, snapshot TEXT, PRIMARY KEY(task_id,step_id,attempt))`;
+    for (const [projectId, id] of [
+      ["activity-a", "goal-a"],
+      ["activity-b", "goal-b"],
+    ]) {
+      yield* sql`INSERT INTO workbench_goals VALUES(${id},${projectId},${id},'制定招聘计划',${JSON.stringify({ taskId: id, projectId, status: "completed", steps: [{ id: "step-a" }] })})`;
+      yield* sql`INSERT INTO workbench_workflow_drafts VALUES(${projectId},${projectId},3,${JSON.stringify({ status: "draft", name: `${projectId} editable`, description: "Editable draft" })})`;
+      for (const version of [1, 2]) {
+        yield* sql`INSERT INTO workbench_workflow_versions VALUES(${projectId},${version},${version},${`${projectId}@${version}`},${JSON.stringify({ name: `${projectId} v${version}`, description: "Pinned version" })})`;
+      }
+    }
+    for (const [id, projectId, workflowVersionId] of [
+      ["manual-old", "activity-a", "activity-a@1"],
+      ["manual-new", "activity-a", "activity-a@2"],
+      ["manual-foreign", "activity-a", "activity-b@1"],
+      ["manual-b", "activity-b", "activity-b@1"],
+    ]) {
+      const value = JSON.stringify({
+        taskId: id,
+        projectId,
+        workflowVersionId,
+        status: "completed",
+        snapshot: { steps: [{ title: "执行" }] },
+      });
+      yield* sql`INSERT INTO workflow_store VALUES(${"workbench/task/" + id},${value},'2026-11-29')`;
+      yield* sql`INSERT INTO workflow_store VALUES(${"workbench/task-by-key/" + id},${value},'2026-11-29')`;
+    }
+    for (const [taskId, stepId, status, assignedReviewerId] of [
+      ["manual-old", "review-1", "open", "reusable-dev-token"],
+      ["manual-old", "review-2", "open", "reusable-dev-token"],
+      ["manual-new", "review-3", "open", "someone-else"],
+      ["goal-a", "review-4", "invalidated", "reusable-dev-token"],
+      ["goal-b", "review-5", "open", "reusable-dev-token"],
+    ]) {
+      yield* sql`INSERT INTO workbench_reviews VALUES(${taskId},${stepId},1,${JSON.stringify({ status, assignedReviewerId })})`;
+    }
+  }).pipe(Effect.orDie),
+).pipe(Layer.provide(layerSchema), Layer.provide(SqlitePersistence.layerMemory), Layer.orDie);
+
+it.effect(
+  "activity merges durable goals and manual tasks, pins exact project versions and ignores forged review actors",
+  () =>
+    withCallers(function* (callers) {
+      const activity = yield* callers.admin({
+        method: "GET",
+        path: "/api/workbench/projects/activity-a/activity?actor=someone-else",
+      });
+      expect(activity.status).toBe(200);
+      const body =
+        activity.body as import("../../../../packages/workbench-contracts/src/projectActivity.ts").ProjectActivity;
+      expect(body.tasks.map((task) => task.id)).toEqual([
+        "goal-a",
+        "manual-foreign",
+        "manual-new",
+        "manual-old",
+      ]);
+      expect(body.tasks[0]).toMatchObject({
+        kind: "goal",
+        title: "制定招聘计划",
+        workflow: null,
+        plan: { stepCount: 1 },
+        needsReview: false,
+      });
+      expect(body.tasks.filter((task) => task.needsReview).map((task) => task.id)).toEqual([
+        "manual-old",
+      ]);
+      expect(body.tasks.find((task) => task.id === "manual-foreign")?.workflow).toBeNull();
+      expect(body.tasks.find((task) => task.id === "manual-old")?.workflow).toEqual({
+        id: "activity-a",
+        version: "1",
+        name: "activity-a v1",
+      });
+      expect(body.tasks.find((task) => task.id === "manual-new")?.workflow?.version).toBe("2");
+      expect(
+        body.workflows.map((workflow) => [workflow.id, workflow.version, workflow.state]),
+      ).toEqual([
+        ["activity-a", "draft", "draft"],
+        ["activity-a", "1", "confirmed"],
+        ["activity-a", "2", "confirmed"],
+      ]);
+      const returned = yield* callers.admin({
+        method: "GET",
+        path: "/api/workbench/projects/activity-a/activity",
+      });
+      expect(returned.body).toEqual(body);
+      const summary = yield* callers.admin({ method: "GET", path: "/api/workbench/summary" });
+      expect(summary.body).toEqual({ teams: 0, projects: 2, tasks: 6 });
+    }, activityFixture),
+);
 
 it.effect("an admin creates projects with a trimmed name and edits them in place", () =>
   withCallers(function* (callers) {

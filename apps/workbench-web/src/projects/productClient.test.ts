@@ -30,6 +30,25 @@ describe("product HTTP boundary", () => {
     );
   });
 
+  it("loads project activity with session credentials, project scope and cancellation, never a client actor", async () => {
+    const transport = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(Response.json({ tasks: [], workflows: [] }));
+    const client = createProductClient(transport);
+    const controller = new AbortController();
+    expect(await client.projectActivity("project/a", controller.signal)).toEqual({
+      tasks: [],
+      workflows: [],
+    });
+    expect(transport).toHaveBeenCalledExactlyOnceWith(
+      "/api/workbench/projects/project%2Fa/activity",
+      {
+        credentials: "same-origin",
+        cache: "no-store",
+        signal: controller.signal,
+      },
+    );
+  });
   it("reads live teams, project scope, detail and summary using the browser session", async () => {
     const transport = vi
       .fn<typeof fetch>()

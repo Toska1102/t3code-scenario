@@ -65,6 +65,10 @@ export function createProductClient(transport: typeof fetch = workbenchFetch) {
     },
     project: (id: string, signal?: AbortSignal) =>
       request<Project>(`/projects/${encodeURIComponent(id)}`, { signal: signal ?? null }),
+    projectActivity: (id: string, signal?: AbortSignal) =>
+      request<
+        import("../../../../packages/workbench-contracts/src/projectActivity").ProjectActivity
+      >(`/projects/${encodeURIComponent(id)}/activity`, { signal: signal ?? null }),
     summary: (signal?: AbortSignal) =>
       request<ProductSummary>("/summary", { signal: signal ?? null }),
     createProject: (input: Omit<Project, "id"> & { requestId: string }) =>

@@ -124,7 +124,6 @@ const updateProject = Effect.gen(function* () {
   }),
 );
 
-/** Home-page counters. Tasks arrive with the dispatch slice; until then none exist. */
 const summary = Effect.gen(function* () {
   const projects = yield* Projects.Projects;
   return json(WorkbenchSummary, yield* projects.totals);

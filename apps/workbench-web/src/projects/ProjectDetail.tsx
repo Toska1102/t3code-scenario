@@ -31,9 +31,7 @@ export function ProjectDetail({
   const { resource, retry } = useResource(load);
   const loadActivity = useCallback(
     async (signal: AbortSignal) => {
-      if (!mounts.loadProjectActivity)
-        throw new Error("项目任务与工作流服务尚未接入，无法读取列表。");
-      return mounts.loadProjectActivity(projectId, signal);
+      return (mounts.loadProjectActivity ?? productClient.projectActivity)(projectId, signal);
     },
     [projectId, mounts.loadProjectActivity],
   );
@@ -70,7 +68,8 @@ export function ProjectDetail({
               <>
                 <span className="product-badge">{activity.resource.value.tasks.length} 个任务</span>
                 <span className="product-badge">
-                  {activity.resource.value.workflows.length} 个任务工作流
+                  {new Set(activity.resource.value.workflows.map((workflow) => workflow.id)).size}{" "}
+                  个任务工作流
                 </span>
               </>
             ) : (
@@ -92,37 +91,50 @@ export function ProjectDetail({
               <ResourceMessage resource={activity.resource} retry={activity.retry} />
               {activity.resource.status === "ready" && (
                 <ul className="product-task-list">
-                  {activity.resource.value.tasks.map((task) => (
-                    <li key={task.id}>
-                      <div className="product-title-row">
-                        <a href={routeHref({ page: "task", projectId, taskId: task.id })}>
-                          <small>#{task.id}</small> {task.title}{" "}
-                          <span
-                            className={`product-badge ${task.needsReview ? "product-pending" : ""}`}
+                  {activity.resource.value.tasks.map((task) => {
+                    const taskHref = routeHref({
+                      page: task.kind === "goal" ? "goal-task" : "task",
+                      projectId,
+                      taskId: task.id,
+                    });
+                    return (
+                      <li key={`${task.kind}:${task.id}`}>
+                        <div className="product-title-row">
+                          <a href={taskHref}>
+                            <small>#{task.id}</small> {task.title}{" "}
+                            <span
+                              className={`product-badge ${task.needsReview ? "product-pending" : ""}`}
+                            >
+                              {task.statusLabel}
+                            </span>
+                          </a>
+                          <a className="product-task-action" href={taskHref}>
+                            {task.needsReview ? "处理评审" : "查看结果"} →
+                          </a>
+                        </div>
+                        {task.workflow ? (
+                          <a
+                            className="product-task-workflow"
+                            href={routeHref({
+                              page: "workflow",
+                              projectId,
+                              workflowId: task.workflow.id,
+                              version: task.workflow.version,
+                            })}
                           >
-                            {task.statusLabel}
+                            调用工作流 · {task.workflow.name} {task.workflow.version}
+                          </a>
+                        ) : (
+                          <span className="product-task-workflow">
+                            {task.kind === "goal" ? "项目目标" : "手动派发"}
+                            {task.plan
+                              ? ` · 已锁定执行计划 · ${task.plan.stepCount} 步`
+                              : " · 待规划"}
                           </span>
-                        </a>
-                        <a
-                          className="product-task-action"
-                          href={routeHref({ page: "task", projectId, taskId: task.id })}
-                        >
-                          {task.needsReview ? "处理评审" : "查看结果"} →
-                        </a>
-                      </div>
-                      <a
-                        className="product-task-workflow"
-                        href={routeHref({
-                          page: "workflow",
-                          projectId,
-                          workflowId: task.workflow.id,
-                          version: task.workflow.version,
-                        })}
-                      >
-                        调用工作流 · {task.workflow.name} {task.workflow.version}
-                      </a>
-                    </li>
-                  ))}
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
               {activity.resource.status === "ready" &&
@@ -149,8 +161,8 @@ export function ProjectDetail({
                     activity.resource.status === "ready"
                       ? activity.resource.value.tasks.filter(
                           (task) =>
-                            task.workflow.id === workflow.id &&
-                            task.workflow.version === workflow.version,
+                            task.workflow?.id === workflow.id &&
+                            task.workflow?.version === workflow.version,
                         )
                       : [];
                   return (

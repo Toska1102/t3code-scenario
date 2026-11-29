@@ -5,8 +5,11 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
+import type { ProjectActivity } from "../../../../workbench-contracts/src/projectActivity.ts";
 import * as TeamRepository from "../../teams/application/TeamRepository.ts";
 import { readProjectIdentity, type Project } from "../domain/Project.ts";
+import { buildProjectActivity } from "../domain/ProjectActivity.ts";
+import * as ProjectActivityRepository from "./ProjectActivityRepository.ts";
 import * as ProjectRepository from "./ProjectRepository.ts";
 
 export class ProjectIdentityError extends Schema.TaggedError<ProjectIdentityError>()(
@@ -61,7 +64,10 @@ export interface UpdateProjectInput {
 export class Projects extends Context.Service<
   Projects,
   {
-    readonly totals: Effect.Effect<ProjectRepository.WorkbenchTotals, ProjectRepository.ProjectRepositoryError>;
+    readonly totals: Effect.Effect<
+      ProjectRepository.WorkbenchTotals,
+      ProjectRepository.ProjectRepositoryError
+    >;
     readonly list: () => Effect.Effect<
       ReadonlyArray<Project>,
       ProjectRepository.ProjectRepositoryError
@@ -72,6 +78,15 @@ export class Projects extends Context.Service<
     readonly findById: (
       id: string,
     ) => Effect.Effect<Project | null, ProjectRepository.ProjectRepositoryError>;
+    readonly loadActivity: (
+      projectId: string,
+      actor: string,
+    ) => Effect.Effect<
+      ProjectActivity,
+      | ProjectActivityRepository.ProjectActivityRepositoryError
+      | ProjectRepository.ProjectRepositoryError
+      | ProjectNotFoundError
+    >;
     readonly create: (input: CreateProjectInput) => Effect.Effect<Project, ProjectsError>;
     readonly update: (
       id: string,
@@ -88,6 +103,7 @@ const make = Effect.gen(function* () {
     }
   });
   const repository = yield* ProjectRepository.ProjectRepository;
+  const activity = yield* ProjectActivityRepository.ProjectActivityRepository;
   const random = yield* SecureRandom.SecureRandom;
 
   const create = Effect.fn("Projects.create")(function* (input: CreateProjectInput) {
@@ -121,6 +137,11 @@ const make = Effect.gen(function* () {
     }),
     findById: Effect.fn("Projects.findById")(function* (id) {
       return yield* repository.findById(id);
+    }),
+    loadActivity: Effect.fn("Projects.loadActivity")(function* (projectId, actor) {
+      if (!(yield* repository.findById(projectId)))
+        return yield* new ProjectNotFoundError({ id: projectId });
+      return buildProjectActivity(yield* activity.read(projectId, actor));
     }),
     create,
     update: Effect.fn("Projects.update")(function* (id, input) {

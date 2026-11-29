@@ -8,7 +8,7 @@ import { useResource } from "./useResource";
 
 type CapabilityRoute = Extract<
   ProductRoute,
-  { page: "assistant" | "new-workflow" | "workflow" | "dispatch" | "task" }
+  { page: "assistant" | "new-workflow" | "workflow" | "dispatch" | "task" | "goal-task" }
 >;
 
 const labels = {
@@ -17,6 +17,7 @@ const labels = {
   workflow: "工作流编辑器",
   dispatch: "派发任务",
   task: "任务详情",
+  "goal-task": "目标详情",
 };
 
 export function CapabilityPage({
@@ -55,11 +56,13 @@ export function CapabilityPage({
       ? mounts.renderAssistant
       : route.page === "new-workflow"
         ? mounts.renderNewWorkflow
-        : route.page === "task"
-          ? mounts.renderTask
-          : route.page === "dispatch"
-            ? mounts.renderDispatch
-            : mounts.renderWorkflow;
+        : route.page === "goal-task"
+          ? mounts.renderGoalTask
+          : route.page === "task"
+            ? mounts.renderTask
+            : route.page === "dispatch"
+              ? mounts.renderDispatch
+              : mounts.renderWorkflow;
   if (!mounted)
     return (
       <main className="product-workspace">
@@ -101,6 +104,8 @@ function MountedCapability({
       return mounts.renderNewWorkflow!(context);
     case "task":
       return mounts.renderTask!({ ...context, taskId: route.taskId });
+    case "goal-task":
+      return mounts.renderGoalTask!({ ...context, taskId: route.taskId });
     case "dispatch":
       return mounts.renderDispatch!({
         ...context,

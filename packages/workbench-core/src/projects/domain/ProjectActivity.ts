@@ -1,0 +1,74 @@
+import type { ProjectActivity } from "../../../../workbench-contracts/src/projectActivity.ts";
+
+export interface ActivitySources {
+  readonly goals: ReadonlyArray<{
+    readonly id: string;
+    readonly title: string;
+    readonly status: string;
+    readonly stepCount: number;
+  }>;
+  readonly tasks: ReadonlyArray<{
+    readonly id: string;
+    readonly status: string;
+    readonly workflowVersionId: string;
+    readonly stepCount: number;
+  }>;
+  readonly workflows: ReadonlyArray<{
+    readonly id: string;
+    readonly version: string;
+    readonly versionId: string | null;
+    readonly name: string;
+    readonly description: string;
+    readonly state: "draft" | "confirmed";
+  }>;
+  readonly pendingReviewTaskIds: ReadonlySet<string>;
+}
+
+const statusLabels: Readonly<Record<string, string>> = {
+  queued: "待规划",
+  planning: "规划中",
+  running: "执行中",
+  waiting_input: "待补充",
+  waiting_review: "待评审",
+  failed: "失败",
+  saving: "保存中",
+  completed: "已完成",
+  registered: "待执行",
+  launched: "执行中",
+};
+
+export function buildProjectActivity(sources: ActivitySources): ProjectActivity {
+  const versions = new Map(
+    sources.workflows
+      .filter((workflow) => workflow.state === "confirmed")
+      .map((workflow) => [workflow.versionId, workflow]),
+  );
+  return {
+    tasks: [
+      ...sources.goals.map((goal) => ({
+        kind: "goal" as const,
+        id: goal.id,
+        title: goal.title,
+        statusLabel: statusLabels[goal.status] ?? goal.status,
+        needsReview: sources.pendingReviewTaskIds.has(goal.id),
+        workflow: null,
+        plan: goal.stepCount > 0 ? { stepCount: goal.stepCount } : null,
+      })),
+      ...sources.tasks.map((task) => {
+        const workflow = versions.get(task.workflowVersionId);
+        return {
+          kind: "manual" as const,
+          id: task.id,
+          title: workflow?.name ?? "手动派发任务",
+          statusLabel: statusLabels[task.status] ?? task.status,
+          needsReview: sources.pendingReviewTaskIds.has(task.id),
+          workflow: workflow
+            ? { id: workflow.id, version: workflow.version, name: workflow.name }
+            : null,
+          plan: { stepCount: task.stepCount },
+        };
+      }),
+    ],
+    workflows: sources.workflows.map(({ versionId: _, ...workflow }) => workflow),
+  };
+}
