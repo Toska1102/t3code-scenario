@@ -123,14 +123,26 @@
 }
 .agent-model-table th:first-child,
 .agent-model-table td:first-child {
-  width: 56px;
+  width: 60px;
   padding: 0;
+  text-align: center;
 }
 .agent-model-table td:first-child {
   border-radius: 8px 0 0 8px;
 }
+.agent-model-table th:last-child,
+.agent-model-table td:last-child {
+  width: 100px;
+  text-align: right;
+  padding-inline-end: 20px;
+}
 .agent-model-table td:last-child {
   border-radius: 0 8px 8px 0;
+}
+@media (min-width: 901px) {
+  .agent-connections-cards:has([data-provider="claude-code"]) {
+    scrollbar-gutter: stable;
+  }
 }
 @media (max-width: 900px) {
   .agent-connections-dialog {
