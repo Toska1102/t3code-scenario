@@ -10,6 +10,7 @@ import * as HttpPlatform from "effect/http/HttpPlatform";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as SqlClient from "effect/sql/SqlClient";
 import { layerSchema } from "../../../../packages/workbench-adapters/src/sqlite/schema.ts";
 
@@ -232,10 +233,13 @@ const activityFixture = Layer.effectDiscard(
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const auth = yield* EnvironmentAuth.EnvironmentAuth;
-    const session = yield* auth.authenticateHttpRequest({
-      cookies: {},
-      headers: { authorization: `Bearer ${DEV_TOKEN}` },
-    } as Parameters<typeof auth.authenticateHttpRequest>[0]);
+    const session = yield* auth.authenticateHttpRequest(
+      HttpServerRequest.fromWeb(
+        new Request("http://127.0.0.1/api/workbench/projects", {
+          headers: { authorization: `Bearer ${DEV_TOKEN}` },
+        }),
+      ),
+    );
     const reviewerId = yield* auth.workbenchReviewerId(session);
     for (const id of ["activity-a", "activity-b"]) {
       yield* sql`INSERT INTO workbench_projects(id,request_id,name,created_at,updated_at,created_by,updated_by)

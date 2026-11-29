@@ -39,7 +39,7 @@ function openHandler(root: string, subject = "user-1", ownerId = subject) {
                   message: "Unknown task",
                 }),
               ),
-        recover: () => Effect.succeed(undefined),
+        recover: () => Effect.undefined,
         complete: () => Effect.void,
       }),
     ),

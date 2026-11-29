@@ -1,4 +1,4 @@
-import { SnapshotReview } from "@t3tools/contracts";
+import { SnapshotReview, SnapshotStep } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -132,22 +132,28 @@ it.effect("projects pending rework attempts before their replacement journal ent
     const { detail, store, reviews } = yield* setup({
       review: undefined,
       steps: [
-        { id: "draft", name: "Draft", agentInstanceId: "pi", model: "test", brief: "Write" },
-        {
+        new SnapshotStep({
+          id: "draft",
+          name: "Draft",
+          agentInstanceId: "pi",
+          model: "test",
+          brief: "Write",
+        }),
+        new SnapshotStep({
           id: "publish",
           name: "Publish",
           agentInstanceId: "pi",
           model: "test",
           brief: "Publish",
           dependsOn: ["draft"],
-        },
-        {
+        }),
+        new SnapshotStep({
           id: "independent",
           name: "Independent",
           agentInstanceId: "pi",
           model: "test",
           brief: "Other",
-        },
+        }),
       ],
       reviews: [new SnapshotReview({ id: "approval", stepId: "publish", title: "Approval" })],
     });
@@ -239,15 +245,21 @@ it.effect("includes a distinct review gate and its dependencies in the selectabl
     const { detail, store } = yield* setup({
       review: undefined,
       steps: [
-        { id: "draft", name: "Draft", agentInstanceId: "pi", model: "test", brief: "Write" },
-        {
+        new SnapshotStep({
+          id: "draft",
+          name: "Draft",
+          agentInstanceId: "pi",
+          model: "test",
+          brief: "Write",
+        }),
+        new SnapshotStep({
           id: "publish",
           name: "Publish",
           agentInstanceId: "pi",
           model: "test",
           brief: "Publish",
           dependsOn: ["editorial"],
-        },
+        }),
       ],
       reviews: [
         new SnapshotReview({

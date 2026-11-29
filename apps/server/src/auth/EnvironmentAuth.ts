@@ -136,6 +136,10 @@ export interface AuthenticatedSession {
   readonly expiresAt?: DateTime.DateTime;
 }
 
+const encodeReviewerIdentity = Schema.encodeSync(
+  Schema.fromJsonString(Schema.Array(Schema.String)),
+);
+
 export const requestReplayIdentity = (
   session: Pick<AuthenticatedSession, "subject" | "sessionId">,
 ) =>
@@ -867,7 +871,7 @@ export const make = Effect.gen(function* () {
       const identity = requestReplayIdentity(session);
       if (identity[0] === "subject") return identity[1];
       const signature = yield* replaySigner.sign(
-        JSON.stringify(["workbench-reviewer", ...identity]),
+        encodeReviewerIdentity(["workbench-reviewer", ...identity]),
       );
       return `reviewer-session:${signature}`;
     },

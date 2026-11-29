@@ -335,17 +335,24 @@ async function run() {
   do {
     task = await (await api.get(taskUrl)).json();
     if (task.status === "completed") break;
-    if (executionClarification && !executionEvidence && task.status === "waiting_input") {
-      const { answerExecutionClarification } =
-        await import("./execution-clarification-browser.mjs");
-      executionEvidence = await answerExecutionClarification({
-        api,
-        page,
-        task,
-        taskUrl,
-        marker,
-        databasePath: process.env.WORKBENCH_TEST_EXECUTION_DB,
-      });
+    if (executionClarification && task.status === "waiting_input") {
+      if (!executionEvidence) {
+        const { answerExecutionClarification } =
+          await import("./execution-clarification-browser.mjs");
+        executionEvidence = await answerExecutionClarification({
+          api,
+          page,
+          task,
+          taskUrl,
+          marker,
+          databasePath: process.env.WORKBENCH_TEST_EXECUTION_DB,
+        });
+        console.log(
+          "PASS execution-time question reached the root; the user supplied the withheld answer",
+        );
+      }
+      await NodeTimersPromises.setTimeout(500);
+      continue;
     }
     if (reviewGoal && task.status === "waiting_review") {
       NodeAssert.equal(task.result, null);

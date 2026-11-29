@@ -22,8 +22,7 @@ const reviewer = { kind: "workbench-admin", userId: "reviewer" } as const;
 
 const setup = (
   sink?: WorkbenchDeliverySink,
-  recover: WorkbenchFiles.WorkbenchFileTasks["Service"]["recover"] = () =>
-    Effect.succeed(undefined),
+  recover: WorkbenchFiles.WorkbenchFileTasks["Service"]["recover"] = () => Effect.undefined,
 ) =>
   Effect.gen(function* () {
     const filesystem = yield* FileSystem.FileSystem;

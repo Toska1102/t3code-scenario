@@ -12,7 +12,6 @@ export function EmbeddedWorkbench({ transport }: { transport: typeof fetch }) {
     session: Awaited<ReturnType<typeof getInitialSession>>;
   } | null>(null);
   const [error, setError] = useState<unknown>();
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the hosted transport and cancels its session bootstrap and requests on unmount
   useEffect(() => {
     const controller = new AbortController();
     const restore = installWorkbenchTransport((input, init) =>

@@ -85,7 +85,10 @@ export const layerTasks = Layer.effect(
           attemptId: task.runId,
           summary: outcome.summary,
           text: outcome.text,
-          files: outcome.files ?? [],
+          files: (outcome.files ?? []).map(({ materialId, name }) => ({
+            materialId,
+            ...(name === undefined ? {} : { name }),
+          })),
         };
       }),
       complete: Effect.fn("WorkbenchFileTasks.complete")(function* (receipt) {

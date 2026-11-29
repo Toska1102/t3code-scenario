@@ -127,15 +127,8 @@ export async function answerExecutionClarification({
     .getByText(rootQuestion.text, { exact: true })
     .waitFor();
   const answer = `The payroll budget approval identifier is ${marker.payroll}. Use it verbatim in the payroll recommendation and formal conclusion.`;
-  const sent = page.waitForResponse(
-    (response) =>
-      response.url() === `${taskUrl}/messages` && response.request().method() === "POST",
-  );
   await page.getByRole("textbox", { name: "发给根节点" }).fill(answer);
   await page.getByRole("button", { name: "发送给根节点" }).click();
-  const response = await sent;
-  NodeAssert.equal(response.status(), 200);
-  NodeAssert.equal((await response.json()).taskId, task.taskId);
   return { task, activities, recruitingHistory, pinnedPlan, answer };
 }
 

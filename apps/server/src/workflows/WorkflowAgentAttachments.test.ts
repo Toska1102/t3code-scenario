@@ -82,7 +82,7 @@ it.effect(
                 ownerId: "owner",
                 status: "launched" as const,
               }),
-            recover: () => Effect.succeed(undefined),
+            recover: () => Effect.undefined,
             complete: () => Effect.void,
           }),
         ),

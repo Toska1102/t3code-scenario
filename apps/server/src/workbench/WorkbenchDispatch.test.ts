@@ -221,7 +221,12 @@ it.effect(
   () =>
     Effect.gen(function* () {
       let attempts = 0;
-      const { boot, store, agents } = yield* harness(everyCapabilityHolds, true, () => {
+      const {
+        boot,
+        store,
+        agents,
+        files: fileLayer,
+      } = yield* harness(everyCapabilityHolds, true, () => {
         attempts++;
         return Effect.fail(
           new WorkbenchFiles.WorkbenchFilesError({
@@ -299,7 +304,7 @@ it.effect(
           assert.equal(agents.prompts.size, executed);
           assert.deepEqual((yield* workflows.get(started.runId)).steps, reviewed);
           assert.equal((yield* store.get(scope.taskId)).status, "completed");
-        }),
+        }).pipe(Effect.provide(fileLayer)),
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
