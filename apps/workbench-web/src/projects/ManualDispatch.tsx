@@ -10,7 +10,7 @@ import {
 import { MaterialsPanel } from "../files/MaterialsPanel";
 import { useCopy } from "../i18n/LanguageProvider";
 import type { Translate } from "../i18n/runtime";
-import { createMaterialsDraftController } from "../files/materialsDraftController";
+import { createMaterialsDraftController, type StagedMaterial } from "../files/materialsDraftController";
 import { createWorkbenchFilesClient } from "../files/filesClient";
 import { ResourceMessage } from "../product-shell/ProductShell";
 import { ProductModal } from "../product-shell/ProductModal";
@@ -33,11 +33,12 @@ type DispatchFormDefinition = Awaited<
 >;
 
 type DispatchDraft = {
+  storageKey: string;
   fields: DispatchFormDefinition["fields"];
   values: Record<string, string>;
   materials: Map<string, ReturnType<typeof createMaterialsDraftController>>;
   reusedIds: readonly string[];
-  retainedIds: readonly string[];
+  droppedMaterials: ReadonlyArray<ReturnType<typeof createMaterialsDraftController>>;
   newRequired: ReadonlySet<string>;
   rejected?: { version: string; submission: ManualDispatchInput };
 };
@@ -63,19 +64,47 @@ function canLeave(key: string, t: Translate) {
   );
 }
 
-function readSubmission(key: string): ManualDispatchInput | undefined {
+type PendingDispatch = {
+  submission: ManualDispatchInput;
+  uploads: Readonly<Record<string, readonly StagedMaterial[]>>;
+};
+
+const decodeUploads = Schema.decodeUnknownSync(
+  Schema.Record(
+    Schema.String,
+    Schema.Array(Schema.Struct({ materialId: Schema.String, name: Schema.String })),
+  ),
+);
+
+const pendingDispatches = new Map<string, PendingDispatch>();
+
+function readSubmission(key: string): PendingDispatch | undefined {
+  const pending = pendingDispatches.get(key);
+  if (pending) return pending;
   try {
-    return decodeSubmission(JSON.parse(sessionStorage.getItem(key) ?? "null"));
+    const value: unknown = JSON.parse(sessionStorage.getItem(key) ?? "null");
+    const envelope = value && typeof value === "object" && "submission" in value ? value : undefined;
+    const submission = decodeSubmission(envelope ? envelope.submission : value);
+    let uploads: PendingDispatch["uploads"] = {};
+    try {
+      if (envelope && "uploads" in envelope) uploads = decodeUploads(envelope.uploads);
+    } catch {
+      // Missing field metadata must not prevent replaying an otherwise valid request.
+    }
+    return { submission, uploads };
   } catch {
     return;
   }
 }
 
-function storeSubmission(key: string, value?: ManualDispatchInput) {
+function storeSubmission(key: string, value?: PendingDispatch) {
+  pendingDispatches.delete(key);
   try {
     if (value) sessionStorage.setItem(key, JSON.stringify(value));
     else sessionStorage.removeItem(key);
-  } catch {}
+  } catch {
+    if (value) pendingDispatches.set(key, value);
+  }
 }
 
 export function ManualDispatch({
@@ -252,36 +281,58 @@ function DispatchForm({
   const t = useCopy();
   const files = useMemo(() => createWorkbenchFilesClient(projectId), [projectId]);
   const [restored] = useState(() => readSubmission(storageKey));
+  const replayed = restored?.submission;
   const [draft] = useState<DispatchDraft>(() => {
     const previous = drafts.get(draftKey);
     const { matching, newRequired } = matchDispatchFields(
       form.fields,
       previous?.fields ?? form.fields,
     );
-    const values = restored?.input ?? previous?.values ?? {};
+    const pending = replayed;
+    const values = pending?.input ?? previous?.values ?? {};
     const matchingIds = new Set(matching.map((field) => field.id));
-    const matchingFiles = matching.filter((field) => field.kind === "file");
-    const removedFiles = previous?.fields.filter(
-      (field) => field.kind === "file" && !matchingIds.has(field.id),
+    const previousPending =
+      previous && previous.storageKey !== storageKey
+        ? readSubmission(previous.storageKey)
+        : undefined;
+    // Direct navigation can bypass the locked version selector while another version is pending.
+    const protectedIds = new Set(previousPending?.submission.materialIds);
+    const isProtected = (controller: ReturnType<typeof createMaterialsDraftController>) =>
+      controller.getState().items.some(
+        ({ materialId }) => materialId !== undefined && protectedIds.has(materialId),
+      );
+    const materials = new Map(
+      form.fields.filter((field) => field.kind === "file").map((field) => {
+        const prior = matchingIds.has(field.id) ? previous?.materials.get(field.id) : undefined;
+        const current = prior && !isProtected(prior) ? prior : undefined;
+        const staged = restored?.uploads[field.id];
+        const primary = values[field.id];
+        // Older submissions only identified the primary file. Replay the original payload, but
+        // never rematch secondary IDs whose field is unknown.
+        const legacy =
+          primary && pending?.materialIds?.includes(primary) && !staged
+            ? [{ materialId: primary, name: primary }]
+            : [];
+        return [
+          field.id,
+          staged
+            ? createMaterialsDraftController({ staged })
+            : current ?? createMaterialsDraftController({ staged: legacy }),
+        ];
+      }),
     );
-    const removedFileIds = new Set(removedFiles?.map((field) => values[field.id]));
     const next = {
+      storageKey,
       fields: form.fields,
       values: Object.fromEntries(Object.entries(values).filter(([id]) => matchingIds.has(id))),
-      materials: new Map(
-        form.fields
-          .filter((field) => field.kind === "file")
-          .map((field) => [
-            field.id,
-            previous?.materials.get(field.id) ?? createMaterialsDraftController(),
-          ]),
-      ),
-      reusedIds: restored ? (restored.reuse?.materialIds ?? []) : (previous?.reusedIds ?? []),
-      retainedIds:
-        restored?.materialIds ??
-        (matchingFiles.length
-          ? (previous?.retainedIds ?? []).filter((id) => !removedFileIds.has(id))
-          : []),
+      materials,
+      reusedIds: pending ? (pending.reuse?.materialIds ?? []) : (previous?.reusedIds ?? []),
+      droppedMaterials: [
+        ...(previous?.droppedMaterials ?? []),
+        ...[...(previous?.materials ?? [])]
+          .filter(([id, controller]) => !matchingIds.has(id) && !isProtected(controller))
+          .map(([, controller]) => controller),
+      ],
       newRequired: new Set(
         [...newRequired.map((field) => field.id), ...(previous?.newRequired ?? [])].filter((id) =>
           form.fields.some((field) => field.id === id && field.required),
@@ -293,6 +344,15 @@ function DispatchForm({
     return next;
   });
   const materials = draft.materials;
+  const [locked, setLocked] = useState(Boolean(replayed));
+  useEffect(() => {
+    if (locked || draft.droppedMaterials.length === 0) return;
+    const activeDraft = drafts.get(draftKey);
+    if (activeDraft?.droppedMaterials === draft.droppedMaterials) {
+      drafts.set(draftKey, { ...activeDraft, droppedMaterials: [] });
+      for (const dropped of draft.droppedMaterials) void dropped.releaseUploaded(files.remove);
+    }
+  }, [draft.droppedMaterials, draftKey, files, locked]);
   const loadActivity = useCallback(
     (signal: AbortSignal) => productClient.projectActivity(projectId, signal),
     [projectId],
@@ -300,7 +360,6 @@ function DispatchForm({
   const activity = useResource(loadActivity);
   const [values, setValues] = useState(draft.values);
   const [reusedIds, setReusedIds] = useState(draft.reusedIds);
-  const [retainedIds, setRetainedIds] = useState(draft.retainedIds);
   const previousMaterials = source.resource.status === "ready" ? source.resource.value : undefined;
   const fileFieldIds = new Set(materials.keys());
   const compatiblePreviousMaterials = previousMaterials?.materials.filter(({ materialId }) => {
@@ -329,18 +388,10 @@ function DispatchForm({
   function toggleMaterial(id: string, checked: boolean) {
     updateReusedIds(checked ? [...reusedIds, id] : reusedIds.filter((value) => value !== id));
   }
-  function clearRetainedMaterials() {
-    const next = { ...values };
-    for (const id of fileFieldIds) delete next[id];
-    updateValues(next);
-    saveDraft({ retainedIds: [] });
-    setRetainedIds([]);
-  }
   const [busy, setBusy] = useState(false);
-  const [locked, setLocked] = useState(Boolean(restored));
   const [error, setError] = useState<{ message: string; revisionRequired?: boolean }>();
-  const submission = useRef<ManualDispatchInput>(restored);
-  const uncertain = useRef(Boolean(restored));
+  const submission = useRef<ManualDispatchInput>(replayed);
+  const uncertain = useRef(Boolean(replayed));
   const request = useRef<AbortController>(undefined);
   useEffect(() => () => request.current?.abort(), []);
   const dispatchOrigin = { version: originVersion, ...(taskId ? { taskId } : {}) };
@@ -389,7 +440,8 @@ function DispatchForm({
         );
         if (controller.signal.aborted) return;
         const input = { ...values };
-        const materialIds = new Set(retainedIds);
+        const materialIds = new Set<string>();
+        const uploads = new Map<string, StagedMaterial[]>();
         if (reusedIds.length && !previousMaterials) throw new Error("请重新读取历史材料后重试。");
         const incompatibleIds = new Set(
           previousMaterials?.materials
@@ -404,13 +456,15 @@ function DispatchForm({
             const items = materials.get(field.id)!.getState().items;
             if (items.some((item) => item.status !== "uploaded" || !item.materialId))
               throw new Error(`请完成「${field.label}」的文件上传后重试。`);
-            const ids = items.flatMap((item) => (item.materialId ? [item.materialId] : []));
+            const staged = items.flatMap(({ materialId, name }) =>
+              materialId ? [{ materialId, name }] : [],
+            );
             const historicalId = previousMaterials?.fields[field.id];
             input[field.id] =
-              ids[0] ??
-              (retainedIds.includes(input[field.id] ?? "") ? input[field.id] : undefined) ??
+              staged[0]?.materialId ??
               (historicalId && selected.includes(historicalId) ? historicalId : "");
-            for (const id of ids) materialIds.add(id);
+            uploads.set(field.id, staged);
+            for (const { materialId } of staged) materialIds.add(materialId);
           }
           if (field.required && !input[field.id]?.trim())
             throw new Error(`请填写「${field.label}」。`);
@@ -433,7 +487,10 @@ function DispatchForm({
             ? previous.requestId
             : SecureRandom.uuidV4Unsafe();
         submission.current = { ...payload, requestId };
-        storeSubmission(storageKey, submission.current);
+        storeSubmission(storageKey, {
+          submission: submission.current,
+          uploads: Object.fromEntries(uploads),
+        });
       }
       setLocked(true);
       const receipt = await dispatchWorkflow(
@@ -578,11 +635,6 @@ function DispatchForm({
                 .join("、")}
             </p>
           )}
-          {retainedIds.length > 0 && !locked && (
-            <button type="button" onClick={clearRetainedMaterials}>
-              {t("移除已保留的上传材料", "Remove retained uploads")}
-            </button>
-          )}
           {form.fields.map((field) =>
             field.kind === "file" ? (
               <section key={field.id} className="product-dispatch-materials">
@@ -590,21 +642,13 @@ function DispatchForm({
                   {field.label}
                   {field.required ? " *" : ""}
                 </h3>
-                {locked && !materials.get(field.id)!.getState().items.length && values[field.id] ? (
-                  <p>
-                    {t(
-                      "已上传材料已保留。重试将使用原材料，无需再次上传。",
-                      "Your uploads are retained and will be used on retry.",
-                    )}
-                  </p>
-                ) : (
-                  <MaterialsPanel
-                    controller={materials.get(field.id)!}
-                    label={`${field.label}${field.required ? " *" : ""}`}
-                    onUpload={files.upload}
-                    disabled={busy || locked}
-                  />
-                )}
+                <MaterialsPanel
+                  controller={materials.get(field.id)!}
+                  label={`${field.label}${field.required ? " *" : ""}`}
+                  onUpload={files.upload}
+                  onRemoveUploaded={files.remove}
+                  disabled={busy || locked}
+                />
               </section>
             ) : (
               <label key={field.id}>

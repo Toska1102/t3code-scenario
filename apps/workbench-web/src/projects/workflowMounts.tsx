@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { workbenchFetch } from "../http";
 import { useCopy } from "../i18n/LanguageProvider";
-import { createWorkbenchFilesClient } from "../files/filesClient";
 import { createWorkflowHttpClient } from "../workflows/workflowHttpClient";
 import { mountWorkflowEditor } from "../workflows/mountWorkflowEditor";
 import { browserAgentGateway } from "./agentClient";
@@ -14,26 +13,14 @@ import { ManualDispatch } from "./ManualDispatch";
 const createWorkflow: NonNullable<ProductMounts["createWorkflow"]> = async ({
   projectId,
   prompt,
-  attachments,
+  materials,
   submissionKey,
 }) => {
-  const files = createWorkbenchFilesClient(projectId);
-  const materials = [];
-  for (const [index, file] of attachments.entries()) {
-    const reference = await files.upload({
-      localId: `${submissionKey}-${index}`,
-      file,
-      name: file.name,
-      status: "ready",
-    });
-    materials.push({ id: reference.materialId, fileName: reference.name });
-  }
   const result = await createWorkflowHttpClient(projectId, {
     fetch: workbenchFetch,
     submissionKey,
   }).createWorkflowDraft({ description: prompt, materials });
-  if (!result.ok) throw new Error(result.problems.map((problem) => problem.message).join("\n"));
-  return { id: result.value.id, version: "draft" };
+  return result.ok ? { ok: true, value: { id: result.value.id, version: "draft" } } : result;
 };
 
 function WorkflowEditor(props: {
@@ -206,8 +193,10 @@ export function workflowMounts(openAgents: () => void): ProductMounts {
   return {
     createWorkflow,
     renderDispatch: (context) => <ManualDispatch {...context} />,
-    renderNewWorkflow: ({ project }) => (
+    renderNewWorkflow: ({ project, identity }) => (
       <WorkflowComposer
+        key={JSON.stringify([identity.sessionId, project.id])}
+        composerKey={JSON.stringify([identity.sessionId, project.id])}
         projectId={project.id}
         projectName={project.name}
         mounts={{ createWorkflow }}

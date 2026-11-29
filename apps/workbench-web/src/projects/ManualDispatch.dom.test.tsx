@@ -511,6 +511,103 @@ it("switches confirmed versions, revises after refusal, and dispatches retained 
   expect(posts[1]?.payload.requestId).not.toBe(posts[0]?.payload.requestId);
 });
 
+it("replays an uncertain upload submission and releases every staged file from a dropped field after refusal", async () => {
+  using _dialog = installDialogMethods();
+  const native = await createNativeFixtures();
+  const base = "#/projects/project-a/workflows/multi-file/versions/1/dispatch";
+  window.history.replaceState({}, "", `/${base}`);
+  const posts: unknown[] = [];
+  const released: string[] = [];
+  using _transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (path.endsWith("/projects/project-a"))
+      return Response.json({ id: "project-a", name: "招聘", teamId: null, workDirectory: null });
+    if (path.endsWith("/versions"))
+      return Response.json(
+        [1, 2].map((versionNumber) => ({ ...native.version, workflowId: "multi-file", versionNumber })),
+      );
+    if (path.endsWith("/form")) {
+      const fields = [{ id: "keep", label: "保留", kind: "file", required: true }];
+      if (path.includes("/1/"))
+        fields.unshift({ id: "drop", label: "移除", kind: "file", required: true });
+      return Response.json({ title: "材料", fields });
+    }
+    if (path.endsWith("/activity")) return Response.json({ tasks: [], workflows: [] });
+    if (path.endsWith("/materials") && init?.method === "POST") {
+      const name = (init.body as File).name;
+      return Response.json({ material: { materialId: `wbmat-${name}`, name } });
+    }
+    if (init?.method === "DELETE") {
+      released.push(path.split("/").at(-1)!);
+      return new Response(null, { status: 204 });
+    }
+    if (path.endsWith("/dispatch") && init?.method === "POST") {
+      posts.push(JSON.parse(String(init.body)));
+      if (posts.length === 1) throw new TypeError("Connection lost");
+      if (posts.length === 2)
+        return Response.json({ error: { message: "派发被拒绝" } }, { status: 422 });
+      return Response.json({ taskId: "multi-file-task", runId: "run" });
+    }
+    if (path.endsWith("/tasks/multi-file-task")) return new Promise<Response>(() => {});
+    throw new Error(`Unexpected request ${path}`);
+  });
+  {
+    await using screen = await renderDom(<ProductApp />);
+    const inputs = () =>
+      screen.container.querySelectorAll<HTMLInputElement>('input[type="file"][multiple]');
+    await vi.waitFor(() => expect(inputs()).toHaveLength(2));
+    await act(() => {
+      for (const [index, names] of [
+        ["drop-one.txt", "drop-two.txt"],
+        ["keep-one.txt", "keep-two.txt"],
+      ].entries()) {
+        const input = inputs()[index]!;
+        Object.defineProperty(input, "files", {
+          configurable: true,
+          value: names.map((name) => new File([name], name, { type: "text/plain" })),
+        });
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    });
+    await act(() => screen.container.querySelector("form")!.requestSubmit());
+    await vi.waitFor(() => expect(screen.container.textContent).toContain("Connection lost"));
+    const storageKey = Array.from({ length: sessionStorage.length }, (_, i) => sessionStorage.key(i))
+      .find((key) => key?.includes('"multi-file"'))!;
+    expect(JSON.parse(sessionStorage.getItem(storageKey)!)?.uploads).toMatchObject({
+      drop: [{ materialId: "wbmat-drop-one.txt" }, { materialId: "wbmat-drop-two.txt" }],
+      keep: [{ materialId: "wbmat-keep-one.txt" }, { materialId: "wbmat-keep-two.txt" }],
+    });
+  }
+  await using screen = await renderDom(<ProductApp />);
+  const submit = () => act(() => screen.container.querySelector("form")!.requestSubmit());
+  await vi.waitFor(() => expect(screen.container.textContent).toContain("重试本次派发"));
+  expect(released).toEqual([]);
+  await submit();
+  await vi.waitFor(() => expect(screen.container.textContent).toContain("派发被拒绝"));
+  expect(posts[1]).toEqual(posts[0]);
+  const select = screen.container.querySelector("select")!;
+  await act(() => {
+    select.value = "2";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await vi.waitFor(() =>
+    expect([...released].sort()).toEqual(["wbmat-drop-one.txt", "wbmat-drop-two.txt"]),
+  );
+  expect(screen.container.textContent).toContain("keep-two.txt");
+  const remove = screen.container.querySelector<HTMLButtonElement>(
+    'button[aria-label="移除 keep-one.txt"]',
+  )!;
+  await act(() => remove.click());
+  await vi.waitFor(() => expect(screen.container.textContent).not.toContain("keep-one.txt"));
+  expect(released).toContain("wbmat-keep-one.txt");
+  await submit();
+  await vi.waitFor(() => expect(window.location.hash).toContain("/tasks/multi-file-task"));
+  expect(posts[2]).toMatchObject({
+    input: { keep: "wbmat-keep-two.txt" },
+    materialIds: ["wbmat-keep-two.txt"],
+  });
+});
+
 it("recovers the same uncertain dispatch after leaving and reopening the pinned form", async () => {
   using _dialog = installDialogMethods();
   window.history.replaceState({}, "", "/#/projects/project-a/workflows/hiring/versions/3/dispatch");

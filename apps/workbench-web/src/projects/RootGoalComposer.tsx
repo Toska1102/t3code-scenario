@@ -7,7 +7,7 @@ import { createWorkbenchFilesClient } from "../files/filesClient";
 import { MaterialsPanel } from "../files/MaterialsPanel";
 import {
   createMaterialsDraftController,
-  type MaterialsDraftItem,
+  type MaterialsDraftUploadItem,
 } from "../files/materialsDraftController";
 import type { Project } from "./productClient";
 import { routeHref } from "./productRoutes";
@@ -145,7 +145,7 @@ function ScopedRootComposer({
     setDraft(next);
     setSent(false);
   }
-  async function upload(item: MaterialsDraftItem) {
+  async function upload(item: MaterialsDraftUploadItem) {
     const selected = currentDraft.current.selected ?? [];
     if (
       selected.length >= materialsController.limits.maxMaterialsPerScope &&

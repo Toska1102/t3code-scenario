@@ -7,9 +7,9 @@ import {
 
 export type MaterialsDraftItem = {
   readonly localId: string;
-  readonly file: File;
+  readonly file?: File;
   readonly name: string;
-  readonly status: "ready" | "uploading" | "uploaded" | "error";
+  readonly status: "ready" | "uploading" | "uploaded" | "removing" | "error";
   readonly error?: string | undefined;
   readonly materialId?: string | undefined;
   readonly previousMaterialId?: string | undefined;
@@ -24,26 +24,35 @@ export type MaterialsDraftState = {
   readonly lastError?: string | undefined;
 };
 
-export type MaterialsDraftUpload = (item: MaterialsDraftItem) => Promise<{ materialId: string }>;
+export type MaterialsDraftUploadItem = MaterialsDraftItem & { readonly file: File };
+export type MaterialsDraftUpload = (item: MaterialsDraftUploadItem) => Promise<{ materialId: string }>;
+export type StagedMaterial = { readonly materialId: string; readonly name: string };
 
 export type ReplaceWorkbenchMaterial = (input: {
   readonly previousMaterialId: string;
   readonly stagedMaterialId: string;
 }) => void;
 
+const isReady = (item: MaterialsDraftItem): item is MaterialsDraftUploadItem =>
+  item.status === "ready" && item.file !== undefined;
+
 const newLocalId = () =>
   `wblocal-${Array.from(crypto.getRandomValues(new Uint32Array(4)), (value) => value.toString(16).padStart(8, "0")).join("")}`;
 
 export function createMaterialsDraftController(input?: {
   readonly limits?: Partial<WorkbenchMaterialLimits>;
-  /** Wire a real replace (server call) in production; tests use it to observe ordering. */
+  readonly staged?: readonly StagedMaterial[];
   readonly replaceMaterial?: ReplaceWorkbenchMaterial;
 }) {
   const limits: WorkbenchMaterialLimits = {
     ...WORKBENCH_MATERIAL_DEFAULT_LIMITS,
     ...input?.limits,
   };
-  let items: MaterialsDraftItem[] = [];
+  let items: MaterialsDraftItem[] = (input?.staged ?? []).map((material) => ({
+    ...material,
+    localId: material.materialId,
+    status: "uploaded",
+  }));
   let lastError: string | undefined;
   let snapshot: MaterialsDraftState = { items, draftRetained: true };
   const listeners = new Set<() => void>();
@@ -116,19 +125,41 @@ export function createMaterialsDraftController(input?: {
       remove: (materialId: string) => void | Promise<void>,
     ): Promise<void> {
       const item = items.find((candidate) => candidate.localId === localId);
-      if (!item || item.status === "uploading") return;
+      if (!item || item.status === "uploading" || item.status === "removing") return;
+      if (item.materialId && items.some((candidate) => candidate.replaces === localId)) return;
       try {
-        if (item.materialId) await remove(item.materialId);
+        if (item.materialId) {
+          setState({
+            items: items.map((candidate) =>
+              candidate.localId === localId ? { ...item, status: "removing" } : candidate,
+            ),
+          });
+          await remove(item.materialId);
+        }
         setState({ items: items.filter((candidate) => candidate.localId !== localId) });
       } catch (cause) {
-        setState({ items, lastError: cause instanceof Error ? cause.message : String(cause) });
+        setState({
+          items: items.map((candidate) => (candidate.localId === localId ? item : candidate)),
+          lastError: cause instanceof Error ? cause.message : String(cause),
+        });
       }
+    },
+
+    async releaseUploaded(remove: (materialId: string) => Promise<void>) {
+      setState({ items: items.filter((item) => item.status !== "ready") });
+      await uploadPending;
+      await Promise.allSettled(
+        items.flatMap(({ materialId }) => (materialId ? [remove(materialId)] : [])),
+      );
     },
 
     retry(localId: string): void {
       setState({
         items: items.map((item) =>
-          item.localId === localId && item.status === "error" && !validateFile(item.file)
+          item.localId === localId &&
+          item.status === "error" &&
+          item.file &&
+          !validateFile(item.file)
             ? { ...item, status: "ready", error: undefined }
             : item,
         ),
@@ -137,11 +168,16 @@ export function createMaterialsDraftController(input?: {
 
     replace(localId: string, file: File): void {
       const previous = items.find((item) => item.localId === localId);
-      if (!previous) return;
+      if (
+        !previous ||
+        previous.status === "uploading" ||
+        previous.status === "removing" ||
+        items.some((item) => item.replaces === localId)
+      )
+        return;
       const error = validateFile(file);
       if (error) {
-        // The old material stays; the invalid replacement is reported without discarding the draft.
-        setState({ items, lastError: error });
+        setState({ items, lastError: `${file.name}: ${error}` });
         return;
       }
       const replacement: MaterialsDraftItem = {
@@ -149,11 +185,14 @@ export function createMaterialsDraftController(input?: {
         file,
         name: file.name.trim(),
         status: "ready",
-        // Only drop the old material once this replacement uploads successfully.
-        replaces: previous.status === "uploaded" ? previous.localId : undefined,
-        previousMaterialId: previous.materialId,
+        replaces: previous.materialId ? previous.localId : previous.replaces,
+        previousMaterialId: previous.materialId ?? previous.previousMaterialId,
       };
-      setState({ items: [...items, replacement] });
+      setState({
+        items: previous.materialId
+          ? [...items, replacement]
+          : items.map((item) => (item.localId === localId ? replacement : item)),
+      });
     },
 
     /**
@@ -166,9 +205,9 @@ export function createMaterialsDraftController(input?: {
         .then(async () => {
           let error: string | undefined = lastError;
           for (
-            let item = items.find((candidate) => candidate.status === "ready");
+            let item = items.find(isReady);
             item !== undefined;
-            item = items.find((candidate) => candidate.status === "ready")
+            item = items.find(isReady)
           ) {
             setState({
               items: items.map((candidate) =>

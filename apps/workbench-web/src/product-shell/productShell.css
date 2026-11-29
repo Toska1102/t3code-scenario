@@ -750,6 +750,9 @@ body {
   border: 1px solid var(--product-border);
   border-radius: 12px;
 }
+.product-attachments .product-attachment-replace {
+  padding: 0;
+}
 .product-attachments button {
   background: transparent;
   color: inherit;

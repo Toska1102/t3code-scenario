@@ -1,8 +1,18 @@
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import { useCallback, useRef, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type FormEvent,
+} from "react";
 
 import { ProjectBreadcrumb, ResourceMessage } from "../product-shell/ProductShell";
 import { useCopy } from "../i18n/LanguageProvider";
+import { createWorkbenchFilesClient } from "../files/filesClient";
+import { createMaterialsDraftController } from "../files/materialsDraftController";
+import type { WorkflowMaterial } from "../../../../packages/workbench-contracts/src/project/types";
 import { productClient } from "./productClient";
 import type { ProductMounts } from "./productMounts";
 import { routeHref } from "./productRoutes";
@@ -308,63 +318,120 @@ export function ProjectDetail({
   );
 }
 
+const pendingCompositions = new Map<
+  string,
+  { submissionKey: string; prompt: string; materials: WorkflowMaterial[] }
+>();
+
 export function WorkflowComposer({
   projectId,
   projectName,
+  composerKey,
   mounts,
 }: {
   projectId: string;
   projectName: string;
+  composerKey: string;
   mounts: ProductMounts;
 }) {
   const t = useCopy();
-  type Attachment = { file: File; id: string };
-  const submission = useRef<{
-    prompt: string;
-    attachments: readonly Attachment[];
-    key: string;
-  } | null>(null);
-  const [prompt, setPrompt] = useState("");
-  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [original] = useState(() => pendingCompositions.get(composerKey));
+  const [materials] = useState(() =>
+    createMaterialsDraftController({
+      staged:
+        original?.materials.map(({ id, fileName }) => ({ materialId: id, name: fileName })) ?? [],
+    }),
+  );
+  const [files] = useState(() => createWorkbenchFilesClient(projectId));
+  const { items: attachments, lastError: materialError } = useSyncExternalStore(
+    materials.subscribe,
+    materials.getState,
+  );
+  const running = useRef(false);
+  const abandoned = useRef(false);
+  const submission = useRef(original);
+  const [prompt, setPrompt] = useState(original?.prompt ?? "");
   const [busy, setBusy] = useState(false);
+  const [locked, setLocked] = useState(Boolean(original));
   const [error, setError] = useState<string>();
+  const [fileErrors, setFileErrors] = useState<ReadonlyMap<string, string>>(new Map());
+  const removing = attachments.some((item) => item.status === "removing");
+  useEffect(() => {
+    abandoned.current = false;
+    return () => {
+      abandoned.current = true;
+      if (!submission.current) void materials.releaseUploaded(files.remove);
+    };
+  }, [files, materials]);
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
-    if (!mounts.createWorkflow) {
-      setError("工作流创建服务尚未接入。描述与附件保留在当前页面，尚未上传或保存。");
+    if (running.current || removing) return;
+    if (!mounts.createWorkflow || !prompt.trim()) {
+      setError(
+        mounts.createWorkflow
+          ? t("请先描述希望完成的工作。", "Describe the work first.")
+          : t("工作流创建服务尚未接入。", "Workflow creation is not available yet."),
+      );
       return;
     }
-    if (!prompt.trim()) {
-      setError("请先描述希望完成的工作。");
-      return;
-    }
+    running.current = true;
     setBusy(true);
     setError(undefined);
+    setFileErrors(new Map());
     try {
-      if (
-        !submission.current ||
-        submission.current.prompt !== prompt ||
-        submission.current.attachments !== attachments
-      ) {
-        submission.current = { prompt, attachments, key: SecureRandom.uuidV4Unsafe() };
-      }
-      const workflow = await mounts.createWorkflow({
-        submissionKey: submission.current.key,
-        projectId,
+      await materials.upload(files.upload);
+      if (abandoned.current) return;
+      const items = materials.getState().items;
+      if (items.some((item) => item.status !== "uploaded" || !item.materialId)) return;
+      submission.current ??= {
+        submissionKey: SecureRandom.uuidV4Unsafe(),
         prompt: prompt.trim(),
-        attachments: attachments.map((item) => item.file),
-      });
-      window.location.hash = routeHref({
-        page: "workflow",
-        projectId,
-        workflowId: workflow.id,
-        version: workflow.version,
-      });
+        materials: items.flatMap(({ materialId, name }) =>
+          materialId ? [{ id: materialId, fileName: name }] : [],
+        ),
+      };
+      const attempt = submission.current;
+      pendingCompositions.set(composerKey, attempt);
+      setLocked(true);
+      const result = await mounts.createWorkflow({ projectId, ...attempt });
+      if (pendingCompositions.get(composerKey) === attempt) pendingCompositions.delete(composerKey);
+      if (!result.ok) {
+        submission.current = undefined;
+        if (abandoned.current) {
+          void materials.releaseUploaded(files.remove);
+          return;
+        }
+        setLocked(false);
+        const perFile = new Map<string, string>();
+        const general = [];
+        for (const problem of result.problems) {
+          if (problem.target?.kind === "material" && problem.target.id) {
+            perFile.set(problem.target.id, problem.message);
+          } else {
+            general.push(problem.message);
+          }
+        }
+        setFileErrors(perFile);
+        setError(general.join("\n") || undefined);
+        return;
+      }
+      if (!abandoned.current)
+        window.location.hash = routeHref({
+          page: "workflow",
+          projectId,
+          workflowId: result.value.id,
+          version: result.value.version,
+        });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "无法创建草稿，请重试。");
+      if (!abandoned.current)
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : t("无法创建草稿，请重试。", "Could not create the draft. Try again."),
+        );
     } finally {
-      setBusy(false);
+      running.current = false;
+      if (!abandoned.current) setBusy(false);
     }
   }
   return (
@@ -380,7 +447,7 @@ export function WorkflowComposer({
         <textarea
           value={prompt}
           onChange={(event) => setPrompt(event.target.value)}
-          disabled={busy}
+          disabled={busy || locked}
           placeholder={t(
             "描述你希望完成的工作，以及需要团队协作的方式。",
             "Describe the work and how the team should collaborate.",
@@ -388,27 +455,81 @@ export function WorkflowComposer({
         />
       </label>
       {attachments.length > 0 && (
-        <ul className="product-attachments">
-          {attachments.map(({ file, id }, index) => (
-            <li key={id}>
-              <span>{file.name}</span>
-              <button
-                type="button"
-                disabled={busy}
-                aria-label={t("移除附件 {file}", "Remove attachment {file}", { file: file.name })}
-                onClick={() =>
-                  setAttachments((files) => files.filter((_, candidate) => candidate !== index))
-                }
-              >
-                ×
-              </button>
-            </li>
-          ))}
-        </ul>
+        <>
+          <small className="product-muted" role="status">
+            {t("已选 {count} 份文件", "Files selected: {count}", {
+              count: attachments.filter((item) => !item.replaces).length,
+            })}
+          </small>
+          <ul className="product-attachments">
+            {attachments.map((item) => {
+              const disabled =
+                busy ||
+                locked ||
+                item.status === "removing" ||
+                attachments.some((candidate) => candidate.replaces === item.localId);
+              const message =
+                item.error ?? (item.materialId ? fileErrors.get(item.materialId) : undefined);
+              return (
+                <li key={item.localId}>
+                  <span>{item.name}</span>
+                  {message && (
+                    <span className="product-error" role="alert">
+                      {message}
+                    </span>
+                  )}
+                  {item.status === "error" && (
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => materials.retry(item.localId)}
+                    >
+                      {t("重试上传", "Retry upload")}
+                    </button>
+                  )}
+                  <label className="product-attachment-control product-attachment-replace">
+                    {t("替换", "Replace")}
+                    <input
+                      type="file"
+                      aria-label={t("替换 {file}", "Replace {file}", { file: item.name })}
+                      disabled={disabled}
+                      onChange={(event) => {
+                        const file = event.currentTarget.files?.[0];
+                        event.currentTarget.value = "";
+                        if (file) materials.replace(item.localId, file);
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    aria-label={t("移除附件 {file}", "Remove attachment {file}", { file: item.name })}
+                    onClick={() => void materials.removeUploaded(item.localId, files.remove)}
+                  >
+                    ×
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
+      {materialError && !attachments.some((item) => item.error === materialError) && (
+        <p className="product-error" role="alert">
+          {materialError}
+        </p>
       )}
       {error && (
         <p className="product-error" role="alert">
           {error}
+        </p>
+      )}
+      {locked && !busy && (
+        <p role="status">
+          {t(
+            "草稿创建结果尚未确认。请重试同一次创建。",
+            "Draft creation is unconfirmed. Retry the same submission.",
+          )}
         </p>
       )}
       <footer className="product-title-row">
@@ -418,16 +539,14 @@ export function WorkflowComposer({
             aria-label={t("添加附件", "Add attachments")}
             type="file"
             multiple
-            disabled={busy}
+            disabled={busy || locked}
             onChange={(event) => {
-              const selected = Array.from(event.currentTarget.files ?? []);
-              const items = selected.map((file) => ({ file, id: SecureRandom.uuidV4Unsafe() }));
-              setAttachments((files) => [...files, ...items]);
-              event.target.value = "";
+              materials.addFiles(Array.from(event.currentTarget.files ?? []));
+              event.currentTarget.value = "";
             }}
           />
         </label>
-        <button type="submit" className="product-button product-primary" disabled={busy}>
+        <button type="submit" className="product-button product-primary" disabled={busy || removing}>
           {busy ? t("创建中…", "Creating…") : t("创建工作流草稿 →", "Create workflow draft →")}
         </button>
       </footer>

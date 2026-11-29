@@ -6,7 +6,7 @@ import {
 } from "@t3tools/contracts";
 
 import { workbenchFetch } from "../http";
-import type { MaterialsDraftItem } from "./materialsDraftController.ts";
+import type { MaterialsDraftUploadItem } from "./materialsDraftController.ts";
 import { workbenchMaterialMimeType } from "@t3tools/shared/workbenchMaterialsShared";
 
 export function createWorkbenchFilesClient(
@@ -40,7 +40,7 @@ export function createWorkbenchFilesClient(
     return response;
   };
   return {
-    async upload(item: MaterialsDraftItem) {
+    async upload(item: MaterialsDraftUploadItem) {
       const headers = new Headers({
         "content-type": workbenchMaterialMimeType(item.name, item.file.type),
         "x-workbench-filename": encodeURIComponent(item.name),

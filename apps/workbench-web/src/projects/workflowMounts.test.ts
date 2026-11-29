@@ -53,23 +53,26 @@ it("creates an attached workflow through the desktop transport and permits repla
   });
   try {
     const createWorkflow = workflowMounts(() => {}).createWorkflow!;
+    const files = createWorkbenchFilesClient("project");
+    const staged = await files.upload({
+      localId: "desktop-upload",
+      name: "notes.txt",
+      status: "ready",
+      file: new File(["attached notes"], "notes.txt", { type: "text/plain" }),
+    });
     const input = {
       projectId: "project",
       prompt: "Review the attached notes",
       submissionKey: "desktop-workflow",
-      attachments: [new File(["attached notes"], "notes.txt", { type: "text/plain" })],
+      materials: [{ id: staged.materialId, fileName: staged.name }],
     };
-    const workflow = await createWorkflow(input);
-    const files = createWorkbenchFilesClient("project");
-    const client = createWorkflowHttpClient("project", {
-      fetch: workbenchFetch,
-    });
+    const result = await createWorkflow(input);
+    if (!result.ok) throw new Error(JSON.stringify(result.problems));
+    const client = createWorkflowHttpClient("project", { fetch: workbenchFetch });
     const materials = await files.list();
     expect(materials).toHaveLength(1);
-    expect((await client.loadEditor(workflow.id)).draft.materials).toEqual([
-      { id: materials[0]!.materialId, fileName: "notes.txt" },
-    ]);
-    expect(await createWorkflow(input)).toEqual(workflow);
+    expect((await client.loadEditor(result.value.id)).draft.materials).toEqual(input.materials);
+    expect(await createWorkflow(input)).toEqual(result);
     expect(await files.list()).toHaveLength(1);
     const replacement = await files.upload({
       localId: "replacement",

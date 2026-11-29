@@ -121,6 +121,40 @@ describe("materialsDraftController", () => {
     expect(items(controller)[0]?.name).toBe("新.pdf");
   });
 
+  it("replaces one unuploaded file in place without dropping siblings", async () => {
+    const controller = createMaterialsDraftController();
+    controller.addFiles([textFile("old.exe"), textFile("keep.txt")]);
+    controller.replace(items(controller)[0]!.localId, textFile("new.txt"));
+    const uploaded: string[] = [];
+    await controller.upload(async ({ name }) => {
+      uploaded.push(name);
+      return { materialId: `wbmat-${name}` };
+    });
+    expect(uploaded).toEqual(["new.txt", "keep.txt"]);
+    expect(items(controller).map((item) => item.name)).toEqual(uploaded);
+  });
+
+  it("releases every receipt for a dropped field, including an upload still in flight", async () => {
+    const controller = createMaterialsDraftController({
+      staged: [{ materialId: "wbmat-primary", name: "first.txt" }],
+    });
+    controller.addFiles([textFile("second.txt")]);
+    const staged = Promise.withResolvers<{ materialId: string }>();
+    const started = Promise.withResolvers<void>();
+    const upload = controller.upload(() => {
+      started.resolve();
+      return staged.promise;
+    });
+    await started.promise;
+    const released: string[] = [];
+    const discard = controller.releaseUploaded(async (id) => {
+      released.push(id);
+    });
+    staged.resolve({ materialId: "wbmat-secondary" });
+    await Promise.all([upload, discard]);
+    expect(released).toEqual(["wbmat-primary", "wbmat-secondary"]);
+  });
+
   it("replace failure keeps the old material and reports the error", () => {
     const controller = createMaterialsDraftController();
     controller.addFiles([pdfFile("旧.pdf")]);

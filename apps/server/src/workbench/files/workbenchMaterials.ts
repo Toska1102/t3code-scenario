@@ -331,11 +331,16 @@ export function createWorkbenchMaterialStore(input: {
       readonly materialId: string;
     }): void {
       requireAdmin(input.actor);
-      const material = lookupAuthorized(input.scope, input.materialId, input.actor);
-      database
+      const owner =
+        input.actor.kind === "workbench-admin" ? workbenchFileOwnerId(input.actor.userId) : "";
+      const result = database
         .open()
-        .prepare("UPDATE materials SET active = 0 WHERE id = ?")
-        .run(material.materialId);
+        .prepare(
+          "UPDATE materials SET active = 0 WHERE id = ? AND project_id = ? AND owner_id = ? AND ready = 1",
+        )
+        .run(input.materialId, input.scope.projectId, owner);
+      if (Number(result.changes) === 0)
+        throw new WorkbenchMaterialAccessError("材料不存在或不在当前范围内。");
     },
 
     /**

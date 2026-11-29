@@ -19,9 +19,12 @@ import {
   WORKBENCH_MATERIAL_DEFAULT_LIMITS,
 } from "./workbenchMaterials.ts";
 
-function openStore() {
+function openStore(limits?: Parameters<typeof createWorkbenchMaterialStore>[0]["limits"]) {
   const root = NodeFS.mkdtempSync(NodePath.join(NodeFS.realpathSync(NodeOS.tmpdir()), "wb-files-"));
-  return { root, store: createWorkbenchMaterialStore({ storageRoot: root }) };
+  return {
+    root,
+    store: createWorkbenchMaterialStore({ storageRoot: root, ...(limits ? { limits } : {}) }),
+  };
 }
 
 const ADMIN = { kind: "workbench-admin", userId: "user-1" } as const;
@@ -415,10 +418,19 @@ describe("WorkbenchMaterialStore.remove and replace", () => {
       }),
     ).toThrow();
   });
-  it("removes an individual material", () => {
-    const { store } = openStore();
+  it("releases quota on removal and lets only the owner retry a lost response", () => {
+    const { store } = openStore({ maxMaterialsPerScope: 1 });
     const staged = stageResume(store);
-    store.remove({ scope: PROJECT, actor: ADMIN, materialId: staged.materialId });
+    const removal = { scope: PROJECT, actor: ADMIN, materialId: staged.materialId };
+    expect(() =>
+      store.remove({ ...removal, scope: { kind: "project", projectId: "other" } }),
+    ).toThrow(WorkbenchMaterialAccessError);
+    expect(() =>
+      store.remove({ ...removal, actor: { kind: "workbench-admin", userId: "other" } }),
+    ).toThrow(WorkbenchMaterialAccessError);
+    store.remove(removal);
+    store.remove(removal);
+    expect(stageResume(store, "replacement.pdf").materialId).not.toBe(staged.materialId);
     expect(() =>
       store.read({ scope: PROJECT, actor: ADMIN, materialId: staged.materialId }),
     ).toThrow(WorkbenchMaterialAccessError);

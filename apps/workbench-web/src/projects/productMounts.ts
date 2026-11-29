@@ -1,4 +1,8 @@
 import type { ReactNode } from "react";
+import type {
+  ProjectResult,
+  WorkflowMaterial,
+} from "../../../../packages/workbench-contracts/src/project/types";
 
 import type { AgentConnectionsGateway } from "../../../../packages/workbench-core/src/agents/application/AgentConnectionsGateway";
 import type { OrganizationDialogProps } from "../../features/teams/organization";
@@ -52,9 +56,9 @@ export interface ProductMounts {
   createWorkflow?: (input: {
     projectId: string;
     prompt: string;
-    attachments: readonly File[];
+    materials: WorkflowMaterial[];
     submissionKey: string;
-  }) => Promise<WorkflowLink>;
+  }) => Promise<ProjectResult<WorkflowLink>>;
   renderAssistant?: (context: ProductMountContext) => ReactNode;
   renderNewWorkflow?: (context: ProductMountContext) => ReactNode;
   renderWorkflow?: (
