@@ -98,6 +98,7 @@ export function openSqliteWorkflowStore(db: NodeSqlite.DatabaseSync, projectId: 
         stored?.organization.nodes.map((node) => ({
           id: node.id,
           name: node.name,
+          type: node.type,
           parents: node.parentIds,
           responsibility: node.responsibility,
           prompt: node.prompt,
@@ -114,7 +115,7 @@ export function openSqliteWorkflowStore(db: NodeSqlite.DatabaseSync, projectId: 
                   instanceId: node.assignee.instanceId,
                   agentName: node.assignee.instanceId,
                 },
-          tools: node.tools.length ? node.tools.join(", ") : "无工具",
+          tools: node.tools === null ? "" : node.tools.length ? node.tools.join(", ") : "无工具",
           allowedTools: node.tools,
           tokens: node.tokenLimit ?? Number.MAX_SAFE_INTEGER,
           tokenLimit: node.tokenLimit,

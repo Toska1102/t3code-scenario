@@ -58,6 +58,33 @@ NodeTest.test(
   },
 );
 
+NodeTest.test(
+  "opting into provider defaults preserves the legacy no-tools revision byte for byte",
+  async () => {
+    const { db, repository } = fixture();
+    try {
+      await repository.save("team-A", 0, { team, organization });
+      const original = db
+        .prepare("SELECT snapshot FROM workbench_organization_revisions WHERE revision=1")
+        .get();
+      const unrestricted = {
+        ...organization,
+        nodes: organization.nodes.map((node) => ({ ...node, tools: null })),
+      };
+      await repository.save("team-A", 1, { team, organization: unrestricted });
+      NodeAssert.deepEqual((await repository.load("team-A"))?.organization, unrestricted);
+      NodeAssert.deepEqual((await repository.atRevision("team-A", 1))?.organization, organization);
+      NodeAssert.deepEqual(
+        db.prepare("SELECT snapshot FROM workbench_organization_revisions WHERE revision=1").get(),
+        original,
+      );
+      NodeAssert.deepEqual(organization.nodes[0]?.tools, []);
+    } finally {
+      db.close();
+    }
+  },
+);
+
 NodeTest.test("if the team update fails, the new revision is not visible", async () => {
   const { db, repository } = fixture();
   try {

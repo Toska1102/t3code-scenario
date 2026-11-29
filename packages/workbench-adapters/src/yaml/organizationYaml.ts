@@ -30,7 +30,7 @@ interface OrganizationYamlFile {
       required: boolean;
     }>;
     prompt?: string;
-    tools?: string[];
+    tools?: string[] | null;
     tokenLimit?: number | null;
     models?: string[];
   }>;
@@ -49,7 +49,7 @@ export function serializeOrganizationYaml(org: OrganizationDraft, team: TeamInfo
       parentIds: [...n.parentIds],
       reviewRules: n.reviewRules.map((r) => ({ ...r })),
       prompt: n.prompt,
-      tools: [...n.tools],
+      tools: n.tools === null ? null : [...n.tools],
       tokenLimit: n.tokenLimit,
       models: [...n.models],
     })),
@@ -75,7 +75,7 @@ function isOrgNodeFile(value: unknown): value is OrganizationYamlFile["nodes"][n
     (v.type === "role" || v.type === "capability") &&
     Array.isArray(v.parentIds) &&
     v.parentIds.every((p) => typeof p === "string") &&
-    isStringList(v.tools) &&
+    (v.tools === null || isStringList(v.tools)) &&
     isStringList(v.models) &&
     isReviewRuleList(v.reviewRules) &&
     (v.tokenLimit === undefined || v.tokenLimit === null || typeof v.tokenLimit === "number")
@@ -150,7 +150,7 @@ export function parseOrganizationYaml(text: string): ParseOrganizationYamlResult
       required: r.required,
     })),
     prompt: n.prompt ?? "",
-    tools: [...(n.tools ?? [])],
+    tools: n.tools === null ? null : [...(n.tools ?? [])],
     tokenLimit: n.tokenLimit ?? null,
     models: [...(n.models ?? [])],
   }));

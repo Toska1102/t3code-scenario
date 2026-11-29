@@ -122,6 +122,40 @@ function fixture() {
 }
 
 describe("SQLite workflow service", () => {
+  it.each([null, [], ["read"]])(
+    "retains portable tool policy %j in pinned versions across organization changes",
+    async (tools) => {
+      const setup = fixture();
+      try {
+        const original = setup.db
+          .prepare("SELECT snapshot FROM workbench_organization_revisions WHERE revision=1")
+          .get() as { snapshot: string };
+        const organization = JSON.parse(original.snapshot);
+        organization.organization.nodes[0].tools = tools;
+        setup.db
+          .prepare("UPDATE workbench_organization_revisions SET snapshot=? WHERE revision=1")
+          .run(JSON.stringify(organization));
+        const service = setup.service();
+        const draft = await setup.seed();
+        draft.steps[0]!.config.tools = tools === null ? "" : tools.length ? "read" : "无工具";
+        expect((await service.confirmDraft(draft.id, draft.revision, draft)).ok).toBe(true);
+        const pinned = await service.listHistory(draft.id);
+        expect(pinned[0]?.teamGraph?.nodes[0]).toMatchObject({
+          type: "role",
+          allowedTools: tools,
+          tools: tools === null ? "" : tools.length ? "read" : "无工具",
+        });
+        organization.organization.nodes[0].tools = tools === null ? [] : null;
+        setup.db
+          .prepare("INSERT INTO workbench_organization_revisions VALUES('team',2,?,'owner')")
+          .run(JSON.stringify(organization));
+        expect(await setup.service(setup.connect()).listHistory(draft.id)).toEqual(pinned);
+      } finally {
+        setup.cleanup();
+      }
+    },
+  );
+
   it("bounds history pages before decoding snapshots and retains explicit access to older versions", async () => {
     const setup = fixture();
     try {

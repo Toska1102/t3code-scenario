@@ -55,6 +55,36 @@ afterEach(() => {
 });
 
 describe("OrganizationDialog (画板 01.02)", () => {
+  it("keeps legacy empty tools until an admin explicitly selects provider defaults, and can restore no tools", async () => {
+    const user = userEvent.setup();
+    const props = await renderDialog();
+    await act(async () => fireEvent.click(getByTestIdInternal("hr")));
+    const policy = getByRole(container, "combobox", { name: "工具策略" });
+    expect(policy).toHaveProperty("value", "allowlist");
+    expect(within(container).getByText("无工具（空白名单）")).toBeTruthy();
+    await user.selectOptions(policy, "provider-default");
+    expect(getByRole(container, "listbox", { name: "工具" })).toHaveProperty("disabled", true);
+    await user.click(getByRole(container, "button", { name: "保存团队" }));
+    expect(props.onSave).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        organization: expect.objectContaining({
+          nodes: expect.arrayContaining([expect.objectContaining({ id: "hr", tools: null })]),
+        }),
+      }),
+    );
+    expect(props.organization.nodes[0]!.tools).toEqual([]);
+    await user.selectOptions(policy, "allowlist");
+    expect(getByRole(container, "listbox", { name: "工具" })).toHaveProperty("disabled", false);
+    await user.click(getByRole(container, "button", { name: "保存团队" }));
+    expect(props.onSave).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        organization: expect.objectContaining({
+          nodes: expect.arrayContaining([expect.objectContaining({ id: "hr", tools: [] })]),
+        }),
+      }),
+    );
+  });
+
   it("renders the board structure: header, team config, canvas, config form and footer", async () => {
     await renderDialog();
     const dialog = getByRole(container, "dialog");

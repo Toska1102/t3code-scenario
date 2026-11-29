@@ -28,7 +28,7 @@ export interface OrgNode {
   parentIds: NodeId[];
   reviewRules: ReviewRule[];
   prompt: string;
-  tools: string[];
+  tools: string[] | null;
   /** 正整数；null 表示不限制。 */
   tokenLimit: number | null;
   models: string[];

@@ -151,15 +151,17 @@ export function confirmProblems(draft: WorkflowDraft, graph: TeamGraphSnapshot):
     }
     if (step.mode === "execution" && owner.binding?.kind === "agent") {
       if (
-        owner.allowedTools !== undefined
-          ? step.config.tools !== "无工具" &&
-            step.config.tools
-              .split(/[,，]/)
-              .map((tool) => tool.trim())
-              .filter(Boolean)
-              .some((tool) => !owner.allowedTools!.includes(tool))
-          : !TOOL_NARROWING_ORDER.has(step.config.tools) ||
-            !toolsWithin(owner.tools, step.config.tools)
+        owner.allowedTools === null
+          ? false
+          : owner.allowedTools !== undefined
+            ? step.config.tools !== "无工具" &&
+              step.config.tools
+                .split(/[,，]/)
+                .map((tool) => tool.trim())
+                .filter(Boolean)
+                .some((tool) => !owner.allowedTools!.includes(tool))
+            : !TOOL_NARROWING_ORDER.has(step.config.tools) ||
+              !toolsWithin(owner.tools, step.config.tools)
       ) {
         problems.push({
           code: "step.tools.exceedsOrg",

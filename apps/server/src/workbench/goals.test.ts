@@ -78,7 +78,7 @@ const fixtures = (review: boolean) =>
         responsibility: id,
         assignee: { kind: "agent", instanceId: "instance-1" },
         prompt: "",
-        tools: [],
+        tools: null,
         tokenLimit: null,
         models: ["model-1"],
         reviewRules: [],

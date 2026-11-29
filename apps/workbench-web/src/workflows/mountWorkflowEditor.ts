@@ -775,11 +775,13 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
       .getState()
       .teamGraph.nodes.find((node) => node.id === step.ownerId);
     const toolOptions =
-      ownerNode?.allowedTools !== undefined
-        ? [...new Set(["无工具", ...ownerNode.allowedTools, ownerNode.tools, step.config.tools])]
-        : ["无工具", "读取文件", "读写文件"];
+      ownerNode?.allowedTools === null
+        ? [...new Set(["", "无工具", "读取文件", "读写文件", step.config.tools])]
+        : ownerNode?.allowedTools !== undefined
+          ? [...new Set(["无工具", ...ownerNode.allowedTools, ownerNode.tools, step.config.tools])]
+          : ["无工具", "读取文件", "读写文件"];
     for (const tool of toolOptions) {
-      const option = el("option", undefined, tool);
+      const option = el("option", undefined, tool || "提供方默认（不限制工具）");
       (option as HTMLOptionElement).value = tool;
       if (tool === step.config.tools) option.selected = true;
       tools.append(option);

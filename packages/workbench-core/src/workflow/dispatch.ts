@@ -43,7 +43,9 @@ function indexNodes(graph: TeamGraphSnapshot): Map<string, TeamGraphNode> {
 }
 
 function toolPolicy(node: TeamGraphNode): string {
-  return node.allowedTools === undefined ? node.tools.trim() : node.allowedTools.join(", ");
+  if (node.allowedTools === null) return "";
+  if (node.allowedTools === undefined) return node.tools.trim();
+  return node.allowedTools.join(", ").trim() || "无工具";
 }
 
 function toolsWithin(policy: string, tools: string): boolean {
@@ -188,6 +190,11 @@ export function workflowDispatchDefinition(
   };
   for (const step of version.steps) {
     checkMember(step.ownerId, step);
+    if (
+      nodes.get(step.ownerId)!.type === "capability" ||
+      previousNodes.get(step.ownerId)!.type === "capability"
+    )
+      refuse(`「${step.title}」的执行或评审成员必须是岗位，不能是能力节点。`, step.id);
     const binding = nodes.get(step.ownerId)!.binding;
     if (
       step.mode === "execution"

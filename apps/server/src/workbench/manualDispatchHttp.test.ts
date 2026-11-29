@@ -96,11 +96,12 @@ const organization = (name = "Reviewer", instanceId = "fixture-agent") => ({
       {
         id: "root",
         name,
+        type: "role" as const,
         responsibility: "Review candidate evidence",
         prompt: "Use the submitted position",
         parentIds: [] as string[],
         assignee: { kind: "agent", instanceId } as NodeAssignee,
-        tools: [] as string[],
+        tools: null as string[] | null,
         tokenLimit: null as number | null,
         models: ["fixture-model"],
         reviewRules: [],
@@ -115,7 +116,12 @@ const receipt = Schema.decodeUnknownSync(
 const input = { position: "Product manager" };
 
 const harness = Effect.fnUntraced(function* (
-  options: { constrained?: boolean; noTools?: boolean; reviewed?: boolean } = {},
+  options: {
+    constrained?: boolean;
+    noTools?: boolean;
+    reviewed?: boolean;
+    policy?: { tools: string[] | null; tokenLimit: number | null };
+  } = {},
 ) {
   const filesystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -136,6 +142,7 @@ const harness = Effect.fnUntraced(function* (
       .prepare("INSERT INTO workbench_organization_revisions VALUES('team',?,?,'admin')")
       .run(revision, JSON.stringify(snapshot));
   const originalOrganization = organization();
+  if (options.policy) Object.assign(originalOrganization.organization.nodes[0]!, options.policy);
   if (options.constrained) {
     originalOrganization.organization.nodes[0]!.tools = ["read"];
     originalOrganization.organization.nodes[0]!.tokenLimit = 8000;
@@ -190,8 +197,10 @@ const harness = Effect.fnUntraced(function* (
           inputRefs: [{ kind: "dispatch" as const, fieldKey: "position" }],
           outputKey: "report",
           outputLabel: "Report",
-          tools: options.constrained ? "read" : options.noTools ? "无工具" : "",
-          tokens: options.constrained ? 4000 : Number.MAX_SAFE_INTEGER,
+          tools: options.policy
+            ? options.policy.tools?.join(", ") ?? ""
+            : options.constrained ? "read" : options.noTools ? "无工具" : "",
+          tokens: options.policy?.tokenLimit ?? (options.constrained ? 4000 : Number.MAX_SAFE_INTEGER),
           model: "fixture-model",
         },
       },
@@ -1367,6 +1376,30 @@ it.live("returns 503 when workflows are disabled and does not register a launch 
       expect(yield* server.workflows.list()).toEqual([]);
     }),
   ),
+);
+
+it.live.each([
+  { tools: [], tokenLimit: null },
+  { tools: ["read"], tokenLimit: null },
+  { tools: null, tokenLimit: 8000 },
+])(
+  "refuses pinned organization policy %j even after current organization selects provider defaults",
+  (policy) =>
+    live(
+      Effect.gen(function* () {
+        const fixture = yield* harness({ policy });
+        fixture.reviseOrganization(8, organization());
+        const server = yield* fixture.boot();
+        const response = yield* server.request({ requestId: "pinned-policy", input });
+        expect(response.status).toBe(422);
+        expect(yield* Effect.promise(() => response.json())).toMatchObject({
+          error: { stepId: "review", message: expect.stringMatching(/enforce|token|tool/i) },
+        });
+        expect(yield* server.store.intents).toEqual([]);
+        expect(yield* server.workflows.list()).toEqual([]);
+        expect([...server.prompts.values()]).toEqual([]);
+      }),
+    ),
 );
 
 it.live("blocks confirmed hard limits the real host cannot enforce before task registration", () =>

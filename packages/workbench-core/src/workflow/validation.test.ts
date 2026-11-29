@@ -93,6 +93,16 @@ const graphWithRule: TeamGraphSnapshot = {
 };
 
 describe("confirm validation", () => {
+  it("allows provider defaults and optional narrowing without inventing a tool allowlist", () => {
+    const current = structuredClone(graph);
+    Object.assign(current.nodes[1]!, { tools: "", allowedTools: null });
+    for (const tools of ["", "无工具", "read"]) {
+      const configured = step();
+      configured.config.tools = tools;
+      expect(confirmProblems(draft({}, [configured]), current)).toEqual([]);
+    }
+  });
+
   it("passes a complete workflow with no problems", () => {
     expect(confirmProblems(draft(), graph)).toEqual([]);
   });

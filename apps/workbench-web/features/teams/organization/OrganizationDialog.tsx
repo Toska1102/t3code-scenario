@@ -1612,6 +1612,21 @@ function NodeForm(props: {
         }}
       >
         <div>
+          <label htmlFor={`tool-policy-${node.id}`} style={labelStyle}>
+            工具策略
+          </label>
+          <select
+            id={`tool-policy-${node.id}`}
+            aria-label="工具策略"
+            value={node.tools === null ? "provider-default" : "allowlist"}
+            onChange={(event) =>
+              onUpdate({ tools: event.target.value === "provider-default" ? null : [] })
+            }
+            style={inputStyle}
+          >
+            <option value="allowlist">工具白名单（留空表示无工具）</option>
+            <option value="provider-default">提供方默认（不限制工具）</option>
+          </select>
           <label htmlFor={`tools-${node.id}`} style={labelStyle}>
             工具
           </label>
@@ -1619,7 +1634,8 @@ function NodeForm(props: {
             id={`tools-${node.id}`}
             aria-label="工具"
             multiple
-            value={node.tools}
+            value={node.tools ?? []}
+            disabled={node.tools === null}
             onChange={(e) =>
               onUpdate({ tools: Array.from(e.target.selectedOptions).map((o) => o.value) })
             }
@@ -1631,6 +1647,13 @@ function NodeForm(props: {
               </option>
             ))}
           </select>
+          <p style={{ color: COLORS.muted, fontSize: 13 }}>
+            {node.tools === null
+              ? "使用提供方默认工具权限，不保证无工具执行。"
+              : node.tools.length === 0
+                ? "无工具（空白名单）"
+                : "仅允许所选工具。提供方无法强制执行白名单时拒绝运行。"}
+          </p>
         </div>
         <div>
           <label htmlFor={`token-${node.id}`} style={labelStyle}>

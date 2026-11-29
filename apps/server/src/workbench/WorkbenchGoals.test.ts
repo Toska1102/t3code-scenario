@@ -17,7 +17,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as T3AgentDeltaFile from "./t3AgentDeltaFile.ts";
 import { GoalProject } from "./goalProjectLocation.ts";
-import { GoalDatabase } from "./WorkbenchGoalStore.ts";
+import { GoalDatabase, type GoalState } from "./WorkbenchGoalStore.ts";
 import * as Files from "./files/WorkbenchFiles.ts";
 import { layerTasks } from "./files/bootstrap.ts";
 import { WorkbenchDispatchStore } from "./WorkbenchDispatchStore.ts";
@@ -34,7 +34,7 @@ const node = (id: string, parentIds: string[]) => ({
   responsibility: `Work as ${id}`,
   assignee: { kind: "agent", instanceId: "provider-1" },
   prompt: "",
-  tools: [],
+  tools: null,
   tokenLimit: null,
   models: ["model-1"],
   reviewRules: [],
@@ -128,6 +128,7 @@ const withGoals = <Value, Error>(
     | ServerSettings.ServerSettingsService
   >,
   storageRoot?: string | GoalProject["Service"]["resolve"],
+  providerLayer: Layer.Layer<ProviderRegistry> = providers,
 ) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -162,7 +163,7 @@ const withGoals = <Value, Error>(
             ),
             Layer.provide(Layer.succeed(GoalDatabase, { database: db })),
             Layer.provide(Layer.succeed(WorkflowAgents, agents)),
-            Layer.provide(providers),
+            Layer.provide(providerLayer),
             Layer.provideMerge(agentPreferences),
             Layer.provide(NodeServices.layer),
           ),
@@ -170,6 +171,248 @@ const withGoals = <Value, Error>(
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+it.effect.each([
+  { name: "no tools", tools: [], tokenLimit: null },
+  { name: "read allowlist", tools: ["read"], tokenLimit: null },
+  { name: "token cap", tools: null, tokenLimit: 8000 },
+])("refuses an explicit root policy $name before starting a turn", ({ tools, tokenLimit }) =>
+  Effect.gen(function* () {
+    const db = database();
+    const organization = {
+      rootNodeId: "root",
+      nodes: [{ ...node("root", []), tools, tokenLimit }],
+    };
+    db.prepare("UPDATE workbench_organization_revisions SET snapshot=?").run(
+      JSON.stringify({ organization }),
+    );
+    const agents = scriptedAgents(() => Effect.succeed("must not run"));
+    yield* withGoals(
+      db,
+      agents.service,
+      Effect.gen(function* () {
+        const goals = yield* WorkbenchGoals;
+        const { taskId } = yield* goals.submit("project-1", "admin", {
+          goal: "Restricted goal",
+          requestId: "restricted",
+        });
+        yield* goals.awaitIdle(taskId);
+        expect(yield* goals.get("project-1", taskId)).toMatchObject({
+          status: "failed",
+          result: null,
+          message: expect.stringContaining("cannot enforce"),
+        });
+        expect(agents.calls).toEqual([]);
+      }),
+    ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+  }),
+);
+
+it.effect.each([
+  { name: "no tools", tools: [], tokenLimit: null },
+  { name: "read allowlist", tools: ["read"], tokenLimit: null },
+  { name: "token cap", tools: null, tokenLimit: 8000 },
+])("refuses an explicit leaf policy $name before starting its turn", ({ tools, tokenLimit }) =>
+  Effect.gen(function* () {
+    const db = database();
+    db.prepare("UPDATE workbench_organization_revisions SET snapshot=?").run(
+      JSON.stringify({
+        organization: {
+          rootNodeId: "root",
+          nodes: [node("root", []), { ...node("research", ["root"]), tools, tokenLimit }],
+        },
+      }),
+    );
+    const agents = scriptedAgents(() =>
+      Effect.succeed({ message: "Research", needsInput: false, steps: [plannedStep("research")] }),
+    );
+    yield* withGoals(
+      db,
+      agents.service,
+      Effect.gen(function* () {
+        const goals = yield* WorkbenchGoals;
+        const { taskId } = yield* goals.submit("project-1", "admin", {
+          goal: "Restricted leaf",
+          requestId: "restricted-leaf",
+        });
+        yield* goals.awaitIdle(taskId);
+        expect(yield* goals.get("project-1", taskId)).toMatchObject({
+          status: "failed",
+          result: null,
+          message: expect.stringContaining("cannot enforce"),
+        });
+        expect(agents.calls.map((input) => input.origin.step)).toEqual(["plan"]);
+      }),
+    ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+  }),
+);
+
+it.effect(
+  "keeps legacy saved outputs readable but refuses new turns against their pinned empty allowlist",
+  () =>
+    Effect.gen(function* () {
+      const db = database();
+      const agents = scriptedAgents((input) =>
+        Effect.succeed(
+          input.origin.step === "plan"
+            ? { message: "Research", needsInput: false, steps: [plannedStep("research")] }
+            : "saved evidence",
+        ),
+      );
+      yield* withGoals(
+        db,
+        agents.service,
+        Effect.gen(function* () {
+          const goals = yield* WorkbenchGoals;
+          const { taskId } = yield* goals.submit("project-1", "admin", {
+            goal: "Legacy report",
+            requestId: "legacy-output",
+          });
+          yield* goals.awaitIdle(taskId);
+          const saved = yield* goals.get("project-1", taskId);
+          expect(saved.status).toBe("completed");
+          const row = db
+            .prepare("SELECT snapshot FROM workbench_goals WHERE task_id=?")
+            .get(taskId) as { snapshot: string };
+          const legacy = JSON.parse(row.snapshot) as GoalState;
+          legacy.executionContext = {
+            ...legacy.executionContext!,
+            organization: {
+              ...legacy.executionContext!.organization,
+              nodes: legacy.executionContext!.organization.nodes.map((role) => ({ ...role, tools: [] })),
+            },
+          };
+          db.prepare("UPDATE workbench_goals SET snapshot=? WHERE task_id=?").run(
+            JSON.stringify(legacy),
+            taskId,
+          );
+          const outputs = db
+            .prepare(
+              "SELECT * FROM workbench_goal_activities WHERE task_id=? ORDER BY activity_key",
+            )
+            .all(taskId);
+          const results = db
+            .prepare("SELECT * FROM workbench_goal_results WHERE task_id=?")
+            .all(taskId);
+          const calls = agents.calls.length;
+          yield* goals.message("project-1", taskId, "admin", {
+            text: "Run again",
+            requestId: "legacy-retry",
+          });
+          yield* goals.awaitIdle(taskId);
+          expect(yield* goals.get("project-1", taskId)).toMatchObject({
+            status: "completed",
+            result: saved.result,
+            steps: saved.steps,
+            message: expect.stringContaining("cannot enforce"),
+          });
+          expect(agents.calls).toHaveLength(calls);
+          expect(
+            db
+              .prepare(
+                "SELECT * FROM workbench_goal_activities WHERE task_id=? ORDER BY activity_key",
+              )
+              .all(taskId),
+          ).toEqual(outputs);
+          expect(
+            db.prepare("SELECT * FROM workbench_goal_results WHERE task_id=?").all(taskId),
+          ).toEqual(results);
+          const updated = JSON.parse(
+            (
+              db.prepare("SELECT snapshot FROM workbench_goals WHERE task_id=?").get(taskId) as {
+                snapshot: string;
+              }
+            ).snapshot,
+          ) as GoalState;
+          expect(updated.executionContext).toEqual(legacy.executionContext);
+        }),
+      ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+    }),
+);
+
+it.effect.each(["root", "research"])("refuses a capability node as the %s executor", (target) =>
+  Effect.gen(function* () {
+    const db = database();
+    db.prepare("UPDATE workbench_organization_revisions SET snapshot=?").run(
+      JSON.stringify({
+        organization: {
+          rootNodeId: "root",
+          nodes: [node("root", []), node("research", ["root"])].map((entry) =>
+            entry.id === target ? { ...entry, type: "capability" } : entry,
+          ),
+        },
+      }),
+    );
+    const agents = scriptedAgents((input) =>
+      Effect.succeed(
+        input.origin.step === "plan"
+          ? { message: "Research", needsInput: false, steps: [plannedStep("research")] }
+          : "must not run",
+      ),
+    );
+    yield* withGoals(
+      db,
+      agents.service,
+      Effect.gen(function* () {
+        const goals = yield* WorkbenchGoals;
+        const { taskId } = yield* goals.submit("project-1", "admin", {
+          goal: "Role-only execution",
+          requestId: "role",
+        });
+        yield* goals.awaitIdle(taskId);
+        expect(yield* goals.get("project-1", taskId)).toMatchObject({
+          status: "failed",
+          result: null,
+          message: expect.stringContaining("role"),
+        });
+        expect(agents.calls.map((input) => input.origin.step)).toEqual(
+          target === "root" ? [] : ["plan"],
+        );
+      }),
+    ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+  }),
+);
+
+it.effect.each([
+  { name: "missing", patch: null },
+  { name: "disabled", patch: { enabled: false } },
+  { name: "not installed", patch: { installed: false } },
+  { name: "unauthenticated", patch: { auth: { status: "unauthenticated" } } },
+  { name: "error", patch: { status: "error" } },
+  { name: "disabled status", patch: { status: "disabled" } },
+  { name: "unavailable", patch: { availability: "unavailable" } },
+  { name: "missing model", patch: { models: [] } },
+])("provider defaults do not bypass $name provider eligibility", ({ patch }) =>
+  Effect.gen(function* () {
+    const db = database();
+    const agents = scriptedAgents(() => Effect.succeed("must not run"));
+    const catalog = Layer.mock(ProviderRegistry)({
+      getProviders: Effect.succeed(
+        patch === null ? [] : [Object.assign({}, providerSnapshots[0], patch) as never],
+      ),
+    });
+    yield* withGoals(
+      db,
+      agents.service,
+      Effect.gen(function* () {
+        const goals = yield* WorkbenchGoals;
+        const { taskId } = yield* goals.submit("project-1", "admin", {
+          goal: "Unconstrained but eligible",
+          requestId: "eligibility",
+        });
+        yield* goals.awaitIdle(taskId);
+        expect(yield* goals.get("project-1", taskId)).toMatchObject({
+          status: "failed",
+          result: null,
+          message: expect.stringContaining("unavailable"),
+        });
+        expect(agents.calls).toEqual([]);
+      }),
+      undefined,
+      catalog,
+    ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+  }),
+);
 
 it.effect("pins goal and clarification files immutably across retries and restart", () =>
   Effect.gen(function* () {

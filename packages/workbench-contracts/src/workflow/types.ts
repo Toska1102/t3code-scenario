@@ -113,9 +113,10 @@ export interface TeamGraphReviewRule {
 
 /** Multi-parent org node (story 10: one or more parents in the adjacent layer). */
 export interface TeamGraphNode {
+  type?: "role" | "capability";
   responsibility?: string;
   prompt?: string;
-  allowedTools?: string[];
+  allowedTools?: string[] | null;
   allowedModels?: string[];
   tokenLimit?: number | null;
   id: string;

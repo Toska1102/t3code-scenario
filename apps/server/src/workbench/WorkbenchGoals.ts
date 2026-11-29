@@ -193,7 +193,12 @@ const make = Effect.gen(function* () {
       : Effect.void;
 
   const binding = Effect.fn("WorkbenchGoals.binding")(function* (node: OrgNode | undefined) {
-    if (!node || node.assignee?.kind !== "agent" || !node.models[0]?.trim()) {
+    if (
+      !node ||
+      node.type !== "role" ||
+      node.assignee?.kind !== "agent" ||
+      !node.models[0]?.trim()
+    ) {
       return yield* invalid(
         "A required role has no runnable agent and model. Fix its binding and reply here to retry.",
       );
@@ -221,11 +226,14 @@ const make = Effect.gen(function* () {
         `Role ${node.name} has an unavailable provider or model. Restore its connection and reply here to retry.`,
       );
     }
-    if (node.tools.length > 0 || node.tokenLimit !== null) {
+    if (node.tools !== null || node.tokenLimit !== null) {
       const issues = yield* checks.checkStep({
         step: node.id,
         instanceId: model.instanceId,
-        limits: { tools: node.tools, totalTokens: node.tokenLimit ?? Number.MAX_SAFE_INTEGER },
+        limits: {
+          tools: node.tools ?? [],
+          totalTokens: node.tokenLimit ?? Number.MAX_SAFE_INTEGER,
+        },
       });
       if (issues.length > 0)
         return yield* invalid(

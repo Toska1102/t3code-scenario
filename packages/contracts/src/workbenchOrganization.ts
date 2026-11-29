@@ -38,7 +38,7 @@ export const OrganizationDraft = Schema.Struct({
         parentIds: strings,
         reviewRules: Schema.mutable(Schema.Array(reviewRule)),
         prompt: Schema.String,
-        tools: strings,
+        tools: Schema.NullOr(strings),
         tokenLimit: Schema.NullOr(Schema.Int.check(Schema.isGreaterThan(0))),
         models: strings,
       }),

@@ -72,8 +72,8 @@ function version(): WorkflowVersionRecord {
 function unconstrainedVersion(): WorkflowVersionRecord {
   const confirmed = version();
   Object.assign(confirmed.teamGraph!.nodes[0]!, {
-    tools: "无工具",
-    allowedTools: [],
+    tools: "",
+    allowedTools: null,
     tokens: Number.MAX_SAFE_INTEGER,
     tokenLimit: null,
   });
@@ -366,6 +366,20 @@ describe("confirmed workflow dispatch handoff", () => {
     expect(() => workflowDispatchDefinition(confirmed)).toThrow(WorkflowDispatchUnsupported);
   });
 
+  it.each(["confirmed", "current"])(
+    "refuses a capability owner in the %s organization",
+    (target) => {
+      const confirmed = version();
+      const current = structuredClone(confirmed.teamGraph!);
+      Object.assign((target === "confirmed" ? confirmed.teamGraph! : current).nodes[0]!, {
+        type: "capability",
+      });
+      expect(() => workflowDispatchDefinition(confirmed, current)).toThrow(
+        expect.objectContaining({ _tag: "WorkflowDispatchUnsupported", stepId: "first" }),
+      );
+    },
+  );
+
   it("pins the current reviewer's stable identity and owner node for the review panel", () => {
     const confirmed = reviewedVersion();
     const current = structuredClone(confirmed.teamGraph!);
@@ -448,6 +462,37 @@ describe("confirmed workflow dispatch handoff", () => {
       { kind: "tool", value: "无工具", stepId: "third" },
     ]);
   });
+
+  it.each([{ allowedTools: [] }, {}])(
+    "preserves legacy no-tools policies $allowedTools even after the organization opts into defaults",
+    (policy) => {
+      const confirmed = unconstrainedVersion();
+      Object.assign(confirmed.teamGraph!.nodes[0]!, { tools: "无工具", ...policy });
+      if (!("allowedTools" in policy)) delete confirmed.teamGraph!.nodes[0]!.allowedTools;
+      const before = structuredClone(confirmed);
+      const current = structuredClone(confirmed.teamGraph!);
+      Object.assign(current.nodes[0]!, { tools: "", allowedTools: null });
+      expect(workflowDispatchDefinition(confirmed, current).snapshot.hardLimits).toEqual([
+        { kind: "tool", value: "无工具", stepId: "first" },
+        { kind: "tool", value: "无工具", stepId: "second" },
+        { kind: "tool", value: "无工具", stepId: "third" },
+      ]);
+      expect(confirmed).toEqual(before);
+    },
+  );
+
+  it.each([{ allowedTools: [] }, { allowedTools: [""] }])(
+    "does not discard an explicit empty allowlist $allowedTools behind a blank display label",
+    (policy) => {
+      const confirmed = unconstrainedVersion();
+      Object.assign(confirmed.teamGraph!.nodes[0]!, policy);
+      expect(workflowDispatchDefinition(confirmed).snapshot.hardLimits).toEqual([
+        { kind: "tool", value: "无工具", stepId: "first" },
+        { kind: "tool", value: "无工具", stepId: "second" },
+        { kind: "tool", value: "无工具", stepId: "third" },
+      ]);
+    },
+  );
 
   it("does not infer unlimited tokens from a large legacy numeric limit alone", () => {
     const confirmed = unconstrainedVersion();
@@ -543,7 +588,7 @@ describe("confirmed workflow dispatch handoff", () => {
   it("retains confirmed limits when the current organization relaxes its policies", () => {
     const confirmed = version();
     const current = structuredClone(confirmed.teamGraph!);
-    Object.assign(current.nodes[0]!, { tokenLimit: null, allowedTools: [], allowedModels: [] });
+    Object.assign(current.nodes[0]!, { tokenLimit: null, allowedTools: null, allowedModels: [] });
     expect(workflowDispatchDefinition(confirmed, current).snapshot.hardLimits).toEqual(
       workflowDispatchDefinition(confirmed).snapshot.hardLimits,
     );

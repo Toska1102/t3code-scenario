@@ -4,6 +4,34 @@ import { parseOrganizationYaml, serializeOrganizationYaml } from "./organization
 import { boardOrganization } from "../../../workbench-core/src/teams/organization/organization.fixture.ts";
 
 describe("Organization YAML round trip (story 13)", () => {
+  it.each([{ tools: null }, { tools: [] }, { tools: ["read"] }])(
+    "round trips tool policy $tools without changing the source or exporting bindings",
+    ({ tools }) => {
+      const org = boardOrganization();
+      org.nodes[0]!.tools = tools;
+      const before = structuredClone(org);
+      const yaml = serializeOrganizationYaml(org, { name: "Team", description: "" });
+      const parsed = parseOrganizationYaml(yaml);
+      expect(parsed.ok).toBe(true);
+      if (!parsed.ok) return;
+      expect(parsed.organization.nodes[0]!.tools).toEqual(tools);
+      expect(org).toEqual(before);
+      expect(yaml).not.toContain("assignee");
+    },
+  );
+
+  it("imports omitted legacy tools as no tools, never provider defaults", () => {
+    const parsed = parseOrganizationYaml(
+      stringify({
+        formatVersion: 1,
+        team: { name: "Legacy" },
+        rootNodeId: "root",
+        nodes: [{ id: "root", name: "Root", type: "role", parentIds: [] }],
+      }),
+    );
+    expect(parsed).toMatchObject({ ok: true, organization: { nodes: [{ tools: [] }] } });
+  });
+
   it("exports structure, rules and constraints with a format version", () => {
     const org = boardOrganization();
     org.nodes.find((n) => n.id === "recruit")!.reviewRules = [

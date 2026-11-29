@@ -2,52 +2,54 @@ import * as NodeAssert from "node:assert/strict";
 import * as NodeCrypto from "node:crypto";
 import * as NodeTimersPromises from "node:timers/promises";
 
-export async function verifyManualDispatch({ page, origin, base, projectId, model, reviewerId }) {
+export async function verifyManualDispatch({ page, origin, base, projectId, orgUrl, model, reviewerId }) {
   const workflows = `${base}/projects/${projectId}/workflows`;
   const request = page.request;
-  const created = await request.post(workflows, {
-    data: {
-      submissionKey: NodeCrypto.randomUUID(),
-      description: "Prepare a receipt for a reference number.",
-      materials: [],
-    },
-  });
-  NodeAssert.ok(created.ok(), `Create draft returned ${created.status()}`);
-  const { value: draft } = await created.json();
-  const version = await request.post(`${workflows}/${draft.id}/confirm`, {
-    data: {
-      draft: {
-        ...draft,
-        name: "编号回执",
-        deliverable: "编号回执",
-        memberIds: reviewerId ? ["root", "reviewer"] : ["root"],
-        inputFields: [
-          {
-            key: "reference",
-            label: "回执编号",
-            kind: "shortText",
-            description: "",
-            required: true,
-          },
-        ],
-        steps: [
-          {
-            id: "receipt",
-            title: "生成回执",
-            mode: "execution",
-            ownerId: "root",
-            dependsOn: [],
-            position: { x: 0, y: 0 },
-            config: {
-              prompt: "Return the supplied reference verbatim in a short receipt.",
-              inputRefs: [{ kind: "dispatch", fieldKey: "reference" }],
-              outputKey: "receipt",
-              outputLabel: "编号回执",
-              tools: "",
-              tokens: Number.MAX_SAFE_INTEGER,
-              model,
+  const createConfirmed = async (policy = {}) => {
+    const created = await request.post(workflows, {
+      data: {
+        submissionKey: NodeCrypto.randomUUID(),
+        description: "Prepare a receipt for a reference number.",
+        materials: [],
+      },
+    });
+    NodeAssert.ok(created.ok(), `Create draft returned ${created.status()}`);
+    const { value: draft } = await created.json();
+    const version = await request.post(`${workflows}/${draft.id}/confirm`, {
+      data: {
+        draft: {
+          ...draft,
+          name: "编号回执",
+          deliverable: "编号回执",
+          memberIds: reviewerId ? ["root", "reviewer"] : ["root"],
+          inputFields: [
+            {
+              key: "reference",
+              label: "回执编号",
+              kind: "shortText",
+              description: "",
+              required: true,
             },
-          },
+          ],
+          steps: [
+            {
+              id: "receipt",
+              title: "生成回执",
+              mode: "execution",
+              ownerId: "root",
+              dependsOn: [],
+              position: { x: 0, y: 0 },
+              config: {
+                prompt: "Return the supplied reference verbatim in a short receipt.",
+                inputRefs: [{ kind: "dispatch", fieldKey: "reference" }],
+                outputKey: "receipt",
+                outputLabel: "编号回执",
+                tools: "",
+                tokens: Number.MAX_SAFE_INTEGER,
+                model,
+                ...policy,
+              },
+            },
           ...(reviewerId
             ? [
                 {
@@ -69,21 +71,28 @@ export async function verifyManualDispatch({ page, origin, base, projectId, mode
                 },
               ]
             : []),
-        ],
+          ],
+        },
       },
-    },
-  });
-  const confirmed = await version.json();
-  NodeAssert.ok(
-    confirmed.ok,
-    `Confirmation failed: ${confirmed.problems?.map((issue) => issue.code).join(",")}`,
-  );
-  const dispatch = `${workflows}/${draft.id}/versions/1/dispatch`;
+    });
+    const confirmed = await version.json();
+    NodeAssert.ok(
+      confirmed.ok,
+      `Confirmation failed: ${confirmed.problems?.map((issue) => issue.code).join(",")}`,
+    );
+    return {
+      dispatch: `${workflows}/${draft.id}/versions/1/dispatch`,
+      route: `${origin}/#/projects/${projectId}/workflows/${draft.id}/versions/1/dispatch`,
+      detail: `${workflows}/${draft.id}/versions/1`,
+    };
+  };
+  const { dispatch, route } = await createConfirmed();
   const taskIds = new Set();
   const runIds = new Set();
+  const savedResults = [];
   for (let index = 0; index < 2; index++) {
     const marker = NodeCrypto.randomUUID();
-    await page.goto(`${origin}/#/projects/${projectId}/workflows/${draft.id}/versions/1/dispatch`);
+    await page.goto(route);
     await page.getByRole("textbox", { name: /回执编号/ }).fill(marker);
     const accepted = page.waitForResponse(
       (response) => response.url() === dispatch && response.request().method() === "POST",
@@ -99,7 +108,6 @@ export async function verifyManualDispatch({ page, origin, base, projectId, mode
     taskIds.add(receipt.taskId);
     runIds.add(receipt.runId);
     await page.waitForURL((url) => url.hash.endsWith(`/tasks/${receipt.taskId}`));
-    await page.getByText("运行进度 · AgentTrail", { exact: true }).waitFor();
     if (reviewerId) {
       const decision = (label) =>
         Promise.all([
@@ -121,7 +129,7 @@ export async function verifyManualDispatch({ page, origin, base, projectId, mode
       }
       await decision("通过");
       const review = await (await request.get(`${base}/tasks/${receipt.taskId}/review`)).json();
-      const approved = review.reviews.find((record) => record.status === "approved");
+      const approved = review.task.reviews.find((record) => record.status === "approved");
       NodeAssert.equal(approved?.decidedByActorId, reviewerId);
       NodeAssert.equal(approved?.attempt, index === 0 ? 2 : 1);
     }
@@ -143,10 +151,65 @@ export async function verifyManualDispatch({ page, origin, base, projectId, mode
     NodeAssert.ok(JSON.stringify(result.receipt).includes(marker));
     await page.reload();
     NodeAssert.deepEqual((await (await request.get(resultUrl)).json()).receipt, result.receipt);
+    savedResults.push({ url: resultUrl, receipt: result.receipt });
   }
   NodeAssert.equal(taskIds.size, 2);
   NodeAssert.equal(runIds.size, 2);
   console.log(
     "PASS first dispatch and redispatch of one confirmed version produced two durable, independent receipts",
+  );
+  const defaults = await (await request.get(orgUrl)).json();
+  NodeAssert.ok(
+    defaults.organization.nodes.every((node) => node.tools === null && node.tokenLimit === null),
+  );
+  const saveOrganization = async (organization) => {
+    const current = await (await request.get(orgUrl)).json();
+    const saved = await request.put(orgUrl, {
+      data: { team: current.team, expectedRevision: current.revision, organization },
+    });
+    NodeAssert.equal(saved.status(), 200);
+    NodeAssert.deepEqual((await (await request.get(orgUrl)).json()).organization, organization);
+  };
+  for (const { constraint, policy } of [
+    { constraint: { tools: [] }, policy: { tools: "无工具" } },
+    { constraint: { tools: ["read"] }, policy: { tools: "read" } },
+    { constraint: { tokenLimit: 8000 }, policy: { tokens: 4000 } },
+  ]) {
+    let pinned;
+    try {
+      await saveOrganization({
+        ...defaults.organization,
+        nodes: defaults.organization.nodes.map((node) =>
+          node.id === "root" ? { ...node, ...constraint } : node,
+        ),
+      });
+      pinned = await createConfirmed(policy);
+    } finally {
+      await saveOrganization(defaults.organization);
+    }
+    const before = await (await request.get(pinned.detail)).json();
+    await page.goto(pinned.route);
+    await page
+      .getByRole("textbox", { name: /回执编号/ })
+      .fill("must refuse without a provider turn");
+    const refused = page.waitForResponse(
+      (response) => response.url() === pinned.dispatch && response.request().method() === "POST",
+    );
+    await page.getByRole("button", { name: "派发并运行" }).click();
+    const response = await refused;
+    const body = await response.json();
+    NodeAssert.equal(response.status(), 422);
+    NodeAssert.match(body.error.message, /enforce|token|tool/i);
+    NodeAssert.ok(!body.taskId && !body.runId);
+    await page
+      .getByRole("alert")
+      .filter({ hasText: /enforce|token|tool/i })
+      .waitFor();
+    NodeAssert.deepEqual(await (await request.get(pinned.detail)).json(), before);
+  }
+  for (const saved of savedResults)
+    NodeAssert.deepEqual((await (await request.get(saved.url)).json()).receipt, saved.receipt);
+  console.log(
+    "PASS pinned no-tools, nonempty allowlist and token cap refuse after current organization opts into defaults; saved results and versions stay unchanged",
   );
 }

@@ -94,7 +94,7 @@ try {
     parentIds: id === "root" ? [] : ["root"],
     assignee: { kind: "agent", instanceId: selected.instanceId },
     reviewRules: [],
-    tools: [],
+    tools: null,
     models: [model.id],
     tokenLimit: null,
     prompt:
@@ -109,7 +109,7 @@ try {
   if (recoveryPath) {
     const audit = new NodeSqlite.DatabaseSync(recoveryPath, { readOnly: true });
     try {
-      for (const constraint of [{ tools: ["read"] }, { tokenLimit: 8000 }]) {
+      for (const constraint of [{ tools: [] }, { tools: ["read"] }, { tokenLimit: 8000 }]) {
         const update = await api.put(orgUrl, {
           data: {
             team: stored.team,
@@ -179,6 +179,7 @@ try {
       base,
       projectId: project.id,
       model: model.id,
+      orgUrl,
       reviewerId,
     });
   }
