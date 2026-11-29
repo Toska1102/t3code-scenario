@@ -105,7 +105,8 @@ export const checkDispatch = (options: {
       problem: "The snapshot has no steps to run.",
     });
   }
-  const reviews = options.snapshot.reviews ?? (options.snapshot.review ? [options.snapshot.review] : []);
+  const reviews =
+    options.snapshot.reviews ?? (options.snapshot.review ? [options.snapshot.review] : []);
   const nodes = [
     ...options.snapshot.steps,
     ...reviews.map((review) => ({

@@ -70,7 +70,14 @@ const immediateAgents = () => {
     },
     interrupt: () => Effect.succeed("ended" as const),
   });
-  return { service, prompts, materials, setFailure: (error?: WorkflowAgentError) => { failure = error; } };
+  return {
+    service,
+    prompts,
+    materials,
+    setFailure: (error?: WorkflowAgentError) => {
+      failure = error;
+    },
+  };
 };
 
 // The executor never touches the forge; the engine only needs the service to exist.
@@ -184,13 +191,12 @@ const harness = Effect.fnUntraced(function* (
 const ended = (run: { readonly status: string }) =>
   run.status !== "running" && run.status !== "waiting";
 
-it.effect(
-  "a paused provider step stays recoverable and completes after resume",
-  () =>
-    Effect.gen(function* () {
-      const { boot, store, agents } = yield* harness();
-      agents.setFailure(new WorkflowAgentError({ reason: "Provider disconnected" }));
-      yield* boot(Effect.gen(function* () {
+it.effect("a paused provider step stays recoverable and completes after resume", () =>
+  Effect.gen(function* () {
+    const { boot, store, agents } = yield* harness();
+    agents.setFailure(new WorkflowAgentError({ reason: "Provider disconnected" }));
+    yield* boot(
+      Effect.gen(function* () {
         const workbench = yield* WorkbenchDispatch;
         const workflows = yield* Workflows.Workflows;
         const dispatched = yield* workbench.dispatch({
@@ -207,8 +213,9 @@ it.effect(
         yield* workflows.waitFor(dispatched.runId!, (run) => run.status === "completed");
         yield* workbench.recover();
         assert.equal((yield* store.get(dispatched.task.taskId)).status, "completed");
-      }));
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
 it.effect(
@@ -703,16 +710,26 @@ it.effect(
             },
           );
           const nextReview = `${waitName}/attempt/2`;
-          const returned = yield* workflows.waitFor(second.runId!, (run) => run.detail === nextReview || ended(run));
+          const returned = yield* workflows.waitFor(
+            second.runId!,
+            (run) => run.detail === nextReview || ended(run),
+          );
           assert.equal(returned.status, "waiting");
           assert.isNull(returned.result);
           yield* workbench.recover();
           assert.equal((yield* store.get(second.task.taskId)).status, "launched");
           assert.isUndefined(yield* store.result(second.task.taskId));
-          const history = (yield* workflows.get(second.runId!)).steps.find((step) => step.name === waitName)!;
+          const history = (yield* workflows.get(second.runId!)).steps.find(
+            (step) => step.name === waitName,
+          )!;
           assert.include(JSON.stringify(history.result), "漏了实习项");
           assert.include(JSON.stringify(history.result), "HR 总督");
-          yield* workflows.answer(second.runId!, nextReview, { choice: "approve" }, { label: "HR 总督" });
+          yield* workflows.answer(
+            second.runId!,
+            nextReview,
+            { choice: "approve" },
+            { label: "HR 总督" },
+          );
           assert.equal((yield* workflows.waitFor(second.runId!, ended)).status, "completed");
           yield* workbench.recover();
           assert.equal((yield* store.get(second.task.taskId)).status, "completed");

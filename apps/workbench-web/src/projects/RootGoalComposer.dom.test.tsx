@@ -22,7 +22,7 @@ it("retains clarification attachments across upload retry, removal, reload and m
   sessionStorage.clear();
   const uploads: string[] = [];
   const messages: Record<string, unknown>[] = [];
-  using fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+  using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     if (String(input).endsWith("/materials")) {
       uploads.push(new Headers(init?.headers).get("idempotency-key")!);
       if (uploads.length === 1)
@@ -89,7 +89,7 @@ it("keeps valid uploads after validation rejection and clears them only after an
   const messages: Record<string, unknown>[] = [];
   let uploads = 0;
   const onSent = vi.fn();
-  using fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+  using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     if (String(input).endsWith("/materials")) {
       uploads += 1;
       return Response.json({ material: { materialId: "wbmat-valid" } });
@@ -146,7 +146,7 @@ it("does not submit an upload in flight or more than twenty selected receipts", 
   });
   let uploads = 0;
   const submissions: Record<string, unknown>[] = [];
-  using fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+  using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     if (String(input).endsWith("/materials")) {
       uploads += 1;
       return uploads === 1

@@ -66,6 +66,7 @@ export class WorkbenchGoals extends Context.Service<
   }
 >()("t3/workbench/WorkbenchGoals") {}
 
+const isMaterialIds = Schema.is(WorkbenchGoalMaterialIds);
 const isGoalError = Schema.is(GoalError);
 const storageFailure = (cause: unknown) =>
   isGoalError(cause)
@@ -128,7 +129,7 @@ const make = Effect.gen(function* () {
     actor: string,
     materialIds: readonly string[],
   ) {
-    if (!Schema.is(WorkbenchGoalMaterialIds)(materialIds))
+    if (!isMaterialIds(materialIds))
       return yield* invalid("Attach at most 20 valid file receipts to a goal.");
     yield* files
       .reserve({
@@ -724,7 +725,7 @@ const make = Effect.gen(function* () {
         const materialIds = [
           ...new Set([...(task.materialIds ?? []), ...(input.materialIds ?? [])]),
         ];
-        if (!Schema.is(WorkbenchGoalMaterialIds)(materialIds))
+        if (!isMaterialIds(materialIds))
           return yield* invalid("Attach at most 20 files to a goal conversation.");
         yield* reserve(projectId, taskId, actor, materialIds);
       }
@@ -746,7 +747,7 @@ const make = Effect.gen(function* () {
           const materialIds = [
             ...new Set([...(state.materialIds ?? []), ...(input.materialIds ?? [])]),
           ];
-          if (!Schema.is(WorkbenchGoalMaterialIds)(materialIds))
+          if (!isMaterialIds(materialIds))
             throw invalid("Attach at most 20 files to a goal conversation.");
           if (materialIds.length) state.materialIds = materialIds;
           state.messages.push({

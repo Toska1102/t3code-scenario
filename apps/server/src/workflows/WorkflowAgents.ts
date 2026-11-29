@@ -30,7 +30,11 @@ export type WorkflowProviderIssue = typeof WorkflowProviderIssue.Type;
 
 export class WorkflowAgentError extends Schema.TaggedError<WorkflowAgentError>()(
   "WorkflowAgentError",
-  { reason: Schema.String, issues: Schema.optional(Schema.Array(WorkflowProviderIssue)), cause: Schema.optional(Schema.Unknown) },
+  {
+    reason: Schema.String,
+    issues: Schema.optional(Schema.Array(WorkflowProviderIssue)),
+    cause: Schema.optional(Schema.Unknown),
+  },
 ) {
   override get message(): string {
     return this.reason;

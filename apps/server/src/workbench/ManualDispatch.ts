@@ -52,6 +52,10 @@ export class ManualDispatch extends Context.Service<
   }
 >()("t3/workbench/ManualDispatch") {}
 
+const isWorkflowScopeError = Schema.is(WorkflowScopeError);
+const isWorkflowDispatchUnsupported = Schema.is(WorkflowDispatchUnsupported);
+const isManualDispatchRequest = Schema.is(ManualDispatchRequest);
+
 const invalid = (message: string, stepId?: string, cause?: unknown) =>
   new ManualDispatchError({
     status: 422,
@@ -84,14 +88,14 @@ const make = Effect.gen(function* () {
     Effect.try({
       try: read,
       catch: (cause) =>
-        Schema.is(WorkflowScopeError)(cause)
+        isWorkflowScopeError(cause)
           ? new ManualDispatchError({
               status: 404,
               code: "workflow.notFound",
               message: cause.message,
               cause,
             })
-          : Schema.is(WorkflowDispatchUnsupported)(cause)
+          : isWorkflowDispatchUnsupported(cause)
             ? invalid(cause.message, cause.stepId, cause)
             : new ManualDispatchError({
                 status: 500,
@@ -125,7 +129,7 @@ const make = Effect.gen(function* () {
         !actor.trim() ||
         !Number.isSafeInteger(command.version) ||
         command.version < 1 ||
-        !Schema.is(ManualDispatchRequest)(command)
+        !isManualDispatchRequest(command)
       )
         return yield* new ManualDispatchError({
           status: 400,
@@ -280,16 +284,17 @@ const make = Effect.gen(function* () {
                 }),
               )
               .pipe(
-                Effect.catchTag("SqlError", (cause) =>
-                  Effect.fail(
-                    new ManualDispatchError({
-                      status: 500,
-                      code: "dispatch.storage.failed",
-                      message: "Dispatch was not registered. Retry the same request.",
-                      cause,
-                    }),
-                  ),
-                ),
+                Effect.catchTags({
+                  SqlError: (cause) =>
+                    Effect.fail(
+                      new ManualDispatchError({
+                        status: 500,
+                        code: "dispatch.storage.failed",
+                        message: "Dispatch was not registered. Retry the same request.",
+                        cause,
+                      }),
+                    ),
+                }),
               );
           });
       if (!registered.task.runId) yield* enabled;

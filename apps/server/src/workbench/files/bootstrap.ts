@@ -23,29 +23,30 @@ export const layerTasks = Layer.effect(
     return Files.WorkbenchFileTasks.of({
       get: Effect.fn("WorkbenchFileTasks.get")(function* (taskId) {
         const task = yield* store.get(taskId).pipe(
-          Effect.catchTag("WorkbenchTaskNotFoundError", () =>
-            Effect.try({
-              try: () => {
-                if (!goals) throw failed();
-                return goals.get(taskId);
-              },
-              catch: failed,
-            }).pipe(
-              Effect.map((goal) => ({
-                projectId: goal.projectId,
-                taskId,
-                runId: goal.taskId,
-                dispatchKey: goal.taskId,
-                submittedBy: goal.actor,
-                status:
-                  goal.status === "completed"
-                    ? ("completed" as const)
-                    : goal.status === "failed"
-                      ? ("failed" as const)
-                      : ("launched" as const),
-              })),
-            ),
-          ),
+          Effect.catchTags({
+            WorkbenchTaskNotFoundError: () =>
+              Effect.try({
+                try: () => {
+                  if (!goals) throw failed();
+                  return goals.get(taskId);
+                },
+                catch: failed,
+              }).pipe(
+                Effect.map((goal) => ({
+                  projectId: goal.projectId,
+                  taskId,
+                  runId: goal.taskId,
+                  dispatchKey: goal.taskId,
+                  submittedBy: goal.actor,
+                  status:
+                    goal.status === "completed"
+                      ? ("completed" as const)
+                      : goal.status === "failed"
+                        ? ("failed" as const)
+                        : ("launched" as const),
+                })),
+              ),
+          }),
         );
         return {
           projectId: task.projectId,

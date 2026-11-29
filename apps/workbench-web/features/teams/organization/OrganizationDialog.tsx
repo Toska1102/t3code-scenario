@@ -74,7 +74,6 @@ const COLORS = {
 const DEFAULT_TOOLS = ["读取文件", "写入文件", "执行命令", "网络检索"];
 const DEFAULT_MODELS = ["GPT-5.4", "Claude Sonnet 5.5", "Luna"];
 
-
 function assigneeLabel(
   node: OrgNode,
   people: PersonRef[],

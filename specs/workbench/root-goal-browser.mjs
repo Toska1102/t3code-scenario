@@ -81,7 +81,10 @@ try {
   }
   const orgUrl = `${base}/teams/${team.id}/organization`;
   const stored = await (await api.get(orgUrl)).json();
-  const attachmentCode = process.env.WORKBENCH_TEST_IMAGE === "1" ? String(NodeCrypto.randomInt(10_000_000, 100_000_000)) : null;
+  const attachmentCode =
+    process.env.WORKBENCH_TEST_IMAGE === "1"
+      ? String(NodeCrypto.randomInt(10_000_000, 100_000_000))
+      : null;
   const marker = { recruiting: NodeCrypto.randomUUID(), payroll: NodeCrypto.randomUUID() };
   const nodes = ["root", "recruiting", "payroll"].map((id) => ({
     id,
@@ -195,7 +198,14 @@ try {
       ctx.fillText(code, 32, 116);
       return canvas.toDataURL("image/png").split(",")[1];
     }, attachmentCode);
-    await page.locator('input[type="file"]').first().setInputFiles({name: "reference.png", mimeType: "image/png", buffer: Buffer.from(png, "base64")});
+    await page
+      .locator('input[type="file"]')
+      .first()
+      .setInputFiles({
+        name: "reference.png",
+        mimeType: "image/png",
+        buffer: Buffer.from(png, "base64"),
+      });
     await page.getByText("已附上", { exact: true }).first().waitFor();
   }
   const submitted = page.waitForResponse(
@@ -310,8 +320,15 @@ try {
     console.log("PASS payroll checkpoint recovery preserved recruiting output and attempt");
   }
   if (attachmentCode) {
-    for (const step of task.steps) NodeAssert.ok(step.output.includes(attachmentCode), "Leaf must read the code from PNG pixels");
-    NodeAssert.ok(task.result.text.includes(attachmentCode), "Formal result must preserve image evidence");
+    for (const step of task.steps)
+      NodeAssert.ok(
+        step.output.includes(attachmentCode),
+        "Leaf must read the code from PNG pixels",
+      );
+    NodeAssert.ok(
+      task.result.text.includes(attachmentCode),
+      "Formal result must preserve image evidence",
+    );
     console.log("PASS real leaf agents read the unique number from uploaded PNG pixels");
   }
   NodeAssert.equal(submissions, 1);

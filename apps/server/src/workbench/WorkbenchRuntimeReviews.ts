@@ -72,7 +72,9 @@ export const make = (
             (review) =>
               (review.stepId === stepId || review.stepId === `review/${stepId}`) &&
               review.attempt === attempt &&
-              (review.status === "approved" || review.status === "returned" || review.status === "invalidated"),
+              (review.status === "approved" ||
+                review.status === "returned" ||
+                review.status === "invalidated"),
           ),
       ),
     );
@@ -86,18 +88,28 @@ export const make = (
       const records = service.getTask(task.taskId)?.reviews ?? [];
       for (const record of records) {
         const review = reviews.find((candidate) => reviewIdOf(candidate) === record.stepId);
-        if (!review || (record.status !== "approved" && record.status !== "returned" && record.status !== "invalidated"))
+        if (
+          !review ||
+          (record.status !== "approved" &&
+            record.status !== "returned" &&
+            record.status !== "invalidated")
+        )
           continue;
         const wait = `review/${review.id ?? review.stepId}${record.attempt === 1 ? "" : `/attempt/${record.attempt}`}`;
         yield* workflows
           .signal(
             { runId: task.runId, wait },
             {
-              choice: record.status === "approved" ? "approve" : record.status === "invalidated" ? "rework" : `return:${record.returnToStepId}`,
+              choice:
+                record.status === "approved"
+                  ? "approve"
+                  : record.status === "invalidated"
+                    ? "rework"
+                    : `return:${record.returnToStepId}`,
               ...(record.reason === undefined ? {} : { reason: record.reason }),
             },
             {
-            id: `workbench-review:${task.taskId}:${record.stepId}:${record.attempt}`,
+              id: `workbench-review:${task.taskId}:${record.stepId}:${record.attempt}`,
               ...(record.decidedByActorId === undefined
                 ? {}
                 : { answeredBy: record.decidedByActorId }),

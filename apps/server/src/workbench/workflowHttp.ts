@@ -18,6 +18,9 @@ import {
 import * as WorkbenchWorkflows from "./WorkbenchWorkflows.ts";
 import * as ManualDispatch from "./ManualDispatch.ts";
 
+const decodeSubmission = Schema.decodeUnknownResult(ManualDispatchRequest, {
+  onExcessProperty: "error",
+});
 const json = (body: unknown, status = 200) =>
   HttpServerResponse.jsonUnsafe(body, { status, headers: { "cache-control": "no-store" } });
 const invalid = () =>
@@ -105,9 +108,7 @@ const handle = Effect.fn("workbench.workflows.http")(function* () {
           403,
         );
       if (url.search || !isRevision(Number(dispatchVersion[1]))) return invalid();
-      const decoded = Schema.decodeUnknownResult(ManualDispatchRequest, {
-        onExcessProperty: "error",
-      })(body);
+      const decoded = decodeSubmission(body);
       if (decoded._tag === "Failure") return invalid();
       const dispatcher = yield* Effect.serviceOption(ManualDispatch.ManualDispatch);
       if (Option.isNone(dispatcher))

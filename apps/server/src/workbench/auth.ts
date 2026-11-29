@@ -18,7 +18,10 @@ import {
   failEnvironmentScopeRequired,
 } from "../auth/http.ts";
 
-export class WorkbenchAdminScopes extends Context.Service<WorkbenchAdminScopes, readonly AuthEnvironmentScope[]>()("t3/workbench/auth/WorkbenchAdminScopes") {}
+export class WorkbenchAdminScopes extends Context.Service<
+  WorkbenchAdminScopes,
+  readonly AuthEnvironmentScope[]
+>()("t3/workbench/auth/WorkbenchAdminScopes") {}
 
 const authenticateAdmin = Effect.fn("WorkbenchAuth.authenticateAdmin")(function* (
   scopes: ReadonlyArray<AuthEnvironmentScope>,
@@ -39,7 +42,10 @@ const authenticateAdmin = Effect.fn("WorkbenchAuth.authenticateAdmin")(function*
   for (const scope of scopes) {
     if (!session.scopes.includes(scope)) return yield* failEnvironmentScopeRequired(scope);
   }
-  return { actor: WorkbenchActor.WorkbenchActor.of({ subject: session.subject }), scopes: session.scopes };
+  return {
+    actor: WorkbenchActor.WorkbenchActor.of({ subject: session.subject }),
+    scopes: session.scopes,
+  };
 });
 
 const layerAuthenticated = (scopes: ReadonlyArray<AuthEnvironmentScope>) =>
@@ -51,8 +57,11 @@ const layerAuthenticated = (scopes: ReadonlyArray<AuthEnvironmentScope>) =>
       }>()((httpEffect) =>
         authenticateAdmin(scopes).pipe(
           Effect.provideService(EnvironmentAuth.EnvironmentAuth, auth),
-          Effect.flatMap(({actor,scopes}) =>
-            httpEffect.pipe(Effect.provideService(WorkbenchActor.WorkbenchActor, actor), Effect.provideService(WorkbenchAdminScopes, scopes)),
+          Effect.flatMap(({ actor, scopes }) =>
+            httpEffect.pipe(
+              Effect.provideService(WorkbenchActor.WorkbenchActor, actor),
+              Effect.provideService(WorkbenchAdminScopes, scopes),
+            ),
           ),
           Effect.catchTags({
             EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,

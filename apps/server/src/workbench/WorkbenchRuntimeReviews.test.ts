@@ -1,4 +1,4 @@
-import { DatabaseSync } from "node:sqlite";
+import * as NodeSqlite from "node:sqlite";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -10,7 +10,7 @@ import { make } from "./WorkbenchRuntimeReviews.ts";
 it.effect("manual review DAGs gate joins and invalidate only dependent reviews on return", () =>
   Effect.gen(function* () {
     const database = yield* Effect.acquireRelease(
-      Effect.sync(() => new DatabaseSync(":memory:")),
+      Effect.sync(() => new NodeSqlite.DatabaseSync(":memory:")),
       (connection) => Effect.sync(() => connection.close()),
     );
     const service = createWorkbenchReviewService({
@@ -23,28 +23,88 @@ it.effect("manual review DAGs gate joins and invalidate only dependent reviews o
       teamId: "team",
       steps: [
         { id: "draft", name: "Draft", agentInstanceId: "fixture", model: "model", brief: "Draft" },
-        { id: "evidence", name: "Evidence", agentInstanceId: "fixture", model: "model", brief: "Evidence" },
-        { id: "publish", name: "Publish", agentInstanceId: "fixture", model: "model", brief: "Publish", dependsOn: ["editorial"] },
+        {
+          id: "evidence",
+          name: "Evidence",
+          agentInstanceId: "fixture",
+          model: "model",
+          brief: "Evidence",
+        },
+        {
+          id: "publish",
+          name: "Publish",
+          agentInstanceId: "fixture",
+          model: "model",
+          brief: "Publish",
+          dependsOn: ["editorial"],
+        },
       ],
       reviews: [
-        { id: "editorial", title: "Editorial", stepId: "draft", dependsOn: ["draft", "evidence"], reviewerId: "editor" },
-        { id: "legal", title: "Legal", stepId: "evidence", dependsOn: ["evidence"], reviewerId: "counsel" },
-        { id: "release", title: "Release", stepId: "publish", dependsOn: ["publish", "legal"], reviewerId: "releaser" },
+        {
+          id: "editorial",
+          title: "Editorial",
+          stepId: "draft",
+          dependsOn: ["draft", "evidence"],
+          reviewerId: "editor",
+        },
+        {
+          id: "legal",
+          title: "Legal",
+          stepId: "evidence",
+          dependsOn: ["evidence"],
+          reviewerId: "counsel",
+        },
+        {
+          id: "release",
+          title: "Release",
+          stepId: "publish",
+          dependsOn: ["publish", "legal"],
+          reviewerId: "releaser",
+        },
       ],
     });
     yield* runtime.ensure("dag-task", snapshot);
     yield* runtime.complete("dag-task", "draft", 1);
     expect(service.listOpenReviews()).toHaveLength(0);
     yield* runtime.complete("dag-task", "evidence", 1);
-    expect(service.listOpenReviews().map((review) => review.stepId).sort()).toEqual(["editorial", "legal"]);
-    service.decideReview({ taskId: "dag-task", stepId: "legal", attempt: 1, decision: "approve" }, { actorId: "deputy" });
-    service.decideReview({ taskId: "dag-task", stepId: "editorial", attempt: 1, decision: "return", returnToStepId: "draft", reason: "Correct the argument" }, { actorId: "editor" });
-    expect(Option.getOrThrow(yield* runtime.decision("dag-task", "editorial", 1)).status).toBe("returned");
-    expect(service.getTask("dag-task")?.stepRuns.legal).toMatchObject({ attempt: 1, status: "approved" });
-    expect(service.getTask("dag-task")?.stepRuns.publish).toMatchObject({ attempt: 2, status: "pending" });
+    expect(
+      service
+        .listOpenReviews()
+        .map((review) => review.stepId)
+        .sort(),
+    ).toEqual(["editorial", "legal"]);
+    service.decideReview(
+      { taskId: "dag-task", stepId: "legal", attempt: 1, decision: "approve" },
+      { actorId: "deputy" },
+    );
+    service.decideReview(
+      {
+        taskId: "dag-task",
+        stepId: "editorial",
+        attempt: 1,
+        decision: "return",
+        returnToStepId: "draft",
+        reason: "Correct the argument",
+      },
+      { actorId: "editor" },
+    );
+    expect(Option.getOrThrow(yield* runtime.decision("dag-task", "editorial", 1)).status).toBe(
+      "returned",
+    );
+    expect(service.getTask("dag-task")?.stepRuns.legal).toMatchObject({
+      attempt: 1,
+      status: "approved",
+    });
+    expect(service.getTask("dag-task")?.stepRuns.publish).toMatchObject({
+      attempt: 2,
+      status: "pending",
+    });
     yield* runtime.complete("dag-task", "draft", 1);
     yield* runtime.complete("dag-task", "draft", 2);
-    service.decideReview({ taskId: "dag-task", stepId: "editorial", attempt: 2, decision: "approve" }, { actorId: "editor" });
+    service.decideReview(
+      { taskId: "dag-task", stepId: "editorial", attempt: 2, decision: "approve" },
+      { actorId: "editor" },
+    );
     yield* runtime.complete("dag-task", "publish", 2);
     expect(service.listOpenReviews().map((review) => review.stepId)).toEqual(["release"]);
   }).pipe(Effect.scoped),
@@ -55,7 +115,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const database = yield* Effect.acquireRelease(
-        Effect.sync(() => new DatabaseSync(":memory:")),
+        Effect.sync(() => new NodeSqlite.DatabaseSync(":memory:")),
         (db) => Effect.sync(() => db.close()),
       );
       const service = createWorkbenchReviewService({
@@ -128,8 +188,11 @@ it.effect(
       });
       expect(service.getTask("task")?.stepRuns.draft).toMatchObject({ attempt: 2 });
       yield* runtime.ensure("task", snapshot);
-  yield* runtime.complete("task", "draft", 1);
-  expect(service.getTask("task")?.stepRuns.draft).toMatchObject({ attempt: 2, status: "pending" });
+      yield* runtime.complete("task", "draft", 1);
+      expect(service.getTask("task")?.stepRuns.draft).toMatchObject({
+        attempt: 2,
+        status: "pending",
+      });
       yield* runtime.complete("task", "draft", 2);
       yield* runtime.complete("task", "final", 2);
       expect(() =>

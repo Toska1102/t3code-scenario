@@ -18,7 +18,11 @@ import {
   SubmitWorkbenchGoal,
 } from "../../../../packages/contracts/src/workbenchGoals.ts";
 import * as ServerHttp from "../http.ts";
-import { layerAuthenticatedAdmin, layerAuthenticatedExecutionAdmin, WorkbenchAdminScopes } from "./auth.ts";
+import {
+  layerAuthenticatedAdmin,
+  layerAuthenticatedExecutionAdmin,
+  WorkbenchAdminScopes,
+} from "./auth.ts";
 import { failEnvironmentScopeRequired } from "../auth/http.ts";
 import { GoalError } from "./WorkbenchGoalStore.ts";
 import { WorkbenchGoals } from "./WorkbenchGoals.ts";

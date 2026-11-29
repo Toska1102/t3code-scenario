@@ -2,7 +2,12 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { DEFAULT_SERVER_SETTINGS, EnvironmentId, ServerProvider, type ChatAttachment } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  ServerProvider,
+  type ChatAttachment,
+} from "@t3tools/contracts";
 import { ProjectRepository } from "@t3tools/workbench-core";
 import { SqliteWorkbenchStore } from "@t3tools/workbench-adapters";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
