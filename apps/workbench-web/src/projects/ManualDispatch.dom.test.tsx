@@ -966,12 +966,12 @@ it.each(["envelope", "legacy scalar", "legacy field bindings"])(
         return Response.json({ id: "project-a", name: "招聘", teamId: null, workDirectory: null });
       if (path.endsWith("/versions"))
         return Response.json(
-          [1, 2].map((versionNumber) => ({ ...native.version, workflowId, versionNumber })),
+          [1, 2, 3].map((versionNumber) => ({ ...native.version, workflowId, versionNumber })),
         );
       if (path.endsWith("/form"))
         return Response.json({
           title: "材料",
-          fields: [{ id: path.includes("/1/") ? "drop" : "keep", label: "附件", kind: "file" }],
+          fields: [{ id: path.includes("/2/") ? "keep" : "drop", label: "附件", kind: "file" }],
         });
       if (path.endsWith("/activity")) return Response.json({ tasks: [], workflows: [] });
       if (path.endsWith("/materials") && init?.method === "POST") {
@@ -1032,6 +1032,17 @@ it.each(["envelope", "legacy scalar", "legacy field bindings"])(
     });
     await vi.waitFor(() => expect(screen.container.textContent).toContain("重试本次派发"));
     expect(released).toEqual([]);
+    await act(() => {
+      window.location.hash = `${base}/3/dispatch?fromVersion=1`;
+    });
+    await vi.waitFor(() =>
+      expect(screen.container.querySelectorAll(".text-success")).toHaveLength(2),
+    );
+    expect(screen.container.querySelector("fieldset")?.textContent).not.toContain("pending.txt");
+    await act(() => {
+      window.location.hash = `${base}/2/dispatch?fromVersion=1`;
+    });
+    await vi.waitFor(() => expect(screen.container.textContent).toContain("重试本次派发"));
     await act(() => screen.container.querySelector("form")!.requestSubmit());
     await vi.waitFor(() => expect(window.location.hash).toContain(`/tasks/${workflowId}`));
     expect(posts).toEqual([replay]);

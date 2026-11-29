@@ -11,6 +11,7 @@ import { useCopy } from "../i18n/LanguageProvider";
 import type { Translate } from "../i18n/runtime";
 import {
   createMaterialsDraftController,
+  type MaterialsDraftUploadItem,
   type StagedMaterial,
 } from "../files/materialsDraftController";
 import { createWorkbenchFilesClient } from "../files/filesClient";
@@ -88,6 +89,12 @@ function dispatchMaterialIds(submission: DispatchSubmission | undefined) {
         ...(submission.reuse?.materialIds ?? []),
       ]
     : [];
+}
+
+function pendingMaterialIds(keys: Iterable<string>) {
+  return new Set(
+    Array.from(keys).flatMap((key) => dispatchMaterialIds(pendingDispatches.read(key)?.submission)),
+  );
 }
 
 function historicalBindings(source: ManualDispatchSourceMaterials) {
@@ -435,22 +442,21 @@ function DispatchForm({
     const eligible = preview?.materials.map(({ materialId }) => materialId) ?? [];
     const canAutoAssign = form.fields.filter((field) => field.kind === "file").length === 1;
     const savedInput = pending && "draftRevision" in pending ? pending : undefined;
-    const previousPending =
-      previous && previous.storageKey !== storageKey
-        ? pendingDispatches.read(previous.storageKey)
-        : undefined;
-    // Direct navigation can bypass the locked version selector while another version is pending.
-    const protectedIds = new Set(dispatchMaterialIds(previousPending?.submission));
-    const isProtected = (controller: ReturnType<typeof createMaterialsDraftController>) =>
-      controller
-        .getState()
-        .items.some(({ materialId }) => materialId !== undefined && protectedIds.has(materialId));
+    // Direct navigation can bypass the locked version selector across several pending versions.
+    const protectedIds = pendingMaterialIds(
+      previous?.pendingKeys.filter((key) => key !== storageKey) ?? [],
+    );
     const materials = new Map(
       form.fields
         .filter((field) => field.kind === "file")
         .map((field) => {
-          const prior = matchingInputs.get(field.id)?.materials;
-          const current = prior && !isProtected(prior) ? prior : undefined;
+          const current = matchingInputs.get(field.id)?.materials;
+          if (!restored && current) {
+            for (const item of current.getState().items) {
+              if (item.materialId && protectedIds.has(item.materialId))
+                current.remove(item.localId);
+            }
+          }
           const staged = restored?.uploads[field.id];
           const primary = values[field.id];
           // Older submissions only identified the primary file. Replay the original payload, but
@@ -515,6 +521,11 @@ function DispatchForm({
     return next;
   });
   const materials = draft.materials;
+  function upload(item: MaterialsDraftUploadItem) {
+    const protectedReplacement =
+      item.previousMaterialId && pendingMaterialIds(draft.pendingKeys).has(item.previousMaterialId);
+    return files.upload(protectedReplacement ? { ...item, previousMaterialId: undefined } : item);
+  }
   const [locked, setLocked] = useState(Boolean(replayed));
   const first = !!preview;
   const loadActivity = useCallback(
@@ -615,9 +626,7 @@ function DispatchForm({
     };
     try {
       if (!submission.current) {
-        await Promise.all(
-          [...materials.values()].map((controller) => controller.upload(files.upload)),
-        );
+        await Promise.all([...materials.values()].map((controller) => controller.upload(upload)));
         if (controller.signal.aborted) return;
         const input = Object.fromEntries(
           Object.entries(values).filter(([id]) => form.fields.some((field) => field.id === id)),
@@ -743,10 +752,7 @@ function DispatchForm({
           )
             return;
         }
-        for (const key of pendingKeys) {
-          if (dispatchMaterialIds(pendingDispatches.read(key)?.submission).includes(materialId))
-            return;
-        }
+        if (pendingMaterialIds(pendingKeys).has(materialId)) return;
         releasedIds.add(materialId);
         await files.remove(materialId);
       };
@@ -1003,8 +1009,10 @@ function DispatchForm({
                 <MaterialsPanel
                   controller={materials.get(field.id)!}
                   label={`${field.label}${field.required ? " *" : ""}`}
-                  onUpload={files.upload}
-                  onRemoveUploaded={files.remove}
+                  onUpload={upload}
+                  onRemoveUploaded={async (id) => {
+                    if (!pendingMaterialIds(draft.pendingKeys).has(id)) await files.remove(id);
+                  }}
                   disabled={busy || locked}
                 />
               </section>
