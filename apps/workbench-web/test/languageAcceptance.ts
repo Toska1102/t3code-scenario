@@ -170,7 +170,10 @@ export const languageCommands = {
     });
     await page.getByLabel("语言", { exact: true }).selectOption("en");
     await editor.getByText("Draft saved.", { exact: false }).waitFor();
-    NodeAssert.match((await editor.getByRole("status").textContent()) ?? "", /Enter a deliverable\./);
+    NodeAssert.match(
+      (await editor.getByRole("status").textContent()) ?? "",
+      /Enter a deliverable\./,
+    );
     NodeAssert.equal(await fieldKind.locator("option:checked").textContent(), "Long text");
     NodeAssert.deepEqual(
       await page.evaluate((key) => JSON.parse(localStorage.getItem(key)!), storageKey),

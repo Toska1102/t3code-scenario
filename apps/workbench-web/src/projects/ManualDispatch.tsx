@@ -598,7 +598,9 @@ function DispatchForm({
             const historicalPrimary = previousMaterials?.fields[field.id];
             input[field.id] =
               newIds[0] ??
-              (historicalPrimary && reused.includes(historicalPrimary) ? historicalPrimary : ids[0]) ??
+              (historicalPrimary && reused.includes(historicalPrimary)
+                ? historicalPrimary
+                : ids[0]) ??
               "";
             if (ids.length) fieldMaterialIds.set(field.id, ids);
             uploads.set(field.id, staged);
@@ -612,7 +614,9 @@ function DispatchForm({
           input,
           ...(preview ? { draftRevision: preview.draftRevision } : {}),
           ...(materialIds.size ? { materialIds: [...materialIds] } : {}),
-          ...(fieldMaterialIds.size ? { fieldMaterialIds: Object.fromEntries(fieldMaterialIds) } : {}),
+          ...(fieldMaterialIds.size
+            ? { fieldMaterialIds: Object.fromEntries(fieldMaterialIds) }
+            : {}),
           ...(taskId && selected.length ? { reuse: { taskId, materialIds: selected } } : {}),
         };
         const rejected = drafts.get(draftKey)?.rejected;

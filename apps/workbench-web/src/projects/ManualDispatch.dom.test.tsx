@@ -601,8 +601,9 @@ it("switches confirmed versions, revises after refusal, and dispatches retained 
   const modal = () => screen.container.querySelector("dialog.product-dispatch-modal")!;
   const field = (name: string) => modal()?.querySelector<HTMLInputElement>(`input[name="${name}"]`);
   const submit = () => act(() => modal().querySelector("form")!.requestSubmit());
-  const historical = () =>
-    [...modal().querySelectorAll<HTMLLabelElement>('section[aria-label="历史材料"] label')];
+  const historical = () => [
+    ...modal().querySelectorAll<HTMLLabelElement>('section[aria-label="历史材料"] label'),
+  ];
   const previous = () => historical()[0]?.querySelector("input");
   await vi.waitFor(() => expect(historical()).toHaveLength(5));
   await vi.waitFor(() => expect(modal().textContent).toContain("版本 1 的任务"));
