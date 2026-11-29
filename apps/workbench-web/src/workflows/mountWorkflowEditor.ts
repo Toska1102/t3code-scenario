@@ -592,7 +592,11 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
         el("span", "wb-member-name", chip.name),
       );
       node.append(
-        el("span", "wb-member-tag", chip.autoIncluded ? t("自动带入", "Auto-included") : chip.agentLabel),
+        el(
+          "span",
+          "wb-member-tag",
+          chip.autoIncluded ? t("自动带入", "Auto-included") : chip.agentLabel,
+        ),
       );
       node.addEventListener("click", () => controller.toggleMember(chip.id));
       chips.append(node);
@@ -1222,7 +1226,8 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
         );
         if (!rule) return problem.message;
         const reviewer =
-          teamGraph.nodes.find((node) => node.id === rule.reviewerNodeId)?.name ?? rule.reviewerNodeId;
+          teamGraph.nodes.find((node) => node.id === rule.reviewerNodeId)?.name ??
+          rule.reviewerNodeId;
         return t(
           "「{reviewer}」的评审规则要求对这些步骤进行人工必审。",
           "The review rule for {reviewer} requires human review of these steps.",
@@ -1239,7 +1244,7 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
     const readOnly = state.draft.status === "confirmed";
     const error = state.lastError;
     const statusText = error
-      ? error instanceof LocalizedError
+      ? LocalizedError.is(error)
         ? error.messageFor(t)
         : error
       : readOnly
@@ -1249,7 +1254,10 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
           )
         : state.problems.length
           ? state.problems.map((problem) => problemLabel(state, problem)).join(" ")
-          : t("流程完整，可以确认或直接首次派发。", "The workflow is ready to confirm or dispatch.");
+          : t(
+              "流程完整，可以确认或直接首次派发。",
+              "The workflow is ready to confirm or dispatch.",
+            );
     const status = el(
       "p",
       `wb-footer-status${(!readOnly && state.problems.length) || state.lastError ? " has-problem" : ""}`,

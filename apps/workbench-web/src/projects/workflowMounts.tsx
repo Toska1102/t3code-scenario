@@ -242,7 +242,7 @@ function WorkflowEditorSession({
       <div ref={container} />
       {error && (
         <section role="alert">
-          {error instanceof LocalizedError ? error.messageFor(t) : error}{" "}
+          {LocalizedError.is(error) ? error.messageFor(t) : error}{" "}
           <button onClick={onRetry}>{t("重试", "Retry")}</button>
         </section>
       )}

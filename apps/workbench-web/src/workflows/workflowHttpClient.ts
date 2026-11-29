@@ -66,7 +66,7 @@ export function createWorkflowHttpClient(
       const error =
         typeof detail?.message === "string"
           ? new Error(detail.message)
-          : new LocalizedError((t) =>
+          : LocalizedError.make((t) =>
               t("工作流请求失败，请重试。", "Workflow request failed. Try again."),
             );
       throw Object.assign(error, { code: detail?.code });
@@ -114,7 +114,7 @@ export function createWorkflowHttpClient(
     startRevision: async (id, versionNumber) => {
       const revision = revisions.get(id);
       if (revision === undefined)
-        throw new LocalizedError((t) =>
+        throw LocalizedError.make((t) =>
           t(
             "请先读取工作流再编辑历史版本。",
             "Load the workflow before editing a historical version.",

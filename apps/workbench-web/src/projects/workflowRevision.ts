@@ -15,7 +15,7 @@ export async function startWorkflowRevision(
       { version, name: current.name },
     );
     if (!window.confirm(message))
-      throw new LocalizedError((t) => t("已保留当前草稿。", "The current draft was kept."), t);
+      throw LocalizedError.make((t) => t("已保留当前草稿。", "The current draft was kept."), t);
   }
   return client.startRevision(workflowId, version);
 }

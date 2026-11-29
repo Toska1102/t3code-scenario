@@ -1,5 +1,3 @@
-import * as Data from "effect/Data";
-
 export type Translate = (
   chinese: string,
   english: string,
@@ -9,16 +7,20 @@ export type Translate = (
 export const nativeCopy: Translate = (chinese, _english, values) =>
   chinese.replace(/\{(\w+)\}/g, (match, key) => String(values?.[key] ?? match));
 
-export class LocalizedError extends Data.TaggedError("LocalizedError")<{
-  readonly message: string;
-  readonly messageFor: (t: Translate) => string;
-}> {
-  constructor(messageFor: (t: Translate) => string, translate = nativeCopy) {
-    super({ message: messageFor(translate), messageFor });
-  }
+type ErrorMessage = (t: Translate) => string;
+export type LocalizedError = Error & { messageFor: ErrorMessage };
 
-  static from(cause: unknown, fallback: (t: Translate) => string): string | LocalizedError {
-    if (cause instanceof LocalizedError) return cause;
-    return cause instanceof Error ? cause.message : new LocalizedError(fallback);
-  }
-}
+export const LocalizedError = {
+  make(messageFor: ErrorMessage, translate = nativeCopy): LocalizedError {
+    return Object.assign(new Error(messageFor(translate)), { messageFor });
+  },
+  is(cause: unknown): cause is LocalizedError {
+    return (
+      cause instanceof Error && "messageFor" in cause && typeof cause.messageFor === "function"
+    );
+  },
+  from(cause: unknown, fallback: ErrorMessage): string | LocalizedError {
+    if (LocalizedError.is(cause)) return cause;
+    return cause instanceof Error ? cause.message : LocalizedError.make(fallback);
+  },
+};
