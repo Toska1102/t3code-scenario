@@ -2,9 +2,10 @@ import * as NodeSqlite from "node:sqlite";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Workflows from "../workflows/Workflows.ts";
 import { createWorkbenchReviewSqliteStore } from "../../../../packages/workbench-adapters/src/sqlite/workbenchReviewSqliteStore.ts";
 import { createWorkbenchReviewService } from "../../../../packages/workbench-core/src/tasks/workbenchReviewService.ts";
-import { ExecutionSnapshot } from "./WorkbenchSchema.ts";
+import { ExecutionSnapshot, WorkbenchTask } from "./WorkbenchSchema.ts";
 import { make } from "./WorkbenchRuntimeReviews.ts";
 
 it.effect("manual review DAGs gate joins and invalidate only dependent reviews on return", () =>
@@ -108,6 +109,100 @@ it.effect("manual review DAGs gate joins and invalidate only dependent reviews o
     yield* runtime.complete("dag-task", "publish", 2);
     expect(service.listOpenReviews().map((review) => review.stepId)).toEqual(["release"]);
   }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "recovery wakes exact durable review attempts including an invalidated parallel wait",
+  () =>
+    Effect.gen(function* () {
+      const database = yield* Effect.acquireRelease(
+        Effect.sync(() => new NodeSqlite.DatabaseSync(":memory:")),
+        (connection) => Effect.sync(() => connection.close()),
+      );
+      const service = createWorkbenchReviewService({
+        store: createWorkbenchReviewSqliteStore(database),
+      });
+      const snapshot = new ExecutionSnapshot({
+        workflowVersionId: "version",
+        projectId: "project",
+        teamId: "team",
+        steps: [
+          { id: "draft", name: "Draft", agentInstanceId: "agent", model: "model", brief: "Draft" },
+        ],
+        reviews: [
+          {
+            id: "editorial",
+            title: "Editorial",
+            stepId: "draft",
+            dependsOn: ["draft"],
+            reviewerId: "editor",
+          },
+          {
+            id: "legal",
+            title: "Legal",
+            stepId: "draft",
+            dependsOn: ["draft"],
+            reviewerId: "counsel",
+          },
+        ],
+      });
+      const task = new WorkbenchTask({
+        taskId: "task",
+        dispatchKey: "key",
+        projectId: "project",
+        teamId: "team",
+        workflowVersionId: "version",
+        executorName: "executor",
+        executorVersion: 1,
+        input: {},
+        snapshot,
+        status: "launched",
+        runId: "run",
+        createdAt: "now",
+        updatedAt: "now",
+      });
+      const runtime = make(service, Effect.succeed([task]));
+      yield* runtime.ensure(task.taskId, snapshot);
+      yield* runtime.complete(task.taskId, "draft", 1);
+      service.decideReview(
+        {
+          taskId: task.taskId,
+          stepId: "editorial",
+          attempt: 1,
+          decision: "return",
+          returnToStepId: "draft",
+          reason: "Correct evidence",
+        },
+        { actorId: "deputy" },
+      );
+      expect(Option.getOrThrow(yield* runtime.decision(task.taskId, "legal", 1)).status).toBe(
+        "invalidated",
+      );
+      const signals: Array<{ address: unknown; value: unknown; options: unknown }> = [];
+      const workflows = Workflows.Workflows.of({
+        ...Workflows.off,
+        signal: (address, value, options) =>
+          Effect.sync(() => {
+            signals.push({ address, value, options });
+            return "delivered" as const;
+          }),
+      });
+      yield* runtime.wakePending(workflows);
+      expect(signals).toEqual([
+        {
+          address: { runId: "run", wait: "review/editorial" },
+          value: { choice: "return:draft", reason: "Correct evidence" },
+          options: { id: "workbench-review:task:editorial:1", answeredBy: "deputy" },
+        },
+        {
+          address: { runId: "run", wait: "review/legal" },
+          value: { choice: "rework" },
+          options: { id: "workbench-review:task:legal:1" },
+        },
+      ]);
+      yield* runtime.wakePending(workflows);
+      expect(signals.slice(2)).toEqual(signals.slice(0, 2));
+    }).pipe(Effect.scoped),
 );
 
 it.effect(

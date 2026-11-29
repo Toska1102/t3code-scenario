@@ -176,11 +176,15 @@ const make = Effect.gen(function* () {
       };
     });
     const saved = yield* result(projectId, taskId);
-    const reviewStepId = record.snapshot.review?.stepId;
-    const review =
-      reviewStepId !== undefined &&
-      currentSteps.has(reviewStepId) &&
-      latestAttempt(detail?.steps, `review/${reviewStepId}`, "ask")?.status === "running";
+    const reviewIds = [
+      ...(record.snapshot.review ? [record.snapshot.review.stepId] : []),
+      ...(record.snapshot.reviews ?? []).flatMap((review) =>
+        review.id === undefined ? [] : [review.id],
+      ),
+    ];
+    const review = reviewIds.some(
+      (id) => latestAttempt(detail?.steps, `review/${id}`, "ask")?.status === "running",
+    );
     const failed =
       record.status === "failed" ||
       detail?.run.status === "paused" ||
@@ -217,14 +221,14 @@ const make = Effect.gen(function* () {
         reason: "AgentTrail 未连接；任务、T3 运行记录和评审仍可使用。",
       },
       activities: (detail?.steps ?? []).flatMap((step) => {
-        const stepId = record.snapshot.steps.find(
-          (candidate) =>
-            (step.kind === "agent" &&
-              attemptNumber(step.name, `step/${candidate.id}`) !== undefined) ||
-            (step.kind === "ask" &&
-              reviewStepId === candidate.id &&
-              attemptNumber(step.name, `review/${candidate.id}`) !== undefined),
-        )?.id;
+        const stepId =
+          step.kind === "ask"
+            ? reviewIds.find((id) => attemptNumber(step.name, `review/${id}`) !== undefined)
+            : step.kind === "agent"
+              ? record.snapshot.steps.find(
+                  (candidate) => attemptNumber(step.name, `step/${candidate.id}`) !== undefined,
+                )?.id
+              : undefined;
         return stepId === undefined
           ? []
           : [

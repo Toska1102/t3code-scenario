@@ -121,13 +121,14 @@ export const guardWorkbenchAgents = (
     ...service,
     start: Effect.fn("workbenchExecutor.checkStep")(function* (input) {
       if (input.origin.workflow === EXECUTOR_NAME) {
-        if (input.model === undefined)
+        const stepId = /^step\/([A-Za-z][A-Za-z0-9_-]*)(?:\/attempt\/[1-9]\d*)?$/.exec(input.origin.step)?.[1];
+        if (input.model === undefined || stepId === undefined)
           return yield* new WorkflowAgentError({
             reason: "A workbench step must pin its provider instance and model.",
           });
         yield* checkStep(
           new SnapshotStep({
-            id: input.origin.step,
+            id: stepId,
             name: input.title,
             agentInstanceId: input.model.instanceId,
             model: input.model.model,

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@effect/vitest";
 import { checkDispatch } from "./WorkbenchDispatch.ts";
 import { ExecutionSnapshot } from "./WorkbenchSchema.ts";
 
@@ -37,6 +37,18 @@ const gate = (value: ExecutionSnapshot) =>
   });
 
 describe("manual DAG dispatch structural gate", () => {
+  it("accepts a review-only workflow with a real intake review", () => {
+    const value = snapshot();
+    expect(
+      gate(
+        new ExecutionSnapshot({
+          ...value,
+          steps: [],
+          reviews: [{ ...value.reviews![0]!, stepId: "editorial", dependsOn: [] }],
+        }),
+      ),
+    ).toBeUndefined();
+  });
   it("accepts execution after a persisted review node", () => {
     expect(gate(snapshot())).toBeUndefined();
   });

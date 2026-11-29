@@ -72,6 +72,9 @@ const fingerprint = (command: Submission) =>
   });
 const submissionKey = (command: Submission, actor: string) =>
   `manual/${JSON.stringify([actor, command.projectId, command.workflowId, command.requestId])}`;
+const isWorkflowScopeError = Schema.is(WorkflowScopeError);
+const isWorkflowDispatchUnsupported = Schema.is(WorkflowDispatchUnsupported);
+const isManualDispatchRequest = Schema.is(ManualDispatchRequest);
 
 const make = Effect.gen(function* () {
   const { db } = yield* WorkflowDatabase;

@@ -468,6 +468,8 @@ const harness = Effect.fnUntraced(function* (
     otherActor,
     settingsOnly,
     reviseOrganization,
+    setProjectTeam: (teamId: string) =>
+      db.prepare("UPDATE workbench_projects SET team_id=? WHERE id='project'").run(teamId),
     switchProjectTeam: () => {
       db.exec(
         "INSERT INTO workbench_teams VALUES('replacement-team','replacement-team-request','Hiring','','now','now','admin','admin')",
@@ -916,9 +918,14 @@ it.live(
         expect(yield* server.store.unsettled).toEqual([]);
         expect(yield* server.workflows.list()).toEqual([]);
         expect(server.starts).toEqual([]);
+        const incompatible = yield* server.request({ requestId: "preflight-team", input });
+        expect(incompatible.status).toBe(422);
+        expect(yield* server.store.intents).toEqual([]);
+        expect(yield* server.workflows.list()).toEqual([]);
+        fixture.setProjectTeam("team");
         const accepted = yield* server.submit("preflight-team");
         expect((yield* server.store.get(accepted.taskId)).snapshot).toMatchObject({
-          teamId: "replacement-team",
+          teamId: "team",
           organizationRevision: 7,
         });
         expect(yield* server.workflows.list()).toHaveLength(1);
