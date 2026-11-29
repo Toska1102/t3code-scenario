@@ -1,8 +1,9 @@
-import { DatabaseSync } from "node:sqlite";
+import * as NodeSqlite from "node:sqlite";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
+import * as Fiber from "effect/Fiber";
 import * as Deferred from "effect/Deferred";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as FileSystem from "effect/FileSystem";
@@ -32,7 +33,7 @@ const node = (id: string, parentIds: string[]) => ({
 });
 
 const database = (filename = ":memory:") => {
-  const db = new DatabaseSync(filename);
+  const db = new NodeSqlite.DatabaseSync(filename);
   db.exec(`CREATE TABLE workbench_projects (id TEXT PRIMARY KEY, team_id TEXT, work_directory TEXT);
     INSERT INTO workbench_projects VALUES ('project-1','team-1','/tmp/workbench-goal-fixture');
     CREATE TABLE workbench_organization_revisions (team_id TEXT, revision INTEGER, snapshot TEXT);`);
@@ -99,7 +100,7 @@ const scriptedAgents = (
 };
 
 const withGoals = <Value, Error>(
-  db: DatabaseSync,
+  db: NodeSqlite.DatabaseSync,
   agents: WorkflowAgents["Service"],
   test: Effect.Effect<Value, Error, WorkbenchGoals | Scope.Scope>,
 ) =>
@@ -131,7 +132,7 @@ it.live(
         const folder = yield* fs.makeTempDirectoryScoped();
         const filename = path.join(folder, "state.sqlite");
         const db = database(filename);
-        const other = new DatabaseSync(filename);
+        const other = new NodeSqlite.DatabaseSync(filename);
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             other.close();
@@ -145,15 +146,15 @@ it.live(
           Effect.gen(function* () {
             const goals = yield* WorkbenchGoals;
             other.exec("BEGIN IMMEDIATE");
-            yield* Effect.forkScoped(
-              Effect.sleep("30 millis").pipe(
-                Effect.andThen(Effect.sync(() => other.exec("COMMIT"))),
-              ),
+            const pending = yield* Effect.forkScoped(
+              goals.submit("project-1", "admin", {
+                goal: "one goal",
+                requestId: "busy",
+              }),
+              { startImmediately: true },
             );
-            const receipt = yield* goals.submit("project-1", "admin", {
-              goal: "one goal",
-              requestId: "busy",
-            });
+            other.exec("COMMIT");
+            const receipt = yield* Fiber.join(pending);
             expect(receipt.taskId).toBeTruthy();
           }),
         );
@@ -268,7 +269,7 @@ it.effect(
           }),
         );
         db.close();
-        db = new DatabaseSync(filename);
+        db = new NodeSqlite.DatabaseSync(filename);
         interrupted = false;
         yield* withGoals(
           db,
@@ -498,39 +499,37 @@ it.effect("retries formal-result persistence without repeating successful agents
   }),
 );
 
-for (const [label, steps] of [
+it.effect.each([
   ["root assignment", [{ ...plannedStep("research"), nodeId: "root" }]],
   ["missing leaf", [{ ...plannedStep("research"), nodeId: "unknown" }]],
   ["dependency cycle", [plannedStep("research", ["draft"]), plannedStep("draft", ["research"])]],
   ["unknown dependency", [plannedStep("research", ["missing"])]],
   ["duplicate subtask", [plannedStep("research"), plannedStep("research")]],
-] as const) {
-  it.effect(`rejects a planner's ${label} before dispatching any leaf`, () =>
-    Effect.gen(function* () {
-      const db = database();
-      const agents = scriptedAgents(() =>
-        Effect.succeed({ message: "Plan", needsInput: false, steps }),
-      );
-      yield* withGoals(
-        db,
-        agents.service,
-        Effect.gen(function* () {
-          const goals = yield* WorkbenchGoals;
-          const { taskId } = yield* goals.submit("project-1", "admin", {
-            goal: "Invalid plan",
-            requestId: label,
-          });
-          yield* goals.awaitIdle(taskId);
-          expect(yield* goals.get("project-1", taskId)).toMatchObject({
-            status: "failed",
-            result: null,
-          });
-          expect(agents.calls.map((item) => item.origin.step)).toEqual(["plan"]);
-        }),
-      ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
-    }),
-  );
-}
+] as const)("rejects a planner's %s before dispatching any leaf", ([label, steps]) =>
+  Effect.gen(function* () {
+    const db = database();
+    const agents = scriptedAgents(() =>
+      Effect.succeed({ message: "Plan", needsInput: false, steps }),
+    );
+    yield* withGoals(
+      db,
+      agents.service,
+      Effect.gen(function* () {
+        const goals = yield* WorkbenchGoals;
+        const { taskId } = yield* goals.submit("project-1", "admin", {
+          goal: "Invalid plan",
+          requestId: label,
+        });
+        yield* goals.awaitIdle(taskId);
+        expect(yield* goals.get("project-1", taskId)).toMatchObject({
+          status: "failed",
+          result: null,
+        });
+        expect(agents.calls.map((item) => item.origin.step)).toEqual(["plan"]);
+      }),
+    ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+  }),
+);
 
 it.effect(
   "submits one durable goal and synthesizes a formal result through the T3 agent port",

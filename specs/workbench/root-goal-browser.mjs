@@ -1,37 +1,46 @@
-import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
-import { createRequire } from "node:module";
-import { setTimeout as delay } from "node:timers/promises";
+import * as NodeAssert from "node:assert/strict";
+import * as NodeSqlite from "node:sqlite";
+import * as NodeFS from "node:fs";
+import * as NodeCrypto from "node:crypto";
+import * as NodeModule from "node:module";
+import * as NodeTimersPromises from "node:timers/promises";
 
-const require = createRequire(import.meta.url);
+const require = NodeModule.createRequire(import.meta.url);
 const { chromium } = require(process.env.WORKBENCH_PLAYWRIGHT ?? "playwright");
 const origin = process.env.WORKBENCH_TEST_ORIGIN;
 const credential = process.env.WORKBENCH_TEST_CREDENTIAL;
-assert.ok(origin && credential);
+NodeAssert.ok(origin && credential);
+const recoveryPath = process.env.WORKBENCH_TEST_RECOVERY_DB;
+let recoveryDatabase;
 const browser = await chromium.launch();
 try {
   const page = await browser.newPage();
   const api = page.request;
-  assert.equal(
+  NodeAssert.equal(
     (await api.post(`${origin}/api/auth/browser-session`, { data: { credential } })).status(),
     200,
   );
   const base = `${origin}/api/workbench`;
   const teamReply = await api.post(`${base}/teams`, {
-    data: { requestId: randomUUID(), name: "目标验收团队" },
+    data: { requestId: NodeCrypto.randomUUID(), name: "目标验收团队" },
   });
-  assert.equal(teamReply.status(), 201);
+  NodeAssert.equal(teamReply.status(), 201);
   const team = await teamReply.json();
   const projectReply = await api.post(`${base}/projects`, {
-    data: { requestId: randomUUID(), teamId: team.id, name: "目标验收项目", workDirectory: null },
+    data: {
+      requestId: NodeCrypto.randomUUID(),
+      teamId: team.id,
+      name: "目标验收项目",
+      workDirectory: null,
+    },
   });
-  assert.equal(projectReply.status(), 201);
+  NodeAssert.equal(projectReply.status(), 201);
   const project = await projectReply.json();
   const provider = process.env.WORKBENCH_TEST_PROVIDER;
   let selected;
   for (let i = 0; i < 60 && !selected; i++) {
     const catalog = await api.get(`${base}/agents`);
-    assert.equal(catalog.status(), 200);
+    NodeAssert.equal(catalog.status(), 200);
     const { instances } = await catalog.json();
     const requested = instances.find((instance) => instance.provider === provider);
     if (
@@ -41,8 +50,11 @@ try {
     ) {
       const url = `${base}/agents/${encodeURIComponent(requested.instanceId)}`;
       if (!requested.enabled)
-        assert.equal((await api.post(`${url}/enabled`, { data: { enabled: true } })).status(), 200);
-      assert.equal((await api.post(`${url}/check`, { data: {} })).status(), 200);
+        NodeAssert.equal(
+          (await api.post(`${url}/enabled`, { data: { enabled: true } })).status(),
+          200,
+        );
+      NodeAssert.equal((await api.post(`${url}/check`, { data: {} })).status(), 200);
     }
     selected = instances.find(
       (instance) =>
@@ -50,9 +62,9 @@ try {
         (!provider || instance.provider === provider) &&
         instance.models.some((model) => model.verified),
     );
-    if (!selected) await delay(1000);
+    if (!selected) await NodeTimersPromises.setTimeout(1000);
   }
-  assert.ok(selected, `No verified model for ${provider ?? "any local provider"}`);
+  NodeAssert.ok(selected, `No verified model for ${provider ?? "any local provider"}`);
   const models = selected.models.filter((entry) => entry.verified);
   const model =
     models.find((entry) => entry.enabled && /haiku|mini|flash/i.test(entry.id)) ??
@@ -61,12 +73,12 @@ try {
     models[0];
   if (!model.enabled) {
     const url = `${base}/agents/${encodeURIComponent(selected.instanceId)}/models/${encodeURIComponent(model.id)}`;
-    assert.equal((await api.patch(url, { data: { enabled: true } })).status(), 200);
+    NodeAssert.equal((await api.patch(url, { data: { enabled: true } })).status(), 200);
   }
   const orgUrl = `${base}/teams/${team.id}/organization`;
   const stored = await (await api.get(orgUrl)).json();
-  const marker = { research: randomUUID(), budget: randomUUID() };
-  const nodes = ["root", "research", "budget"].map((id) => ({
+  const marker = { recruiting: NodeCrypto.randomUUID(), payroll: NodeCrypto.randomUUID() };
+  const nodes = ["root", "recruiting", "payroll"].map((id) => ({
     id,
     name: id,
     type: "role",
@@ -89,7 +101,18 @@ try {
       organization: { rootNodeId: "root", nodes },
     },
   });
-  assert.equal(saved.status(), 200);
+  NodeAssert.equal(saved.status(), 200);
+  if (recoveryPath) {
+    NodeAssert.ok(NodeFS.existsSync(recoveryPath), "Expected the isolated acceptance database");
+    recoveryDatabase = new NodeSqlite.DatabaseSync(recoveryPath);
+    recoveryDatabase.exec(`PRAGMA busy_timeout=5000;
+      CREATE TRIGGER acceptance_payroll_output BEFORE INSERT ON workbench_goal_activities
+      WHEN json_type(NEW.snapshot, '$.output') IS NOT NULL AND EXISTS (
+        SELECT 1 FROM workbench_goals g, json_each(g.snapshot, '$.steps') s
+        WHERE g.task_id=NEW.task_id AND json_extract(s.value,'$.nodeId')='payroll'
+        AND instr(NEW.activity_key, 'leaf/' || json_extract(s.value,'$.id') || '/')=1
+      ) BEGIN SELECT RAISE(FAIL, 'acceptance payroll checkpoint unavailable'); END`);
+  }
   const goalUrl = `${base}/projects/${project.id}/goals`;
   let submissions = 0;
   page.on("request", (request) => {
@@ -99,18 +122,18 @@ try {
   await page
     .getByRole("textbox", { name: "目标", exact: true })
     .fill(
-      "为虚构的招聘活动做一份简报。请 research 提出触达建议，budget 提出预算建议，根节点汇总两项建议并保留各自的证据编号。",
+      "制定虚构公司下季度招聘方案。请 recruiting 给出招聘渠道建议，payroll 独立给出薪酬预算建议，根节点汇总两项建议并保留各自的证据编号。",
     );
   const submitted = page.waitForResponse(
     (response) => response.url() === goalUrl && response.request().method() === "POST",
   );
   await page.getByRole("button", { name: "交给根节点", exact: true }).click();
   const response = await submitted;
-  assert.equal(response.status(), 200);
+  NodeAssert.equal(response.status(), 200);
   const { taskId } = await response.json();
   const taskUrl = `${goalUrl}/${taskId}`;
   await page.getByRole("heading", { name: "根节点会话" }).waitFor();
-  assert.equal(
+  NodeAssert.equal(
     await page
       .getByRole("region", { name: "子任务进度（只读）" })
       .locator("textarea,input")
@@ -118,32 +141,74 @@ try {
     0,
   );
   const override = await api.post(`${taskUrl}/messages`, {
-    data: { text: "继续", requestId: randomUUID(), nodeId: "budget" },
+    data: { text: "继续", requestId: NodeCrypto.randomUUID(), nodeId: "payroll" },
   });
-  assert.equal(override.status(), 400);
+  NodeAssert.equal(override.status(), 400);
   let task;
+  let retained;
+  let failedAttempt;
   const deadline = Date.now() + 600_000;
   do {
     task = await (await api.get(taskUrl)).json();
     if (task.status === "completed") break;
-    assert.ok(
+    if (recoveryDatabase && task.status === "failed" && !retained) {
+      NodeAssert.equal(task.result, null);
+      retained = task.steps.find((step) => step.nodeId === "recruiting");
+      const failed = task.steps.find((step) => step.nodeId === "payroll");
+      NodeAssert.equal(retained?.status, "succeeded");
+      NodeAssert.equal(failed?.status, "failed");
+      NodeAssert.ok(retained.output.includes(marker.recruiting));
+      failedAttempt = failed.attempt;
+      recoveryDatabase.exec("DROP TRIGGER acceptance_payroll_output");
+      const retry = page.waitForResponse(
+        (reply) => reply.url() === `${taskUrl}/messages` && reply.request().method() === "POST",
+      );
+      await page
+        .getByRole("textbox", { name: "发给根节点" })
+        .fill("请保留招聘建议，恢复薪酬分支并完成原任务。");
+      await page.getByRole("button", { name: "发送给根节点" }).click();
+      NodeAssert.equal((await retry).status(), 200);
+      await NodeTimersPromises.setTimeout(1500);
+      continue;
+    }
+    if (
+      retained &&
+      task.status === "failed" &&
+      task.steps.find((step) => step.nodeId === "payroll")?.attempt === failedAttempt
+    ) {
+      await NodeTimersPromises.setTimeout(1500);
+      continue;
+    }
+    NodeAssert.ok(
       !["failed", "waiting_review", "waiting_input"].includes(task.status),
       `Goal stopped in ${task.status}`,
     );
-    await delay(1500);
+    await NodeTimersPromises.setTimeout(1500);
   } while (Date.now() < deadline);
-  assert.equal(task.status, "completed");
-  assert.equal(submissions, 1);
-  assert.deepEqual(new Set(task.steps.map((step) => step.nodeId)), new Set(Object.keys(marker)));
+  NodeAssert.equal(task.status, "completed");
+  if (recoveryDatabase) {
+    NodeAssert.deepEqual(
+      task.steps.find((step) => step.nodeId === "recruiting"),
+      retained,
+    );
+    NodeAssert.ok(task.steps.find((step) => step.nodeId === "payroll").attempt > failedAttempt);
+    console.log("PASS payroll checkpoint recovery preserved recruiting output and attempt");
+  }
+  NodeAssert.equal(submissions, 1);
+  NodeAssert.deepEqual(
+    new Set(task.steps.map((step) => step.nodeId)),
+    new Set(Object.keys(marker)),
+  );
   for (const step of task.steps) {
-    assert.equal(step.status, "succeeded");
-    assert.ok(step.output.includes(marker[step.nodeId]));
-    assert.ok(task.result.text.includes(marker[step.nodeId]));
+    NodeAssert.equal(step.status, "succeeded");
+    NodeAssert.ok(step.output.includes(marker[step.nodeId]));
+    NodeAssert.ok(task.result.text.includes(marker[step.nodeId]));
   }
   await page.reload();
   await page.getByRole("link", { name: "打开正式交付物" }).click();
   const dialog = page.getByRole("dialog", { name: "正式交付物" });
-  for (const value of Object.values(marker)) assert.ok((await dialog.innerText()).includes(value));
+  for (const value of Object.values(marker))
+    NodeAssert.ok((await dialog.innerText()).includes(value));
   await dialog.getByRole("button", { name: "关闭" }).click();
   const followupUrl = `${taskUrl}/messages`;
   const sent = page.waitForResponse(
@@ -153,7 +218,7 @@ try {
     .getByRole("textbox", { name: "发给根节点" })
     .fill("请从刚才的正式结论中复述两项证据编号，保留完整编号。");
   await page.getByRole("button", { name: "发送给根节点" }).click();
-  assert.equal((await sent).status(), 200);
+  NodeAssert.equal((await sent).status(), 200);
   const history = page.getByRole("list", { name: "根节点与用户对话历史" });
   await history
     .getByText("请从刚才的正式结论中复述两项证据编号，保留完整编号。", { exact: true })
@@ -162,12 +227,13 @@ try {
   for (const value of Object.values(marker))
     await lastReply.getByText(value, { exact: false }).waitFor({ timeout: 180_000 });
   const continued = await (await api.get(taskUrl)).json();
-  assert.match(continued.conversation.at(-1).id, /^reply\//);
-  assert.deepEqual(continued.result, task.result);
-  assert.deepEqual(continued.steps, task.steps);
+  NodeAssert.match(continued.conversation.at(-1).id, /^reply\//);
+  NodeAssert.deepEqual(continued.result, task.result);
+  NodeAssert.deepEqual(continued.steps, task.steps);
   console.log(
     `PASS ${selected.provider}: browser goal, two leaf outputs, durable delivery and root follow-up recalling both outputs`,
   );
 } finally {
+  recoveryDatabase?.close();
   await browser.close();
 }

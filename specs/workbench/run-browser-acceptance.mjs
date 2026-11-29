@@ -85,6 +85,9 @@ try {
         ...process.env,
         WORKBENCH_PLAYWRIGHT: requireWeb.resolve("playwright"),
         WORKBENCH_TEST_ORIGIN: origin,
+        ...(process.argv.includes("--branch-recovery") && {
+          WORKBENCH_TEST_RECOVERY_DB: NodePath.join(state, "userdata", "statev2.sqlite"),
+        }),
         WORKBENCH_TEST_CREDENTIAL: credential,
       },
     },

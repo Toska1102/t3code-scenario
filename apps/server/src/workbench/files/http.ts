@@ -23,10 +23,10 @@ const CaptureBody = Schema.Struct({
   materialIds: Schema.Array(Schema.String).check(Schema.isMaxLength(20)),
 });
 
-const handle = (
-  operation: "list" | "upload" | "read" | "download" | "remove" | "capture" | "result" | "retry",
-) =>
-  Effect.gen(function* () {
+const handle = Effect.fn("WorkbenchFilesHttp.handle")(
+  function* (
+    operation: "list" | "upload" | "read" | "download" | "remove" | "capture" | "result" | "retry",
+  ) {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const auth = yield* EnvironmentAuth.EnvironmentAuth;
     const authenticated = yield* auth.authenticateHttpRequest(request).pipe(Effect.option);
@@ -118,8 +118,9 @@ const handle = (
         "content-security-policy": "sandbox; default-src 'none'",
       },
     });
-  }).pipe(
-    Effect.catchTag("WorkbenchFilesError", (error) =>
+  },
+  Effect.catchTags({
+    WorkbenchFilesError: (error) =>
       Effect.succeed(
         HttpServerResponse.jsonUnsafe(
           { error: { code: error.code, message: error.message } },
@@ -129,8 +130,8 @@ const handle = (
           },
         ),
       ),
-    ),
-  );
+  }),
+);
 
 export const layer = HttpRouter.addAll(
   Effect.gen(function* () {

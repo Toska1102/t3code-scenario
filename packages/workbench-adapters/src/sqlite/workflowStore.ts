@@ -1,4 +1,4 @@
-import type { DatabaseSync } from "node:sqlite";
+import type * as NodeSqlite from "node:sqlite";
 import * as Schema from "effect/Schema";
 import type {
   TeamGraphSnapshot,
@@ -25,7 +25,7 @@ export class WorkflowHistoryTooLarge extends Schema.TaggedError<WorkflowHistoryT
   { message: Schema.String },
 ) {}
 
-export function openSqliteWorkflowStore(db: DatabaseSync, projectId: string) {
+export function openSqliteWorkflowStore(db: NodeSqlite.DatabaseSync, projectId: string) {
   db.exec(`CREATE TABLE IF NOT EXISTS workbench_workflow_drafts (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES workbench_projects(id),
     revision INTEGER NOT NULL CHECK(revision > 0), snapshot TEXT NOT NULL

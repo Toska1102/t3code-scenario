@@ -39,19 +39,55 @@ function stageResume(store: ReturnType<typeof createWorkbenchMaterialStore>, nam
 describe("WorkbenchMaterialStore.stage", () => {
   it("rejects MIME mismatch and disguised binary content", () => {
     const { store } = openStore();
-    expect(() => store.stage({ scope: PROJECT, actor: ADMIN, file: { name: "resume.pdf", mimeType: "text/html", bytes: RESUME_BYTES } })).toThrow(WorkbenchMaterialValidationError);
-    expect(() => store.stage({ scope: PROJECT, actor: ADMIN, file: { name: "resume.pdf", mimeType: "application/pdf", bytes: new TextEncoder().encode("<html>not a PDF</html>") } })).toThrow(WorkbenchMaterialValidationError);
+    expect(() =>
+      store.stage({
+        scope: PROJECT,
+        actor: ADMIN,
+        file: { name: "resume.pdf", mimeType: "text/html", bytes: RESUME_BYTES },
+      }),
+    ).toThrow(WorkbenchMaterialValidationError);
+    expect(() =>
+      store.stage({
+        scope: PROJECT,
+        actor: ADMIN,
+        file: {
+          name: "resume.pdf",
+          mimeType: "application/pdf",
+          bytes: new TextEncoder().encode("<html>not a PDF</html>"),
+        },
+      }),
+    ).toThrow(WorkbenchMaterialValidationError);
   });
   it("retries an immutable upload after restart at the count limit, rejecting changed bytes and another owner", () => {
     const { root } = openStore();
-    const options = { storageRoot: root, limits: { maxMaterialsPerScope: 1 }, idGenerator: () => "wbmat-00000000-0000-4000-8000-000000000001" };
+    const options = {
+      storageRoot: root,
+      limits: { maxMaterialsPerScope: 1 },
+      idGenerator: () => "wbmat-00000000-0000-4000-8000-000000000001",
+    };
     const first = createWorkbenchMaterialStore(options);
     const material = stageResume(first);
     first.close();
     const next = createWorkbenchMaterialStore(options);
     expect(stageResume(next)).toEqual(material);
-    expect(() => next.stage({ scope: PROJECT, actor: ADMIN, file: { name: "简历.pdf", mimeType: "application/pdf", bytes: new TextEncoder().encode("%PDF-other") } })).toThrow();
-    expect(() => next.read({ scope: PROJECT, actor: { kind: "workbench-admin", userId: "user-2" }, materialId: material.materialId })).toThrow();
+    expect(() =>
+      next.stage({
+        scope: PROJECT,
+        actor: ADMIN,
+        file: {
+          name: "简历.pdf",
+          mimeType: "application/pdf",
+          bytes: new TextEncoder().encode("%PDF-other"),
+        },
+      }),
+    ).toThrow();
+    expect(() =>
+      next.read({
+        scope: PROJECT,
+        actor: { kind: "workbench-admin", userId: "user-2" },
+        materialId: material.materialId,
+      }),
+    ).toThrow();
   });
   it("requires a project identifier before writing material bytes", () => {
     const { root, store } = openStore();
@@ -146,8 +182,9 @@ describe("WorkbenchMaterialStore.read", () => {
     const staged = stageResume(store);
     const reopened = createWorkbenchMaterialStore({ storageRoot: root });
     expect(reopened.list(PROJECT, ADMIN)).toHaveLength(1);
-    expect(reopened.read({ scope: PROJECT, actor: ADMIN, materialId: staged.materialId }).bytes)
-      .toEqual(RESUME_BYTES);
+    expect(
+      reopened.read({ scope: PROJECT, actor: ADMIN, materialId: staged.materialId }).bytes,
+    ).toEqual(RESUME_BYTES);
   });
   it("returns bytes and metadata for authorized admins of the owning scope", () => {
     const { store } = openStore();
@@ -184,15 +221,39 @@ describe("WorkbenchMaterialStore.remove and replace", () => {
   it("keeps pinned task bytes after same-id replacement and draft removal across restart", () => {
     const { root, store } = openStore();
     const staged = stageResume(store);
-    store.pin({ scope: PROJECT, actor: ADMIN, taskId: "historical-task", materialIds: [staged.materialId] });
-    store.replace({ scope: PROJECT, actor: ADMIN, previousMaterialId: staged.materialId, stagedMaterialId: staged.materialId });
+    store.pin({
+      scope: PROJECT,
+      actor: ADMIN,
+      taskId: "historical-task",
+      materialIds: [staged.materialId],
+    });
+    store.replace({
+      scope: PROJECT,
+      actor: ADMIN,
+      previousMaterialId: staged.materialId,
+      stagedMaterialId: staged.materialId,
+    });
     expect(store.list(PROJECT, ADMIN)).toHaveLength(1);
     store.remove({ scope: PROJECT, actor: ADMIN, materialId: staged.materialId });
     store.close();
     const reopened = createWorkbenchMaterialStore({ storageRoot: root });
     expect(reopened.list(PROJECT, ADMIN)).toEqual([]);
-    expect(reopened.readForTask({ scope: PROJECT, actor: ADMIN, taskId: "historical-task", materialId: staged.materialId }).bytes).toEqual(RESUME_BYTES);
-    expect(() => reopened.readForTask({ scope: PROJECT, actor: ADMIN, taskId: "different-task", materialId: staged.materialId })).toThrow();
+    expect(
+      reopened.readForTask({
+        scope: PROJECT,
+        actor: ADMIN,
+        taskId: "historical-task",
+        materialId: staged.materialId,
+      }).bytes,
+    ).toEqual(RESUME_BYTES);
+    expect(() =>
+      reopened.readForTask({
+        scope: PROJECT,
+        actor: ADMIN,
+        taskId: "different-task",
+        materialId: staged.materialId,
+      }),
+    ).toThrow();
   });
   it("removes an individual material", () => {
     const { store } = openStore();
@@ -247,9 +308,17 @@ describe("WorkbenchMaterialStore.chat handoff", () => {
   it("stores attachment bytes at the real T3 resolver path and reopens them after restart", () => {
     const { root, store } = openStore();
     const staged = stageResume(store);
-    const attachment = store.toChatFileAttachment({ scope: PROJECT, actor: ADMIN, materialId: staged.materialId, threadId: "thread-1" });
+    const attachment = store.toChatFileAttachment({
+      scope: PROJECT,
+      actor: ADMIN,
+      materialId: staged.materialId,
+      threadId: "thread-1",
+    });
     store.close();
-    const path = resolveAttachmentPathById({ attachmentsDir: NodePath.join(root, "attachments"), attachmentId: attachment.id });
+    const path = resolveAttachmentPathById({
+      attachmentsDir: NodePath.join(root, "attachments"),
+      attachmentId: attachment.id,
+    });
     expect(path).not.toBeNull();
     expect(new Uint8Array(NodeFS.readFileSync(path!))).toEqual(RESUME_BYTES);
   });

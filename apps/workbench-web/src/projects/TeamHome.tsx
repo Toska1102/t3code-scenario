@@ -59,9 +59,17 @@ export function TeamHome({
                 <article className="product-card product-team-card" key={team.id}>
                   <div className="product-title-row">
                     <h2>
-                      <span className="product-team-icon" aria-hidden="true">
-                        ♧
-                      </span>
+                      <svg
+                        className="product-team-icon"
+                        aria-hidden="true"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.5"
+                      >
+                        <circle cx="9" cy="7" r="3" />
+                        <path d="M2 21v-3a7 7 0 0 1 14 0v3M17 4a3 3 0 0 1 0 6M22 21v-3a7 7 0 0 0-3-6" />
+                      </svg>
                       {team.name}
                     </h2>
                     <small>{projects.length} 个项目</small>

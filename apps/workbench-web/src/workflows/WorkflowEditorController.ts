@@ -41,6 +41,7 @@ export interface WorkflowEditorState {
   lastError: string | null;
   dirty: boolean;
   versions: WorkflowVersionRecord[];
+  savedDraftRevision?: number;
   historyOpen: boolean;
   fieldsOpen: boolean;
   selectedStepId: string | null;
@@ -427,6 +428,7 @@ export class WorkflowEditorController {
     this.set({
       status: "idle",
       draft: result.value,
+      savedDraftRevision: result.value.revision,
       dirty: false,
       problems: confirmProblems(result.value, this.state.teamGraph),
     });

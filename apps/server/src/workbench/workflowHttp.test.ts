@@ -1,4 +1,4 @@
-import { DatabaseSync } from "node:sqlite";
+import * as NodeSqlite from "node:sqlite";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -50,7 +50,6 @@ it.live(
       const config = yield* ServerConfig.ServerConfig;
       const filesystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
       const session = yield* auth.issueSession({
         subject: "actual-admin",
         scopes: [AuthSettingsWriteScope],
@@ -63,9 +62,9 @@ it.live(
         subject: "reader",
         scopes: [AuthOrchestrationReadScope],
       });
-      const directory = yield* filesystem.makeTempDirectory({ prefix: "workflow-http-" });
+      const directory = yield* filesystem.makeTempDirectoryScoped({ prefix: "workflow-http-" });
       const dbPath = path.join(directory, "statev2.sqlite");
-      let db = new DatabaseSync(dbPath);
+      let db = new NodeSqlite.DatabaseSync(dbPath);
       db.exec(`PRAGMA foreign_keys=ON;
     CREATE TABLE workbench_teams(id TEXT PRIMARY KEY,request_id TEXT NOT NULL UNIQUE,name TEXT NOT NULL,description TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,created_by TEXT NOT NULL,updated_by TEXT NOT NULL) WITHOUT ROWID;
     CREATE TABLE workbench_projects(id TEXT PRIMARY KEY,request_id TEXT NOT NULL UNIQUE,team_id TEXT REFERENCES workbench_teams(id),name TEXT NOT NULL,work_directory TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,created_by TEXT NOT NULL,updated_by TEXT NOT NULL) WITHOUT ROWID;
@@ -287,7 +286,7 @@ it.live(
           });
           await dispose();
           db.close();
-          db = new DatabaseSync(dbPath);
+          db = new NodeSqlite.DatabaseSync(dbPath);
           ({ handler, dispose } = routes(true));
           const afterRestart = createWorkflowHttpClient("project", {
             fetch: transport,
@@ -393,8 +392,7 @@ it.live(
         } finally {
           await dispose();
           db.close();
-          await runPromise(filesystem.remove(directory, { recursive: true, force: true }));
         }
       });
-    }).pipe(Effect.provide(authLayer)),
+    }).pipe(Effect.provide(authLayer), Effect.scoped),
 );

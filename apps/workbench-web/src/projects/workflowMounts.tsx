@@ -44,7 +44,6 @@ function WorkflowEditor({
 }) {
   const container = useRef<HTMLDivElement>(null);
   const [error, setError] = useState("");
-  const [retry, setRetry] = useState(0);
   useEffect(() => {
     let active = true;
     let editor: ReturnType<typeof mountWorkflowEditor> | undefined;
@@ -93,6 +92,7 @@ function WorkflowEditor({
         : snapshot.draft;
       editor = mountWorkflowEditor({
         container: container.current,
+        showNavigation: false,
         draft,
         versions: pinned
           ? [pinned, ...snapshot.versions.filter((v) => v.versionNumber !== pinned.versionNumber)]
@@ -115,7 +115,6 @@ function WorkflowEditor({
         },
       });
     }
-    setError("");
     void open().catch((cause) => {
       if (active) setError(cause instanceof Error ? cause.message : "无法读取工作流");
     });
@@ -123,13 +122,13 @@ function WorkflowEditor({
       active = false;
       editor?.destroy();
     };
-  }, [projectId, workflow.id, workflow.version, retry, openAgents]);
+  }, [projectId, workflow.id, workflow.version, openAgents]);
   return (
     <>
       <div ref={container} />
       {error && (
         <section role="alert">
-          {error} <button onClick={() => setRetry(retry + 1)}>重试</button>
+          {error} <button onClick={() => window.location.reload()}>重试</button>
         </section>
       )}
     </>

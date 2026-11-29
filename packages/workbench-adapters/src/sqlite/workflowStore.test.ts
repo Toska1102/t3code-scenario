@@ -1,7 +1,7 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
 import { describe, expect, it } from "vite-plus/test";
 import {
   createWorkflowService,
@@ -10,11 +10,11 @@ import {
 import { openSqliteWorkflowStore } from "./workflowStore.ts";
 
 function fixture() {
-  const directory = mkdtempSync(join(tmpdir(), "workflow-sqlite-"));
-  const path = join(directory, "state.sqlite");
-  const connections: DatabaseSync[] = [];
+  const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "workflow-sqlite-"));
+  const path = NodePath.join(directory, "state.sqlite");
+  const connections: NodeSqlite.DatabaseSync[] = [];
   const connect = () => {
-    const db = new DatabaseSync(path);
+    const db = new NodeSqlite.DatabaseSync(path);
     connections.push(db);
     return db;
   };
@@ -115,7 +115,7 @@ function fixture() {
       for (const connection of connections) {
         if (connection.isOpen) connection.close();
       }
-      rmSync(directory, { recursive: true, force: true });
+      NodeFS.rmSync(directory, { recursive: true, force: true });
     },
   };
 }

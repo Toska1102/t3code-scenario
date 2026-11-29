@@ -1,4 +1,6 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { ProductModal } from "../../src/product-shell/ProductModal";
+import "./agentConnections.css";
 import type { AgentConnectionsGateway } from "../../../../packages/workbench-core/src/agents/application/AgentConnectionsGateway.ts";
 import {
   SECRET_MASK,
@@ -35,15 +37,84 @@ export function AgentConnectionsDialog({ gateway, open, onClose }: AgentConnecti
   const [modelInput, setModelInput] = useState("");
   const [modelError, setModelError] = useState("");
   const [secretVisible, setSecretVisible] = useState<Record<string, boolean>>({});
+  const [operationError, setOperationError] = useState<string>();
+  const [working, setWorking] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const pending = useRef(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const visible = open && vm.summary.totalCount > 0;
 
-  const rerender = () => render((n) => n + 1);
+  const rerender = useCallback(() => render((n) => n + 1), []);
   const { open: loadSnapshot } = vm;
 
   useEffect(() => {
-    if (open) void loadSnapshot().then(rerender);
+    let active = true;
+    if (open)
+      void loadSnapshot().then(
+        () => {
+          if (active) {
+            rerender();
+            setLoading(false);
+          }
+        },
+        () => {
+          if (active) {
+            setOperationError("无法读取 Agent 连接，请重试。已有修改不会丢失。");
+            setLoading(false);
+          }
+        },
+      );
+    return () => {
+      active = false;
+    };
   }, [open, loadSnapshot, rerender]);
 
-  if (!open || vm.summary.totalCount === 0) return null;
+  async function run(operation: () => Promise<unknown>) {
+    if (pending.current) return;
+    pending.current = true;
+    setWorking(true);
+    setOperationError(undefined);
+    try {
+      await operation();
+      rerender();
+    } catch {
+      setOperationError("操作未完成。请检查连接或配置后重试，未保存的修改已保留。");
+    } finally {
+      pending.current = false;
+      setWorking(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!visible || !dialog.current) return;
+    const element = dialog.current;
+    const trigger = document.activeElement;
+    element.showModal();
+    return () => {
+      element.close();
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus();
+    };
+  }, [visible]);
+
+  if (!open) return null;
+  if (vm.summary.totalCount === 0)
+    return (
+      <ProductModal title="Agent 连接" onClose={onClose}>
+        <p role={operationError ? "alert" : "status"}>
+          {operationError ??
+            (loading
+              ? "正在读取 Agent 连接…"
+              : "服务器尚未提供 Agent 实例。请配置 Provider 后重试。")}
+        </p>
+        <button
+          className="product-button"
+          disabled={working}
+          onClick={() => void run(loadSnapshot)}
+        >
+          重试
+        </button>
+      </ProductModal>
+    );
 
   const selected = vm.summary.instances.find(
     (instance) => instance.instanceId === vm.selectedInstanceId,
@@ -51,28 +122,46 @@ export function AgentConnectionsDialog({ gateway, open, onClose }: AgentConnecti
   if (!selected) return null;
 
   return (
-    <div
-      role="dialog"
+    <dialog
+      ref={dialog}
+      className="agent-connections-dialog"
       aria-modal="true"
       aria-label="Agent 连接"
-      style={{
-        position: "fixed",
-        inset: 0,
-        background: "rgba(4, 8, 14, 0.62)",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        zIndex: 50,
+      aria-busy={working}
+      onKeyDown={(event) => {
+        if (event.key !== "Tab") return;
+        const controls = Array.from(
+          event.currentTarget.querySelectorAll<HTMLElement>(
+            "button, input, select, textarea, a[href], [tabindex]",
+          ),
+        ).filter(
+          (control) =>
+            control.tabIndex >= 0 &&
+            !control.matches(":disabled") &&
+            control.getClientRects().length > 0,
+        );
+        const boundary = event.shiftKey ? controls[0] : controls.at(-1);
+        if (boundary && document.activeElement === boundary) {
+          event.preventDefault();
+          (event.shiftKey ? controls.at(-1) : controls[0])?.focus();
+        }
+      }}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!pending.current) close(vm, onClose);
       }}
     >
-      <div
+      <fieldset
+        disabled={working}
+        className="agent-connections-frame"
         style={{
-          width: 880,
-          maxWidth: "94vw",
-          height: 640,
-          maxHeight: "92vh",
-          background: P.surface,
-          border: `1px solid ${P.border}`,
+          width: "100%",
+          minWidth: 0,
+          margin: 0,
+          padding: 0,
+          height: "100%",
+          background: P.pageBackground,
+          border: `2px solid ${P.border}`,
           borderRadius: 14,
           display: "flex",
           flexDirection: "column",
@@ -96,32 +185,28 @@ export function AgentConnectionsDialog({ gateway, open, onClose }: AgentConnecti
                 instance={selected}
                 lastCheck={vm.lastCheckFor(selected.instanceId) ?? selected.lastCheck}
                 checking={checking}
-                onToggleEnabled={async () => {
-                  await vm.setEnabled(selected.instanceId, !selected.enabled);
-                  rerender();
-                }}
-                onSetDefault={async () => {
-                  await vm.setDefault(selected.instanceId);
-                  rerender();
-                }}
+                onToggleEnabled={() =>
+                  run(() => vm.setEnabled(selected.instanceId, !selected.enabled))
+                }
+                onSetDefault={() => run(() => vm.setDefault(selected.instanceId))}
                 onCheck={async () => {
                   setChecking(true);
                   try {
-                    await vm.checkSelected();
-                    rerender();
+                    await run(() => vm.checkSelected());
                   } finally {
                     setChecking(false);
                   }
                 }}
               />
               <div
+                className="agent-connections-cards"
                 style={{
                   flex: 1,
                   overflowY: "auto",
-                  padding: "16px 20px",
+                  padding: "20px",
                   display: "flex",
                   flexDirection: "column",
-                  gap: 16,
+                  gap: 30,
                 }}
               >
                 <LaunchConfigCard vm={vm} instance={selected} rerender={rerender} />
@@ -147,32 +232,32 @@ export function AgentConnectionsDialog({ gateway, open, onClose }: AgentConnecti
                     }
                     rerender();
                   }}
-                  onToggleModel={async (modelId, enabled) => {
-                    await vm.setModelEnabled(selected.instanceId, modelId, enabled);
-                    rerender();
-                  }}
-                  onToggleFavorite={async (modelId, favorite) => {
-                    await vm.setModelFavorite(selected.instanceId, modelId, favorite);
-                    rerender();
-                  }}
+                  onToggleModel={(modelId, enabled) =>
+                    run(() => vm.setModelEnabled(selected.instanceId, modelId, enabled))
+                  }
+                  onToggleFavorite={(modelId, favorite) =>
+                    run(() => vm.setModelFavorite(selected.instanceId, modelId, favorite))
+                  }
                 />
               </div>
             </div>
           )}
         </div>
+        {operationError && (
+          <p role="alert" style={{ margin: "8px 20px", color: P.text }}>
+            {operationError}
+          </p>
+        )}
         <DialogFooter
           hasUnsavedChanges={vm.hasUnsavedChanges}
           onDiscard={() => {
             vm.discardSelected();
             rerender();
           }}
-          onSave={async () => {
-            await vm.saveSelected();
-            rerender();
-          }}
+          onSave={() => run(() => vm.saveSelected())}
         />
-      </div>
-    </div>
+      </fieldset>
+    </dialog>
   );
 }
 
@@ -195,11 +280,12 @@ function DialogTitle({ onClose }: { onClose: () => void }) {
         display: "flex",
         alignItems: "center",
         justifyContent: "space-between",
-        padding: "14px 20px",
+        padding: "16px 20px",
+        minHeight: 64,
         borderBottom: `1px solid ${P.border}`,
       }}
     >
-      <h2 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>Agent 连接</h2>
+      <h2 style={{ margin: 0, fontSize: 17.5, fontWeight: 600 }}>Agent 连接</h2>
       <button aria-label="关闭" onClick={onClose} style={ghostButtonStyle}>
         ✕
       </button>
@@ -218,19 +304,22 @@ function AgentSummaryList({
 }) {
   return (
     <nav
+      className="agent-connections-sidebar"
       aria-label="本机 Agent"
       style={{
-        width: 248,
+        width: 360,
+        flexShrink: 0,
+        background: "#101a29",
         borderRight: `1px solid ${P.border}`,
-        padding: 16,
+        padding: 20,
         display: "flex",
         flexDirection: "column",
         gap: 12,
       }}
     >
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
-        <span style={{ fontSize: 14, fontWeight: 600 }}>本机 Agent</span>
-        <span style={{ fontSize: 12, color: P.muted }}>
+        <span style={{ fontSize: 17.5, fontWeight: 600 }}>本机 Agent</span>
+        <span style={{ fontSize: 15, color: P.muted }}>
           {summary.availableCount} / {summary.totalCount} 可用
         </span>
       </div>
@@ -252,7 +341,8 @@ function AgentSummaryList({
               style={{
                 width: "100%",
                 textAlign: "left",
-                padding: "10px 12px",
+                padding: "16px 17px",
+                minHeight: 83,
                 borderRadius: 10,
                 border: `1px solid ${instance.instanceId === selectedId ? P.accent : P.border}`,
                 background:
@@ -269,7 +359,7 @@ function AgentSummaryList({
                   display: "flex",
                   justifyContent: "space-between",
                   alignItems: "center",
-                  fontSize: 14,
+                  fontSize: 17.5,
                   fontWeight: 600,
                 }}
               >
@@ -278,7 +368,7 @@ function AgentSummaryList({
               </span>
               <span
                 style={{
-                  fontSize: 12,
+                  fontSize: 15,
                   color: P.muted,
                   display: "flex",
                   gap: 6,
@@ -292,7 +382,7 @@ function AgentSummaryList({
           </li>
         ))}
       </ul>
-      <p style={{ marginTop: "auto", fontSize: 12, color: P.muted }}>
+      <p style={{ marginTop: "auto", fontSize: 15, color: P.muted }}>
         可在团队的组织架构中为岗位绑定 Agent。
       </p>
     </nav>
@@ -346,8 +436,9 @@ function AgentDetailHeader({
   const checkedAt = lastCheck ? `上次检查 ${formatTime(lastCheck.checkedAt)}` : "尚未检测";
   return (
     <div
+      className="agent-detail-header"
       style={{
-        padding: "14px 20px",
+        padding: "20px",
         borderBottom: `1px solid ${P.border}`,
         display: "flex",
         flexDirection: "column",
@@ -371,7 +462,7 @@ function AgentDetailHeader({
           </button>
         </div>
       </div>
-      <p style={{ margin: 0, fontSize: 12, color: P.muted }}>
+      <p style={{ margin: 0, fontSize: 15, color: P.muted }}>
         {checkedAt}
         {lastCheck ? ` · ${lastCheck.message}` : ""}
       </p>
@@ -397,7 +488,7 @@ function LaunchConfigCard({
     envSuffix?: string,
   ) => (
     <label
-      style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 12, color: P.muted }}
+      style={{ display: "flex", flexDirection: "column", gap: 8, fontSize: 15, color: P.muted }}
     >
       {label}
       {envSuffix ? ` · ${envSuffix}` : ""}
@@ -416,7 +507,7 @@ function LaunchConfigCard({
   return (
     <section aria-label="启动配置" style={cardStyle}>
       <h4 style={cardTitleStyle}>启动配置</h4>
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+      <div className="agent-launch-fields">
         {field("可执行文件", "executable", defaults.executablePlaceholder)}
         {field("启动参数", "args", defaults.argsPlaceholder)}
         {field(
@@ -478,7 +569,7 @@ function EnvVarsCard({
           }}
         >
           {envVars.map((envVar, index) => {
-            const key = `${index}-${envVar.name}`;
+            const key = `${index}`;
             const shown = envVar.secret && !secretVisible[key] ? SECRET_MASK : envVar.value;
             return (
               <li key={key} style={{ display: "flex", gap: 8, alignItems: "center" }}>
@@ -556,63 +647,47 @@ function ModelsCard({
   return (
     <section aria-label="模型" style={cardStyle}>
       <h4 style={cardTitleStyle}>模型</h4>
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "24px 1fr 120px 100px 60px",
-          gap: 8,
-          fontSize: 12,
-          color: P.muted,
-          padding: "4px 8px",
-        }}
-      >
-        <span aria-hidden /> <span>模型</span> <span>来源</span> <span>状态</span> <span>启用</span>
+      <div className="agent-model-scroll">
+        <table className="agent-model-table" aria-label={`${instance.displayName} 模型`}>
+          <thead>
+            <tr>
+              <th scope="col" aria-label="收藏" />
+              <th scope="col">模型</th>
+              <th scope="col">来源</th>
+              <th scope="col">状态</th>
+              <th scope="col">启用</th>
+            </tr>
+          </thead>
+          <tbody>
+            {instance.models.map((model) => (
+              <tr key={model.id}>
+                <td>
+                  <button
+                    aria-label={`${model.favorite ? "取消收藏" : "收藏"} ${model.label}`}
+                    aria-pressed={model.favorite}
+                    onClick={() => onToggleFavorite(model.id, !model.favorite)}
+                    style={{ ...ghostButtonStyle, color: model.favorite ? P.amber : P.muted }}
+                  >
+                    {model.favorite ? "★" : "☆"}
+                  </button>
+                </td>
+                <td>{model.label}</td>
+                <td style={{ color: P.muted }}>
+                  {model.source === "discovered" ? "自动发现" : "自定义"}
+                </td>
+                <td style={{ color: modelStatusColor(model) }}>{modelStatus(model)}</td>
+                <td>
+                  <Switch
+                    checked={model.enabled}
+                    label={`启用 ${model.label}`}
+                    onChange={(enabled) => onToggleModel(model.id, enabled)}
+                  />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
-      <ul
-        style={{
-          listStyle: "none",
-          margin: 0,
-          padding: 0,
-          display: "flex",
-          flexDirection: "column",
-          gap: 4,
-        }}
-      >
-        {instance.models.map((model) => (
-          <li
-            key={model.id}
-            style={{
-              display: "grid",
-              gridTemplateColumns: "24px 1fr 120px 100px 60px",
-              gap: 8,
-              alignItems: "center",
-              padding: "6px 8px",
-              borderRadius: 8,
-              background: P.field,
-            }}
-          >
-            <button
-              aria-label={model.favorite ? "取消收藏" : "收藏"}
-              onClick={() => onToggleFavorite(model.id, !model.favorite)}
-              style={{ ...ghostButtonStyle, color: model.favorite ? P.amber : P.muted }}
-            >
-              {model.favorite ? "★" : "☆"}
-            </button>
-            <span style={{ fontSize: 13 }}>{model.label}</span>
-            <span style={{ fontSize: 12, color: P.muted }}>
-              {model.source === "discovered" ? "自动发现" : "自定义"}
-            </span>
-            <span style={{ fontSize: 12, color: modelStatusColor(model) }}>
-              {modelStatus(model)}
-            </span>
-            <Switch
-              checked={model.enabled}
-              label={`启用 ${model.label}`}
-              onChange={(enabled) => onToggleModel(model.id, enabled)}
-            />
-          </li>
-        ))}
-      </ul>
       <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
         <input
           aria-label="添加自定义模型 ID"
@@ -650,6 +725,7 @@ function DialogFooter({
 }) {
   return (
     <div
+      className="agent-dialog-footer"
       style={{
         display: "flex",
         alignItems: "center",
@@ -658,7 +734,7 @@ function DialogFooter({
         borderTop: `1px solid ${P.border}`,
       }}
     >
-      <span style={{ fontSize: 12, color: P.muted }}>
+      <span style={{ fontSize: 15, color: P.muted }}>
         {hasUnsavedChanges ? "有未保存的修改" : "所有修改已保存"}
       </span>
       <div style={{ display: "flex", gap: 8 }}>
@@ -690,8 +766,8 @@ function Switch({
       data-checked={checked}
       onClick={() => onChange(!checked)}
       style={{
-        width: 36,
-        height: 20,
+        width: 55,
+        height: 30,
         borderRadius: 999,
         border: "none",
         background: checked ? P.accent : `${P.muted}44`,
@@ -704,10 +780,10 @@ function Switch({
         aria-hidden
         style={{
           position: "absolute",
-          top: 2,
-          left: checked ? 18 : 2,
-          width: 16,
-          height: 16,
+          top: 3,
+          left: checked ? 28 : 3,
+          width: 24,
+          height: 24,
           borderRadius: "50%",
           background: checked ? P.surface : P.text,
           transition: "left 120ms ease",
@@ -725,30 +801,32 @@ function formatTime(iso: string): string {
 const cardStyle: CSSProperties = {
   background: P.card,
   border: `1px solid ${P.border}`,
-  borderRadius: 12,
-  padding: 16,
+  borderRadius: 20,
+  padding: 26,
   display: "flex",
   flexDirection: "column",
-  gap: 10,
+  gap: 24,
 };
-const cardTitleStyle: CSSProperties = { margin: 0, fontSize: 13, fontWeight: 600 };
-const hintStyle: CSSProperties = { margin: 0, fontSize: 12, color: P.muted };
+const cardTitleStyle: CSSProperties = { margin: 0, fontSize: 17.5, fontWeight: 600 };
+const hintStyle: CSSProperties = { margin: 0, fontSize: 15, color: P.muted };
 const inputStyle: CSSProperties = {
   background: P.field,
   border: `1px solid ${P.border}`,
-  borderRadius: 8,
+  borderRadius: 12.5,
   color: P.text,
-  padding: "8px 10px",
-  fontSize: 13,
-  outline: "none",
+  padding: "12px 16px",
+  minHeight: 50,
+  fontSize: 17.5,
+  minWidth: 0,
 };
 const ghostButtonStyle: CSSProperties = {
   background: P.field,
   border: `1px solid ${P.border}`,
-  borderRadius: 8,
+  borderRadius: 12.5,
   color: P.text,
-  padding: "6px 12px",
-  fontSize: 12,
+  padding: "10px 16px",
+  minHeight: 45,
+  fontSize: 17.5,
   cursor: "pointer",
 };
 const primaryButtonStyle: CSSProperties = {

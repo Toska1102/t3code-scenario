@@ -1,4 +1,4 @@
-import type { DatabaseSync } from "node:sqlite";
+import type * as NodeSqlite from "node:sqlite";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -46,7 +46,7 @@ export type WorkflowCommand = { projectId: string } & (
 export class WorkflowDatabase extends Context.Service<
   WorkflowDatabase,
   {
-    readonly db: DatabaseSync;
+    readonly db: NodeSqlite.DatabaseSync;
     readonly generator?: WorkflowGenerator;
     readonly generatorForProject?: (
       project: WorkflowProjectContext["project"],
@@ -63,6 +63,11 @@ export class WorkbenchWorkflows extends Context.Service<
     ) => Effect.Effect<unknown, WorkflowRequestError>;
   }
 >()("t3/workbench/WorkbenchWorkflows") {}
+
+const isWorkflowScopeError = Schema.is(WorkflowScopeError);
+const isWorkflowHistoryTooLarge = Schema.is(WorkflowHistoryTooLarge);
+const isWorkflowRevisionConflict = Schema.is(WorkflowRevisionConflict);
+const isWorkflowDispatchUnsupported = Schema.is(WorkflowDispatchUnsupported);
 
 export const layer = Layer.effect(
   WorkbenchWorkflows,
@@ -167,25 +172,25 @@ export const layer = Layer.effect(
           }
         },
         catch: (cause) => {
-          if (Schema.is(WorkflowScopeError)(cause))
+          if (isWorkflowScopeError(cause))
             return new WorkflowRequestError({
               status: 404,
               code: "workflow.notFound",
               message: cause.message,
             });
-          if (Schema.is(WorkflowHistoryTooLarge)(cause))
+          if (isWorkflowHistoryTooLarge(cause))
             return new WorkflowRequestError({
               status: 422,
               code: "workflow.history.tooLarge",
               message: cause.message,
             });
-          if (Schema.is(WorkflowRevisionConflict)(cause))
+          if (isWorkflowRevisionConflict(cause))
             return new WorkflowRequestError({
               status: 409,
               code: "draft.revision.conflict",
               message: cause.message,
             });
-          if (Schema.is(WorkflowDispatchUnsupported)(cause))
+          if (isWorkflowDispatchUnsupported(cause))
             return new WorkflowRequestError({
               status: 422,
               code: "dispatch.snapshot.unsupported",

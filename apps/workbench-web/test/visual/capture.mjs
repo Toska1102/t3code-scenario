@@ -1,0 +1,631 @@
+import { createHash } from "node:crypto";
+import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import assert from "node:assert/strict";
+import { boards } from "./boards.mjs";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
+const app = resolve(root, "apps/workbench-web");
+const { values } = parseArgs({
+  options: {
+    reference: {
+      type: "string",
+      default: resolve(root, "../t3code-core-study/.scratch/agent-team-workbench/reference"),
+    },
+    out: { type: "string", default: "/private/tmp/workbench-visual" },
+    "audit-only": { type: "boolean", default: false },
+    "capture-only": { type: "boolean", default: false },
+  },
+});
+const out = resolve(values.out);
+await mkdir(out, { recursive: true });
+const report = {
+  scope:
+    "Isolated ProductApp with production components/CSS; in-memory domain services and HTTP fixture. Not a live-server integration proof.",
+  date: "2026-11-29",
+  status: "not-captured",
+  thresholds: { channel: 24, changedRatio: 0.02, geometryPixels: 2 },
+  intentionalDifferences: [
+    "Revised root-goal first entry and read-only leaf progress replace the original workflow-first/leaf composer interaction.",
+    "Reference PNG annotations are included in the unmasked comparison; no mismatch is silently ignored.",
+  ],
+  boards: [],
+  checks: [],
+};
+const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
+for (const board of boards) {
+  const html = await readFile(resolve(root, "docs/design-html", `${board.id}.html`));
+  const geometryBytes = await readFile(resolve(values.reference, `${board.id}.json`));
+  const geometry = JSON.parse(geometryBytes);
+  const png = await readFile(resolve(values.reference, `${board.id}.png`));
+  if (png.toString("hex", 0, 8) !== "89504e470d0a1a0a") throw new Error(`${board.id}: not PNG`);
+  const width = png.readUInt32BE(16);
+  const height = png.readUInt32BE(20);
+  if (geometry[0].width !== width || geometry[0].height !== height)
+    throw new Error(`${board.id}: PNG/geometry size mismatch`);
+  if (!html.includes(Buffer.from(geometry[0].name)))
+    throw new Error(`${board.id}: board root absent from HTML export`);
+  report.boards.push({
+    ...board,
+    width,
+    height,
+    name: geometry[0].name,
+    hashes: { html: digest(html), geometry: digest(geometryBytes), png: digest(png) },
+    geometry,
+  });
+}
+async function saveReport() {
+  await writeFile(resolve(out, "report.json"), JSON.stringify(report, null, 2));
+}
+await saveReport();
+if (values["audit-only"]) {
+  console.log(
+    `Audited ${report.boards.length} board triplets; no browser verification performed. ${resolve(out, "report.json")}`,
+  );
+} else {
+  let server;
+  let browser;
+  try {
+    const { createServer } = await import("vite-plus");
+    const { chromium } = await import("playwright");
+    const { boardOrganization } =
+      await import("../../../../packages/workbench-core/src/teams/organization/organization.fixture.ts");
+    const { createOrganizationService } =
+      await import("../../../../packages/workbench-core/src/teams/organization/SaveOrganization.ts");
+    const teams = [
+      { id: "hr", name: "HR 团队", description: "负责组织发展与人力资源运营" },
+      { id: "finance", name: "财务团队", description: "负责预算、核算与费用审批" },
+    ];
+    let project = {
+      id: "recruiting",
+      teamId: "hr",
+      name: "招聘运营",
+      workDirectory: "/workspace/recruiting",
+    };
+    let organization = {
+      revision: 1,
+      team: { name: teams[0].name, description: teams[0].description },
+      organization: boardOrganization(),
+    };
+    const organizationService = createOrganizationService({
+      repository: {
+        load: async () => structuredClone(organization),
+        save: async (_teamId, expectedRevision, data) => {
+          if (expectedRevision !== organization.revision) throw new Error("组织修订冲突");
+          organization = { ...structuredClone(data), revision: organization.revision + 1 };
+          return { revision: organization.revision };
+        },
+      },
+    });
+    const receipts = new Map();
+    const goals = new Map([
+      [
+        "task-1",
+        {
+          taskId: "task-1",
+          goal: "审核研发岗简历，整理匹配依据，由 HR 总管复核。",
+          status: "completed",
+          message: null,
+          result: { summary: "简历审核完成，已汇总岗位匹配依据与复核结论。" },
+          steps: [
+            {
+              id: "prepare",
+              title: "整理岗位要求",
+              executor: "招聘",
+              status: "completed",
+              dependsOn: [],
+            },
+            {
+              id: "screen",
+              title: "审核研发岗简历",
+              executor: "招聘",
+              status: "completed",
+              dependsOn: ["prepare"],
+            },
+            {
+              id: "review",
+              title: "HR 总管复核",
+              executor: "王敏",
+              status: "completed",
+              dependsOn: ["screen"],
+            },
+          ],
+        },
+      ],
+    ]);
+    const httpRequests = [];
+    async function body(request) {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      return JSON.parse(Buffer.concat(chunks).toString() || "{}");
+    }
+    const fixture = {
+      name: "isolated-workbench-visual",
+      configureServer(vite) {
+        vite.middlewares.use(async (request, response, next) => {
+          const url = new URL(request.url, "http://fixture.invalid");
+          const reference = /^\/__reference\/([\w-]+)\.html$/.exec(url.pathname);
+          if (reference && boards.some((board) => board.id === reference[1])) {
+            response.setHeader("content-type", "text/html; charset=utf-8");
+            response.end(await readFile(resolve(root, "docs/design-html", `${reference[1]}.html`)));
+            return;
+          }
+          if (!url.pathname.startsWith("/api/")) return next();
+          httpRequests.push({ method: request.method, path: url.pathname });
+          response.setHeader("content-type", "application/json");
+          const send = (value, status = 200) => {
+            response.statusCode = status;
+            response.end(JSON.stringify(value));
+          };
+          try {
+            if (url.pathname === "/api/workbench/teams") return send({ teams });
+            if (url.pathname === "/api/workbench/summary")
+              return send({ teams: 2, projects: 1, tasks: 3 });
+            if (url.pathname === "/api/workbench/projects")
+              return send({
+                projects: url.searchParams.get("teamId") === "finance" ? [] : [project],
+              });
+            if (url.pathname === "/api/workbench/projects/recruiting") {
+              if (request.method === "PUT") project = { ...project, ...(await body(request)) };
+              return send(project);
+            }
+            if (url.pathname === "/api/workbench/teams/hr/organization") {
+              if (request.method === "PUT")
+                return send(
+                  await organizationService.saveOrganization({
+                    teamId: "hr",
+                    ...(await body(request)),
+                  }),
+                );
+              return send(organization);
+            }
+            if (
+              url.pathname === "/api/workbench/projects/recruiting/goals" &&
+              request.method === "POST"
+            ) {
+              const input = await body(request);
+              let taskId = receipts.get(input.requestId);
+              if (!taskId) {
+                taskId = `goal-${goals.size + 1}`;
+                receipts.set(input.requestId, taskId);
+                goals.set(taskId, {
+                  taskId,
+                  goal: input.goal,
+                  status: "completed",
+                  message: null,
+                  result: "目标已接收。",
+                  steps: [],
+                });
+              }
+              return send({ taskId });
+            }
+            const goal =
+              /^\/api\/workbench\/projects\/recruiting\/goals\/([^/]+)(\/messages)?$/.exec(
+                url.pathname,
+              );
+            if (goal && goals.has(goal[1])) return send(goal[2] ? {} : goals.get(goal[1]));
+            if (url.pathname === "/api/visual-dispatch") {
+              for await (const _chunk of request) {
+              }
+              return send({ taskId: "task-1" });
+            }
+            return send(
+              {
+                error: {
+                  code: "fixture_unhandled",
+                  message: `Unimplemented fixture endpoint: ${url.pathname}`,
+                },
+              },
+              404,
+            );
+          } catch (error) {
+            return send({ error: { message: error.message } }, 409);
+          }
+        });
+      },
+    };
+    server = await createServer({
+      root: app,
+      configFile: resolve(app, "vite.config.ts"),
+      plugins: [fixture],
+      server: { host: "127.0.0.1", port: 0, proxy: {}, fs: { allow: [root] } },
+    });
+    await server.listen();
+    const address = server.httpServer.address();
+    const origin = `http://127.0.0.1:${address.port}`;
+    browser = await chromium.launch({ headless: true });
+    const comparator = await browser.newPage();
+    async function compare(actual, expected, diffPath) {
+      const result = await comparator.evaluate(
+        async ({ actual, expected, threshold }) => {
+          const image = async (base64) => {
+            const result = new Image();
+            result.src = `data:image/png;base64,${base64}`;
+            await result.decode();
+            return result;
+          };
+          const [left, right] = await Promise.all([image(actual), image(expected)]);
+          if (left.width !== right.width || left.height !== right.height)
+            throw new Error("Comparison dimensions differ");
+          const canvas = document.createElement("canvas");
+          canvas.width = left.width;
+          canvas.height = left.height;
+          const context = canvas.getContext("2d", { willReadFrequently: true });
+          context.drawImage(left, 0, 0);
+          const first = context.getImageData(0, 0, canvas.width, canvas.height);
+          context.drawImage(right, 0, 0);
+          const second = context.getImageData(0, 0, canvas.width, canvas.height);
+          let changed = 0;
+          let totalError = 0;
+          for (let index = 0; index < first.data.length; index += 4) {
+            const delta = Math.max(
+              ...[0, 1, 2].map((channel) =>
+                Math.abs(first.data[index + channel] - second.data[index + channel]),
+              ),
+            );
+            totalError += delta;
+            const different = delta > threshold;
+            if (different) changed++;
+            first.data[index] = different ? 255 : second.data[index] * 0.2;
+            first.data[index + 1] = different ? 30 : second.data[index + 1] * 0.2;
+            first.data[index + 2] = different ? 100 : second.data[index + 2] * 0.2;
+          }
+          context.putImageData(first, 0, 0);
+          return {
+            changedRatio: changed / (canvas.width * canvas.height),
+            meanMaxChannelError: totalError / (canvas.width * canvas.height),
+            diff: canvas.toDataURL("image/png").split(",")[1],
+          };
+        },
+        {
+          actual: actual.toString("base64"),
+          expected: expected.toString("base64"),
+          threshold: report.thresholds.channel,
+        },
+      );
+      await writeFile(diffPath, Buffer.from(result.diff, "base64"));
+      delete result.diff;
+      return result;
+    }
+    const pageErrors = [];
+    for (const board of report.boards) {
+      const context = await browser.newContext({
+        viewport: { width: board.width, height: board.height },
+        deviceScaleFactor: 1,
+        locale: "zh-CN",
+        timezoneId: "Asia/Shanghai",
+        reducedMotion: "reduce",
+        colorScheme: "dark",
+      });
+      await context.route("**/*", (route) =>
+        new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+      );
+      const page = await context.newPage();
+      try {
+        page.on("pageerror", (error) =>
+          pageErrors.push({ board: board.id, message: error.message }),
+        );
+        await page.goto(`${origin}/test/visual/index.html${board.route}`);
+        if (board.dialog === "organization") {
+          await page
+            .locator(".product-team-card")
+            .first()
+            .getByRole("button", { name: "组织架构" })
+            .click();
+          await page.locator('[data-node-id="recruit"]').click();
+        }
+        if (board.dialog === "agents") {
+          await page.getByRole("button", { name: /^Agent 连接/ }).click();
+          await page
+            .locator(".agent-connections-sidebar li")
+            .filter({ hasText: board.provider })
+            .first()
+            .getByRole("button")
+            .click();
+        }
+        if (board.selectStep)
+          await page.locator(".wb-node").filter({ hasText: "审核研发岗简历" }).click();
+        await page.locator(board.ready).first().waitFor({ state: "visible" });
+        await page.evaluate(async () => {
+          await document.fonts.ready;
+          await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        });
+        const actual = await page.screenshot({
+          path: resolve(out, `${board.id}.actual.png`),
+          animations: "disabled",
+        });
+        board.runtime = await page.evaluate((anchors) => {
+          const rectangles = anchors.map(([name, selector]) => {
+            const node = document.querySelector(selector);
+            if (!node) return { name, selector, missing: true };
+            const { x, y, width, height } = node.getBoundingClientRect();
+            return { name, selector, x, y, width, height };
+          });
+          const unlabeled = [
+            ...document.querySelectorAll("input:not([type=hidden]),textarea,select"),
+          ]
+            .filter(
+              (node) =>
+                !node.labels?.length &&
+                !node.getAttribute("aria-label") &&
+                !node.getAttribute("aria-labelledby"),
+            )
+            .map((node) => ({ tag: node.tagName, name: node.getAttribute("name") }));
+          return {
+            rectangles,
+            unlabeled,
+            overflow: document.documentElement.scrollWidth > innerWidth,
+            font: getComputedStyle(document.body).fontFamily,
+            loadedFontFaces: [...document.fonts].map((font) => ({
+              family: font.family,
+              status: font.status,
+            })),
+            externalResourcesBlocked: true,
+            dialogs: document.querySelectorAll("dialog[open]").length,
+          };
+        }, board.anchors);
+        board.measurements = board.runtime.rectangles.map((actual) => {
+          const expected = board.geometry.find((entry) => entry.name === actual.name);
+          return {
+            actual,
+            expected,
+            maxDelta:
+              actual.missing || !expected
+                ? null
+                : Math.max(
+                    ...["x", "y", "width", "height"].map((key) =>
+                      Math.abs(actual[key] - expected[key]),
+                    ),
+                  ),
+          };
+        });
+        const png = await readFile(resolve(values.reference, `${board.id}.png`));
+        board.pngComparison = await compare(actual, png, resolve(out, `${board.id}.png-diff.png`));
+        await page.goto(`${origin}/__reference/${board.id}.html`);
+        await page.evaluate(async () => document.fonts.ready);
+        const reference = page.locator(`[data-pencil-name=${JSON.stringify(board.name)}]`);
+        if ((await reference.count()) !== 1)
+          throw new Error(`${board.id}: ambiguous HTML board root`);
+        const htmlBaseline = await reference.screenshot({
+          path: resolve(out, `${board.id}.html.png`),
+          animations: "disabled",
+        });
+        board.htmlComparison = await compare(
+          actual,
+          htmlBaseline,
+          resolve(out, `${board.id}.html-diff.png`),
+        );
+        delete board.geometry;
+        await saveReport();
+        console.log(
+          `${board.id}: PNG ${(board.pngComparison.changedRatio * 100).toFixed(2)}%, HTML ${(board.htmlComparison.changedRatio * 100).toFixed(2)}% changed`,
+        );
+      } catch (error) {
+        board.captureError = error.message;
+        console.error(`${board.id}: ${error.message}`);
+      } finally {
+        await context.close();
+        await saveReport();
+      }
+    }
+    async function check(name, route, run, viewport = { width: 1440, height: 1000 }) {
+      const context = await browser.newContext({
+        viewport,
+        deviceScaleFactor: 1,
+        locale: "zh-CN",
+        timezoneId: "Asia/Shanghai",
+        reducedMotion: "reduce",
+        colorScheme: "dark",
+      });
+      const page = await context.newPage();
+      page.on("pageerror", (error) => pageErrors.push({ check: name, message: error.message }));
+      try {
+        await context.route("**/*", (request) =>
+          new URL(request.request().url()).origin === origin ? request.continue() : request.abort(),
+        );
+        await page.goto(`${origin}/test/visual/index.html${route}`);
+        await run(page);
+        report.checks.push({ name, status: "passed" });
+      } catch (error) {
+        report.checks.push({ name, status: "failed", error: error.message });
+        await page.screenshot({ path: resolve(out, `${name}.failure.png`) }).catch(() => undefined);
+      } finally {
+        await context.close();
+        await saveReport();
+      }
+    }
+    await check("root-goal-and-read-only-leaves", "#/projects/recruiting", async (page) => {
+      await page.getByRole("textbox", { name: "目标", exact: true }).fill("审核本次研发岗位简历");
+      await page.getByRole("button", { name: "交给根节点", exact: true }).click();
+      await page.getByRole("heading", { name: "根节点会话", exact: true }).waitFor();
+      assert.match(page.url(), /\/goals\/goal-/);
+      await page.goto(`${origin}/test/visual/index.html#/projects/recruiting/tasks/task-1`);
+      const progress = page.getByRole("region", { name: "子任务进度（只读）" });
+      await progress.waitFor();
+      assert.equal(await progress.locator("input,textarea,form").count(), 0);
+      assert.equal(await page.getByRole("textbox", { name: "发给根节点", exact: true }).count(), 1);
+    });
+    await check(
+      "workflow-edit-focus-and-validation",
+      "#/projects/recruiting/workflows/resume/versions/1",
+      async (page) => {
+        const input = page.getByLabel("任务名称", { exact: false });
+        await input.fill("");
+        await input.pressSequentially("可持续编辑的流程");
+        assert.equal(await input.inputValue(), "可持续编辑的流程");
+        assert.equal(await input.evaluate((node) => node === document.activeElement), true);
+        await input.fill("");
+        assert.equal(
+          await page.getByRole("button", { name: "只确认工作流", exact: true }).isDisabled(),
+          true,
+        );
+        await page.getByRole("button", { name: "保存草稿", exact: true }).click();
+        await page.getByText("草稿已保存", { exact: false }).waitFor();
+      },
+    );
+    await check("agent-domain-controls-and-focus", "#/", async (page) => {
+      const trigger = page.getByRole("button", { name: /^Agent 连接/ });
+      await trigger.click();
+      const dialog = page.locator(".agent-connections-dialog");
+      await dialog.waitFor();
+      assert.equal(
+        await dialog.getByRole("button", { name: "设为默认", exact: true }).isDisabled(),
+        true,
+        "Unavailable Pi cannot become default",
+      );
+      await dialog
+        .locator(".agent-connections-sidebar li")
+        .filter({ hasText: "Codex" })
+        .getByRole("button")
+        .click();
+      const toggle = dialog.getByRole("switch", { name: "启用", exact: true });
+      await toggle.click();
+      await page.waitForFunction(
+        () =>
+          document
+            .querySelector('.agent-connections-dialog [role="switch"][aria-label="启用"]')
+            ?.getAttribute("aria-checked") === "false",
+      );
+      await toggle.click();
+      await page.waitForFunction(
+        () =>
+          document
+            .querySelector('.agent-connections-dialog [role="switch"][aria-label="启用"]')
+            ?.getAttribute("aria-checked") === "true",
+      );
+      for (let index = 0; index < 35; index++) {
+        await page.keyboard.press("Tab");
+        assert.equal(
+          await dialog.evaluate((node) => node.contains(document.activeElement)),
+          true,
+          "Focus escaped the agent dialog",
+        );
+      }
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "detached" });
+      assert.equal(
+        await trigger.evaluate((node) => node === document.activeElement),
+        true,
+        "Closing the agent dialog must restore trigger focus",
+      );
+    });
+    await check(
+      "dispatch-required-and-idempotent-retry",
+      "#/projects/recruiting/workflows/resume/versions/1/dispatch",
+      async (page) => {
+        const modal = page.locator(".product-dispatch-modal");
+        await modal.waitFor();
+        const attempts = [];
+        await page.route("**/api/visual-dispatch", async (request) => {
+          const data = request.request().postDataBuffer().toString();
+          attempts.push(/name="requestId"\r\n\r\n([^\r]+)/.exec(data)?.[1]);
+          if (attempts.length === 1) await request.abort("failed");
+          else await request.fulfill({ json: { taskId: "task-1" } });
+        });
+        await modal.getByRole("button", { name: "派发并运行" }).click();
+        assert.equal(attempts.length, 0);
+        await modal.getByLabel("岗位名称", { exact: false }).fill("研发工程师");
+        await modal.getByLabel("岗位要求", { exact: false }).fill("三年以上研发经验");
+        await modal
+          .getByLabel("简历文件", { exact: false })
+          .setInputFiles({
+            name: "resume.txt",
+            mimeType: "text/plain",
+            buffer: Buffer.from("isolated fixture resume"),
+          });
+        await modal.getByRole("button", { name: "派发并运行" }).click();
+        await modal.getByRole("alert").waitFor();
+        await modal.getByRole("button", { name: "重试原派发" }).click();
+        await modal.waitFor({ state: "detached" });
+        assert.equal(attempts.length, 2);
+        assert.ok(attempts[0]);
+        assert.equal(attempts[0], attempts[1]);
+      },
+    );
+    await check("empty-team-and-access-denied", "#/", async (page) => {
+      await page.route("**/api/workbench/teams", (request) =>
+        request.fulfill({ json: { teams: [] } }),
+      );
+      await page.reload();
+      await page.getByRole("heading", { name: "还没有团队" }).waitFor();
+      await page.route("**/api/workbench/projects/recruiting", (request) =>
+        request.fulfill({
+          status: 403,
+          json: { error: { message: "当前会话没有执行此操作的权限。" } },
+        }),
+      );
+      await page.goto(`${origin}/test/visual/index.html#/projects/recruiting`);
+      await page.getByRole("alert").filter({ hasText: "当前会话没有执行此操作的权限。" }).waitFor();
+      assert.equal(await page.getByRole("button", { name: "交给根节点" }).count(), 0);
+    });
+    for (const width of [390, 768]) {
+      for (const board of boards.filter((entry) =>
+        [
+          "01-01-team-home",
+          "02-01-project-detail",
+          "02-02-project-settings",
+          "03-01-workflow-editor",
+          "04-01-task-detail",
+          "05-03-agent-claude",
+        ].includes(entry.id),
+      )) {
+        await check(
+          `${board.id}-${width}`,
+          board.route,
+          async (page) => {
+            if (board.dialog === "agents") {
+              await page.getByRole("button", { name: /^Agent 连接/ }).click();
+              await page
+                .locator(".agent-connections-sidebar li")
+                .filter({ hasText: "Claude" })
+                .getByRole("button")
+                .click();
+            }
+            await page.locator(board.ready).first().waitFor();
+            await page.screenshot({
+              path: resolve(out, `${board.id}.${width}.png`),
+              animations: "disabled",
+            });
+            assert.equal(
+              await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
+              false,
+              "page overflows horizontally",
+            );
+          },
+          { width, height: 844 },
+        );
+      }
+    }
+    report.httpRequests = httpRequests;
+    report.pageErrors = pageErrors;
+    report.status =
+      report.boards.every(
+        (board) =>
+          board.pngComparison?.changedRatio <= report.thresholds.changedRatio &&
+          board.htmlComparison?.changedRatio <= report.thresholds.changedRatio &&
+          !board.runtime.overflow &&
+          board.runtime.unlabeled.length === 0 &&
+          board.measurements.every(
+            (entry) =>
+              entry.maxDelta !== null && entry.maxDelta <= report.thresholds.geometryPixels,
+          ),
+      ) &&
+      pageErrors.length === 0 &&
+      report.checks.every((check) => check.status === "passed")
+        ? "parity-passed"
+        : "differences-found";
+    if (report.status !== "parity-passed" && !values["capture-only"]) process.exitCode = 1;
+  } catch (error) {
+    report.status = "blocked";
+    report.error = error.stack;
+    process.exitCode = 1;
+    console.error(error.message);
+  } finally {
+    await browser?.close();
+    await server?.close();
+    await saveReport();
+    console.log(`${report.status}: ${resolve(out, "report.json")}`);
+  }
+}

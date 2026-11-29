@@ -5,6 +5,7 @@ import { ProductModal } from "../product-shell/ProductModal";
 import type { Project } from "./productClient";
 import { RootGoalComposer } from "./RootGoalComposer";
 import { RootGoalReview } from "./RootGoalReview";
+import { RootGoalProgress } from "./RootGoalProgress";
 import {
   hasSavedResult,
   isRootSuccess,
@@ -39,7 +40,8 @@ export function RootGoalTask({ project, taskId }: { project: Project; taskId: st
         if (controller.signal.aborted) return;
         setSnapshot(value);
         setError(undefined);
-        complete = isRootSuccess(value.status) && hasSavedResult(value.result) && !value.replyPending;
+        complete =
+          isRootSuccess(value.status) && hasSavedResult(value.result) && !value.replyPending;
       } catch (cause) {
         if (!controller.signal.aborted)
           setError(cause instanceof Error ? cause.message : "无法读取任务，请重试。");
@@ -102,7 +104,7 @@ export function RootGoalTask({ project, taskId }: { project: Project; taskId: st
       {!snapshot && !error && <p role="status">正在读取任务…</p>}
       {snapshot && (
         <>
-          <section className="product-card root-goal-section">
+          <section className="product-card root-goal-section root-goal-summary">
             <h2>原始目标</h2>
             <p className="root-goal-copy">{snapshot.goal}</p>
             <p className="product-badge" role="status" aria-label="任务状态">
@@ -147,19 +149,28 @@ export function RootGoalTask({ project, taskId }: { project: Project; taskId: st
               {!error && <RootGoalComposer project={project} taskId={taskId} onSent={refresh} />}
               <RootGoalReview snapshot={snapshot} onChanged={refresh} />
             </div>
-            <section className="product-card root-goal-section" aria-label="子任务进度（只读）">
+            <section
+              className="product-card root-goal-section root-goal-progress"
+              aria-label="子任务进度（只读）"
+            >
               <h2>子任务进度（只读）</h2>
               <p className="product-muted">
                 执行岗位、输入、依赖、尝试和产出由根节点安排。这里不提供对岗位或内部线程的续聊入口。
               </p>
               {snapshot.steps.length ? (
-                <ol className="root-goal-steps">
-                  {rootContentEntries(snapshot.steps).map((entry) => (
-                    <li key={entry.key}>
-                      <RootGoalContent value={entry.value} />
-                    </li>
-                  ))}
-                </ol>
+                <>
+                  <RootGoalProgress steps={snapshot.steps} />
+                  <details>
+                    <summary>查看子任务输入、依赖与产出</summary>
+                    <ol className="root-goal-steps">
+                      {rootContentEntries(snapshot.steps).map((entry) => (
+                        <li key={entry.key}>
+                          <RootGoalContent value={entry.value} />
+                        </li>
+                      ))}
+                    </ol>
+                  </details>
+                </>
               ) : (
                 <p>
                   根节点尚未派发子任务。目标已归当前任务，可在原会话补充信息，无需重新提交目标。
@@ -167,7 +178,10 @@ export function RootGoalTask({ project, taskId }: { project: Project; taskId: st
               )}
             </section>
           </div>
-          <section className="product-card root-goal-section" aria-label="任务结果">
+          <section
+            className="product-card root-goal-section root-goal-result"
+            aria-label="任务结果"
+          >
             <h2>任务结果</h2>
             {hasSavedResult(snapshot.result) ? (
               <>

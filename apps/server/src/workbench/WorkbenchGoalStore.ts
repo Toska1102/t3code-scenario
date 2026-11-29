@@ -1,6 +1,6 @@
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import { DatabaseSync } from "node:sqlite";
+import * as NodeSqlite from "node:sqlite";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -23,7 +23,7 @@ export class GoalError extends Schema.TaggedError<GoalError>()("GoalError", {
 
 export class GoalDatabase extends Context.Service<
   GoalDatabase,
-  { readonly database: DatabaseSync }
+  { readonly database: NodeSqlite.DatabaseSync }
 >()("t3/workbench/WorkbenchGoalStore/GoalDatabase") {}
 
 export const layerDatabase = Layer.effect(
@@ -31,7 +31,7 @@ export const layerDatabase = Layer.effect(
   Effect.gen(function* () {
     const { dbPath } = yield* ServerConfig;
     const database = yield* Effect.acquireRelease(
-      Effect.sync(() => new DatabaseSync(dbPath)),
+      Effect.sync(() => new NodeSqlite.DatabaseSync(dbPath)),
       (db) => Effect.sync(() => db.close()),
     );
     return { database };
@@ -76,7 +76,11 @@ export interface GoalActivity {
 
 export const goalKey = (value: unknown) => hashTelemetryId(JSON.stringify(value));
 
-export function openGoalStore(database: DatabaseSync) {
+const decodeOrganization = Schema.decodeUnknownSync(
+  Schema.Struct({ organization: OrganizationDraft }),
+);
+
+export function openGoalStore(database: NodeSqlite.DatabaseSync) {
   database.exec(`PRAGMA busy_timeout = 5000;
     PRAGMA journal_mode = WAL;
     PRAGMA synchronous = FULL;
@@ -150,9 +154,7 @@ export function openGoalStore(database: DatabaseSync) {
         message:
           "Save the team's organization and agent bindings, then retry in this conversation.",
       });
-    const stored = Schema.decodeUnknownSync(Schema.Struct({ organization: OrganizationDraft }))(
-      JSON.parse(row.snapshot),
-    );
+    const stored = decodeOrganization(JSON.parse(row.snapshot));
     return {
       project: project.work_directory,
       teamId: project.team_id,

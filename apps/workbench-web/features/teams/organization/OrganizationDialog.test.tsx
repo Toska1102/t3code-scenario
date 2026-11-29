@@ -34,6 +34,12 @@ async function renderDialog(overrides: Partial<OrganizationDialogProps> = {}) {
 }
 
 beforeEach(() => {
+  vi.spyOn(HTMLDialogElement.prototype, "showModal").mockImplementation(function () {
+    this.setAttribute("open", "");
+  });
+  vi.spyOn(HTMLDialogElement.prototype, "close").mockImplementation(function () {
+    this.removeAttribute("open");
+  });
   container = document.createElement("div");
   document.body.appendChild(container);
   (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
@@ -43,6 +49,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+  vi.restoreAllMocks();
 });
 
 describe("OrganizationDialog (画板 01.02)", () => {

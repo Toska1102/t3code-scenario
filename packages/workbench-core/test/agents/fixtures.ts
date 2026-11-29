@@ -115,5 +115,5 @@ export function serviceWith(
   store: ReturnType<typeof inMemoryStore> | AgentInstanceStore = inMemoryStore(),
   probe: AgentConnectionsOptions["probe"] = undefined,
 ) {
-  return new AgentConnections({ store, probe });
+  return new AgentConnections({ store, ...(probe && { probe }) });
 }

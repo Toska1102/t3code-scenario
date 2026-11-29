@@ -20,15 +20,16 @@ export function OrganizationMount({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const { loadOrganizationReferences, agentGateway } = mounts;
   const load = useCallback(
     async (signal: AbortSignal) => {
       const stored = await productClient.organization(teamId, signal);
-      if (mounts.loadOrganizationReferences) {
-        return { stored, references: await mounts.loadOrganizationReferences(teamId, signal) };
+      if (loadOrganizationReferences) {
+        return { stored, references: await loadOrganizationReferences(teamId, signal) };
       }
       const [{ people }, catalog] = await Promise.all([
         productClient.organizationPeople(teamId, signal),
-        (mounts.agentGateway ?? browserAgentGateway).getSnapshot(),
+        (agentGateway ?? browserAgentGateway).getSnapshot(),
       ]);
       const references = {
         people,
@@ -50,7 +51,7 @@ export function OrganizationMount({
       };
       return { stored, references };
     },
-    [teamId, mounts.loadOrganizationReferences, mounts.agentGateway],
+    [teamId, loadOrganizationReferences, agentGateway],
   );
   const { resource, retry } = useResource(load);
   if (resource.status !== "ready")

@@ -14,6 +14,7 @@ import {
   type OrgNode,
 } from "../../../../packages/workbench-core/src/teams/organization/Organization.ts";
 import { createWorkbenchReviewSqliteStore } from "../../../../packages/workbench-adapters/src/sqlite/workbenchReviewSqliteStore.ts";
+import type { WorkbenchReviewStep } from "../../../../packages/workbench-core/src/tasks/workbenchReview.ts";
 import { createWorkbenchReviewService } from "../../../../packages/workbench-core/src/tasks/workbenchReviewService.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
@@ -228,9 +229,8 @@ const make = Effect.gen(function* () {
         io(() => store.saveActivity(taskId, activityKey, { ...activity, failed: true })),
       ),
     );
-    const output = yield* Schema.encodeEffect(Schema.toCodecJson(returns))(decoded).pipe(
-      Effect.mapError(() => invalid(`The ${stage} output cannot be saved.`)),
-    );
+    const output = ended.output;
+    if (output === undefined) return yield* invalid(`The ${stage} agent returned no output.`);
     yield* io(() => store.saveActivity(taskId, activityKey, { ...activity, output }));
     return decoded;
   });
@@ -385,7 +385,7 @@ const make = Effect.gen(function* () {
     const layers = layersOf(steps);
     if (typeof layers === "string") return yield* invalid(layers);
 
-    const reviewSteps = steps.map((item) => ({
+    const reviewSteps: WorkbenchReviewStep[] = steps.map((item) => ({
       stepId: item.id,
       dependsOn: [...(item.dependsOn ?? [])],
       executor: item.name,
@@ -414,7 +414,7 @@ const make = Effect.gen(function* () {
             stepId: id,
             dependsOn: [item.id],
             executor: reviewer.name,
-            ...{ reviewerId: reviewer.assignee.personId },
+            reviewerId: reviewer.assignee.personId,
           });
         }
       }

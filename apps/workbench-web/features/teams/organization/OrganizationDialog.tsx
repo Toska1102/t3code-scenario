@@ -184,16 +184,18 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
     if (dirty) setExitGuard(true);
     else onClose();
   }, [dirty, onClose]);
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") requestClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [requestClose]);
 
   // 页内联动：选中节点与配置卡片之间的琥珀色虚线（画板标注色）。
-  const dialogRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const element = dialogRef.current!;
+    const trigger = document.activeElement;
+    element.showModal();
+    return () => {
+      element.close();
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus();
+    };
+  }, []);
   const overlayRef = useRef<SVGSVGElement>(null);
   const [linkLine, setLinkLine] = useState<{
     x1: number;
@@ -385,13 +387,25 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
   };
 
   return (
-    <div
+    <dialog
       ref={dialogRef}
-      role="dialog"
+      className="organization-dialog"
       aria-label="组织架构"
+      onCancel={(event) => {
+        event.preventDefault();
+        requestClose();
+      }}
       style={{
         position: "fixed",
         inset: 0,
+        width: "100vw",
+        height: "100dvh",
+        maxWidth: "none",
+        maxHeight: "none",
+        margin: 0,
+        padding: 0,
+        border: 0,
+        boxSizing: "border-box",
         background: COLORS.page,
         color: COLORS.text,
         fontFamily: "Inter, system-ui, sans-serif",
@@ -484,7 +498,14 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
         )}
       </header>
 
-      <main style={{ padding: "48px 48px 0" }}>
+      <main
+        style={{
+          width: "calc(100% - 64px)",
+          maxWidth: 2240,
+          margin: "0 auto",
+          padding: "48px 0 0",
+        }}
+      >
         <h1 style={{ fontSize: 44, fontWeight: 600, margin: "0 0 32px" }}>组织架构</h1>
 
         {/* 团队配置 */}
@@ -655,7 +676,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
               margin: "0 1px",
               backgroundImage: `linear-gradient(${COLORS.border} 1px, transparent 1px), linear-gradient(90deg, ${COLORS.border} 1px, transparent 1px)`,
               backgroundSize: "40px 40px",
-              height: 480,
+              height: 640,
               overflow: "auto",
               position: "relative",
               cursor: "grab",
@@ -926,7 +947,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
             border: `1px solid ${COLORS.border}`,
             borderRadius: 14,
             padding: 32,
-            marginTop: 16,
+            marginTop: 28,
             borderLeft: selected ? `3px dashed ${COLORS.overlayAmber}` : undefined,
           }}
         >
@@ -968,7 +989,10 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
         style={{
           borderTop: `1px solid ${COLORS.border}`,
           marginTop: 32,
-          padding: "20px 48px 24px",
+          padding: "20px 0 24px",
+          width: "calc(100% - 64px)",
+          maxWidth: 2240,
+          marginInline: "auto",
           display: "flex",
           alignItems: "center",
           gap: 16,
@@ -1349,7 +1373,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
           </div>
         </div>
       )}
-    </div>
+    </dialog>
   );
 }
 

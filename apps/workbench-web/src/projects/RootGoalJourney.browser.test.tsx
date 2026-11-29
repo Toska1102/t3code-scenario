@@ -59,6 +59,7 @@ it("submits a project goal once and opens its scoped root conversation and saved
     .element(screen.getByRole("heading", { name: "项目助手", exact: true }))
     .toBeVisible();
   await userEvent.fill(screen.getByRole("textbox", { name: "目标", exact: true }), "研究招聘方案");
+  await userEvent.click(screen.getByText("补充材料（可选）", { exact: true }).first());
   await userEvent.fill(screen.getByRole("textbox", { name: "补充材料（可选）" }), "预算为十万元");
   await userEvent.click(screen.getByRole("button", { name: "交给根节点" }));
   await expect.element(screen.getByRole("heading", { name: "根节点会话" })).toBeVisible();

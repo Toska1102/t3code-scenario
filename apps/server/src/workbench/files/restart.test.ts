@@ -1,5 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
-import { spawnSync } from "node:child_process";
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -21,7 +21,7 @@ describe("durable workbench files across separate processes", () => {
       const delivery = createWorkbenchDeliveryService({ storageRoot: root });
     `;
     const run = (source: string) => {
-      const child = spawnSync(
+      const child = NodeChildProcess.spawnSync(
         process.execPath,
         ["--experimental-strip-types", "--input-type=module", "-e", setup + source],
         { encoding: "utf8", timeout: 30_000 },

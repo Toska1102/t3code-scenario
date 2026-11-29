@@ -4,10 +4,12 @@ export function ProductModal({
   title,
   onClose,
   children,
+  className,
 }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
+  className?: string;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -17,7 +19,7 @@ export function ProductModal({
   }, []);
   return (
     <dialog
-      className="product-modal"
+      className={["product-modal", className].filter(Boolean).join(" ")}
       aria-label={title}
       ref={dialog}
       onCancel={(event) => {

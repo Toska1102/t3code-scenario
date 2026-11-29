@@ -31,6 +31,7 @@ import * as GoalStore from "./WorkbenchGoalStore.ts";
 import * as GoalRoutes from "./goals.ts";
 import * as ReviewRoutes from "./reviewRoutes.ts";
 
+const decodeGoal = Schema.decodeUnknownSync(WorkbenchGoalSnapshot);
 const credential = "goal-integration-test-credential";
 class AuthTestApi extends HttpApi.make("environment").add(EnvironmentHttpApi.groups.auth) {}
 const config = Layer.effect(
@@ -369,7 +370,7 @@ it.effect(
           })
         ).json()) as { taskId: string };
         const read = async () => {
-          const snapshot = Schema.decodeUnknownSync(WorkbenchGoalSnapshot)(
+          const snapshot = decodeGoal(
             await (await send(handler, "GET", `${path}/${taskId}`, admin)).json(),
           );
           return { ...snapshot, conversation: snapshot.conversation ?? [] };
@@ -452,7 +453,7 @@ it.effect(
           })
         ).json()) as { taskId: string };
         const read = async () => {
-          const snapshot = Schema.decodeUnknownSync(WorkbenchGoalSnapshot)(
+          const snapshot = decodeGoal(
             await (await send(handler, "GET", `${path}/${taskId}`, admin)).json(),
           );
           return { ...snapshot, conversation: snapshot.conversation ?? [] };

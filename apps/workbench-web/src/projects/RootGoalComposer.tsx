@@ -89,6 +89,9 @@ function ScopedRootComposer({
   storageKey: string;
 }) {
   const [draft, setDraft] = useState(() => readDraft(storageKey));
+  const [materialsOpen, setMaterialsOpen] = useState(() =>
+    Boolean(readDraft(storageKey).materials),
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [sent, setSent] = useState(false);
@@ -137,7 +140,11 @@ function ScopedRootComposer({
         );
         if (controller.signal.aborted) return;
         update({ text: "", materials: "", receipt: created });
-        window.location.hash = routeHref({ page: "goal-task", projectId: project.id, taskId: created });
+        window.location.hash = routeHref({
+          page: "goal-task",
+          projectId: project.id,
+          taskId: created,
+        });
       }
     } catch (cause) {
       if (controller.signal.aborted) return;
@@ -162,9 +169,12 @@ function ScopedRootComposer({
       aria-label={taskId ? "根节点消息" : "项目目标"}
       onSubmit={submit}
     >
-      <h2>{taskId ? "补充给根节点" : "项目助手"}</h2>
-      <p className="product-muted">
-        你只与团队根节点对话。根节点负责拆分目标、自动派单、收齐产出并提交正式结论，无需逐个指定成员或创建工作流。
+      <div className="product-title-row">
+        <h2>{taskId ? "补充给根节点" : "项目助手"}</h2>
+        {!taskId && <span className="product-badge">团队根节点</span>}
+      </div>
+      <p className="product-muted root-goal-composer-hint">
+        目标交给团队根节点，自动拆分与派单；子任务只读，正式结论由根节点提交。
       </p>
       {!taskId && draft.receipt && (
         <a
@@ -195,17 +205,24 @@ function ScopedRootComposer({
         />
       </label>
       {!taskId && (
-        <label className="product-composer-label">
-          <span>补充材料（可选）</span>
-          <textarea
-            aria-label="补充材料（可选）"
-            value={draft.materials}
-            disabled={busy || !project.teamId}
-            readOnly={Boolean(draft.pending)}
-            placeholder="粘贴背景、材料内容或团队可访问的链接；会与目标一同提交。"
-            onChange={(event) => update({ ...draft, materials: event.target.value })}
-          />
-        </label>
+        <details
+          className="root-goal-materials"
+          open={materialsOpen}
+          onToggle={(event) => setMaterialsOpen(event.currentTarget.open)}
+        >
+          <summary>补充材料（可选）</summary>
+          <label className="product-composer-label">
+            <span className="product-sr-only">补充材料（可选）</span>
+            <textarea
+              aria-label="补充材料（可选）"
+              value={draft.materials}
+              disabled={busy || !project.teamId}
+              readOnly={Boolean(draft.pending)}
+              placeholder="粘贴背景、材料内容或团队可访问的链接；会与目标一同提交。"
+              onChange={(event) => update({ ...draft, materials: event.target.value })}
+            />
+          </label>
+        </details>
       )}
       {error && (
         <p className="product-error" role="alert">

@@ -20,7 +20,7 @@ export function writeImmutable(filePath: string, bytes: Uint8Array): void {
     } catch (error) {
       if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
       if (!NodeFS.readFileSync(filePath).equals(Buffer.from(bytes)))
-        throw new Error("Immutable file conflict.");
+        throw new Error("Immutable file conflict.", { cause: error });
     }
     const directory = NodeFS.openSync(NodePath.dirname(filePath), "r");
     try {

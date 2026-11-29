@@ -34,10 +34,16 @@ export type WorkbenchMaterialLimits = {
 };
 
 const MATERIAL_MIME_TYPES: Readonly<Record<string, readonly string[]>> = {
-  ".txt": ["text/plain"], ".md": ["text/markdown", "text/plain"],
-  ".csv": ["text/csv", "text/plain"], ".json": ["application/json"],
-  ".pdf": ["application/pdf"], ".png": ["image/png"],
-  ".jpg": ["image/jpeg"], ".jpeg": ["image/jpeg"], ".webp": ["image/webp"], ".gif": ["image/gif"],
+  ".txt": ["text/plain"],
+  ".md": ["text/markdown", "text/plain"],
+  ".csv": ["text/csv", "text/plain"],
+  ".json": ["application/json"],
+  ".pdf": ["application/pdf"],
+  ".png": ["image/png"],
+  ".jpg": ["image/jpeg"],
+  ".jpeg": ["image/jpeg"],
+  ".webp": ["image/webp"],
+  ".gif": ["image/gif"],
   ".docx": ["application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
   ".xlsx": ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
   ".pptx": ["application/vnd.openxmlformats-officedocument.presentationml.presentation"],
@@ -63,7 +69,11 @@ export function validateWorkbenchMaterialBytes(name: string, bytes: Uint8Array):
     ".webp": header.startsWith("RIFF") && header.slice(8) === "WEBP",
     ".zip": header.startsWith("PK\u0003\u0004") || header.startsWith("PK\u0005\u0006"),
   };
-  if (signatures[extension] === false || ([".docx", ".xlsx", ".pptx"].includes(extension) && !header.startsWith("PK\u0003\u0004"))) throw new Error("文件内容与声明类型不匹配。");
+  if (
+    signatures[extension] === false ||
+    ([".docx", ".xlsx", ".pptx"].includes(extension) && !header.startsWith("PK\u0003\u0004"))
+  )
+    throw new Error("文件内容与声明类型不匹配。");
   if ([".txt", ".md", ".csv", ".json"].includes(extension)) {
     const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     if (text.includes("\0")) throw new Error("文本文件包含二进制内容。");

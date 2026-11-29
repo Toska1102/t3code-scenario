@@ -38,7 +38,7 @@ export function ProjectDetail({
   );
   const activity = useResource(loadActivity);
   return (
-    <main className="product-workspace">
+    <main className="product-workspace product-project-detail">
       <ResourceMessage resource={resource} retry={retry} />
       {resource.status === "ready" && (
         <>
@@ -144,13 +144,13 @@ export function ProjectDetail({
                 )}
             </section>
           </section>
-          <WorkflowComposer
-            projectId={projectId}
-            projectName={resource.value.project.name}
-            mounts={mounts}
-          />
           <section className="product-workflows" aria-label="任务工作流">
-            <h2>任务工作流</h2>
+            <div className="product-title-row">
+              <h2>任务工作流</h2>
+              <a className="product-button" href={routeHref({ page: "new-workflow", projectId })}>
+                新建任务工作流
+              </a>
+            </div>
             {activity.resource.status === "loading" && (
               <p role="status" className="product-muted">
                 加载中…
@@ -249,11 +249,14 @@ export function WorkflowComposer({
   projectName: string;
   mounts: ProductMounts;
 }) {
-  const submission = useRef<{ prompt: string; attachments: readonly File[]; key: string } | null>(
-    null,
-  );
+  type Attachment = { file: File; id: string };
+  const submission = useRef<{
+    prompt: string;
+    attachments: readonly Attachment[];
+    key: string;
+  } | null>(null);
   const [prompt, setPrompt] = useState("");
-  const [attachments, setAttachments] = useState<File[]>([]);
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   async function create(event: FormEvent<HTMLFormElement>) {
@@ -281,7 +284,7 @@ export function WorkflowComposer({
         submissionKey: submission.current.key,
         projectId,
         prompt: prompt.trim(),
-        attachments,
+        attachments: attachments.map((item) => item.file),
       });
       window.location.hash = routeHref({
         page: "workflow",
@@ -314,8 +317,8 @@ export function WorkflowComposer({
       </label>
       {attachments.length > 0 && (
         <ul className="product-attachments">
-          {attachments.map((file, index) => (
-            <li key={`${file.name}:${index}`}>
+          {attachments.map(({ file, id }, index) => (
+            <li key={id}>
               <span>{file.name}</span>
               <button
                 type="button"
@@ -346,7 +349,8 @@ export function WorkflowComposer({
             disabled={busy}
             onChange={(event) => {
               const selected = Array.from(event.currentTarget.files ?? []);
-              setAttachments((files) => [...files, ...selected]);
+              const items = selected.map((file) => ({ file, id: SecureRandom.uuidV4Unsafe() }));
+              setAttachments((files) => [...files, ...items]);
               event.target.value = "";
             }}
           />

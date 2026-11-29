@@ -1,4 +1,3 @@
-/** @vitest-environment jsdom */
 import { act } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -65,7 +64,7 @@ describe("product create and recovery flow", () => {
 
   it("protects an unsaved project when navigating to team home", async () => {
     window.history.replaceState({}, "", "/workbench#/projects/new");
-    using transport = vi
+    using _transport = vi
       .spyOn(globalThis, "fetch")
       .mockImplementation(async () => Response.json({ teams: [] }));
     using confirm = vi.spyOn(window, "confirm").mockReturnValue(false);

@@ -137,15 +137,15 @@ const signIn = (handler: (request: Request) => Promise<Response>, credential: st
 const withCallers = <A>(
   test: (callers: Callers) => Generator<Effect.Effect<Reply>, A>,
   fixture?: Layer.Layer<never>,
-): Effect.Effect<A, never, NodeServices.NodeServices> =>
+) =>
   Effect.gen(function* () {
-    const { handler, dispose } = yield* Effect.acquireRelease(
+    const { handler } = yield* Effect.acquireRelease(
       Effect.sync(() =>
         HttpRouter.toWebHandler(fixture ? Layer.merge(layerRoutes, fixture) : layerRoutes, {
           disableLogger: false,
         }),
       ),
-      (_) => Effect.promise(dispose),
+      (app) => Effect.promise(app.dispose),
     );
     const admin = yield* signIn(handler, DEV_TOKEN);
     const pairing = yield* send(

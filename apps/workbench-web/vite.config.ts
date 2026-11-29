@@ -86,6 +86,10 @@ export default defineConfig(() => ({
   },
   resolve: { tsconfigPaths: true, dedupe: ["react", "react-dom"] },
   test: {
-    projects: [defineProject(unitTestProject), defineProject(domTestProject), defineProject(browserTestProject)],
+    projects: [
+      defineProject(unitTestProject),
+      defineProject(domTestProject),
+      defineProject(browserTestProject),
+    ],
   },
 }));

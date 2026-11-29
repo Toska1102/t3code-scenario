@@ -22,6 +22,7 @@ export interface WorkflowEditorMountOptions {
   versions?: WorkflowVersionRecord[];
   project: { teamName: string; pageName?: string };
   agentSummary: { total: number; available: number };
+  showNavigation?: boolean;
   operations: WorkflowEditorOperations;
   confirm?: (message: string) => boolean | Promise<boolean>;
   onBackToProject?(): void;
@@ -70,8 +71,8 @@ function button(
 function labeled(label: string, input: HTMLElement, required = false): HTMLDivElement {
   const wrap = el("div");
   const labelNode = el("label", "wb-field-label", required ? `${label} *` : label);
-  labelNode.htmlFor = "";
-  wrap.append(labelNode, input);
+  labelNode.append(input);
+  wrap.append(labelNode);
   return wrap;
 }
 
@@ -120,7 +121,30 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
 
   const render = (): void => {
     if (destroyed) return;
+    const controls = Array.from(
+      container.querySelectorAll("input, textarea, select, button, [tabindex='0']"),
+    );
+    const active = document.activeElement;
+    const focusedIndex = controls.findIndex((control) => control === active);
+    const selection =
+      active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement
+        ? ([active.selectionStart, active.selectionEnd] as const)
+        : undefined;
     container.replaceChildren(renderEditor());
+    if (focusedIndex >= 0) {
+      const next = container.querySelectorAll<HTMLElement>(
+        "input, textarea, select, button, [tabindex='0']",
+      )[focusedIndex];
+      next?.focus({ preventScroll: true });
+      if (
+        selection?.[0] !== null &&
+        selection?.[0] !== undefined &&
+        selection[1] !== null &&
+        next &&
+        (next instanceof HTMLInputElement || next instanceof HTMLTextAreaElement)
+      )
+        next.setSelectionRange(selection[0], selection[1]);
+    }
   };
 
   const unsubscribe = controller.subscribe(render);
@@ -141,7 +165,7 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
   function renderEditor(): HTMLElement {
     const state = controller.getState();
     const root = el("div", "wb-workflow-editor");
-    root.append(renderNav());
+    if (options.showNavigation !== false) root.append(renderNav());
     const page = el("div", "wb-page");
     page.append(renderTitleRow(state));
     page.append(renderDescribePanel(state));
@@ -219,14 +243,15 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
       state.draft.inputFields.map((field) => field.label).join("、") || "未定义派发输入";
     const inputs = el("div", "wb-io");
     inputs.append(el("div", "wb-io-label", "派发输入"));
-    const inputsBox = el("div", "wb-io-box", fieldSummary);
-    inputsBox.setAttribute("role", "button");
+    const inputsBox = el("button", "wb-io-box", fieldSummary);
+    inputsBox.type = "button";
     inputsBox.setAttribute("aria-label", "编辑派发输入字段");
     inputsBox.addEventListener("click", () => controller.toggleFieldsOpen());
     inputs.append(inputsBox);
     const deliverable = el("div", "wb-io");
     deliverable.append(el("div", "wb-io-label", "交付物"));
     const deliverableInput = el("input");
+    deliverableInput.setAttribute("aria-label", "交付物");
     deliverableInput.value = state.draft.deliverable;
     deliverableInput.placeholder = "最终交付的产物";
     deliverableInput.addEventListener("input", () =>
@@ -345,7 +370,7 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
   function renderDescribePanel(
     state: ReturnType<WorkflowEditorController["getState"]>,
   ): HTMLElement {
-    const panel = el("div", "wb-panel");
+    const panel = el("div", "wb-panel wb-description-panel");
     const head = el("div", "wb-panel-head");
     const headText = el("div");
     headText.append(
@@ -401,7 +426,7 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
   }
 
   function renderCanvasPanel(state: ReturnType<WorkflowEditorController["getState"]>): HTMLElement {
-    const panel = el("div", "wb-panel");
+    const panel = el("div", "wb-panel wb-canvas-panel");
     const toolbar = el("div", "wb-canvas-toolbar");
     toolbar.append(
       el("h2", undefined, "执行流程"),
@@ -438,11 +463,22 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
     }
 
     const nodeById = new Map(state.draft.steps.map((step) => [step.id, step]));
-    const WIDTH = 200;
-    const HEIGHT = 64;
+    const WIDTH = 332;
+    const HEIGHT = 104;
+    const spacing = 1.8;
+    const minX = Math.min(...state.draft.steps.map((step) => step.position.x));
+    const minY = Math.min(...state.draft.steps.map((step) => step.position.y));
+    const worldWidth =
+      (Math.max(...state.draft.steps.map((step) => step.position.x)) - minX) * spacing + WIDTH;
+    world.style.width = `${worldWidth}px`;
+    world.style.height = `${Math.max(...state.draft.steps.map((step) => step.position.y)) - minY + HEIGHT}px`;
+    world.style.left = `max(50%, ${(worldWidth * state.zoom) / 2 + 32}px)`;
     const center = (stepId: string) => {
       const step = nodeById.get(stepId)!;
-      return { x: step.position.x + WIDTH / 2, y: step.position.y + HEIGHT / 2 };
+      return {
+        x: (step.position.x - minX) * spacing + WIDTH / 2,
+        y: step.position.y - minY + HEIGHT / 2,
+      };
     };
 
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -450,6 +486,7 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
     const selectedEdgeId = controller.selectedEdgeId();
     for (const step of state.draft.steps) {
       for (const dependency of step.dependsOn) {
+        if (!nodeById.has(dependency)) continue;
         const from = center(dependency);
         const to = center(step.id);
         const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
@@ -467,7 +504,18 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
           event.stopPropagation();
           controller.selectEdge(edge);
         });
-        path.addEventListener("keydown", () => {});
+        path.setAttribute("tabindex", "0");
+        path.setAttribute("role", "button");
+        path.setAttribute(
+          "aria-label",
+          `选择依赖 ${nodeById.get(dependency)!.title} → ${step.title}`,
+        );
+        path.addEventListener("keydown", (event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            controller.selectEdge(edge);
+          }
+        });
         svg.append(path);
       }
     }
@@ -475,8 +523,17 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
 
     for (const step of state.draft.steps) {
       const node = el("div", `wb-node${state.selectedStepId === step.id ? " is-selected" : ""}`);
-      node.style.left = `${step.position.x}px`;
-      node.style.top = `${step.position.y}px`;
+      node.style.left = `${(step.position.x - minX) * spacing}px`;
+      node.style.top = `${step.position.y - minY}px`;
+      node.tabIndex = 0;
+      node.setAttribute("role", "button");
+      node.setAttribute("aria-pressed", String(state.selectedStepId === step.id));
+      node.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          controller.selectStep(step.id);
+        }
+      });
       const owner = state.teamGraph.nodes.find((candidate) => candidate.id === step.ownerId);
       node.append(
         el("strong", undefined, step.title || "未命名步骤"),
@@ -515,7 +572,7 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
         const origin = { ...step.position };
         const onMove = (move: PointerEvent) => {
           controller.moveStep(step.id, {
-            x: origin.x + (move.clientX - start.x) / state.zoom,
+            x: origin.x + (move.clientX - start.x) / (state.zoom * spacing),
             y: origin.y + (move.clientY - start.y) / state.zoom,
           });
         };
@@ -565,7 +622,7 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
   function renderStepConfigPanel(
     state: ReturnType<WorkflowEditorController["getState"]>,
   ): HTMLElement {
-    const panel = el("div", "wb-panel");
+    const panel = el("div", "wb-panel wb-step-config");
     const step = state.draft.steps.find((candidate) => candidate.id === state.selectedStepId);
     if (!step) {
       panel.append(
@@ -773,7 +830,9 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
     const status = el(
       "p",
       `wb-footer-status${state.problems.length || state.lastError ? " has-problem" : ""}`,
-      statusText,
+      !state.dirty && state.savedDraftRevision === state.draft.revision
+        ? `草稿已保存。${statusText}`
+        : statusText,
     );
     status.setAttribute("role", "status");
     footer.append(status);

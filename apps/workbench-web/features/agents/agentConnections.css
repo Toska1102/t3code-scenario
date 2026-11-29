@@ -1,0 +1,121 @@
+.agent-connections-dialog {
+  width: min(1600px, calc(100vw - 48px));
+  height: min(1322px, calc(100dvh - 118px));
+  max-width: none;
+  max-height: none;
+  margin: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 16px;
+  background: #0a0f1a;
+  color: #f3f4f7;
+  font:
+    17.5px/1.5 Inter,
+    system-ui,
+    sans-serif;
+  color-scheme: dark;
+}
+.agent-connections-dialog::backdrop {
+  background: rgb(4 8 14 / 80%);
+}
+.agent-connections-dialog *,
+.agent-connections-dialog *::before {
+  box-sizing: border-box;
+}
+.agent-connections-dialog :focus-visible {
+  outline: 2px solid #1addff;
+  outline-offset: 3px;
+}
+.agent-launch-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.8fr);
+  gap: 20px;
+}
+.agent-connections-cards > section {
+  flex-shrink: 0;
+}
+.agent-connections-dialog button {
+  font-family: inherit;
+}
+.agent-model-scroll {
+  overflow-x: auto;
+}
+.agent-model-table {
+  width: 100%;
+  min-width: 540px;
+  border-collapse: separate;
+  border-spacing: 0 4px;
+  text-align: left;
+  font-size: 17.5px;
+}
+.agent-model-table th {
+  color: #9aa8bc;
+  font-size: 15px;
+  font-weight: 500;
+  padding: 4px 12px;
+}
+.agent-model-table td {
+  background: #0a0f1a;
+  padding: 10px 12px;
+}
+.agent-model-table th:first-child,
+.agent-model-table td:first-child {
+  width: 56px;
+  padding: 0;
+}
+.agent-model-table td:first-child {
+  border-radius: 8px 0 0 8px;
+}
+.agent-model-table td:last-child {
+  border-radius: 0 8px 8px 0;
+}
+@media (max-width: 900px) {
+  .agent-connections-dialog {
+    width: calc(100vw - 24px);
+    height: calc(100dvh - 24px);
+  }
+  .agent-connections-dialog .agent-connections-sidebar {
+    width: 220px !important;
+  }
+  .agent-launch-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 600px) {
+  .agent-connections-frame > div:nth-child(2) {
+    flex-direction: column;
+    overflow: auto;
+  }
+  .agent-connections-dialog .agent-connections-sidebar {
+    width: 100% !important;
+    border-right: 0 !important;
+  }
+  .agent-connections-sidebar > ul {
+    flex-direction: row !important;
+    overflow-x: auto;
+  }
+  .agent-connections-sidebar > ul > li {
+    flex: 0 0 180px;
+  }
+  .agent-connections-sidebar > p {
+    display: none;
+  }
+  .agent-connections-cards {
+    overflow-y: visible !important;
+  }
+  .agent-connections-cards > section {
+    padding: 16px !important;
+  }
+  .agent-detail-header > div {
+    flex-wrap: wrap;
+    gap: 12px !important;
+  }
+  .agent-detail-header > div > div {
+    flex-wrap: wrap;
+    margin-left: 0 !important;
+  }
+  .agent-dialog-footer {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+}
