@@ -907,7 +907,7 @@ if (values["audit-only"]) {
         NodeAssert.deepEqual(await NodeFSP.readFile(await download.path()), resultFile);
 
         const conversations = page.locator(".task-conversations");
-        await page.locator('[data-step-id="step-review"]').click();
+        await page.locator('.task-step-graph [data-step-id="step-review"]').click();
         await page.getByRole("button", { name: "查看步骤记录", exact: true }).click();
         await conversations.getByText(leafMessage, { exact: true }).waitFor();
         NodeAssert.equal(await conversations.locator("input,textarea,form").count(), 0);
