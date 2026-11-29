@@ -66,7 +66,7 @@ try {
       const window = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
       const item = Menu.getApplicationMenu()?.getMenuItemById("open-settings");
       if (!window || !item) throw new Error("The application Settings menu is missing.");
-      item.click(item, window, {} as Parameters<typeof item.click>[2]);
+      item.click(item, window, {});
     });
     const preferences = page.getByRole("dialog");
     await preferences.waitFor({ timeout });
