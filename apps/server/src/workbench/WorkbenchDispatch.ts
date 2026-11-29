@@ -196,7 +196,6 @@ export class WorkbenchDispatch extends Context.Service<
 
 /** A run status that will not change again unless a person resumes it. */
 const SETTLES = new Set<WorkflowRunStatus>([
-  "paused",
   "completed",
   "stopped",
   "skipped",
@@ -214,6 +213,7 @@ export const layer = Layer.effect(
     // The layer's own scope: settlement watchers outlive the dispatch call that forked them,
     // and end only when the server (or a test harness) lets the layer go.
     const watchScope = yield* Effect.scope;
+    const watching = new Set<string>();
 
     /** Start the executor for an intent, then record the run. Same key is the same run. */
     const launch = Effect.fn("WorkbenchDispatch.launch")(function* (intent: {
@@ -313,6 +313,14 @@ export const layer = Layer.effect(
         (ended) =>
           settleTask(taskId, runId, settlementOf(ended.status, ended.result, ended.detail)),
       );
+    const watch = Effect.fn("WorkbenchDispatch.watch")(function* (taskId: string, runId: string) {
+      if (watching.has(taskId)) return;
+      watching.add(taskId);
+      yield* Effect.forkIn(settleFromRun(taskId, runId).pipe(
+        Effect.catch((error) => Effect.logWarning("Workbench task settlement remains pending", error)),
+        Effect.ensuring(Effect.sync(() => watching.delete(taskId))),
+      ), watchScope, { startImmediately: true });
+    });
 
     return WorkbenchDispatch.of({
       dispatch: Effect.fn("WorkbenchDispatch.dispatch")(function* (command) {
@@ -324,7 +332,10 @@ export const layer = Layer.effect(
             return yield* new WorkbenchDispatchError({
               problem: "The dispatch key belongs to another owner.",
             });
-          if (known.runId !== undefined) return { task: known, created: false, runId: known.runId };
+          if (known.runId !== undefined) {
+            if (known.status === "launched") yield* watch(known.taskId, known.runId);
+            return { task: known, created: false, runId: known.runId };
+          }
           // A committed but unlaunched dispatch starts the payload it recorded, not this call's.
           const intent = yield* store.intent(command.dispatchKey);
           yield* launch(
@@ -342,9 +353,7 @@ export const layer = Layer.effect(
           const relaunched = yield* store.byKey(command.dispatchKey);
           const runId = relaunched?.runId;
           if (runId !== undefined) {
-            yield* Effect.forkIn(settleFromRun(known.taskId, runId), watchScope, {
-              startImmediately: true,
-            });
+            yield* watch(known.taskId, runId);
           }
           return { task: relaunched ?? known, created: false, runId };
         }
@@ -401,9 +410,7 @@ export const layer = Layer.effect(
         const launched = yield* store.byKey(task.dispatchKey);
         const runId = launched?.runId;
         if (runId !== undefined) {
-          yield* Effect.forkIn(settleFromRun(task.taskId, runId), watchScope, {
-            startImmediately: true,
-          });
+          yield* watch(task.taskId, runId);
         }
         return { task: launched ?? task, created, runId };
       }),
@@ -426,9 +433,7 @@ export const layer = Layer.effect(
           if (!settles(run.status)) {
             // The run came back still going: keep watching it so it settles on its own.
             // The watcher rides the layer's scope, so recovery's caller may end freely.
-            yield* Effect.forkIn(settleFromRun(task.taskId, task.runId), watchScope, {
-              startImmediately: true,
-            });
+            yield* watch(task.taskId, task.runId);
             continue;
           }
           yield* settleTask(

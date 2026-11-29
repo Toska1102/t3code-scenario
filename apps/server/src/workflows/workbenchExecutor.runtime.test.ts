@@ -1,0 +1,317 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
+import * as Ref from "effect/Ref";
+import type * as Schema from "effect/Schema";
+import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+
+import WorkflowsMigration from "../persistence/Migrations/110_Workflows.ts";
+import WorkflowSkippedRunsMigration from "../persistence/Migrations/113_WorkflowSkippedRuns.ts";
+import WorkflowRunTagsMigration from "../persistence/Migrations/115_WorkflowRunTags.ts";
+import WorkflowMailSenderMigration from "../persistence/Migrations/117_WorkflowMailSender.ts";
+import WorkflowPoolsMigration from "../persistence/Migrations/118_WorkflowPools.ts";
+import { ExecutionSnapshot } from "../workbench/WorkbenchSchema.ts";
+import * as DispatchStore from "../workbench/WorkbenchDispatchStore.ts";
+import * as Availability from "../workbench/workbenchProviderAvailability.ts";
+import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
+import { layerKeyValues } from "./stepServices.ts";
+import { WorkflowAgentError, WorkflowAgents } from "./WorkflowAgents.ts";
+import * as WorkflowEngine from "./WorkflowEngine.ts";
+import * as Workflows from "./Workflows.ts";
+import { ExecutorPayload, workbenchExecutor, authorizeWorkbenchStart, guardWorkbenchStarts, guardWorkbenchAgents, makeWorkbenchExecutor } from "./workbenchExecutor.ts";
+import type { SnapshotStep } from "../workbench/WorkbenchSchema.ts";
+import * as RuntimeReviews from "../workbench/WorkbenchRuntimeReviews.ts";
+import { createWorkbenchReviewService } from "../../../../packages/workbench-core/src/tasks/workbenchReviewService.ts";
+import { createWorkbenchReviewMemoryStore } from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore.ts";
+import { WorkbenchFiles, WorkbenchFilesError } from "../workbench/files/WorkbenchFiles.ts";
+
+const snapshot = (overrides: Partial<ExecutionSnapshot> = {}) =>
+  new ExecutionSnapshot({
+    workflowVersionId: "business@1",
+    teamId: "team-1",
+    projectId: "project-1",
+    steps: [{ id: "draft", name: "Draft", agentInstanceId: "local", model: "test-model", brief: "Write {topic}" }],
+    ...overrides,
+  });
+
+const setup = (trusted = false, guardEntry = true, checkStep?: (step: SnapshotStep) => Effect.Effect<void, WorkflowAgentError>, reviews?: RuntimeReviews.WorkbenchRuntimeReviews["Service"], output?: Schema.Json, fileLayer?: Layer.Layer<WorkbenchFiles>) => Effect.gen(function* () {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "workbench-runtime-" });
+  const database = NodeSqliteClient.layer({ filename: path.join(directory, "state.sqlite") });
+  yield* Effect.provide(
+    Effect.andThen(WorkflowsMigration, WorkflowSkippedRunsMigration).pipe(
+      Effect.andThen(WorkflowRunTagsMigration),
+      Effect.andThen(WorkflowMailSenderMigration),
+      Effect.andThen(WorkflowPoolsMigration),
+    ),
+    database,
+  );
+  const starts: Array<Parameters<WorkflowAgents["Service"]["start"]>[0]> = [];
+  const agents = WorkflowAgents.of({
+    start: (request) => Effect.sync(() => {
+      starts.push(request);
+      return { threadId: request.key, turnId: request.key };
+    }),
+    result: (turn) => Effect.sync(() => {
+      const reply = starts.find((request) => request.key === turn.turnId)!.prompt;
+      return { ending: "completed" as const, detail: "", reply, output: output ?? reply };
+    }),
+    interrupt: () => Effect.succeed("ended"),
+  });
+  const store = Context.get(yield* Layer.build(DispatchStore.layer.pipe(
+    Layer.provide(layerKeyValues), Layer.provide(database), Layer.provide(SecureRandom.layerWebCrypto),
+  )), DispatchStore.WorkbenchDispatchStore);
+  const authorize = authorizeWorkbenchStart(store);
+  const base = WorkflowEngine.layer([trusted ? makeWorkbenchExecutor(authorize) : workbenchExecutor]).pipe(
+    Layer.provide(database),
+    Layer.provide(NodeCrypto.layer),
+    Layer.provide(Layer.succeed(WorkflowAgents, checkStep === undefined ? agents : guardWorkbenchAgents(agents, checkStep))),
+  );
+  const fileReady = fileLayer === undefined ? base : base.pipe(Layer.provide(fileLayer));
+  const reviewing = reviews === undefined ? fileReady : fileReady.pipe(Layer.provide(Layer.succeed(RuntimeReviews.WorkbenchRuntimeReviews, reviews)));
+  const engine = trusted && guardEntry ? Layer.effect(Workflows.Workflows, Effect.map(Workflows.Workflows, (service) => guardWorkbenchStarts(service, authorize))).pipe(Layer.provide(reviewing)) : reviewing;
+  const boot = <A, E>(use: Effect.Effect<A, E, Workflows.Workflows>) => Effect.raceFirst(
+    Effect.scoped(Effect.provide(use, engine)),
+    Effect.forever(TestClock.adjust("1 second")),
+  );
+  return { starts, boot, store };
+});
+
+it.effect("structured delivery validates task-scoped material references and keeps verified file names", () =>
+  Effect.gen(function* () {
+    const materialId = "wbmat-11111111-1111-4111-8111-111111111111";
+    const reads: Array<Parameters<WorkbenchFiles["Service"]["read"]>[0]> = [];
+    const files = Layer.mock(WorkbenchFiles)({ read: (request) => Effect.sync(() => {
+      reads.push(request);
+      return { materialId, scope: { kind: "project" as const, projectId: "project-1" }, name: "verified.txt", mimeType: "text/plain", sizeBytes: 6, digest: "digest", stagedAt: "2026-11-29T00:00:00Z", absolutePath: "/tmp/verified.txt", bytes: new Uint8Array(6) };
+    }) });
+    const { boot } = yield* setup(false, true, undefined, undefined, { text: "Report", files: [{ materialId, name: "forged.txt" }] }, files);
+    yield* boot(Effect.gen(function* () {
+      const workflows = yield* Workflows.Workflows;
+      const started = yield* workflows.start(workbenchExecutor.name, new ExecutorPayload({
+        snapshot: snapshot(), input: { topic: "report" },
+        materials: { taskId: "task", projectId: "project-1", ownerId: "actor", materialIds: [] },
+      }), { idempotencyKey: "structured" });
+      const ended = yield* workflows.waitFor(started.runId, (run) => run.endedAt !== null || run.status === "paused");
+      assert.equal(ended.status, "completed");
+      assert.deepStrictEqual(ended.result, { summary: "business@1", text: "Report", files: [{ materialId, name: "verified.txt" }] });
+      assert.deepStrictEqual(reads, [{ projectId: "project-1", taskId: "task", materialId, actor: { kind: "workbench-admin", userId: "actor" } }]);
+    }));
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("structured delivery fails closed on inaccessible file references", () =>
+  Effect.gen(function* () {
+    const files = Layer.mock(WorkbenchFiles)({ read: () => Effect.fail(new WorkbenchFilesError({ code: "not_found", message: "Not owned" })) });
+    const { boot } = yield* setup(false, true, undefined, undefined, { text: "Report", files: [{ materialId: "wbmat-11111111-1111-4111-8111-111111111111" }] }, files);
+    yield* boot(Effect.gen(function* () {
+      const workflows = yield* Workflows.Workflows;
+      const started = yield* workflows.start(workbenchExecutor.name, new ExecutorPayload({
+        snapshot: snapshot(), input: { topic: "report" }, materials: { taskId: "task", projectId: "project-1", ownerId: "actor", materialIds: [] },
+      }), { idempotencyKey: "unowned-output" });
+      const ended = yield* workflows.waitFor(started.runId, (run) => run.endedAt !== null || run.status === "paused");
+      assert.equal(ended.status, "stopped");
+      assert.isNull(ended.result);
+    }));
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("generic answers cannot approve a trusted review without a durable business decision", () =>
+  Effect.gen(function* () {
+    const reviews = RuntimeReviews.make(createWorkbenchReviewService({ store: createWorkbenchReviewMemoryStore() }), Effect.succeed([]));
+    const { starts, boot, store } = yield* setup(true, true, undefined, reviews);
+    const pinned = snapshot({ review: { title: "Review", stepId: "draft", reviewerId: "person", ownerNodeId: "owner" } });
+    const { task } = yield* store.register({ dispatchKey: "business-review", workflowVersionId: pinned.workflowVersionId, snapshot: pinned, input: { topic: "report" }, submittedBy: "actor" });
+    yield* boot(Effect.gen(function* () {
+      const workflows = yield* Workflows.Workflows;
+      const started = yield* workflows.start(workbenchExecutor.name, new ExecutorPayload({
+        snapshot: pinned, input: task.input,
+        materials: { taskId: task.taskId, projectId: pinned.projectId, ownerId: "actor", materialIds: [] },
+      }), { idempotencyKey: task.dispatchKey });
+      yield* workflows.waitFor(started.runId, (run) => run.detail === "review/draft");
+      yield* workflows.answer(started.runId, "review/draft", { choice: "approve" }, { label: "forged" });
+      const ended = yield* workflows.waitFor(started.runId, (run) => run.endedAt !== null);
+      assert.equal(ended.status, "stopped");
+      assert.isNull(ended.result);
+      assert.equal(starts.length, 1);
+    }));
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("rework checks verified enabled models again and pauses without starting an unavailable turn", () =>
+  Effect.gen(function* () {
+    const provider: ServerProvider = {
+      instanceId: ProviderInstanceId.make("local"), driver: ProviderDriverKind.make("codex"),
+      enabled: true, installed: true, status: "ready", version: "test", auth: { status: "authenticated" },
+      checkedAt: "2026-11-29T00:00:00Z", slashCommands: [], skills: [],
+      models: [{ slug: "test-model", name: "Test", isCustom: false, isDefault: true, capabilities: null }],
+    };
+    const catalog = yield* Ref.make([provider]);
+    const availability = yield* Availability.make.pipe(Effect.provide(Layer.mock(ProviderRegistry)({ getProviders: Ref.get(catalog) })));
+    const { starts, boot } = yield* setup(false, true, availability.checkStep);
+    yield* boot(Effect.gen(function* () {
+      const workflows = yield* Workflows.Workflows;
+      const started = yield* workflows.start(workbenchExecutor.name, new ExecutorPayload({
+        snapshot: snapshot({ review: { title: "Review", stepId: "draft", reviewerId: "person", ownerNodeId: "owner" } }),
+        input: { topic: "report" },
+      }), { idempotencyKey: "provider-rework" });
+      yield* workflows.waitFor(started.runId, (run) => run.detail === "review/draft");
+      yield* Ref.set(catalog, [{ ...provider, models: [{ ...provider.models[0]!, isDefault: false }] }]);
+      yield* workflows.answer(started.runId, "review/draft", { choice: "return", reason: "Revise" }, { label: "person" });
+      const paused = yield* workflows.waitFor(started.runId, (run) => run.status === "paused" || run.endedAt !== null);
+      assert.equal(paused.status, "paused");
+      assert.equal(starts.length, 1);
+      yield* Ref.set(catalog, [provider]);
+      yield* workflows.resume(started.runId);
+      yield* workflows.waitFor(started.runId, (run) => run.detail === "review/draft/attempt/2");
+      assert.equal(starts.length, 2);
+      yield* workflows.answer(started.runId, "review/draft/attempt/2", { choice: "approve" }, { label: "person" });
+      assert.equal((yield* workflows.waitFor(started.runId, (run) => run.endedAt !== null)).status, "completed");
+    }));
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("execution uses the resolved runtime project without changing business material ownership", () =>
+  Effect.gen(function* () {
+    const { starts, boot } = yield* setup();
+    yield* boot(Effect.gen(function* () {
+      const workflows = yield* Workflows.Workflows;
+      const started = yield* workflows.start(workbenchExecutor.name, new ExecutorPayload({
+        snapshot: snapshot({ runtimeProjectId: "runtime-project", hardLimits: [] }),
+        input: { topic: "report" },
+        materials: { taskId: "task", projectId: "project-1", ownerId: "actor", materialIds: [] },
+      }), { idempotencyKey: "resolved-project" });
+      yield* workflows.waitFor(started.runId, (run) => run.endedAt !== null);
+      assert.equal(starts[0]!.project, "runtime-project");
+      assert.equal(starts[0]!.materials!.projectId, "project-1");
+    }));
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("the trusted body refuses unregistered native execution even without the entry facade", () =>
+  Effect.gen(function* () {
+    const { starts, boot } = yield* setup(true, false);
+    yield* boot(Effect.gen(function* () {
+      const workflows = yield* Workflows.Workflows;
+      const started = yield* workflows.start(workbenchExecutor.name, new ExecutorPayload({
+        snapshot: snapshot(), input: { topic: "forged" },
+        materials: { taskId: "unregistered", projectId: "project-1", ownerId: "actor", materialIds: [] },
+      }), { idempotencyKey: "unregistered" });
+      const refused = yield* workflows.waitFor(started.runId, (run) => run.endedAt !== null);
+      assert.equal(refused.status, "stopped");
+      assert.deepStrictEqual(starts, []);
+    }));
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("native starts reject an empty snapshot before creating a run or agent turn", () =>
+  Effect.gen(function* () {
+    const { starts, boot } = yield* setup();
+    yield* boot(Effect.gen(function* () {
+      const workflows = yield* Workflows.Workflows;
+      const rejected = yield* workflows.start(workbenchExecutor.name, new ExecutorPayload({
+        snapshot: snapshot({ steps: [] }), input: { topic: "report" },
+      }), { idempotencyKey: "invalid" }).pipe(Effect.result);
+      assert.equal(rejected._tag, "Failure");
+      assert.deepStrictEqual(starts, []);
+      assert.deepStrictEqual(yield* workflows.list({}), []);
+    }));
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("native starts refuse malformed graphs and unsupported hard limits before launch", () =>
+  Effect.gen(function* () {
+    const { starts, boot } = yield* setup();
+    yield* boot(Effect.gen(function* () {
+      const workflows = yield* Workflows.Workflows;
+      const draft = snapshot().steps[0]!;
+      const invalid = [
+        snapshot({ steps: [draft, draft] }),
+        snapshot({ steps: [{ ...draft, dependsOn: ["missing"] }] }),
+        snapshot({ steps: [{ ...draft, dependsOn: ["draft"] }] }),
+        snapshot({ steps: [{ ...draft, agentInstanceId: " " }] }),
+        snapshot({ steps: [{ ...draft, model: " " }] }),
+        snapshot({ hardLimits: [{ stepId: "draft", kind: "tokens", value: "4000" }] }),
+        snapshot({ review: { title: "Review", stepId: "missing" } }),
+        snapshot({ steps: [{ ...draft, brief: "Write {unknown}" }] }),
+      ];
+      for (const [index, pinned] of invalid.entries()) {
+        const rejected = yield* workflows.start(workbenchExecutor.name, new ExecutorPayload({
+          snapshot: pinned, input: { topic: "report" },
+        }), { idempotencyKey: `invalid-${index}` }).pipe(Effect.result);
+        assert.equal(rejected._tag, "Failure", `case ${index}`);
+      }
+      assert.deepStrictEqual(starts, []);
+      assert.deepStrictEqual(yield* workflows.list({}), []);
+    }));
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("returning an ancestor creates audited attempts and preserves unrelated branches", () =>
+  Effect.gen(function* () {
+    const { starts, boot } = yield* setup();
+    yield* boot(Effect.gen(function* () {
+      const workflows = yield* Workflows.Workflows;
+      const draft = snapshot().steps[0]!;
+      const started = yield* workflows.start(workbenchExecutor.name, new ExecutorPayload({
+        snapshot: snapshot({
+          steps: [draft, { ...draft, id: "final", brief: "Final {draft}", dependsOn: ["draft"] }, { ...draft, id: "independent", brief: "Independent" }],
+          review: { title: "Review report", stepId: "final", reviewerId: "reviewer-1", ownerNodeId: "human-1" },
+        }), input: { topic: "report" },
+      }), { idempotencyKey: "rework" });
+      yield* workflows.waitFor(started.runId, (run) => run.detail === "review/final");
+      const question = (yield* workflows.questions).find((entry) => entry.runId === started.runId)!;
+      assert.include(JSON.stringify(question.request), "reviewer-1");
+      yield* workflows.answer(started.runId, question.name, { choice: "return:draft", reason: "Include sources" }, { label: "deputy-1", sessionId: "session-1" });
+      const reworked = yield* workflows.waitFor(started.runId, (run) => run.detail === "review/final/attempt/2" || run.endedAt !== null);
+      assert.equal(reworked.status, "waiting");
+      assert.isNull(reworked.result);
+      assert.equal(starts.length, 5);
+      assert.equal(starts.filter((request) => request.origin.step === "step/independent").length, 1);
+      assert.include(starts.find((request) => request.origin.step === "step/draft/attempt/2")!.prompt, "Include sources");
+      const detail = yield* workflows.get(started.runId);
+      const history = detail.steps.find((entry) => entry.name === "review/final")!;
+      assert.include(JSON.stringify(history.result), "deputy-1");
+      assert.include(JSON.stringify(history.result), "Include sources");
+      yield* workflows.answer(started.runId, "review/final/attempt/2", { choice: "approve" }, { label: "reviewer-1" });
+      const completed = yield* workflows.waitFor(started.runId, (run) => run.status === "completed");
+      assert.include(JSON.stringify(completed.result), "Include sources");
+    }));
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("trusted native starts require the exact durable dispatch and reject forged retries", () =>
+  Effect.gen(function* () {
+    const { starts, boot, store } = yield* setup(true);
+    const pinned = snapshot();
+    const registered = yield* store.register({ dispatchKey: "durable-key", workflowVersionId: pinned.workflowVersionId, snapshot: pinned, input: { topic: "report" }, submittedBy: "actor-1" });
+    const payload = new ExecutorPayload({ snapshot: pinned, input: { topic: "report" }, materials: { taskId: registered.task.taskId, projectId: pinned.projectId, ownerId: "actor-1", materialIds: [] } });
+    yield* boot(Effect.gen(function* () {
+      const workflows = yield* Workflows.Workflows;
+      for (const [candidate, key] of [
+        [new ExecutorPayload({ snapshot: pinned, input: payload.input }), "durable-key"],
+        [payload, "forged-key"],
+        [new ExecutorPayload({ ...payload, input: { topic: "forged" } }), "durable-key"],
+        [new ExecutorPayload({ ...payload, materials: { ...payload.materials!, ownerId: "forged" } }), "durable-key"],
+      ] as const) {
+        assert.equal((yield* workflows.start(workbenchExecutor.name, candidate, { idempotencyKey: key }).pipe(Effect.result))._tag, "Failure");
+      }
+      assert.deepStrictEqual(starts, []);
+      assert.deepStrictEqual(yield* workflows.list({}), []);
+      const started = yield* workflows.start(workbenchExecutor.name, payload, { idempotencyKey: "durable-key" });
+      yield* workflows.waitFor(started.runId, (run) => run.status === "completed");
+      const forged = yield* workflows.start(workbenchExecutor.name, { ...payload, input: { topic: "forged" } }, { idempotencyKey: "durable-key" }).pipe(Effect.result);
+      assert.equal(forged._tag, "Failure");
+      assert.equal(starts.length, 1);
+    }));
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);

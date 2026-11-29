@@ -43,6 +43,12 @@ export class DispatchFormDefinition extends Schema.Class<DispatchFormDefinition>
 export const DispatchInput = Schema.Record(Schema.String, Schema.String);
 export type DispatchInput = typeof DispatchInput.Type;
 
+export const ManualDispatchRequest = Schema.Struct({
+  requestId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200), Schema.isPattern(/\S/)),
+  input: DispatchInput,
+  materialIds: Schema.optional(Schema.Array(Schema.String.check(Schema.isMinLength(1))).check(Schema.isMaxLength(20))),
+});
+
 /** A hard limit the workflow asks the executor to guarantee, and the executor reports on. */
 export class HardLimit extends Schema.Class<HardLimit>("HardLimit")({
   /** What kind of enforcement the step needs, such as "token" or "tool". */
@@ -69,6 +75,8 @@ export class SnapshotReview extends Schema.Class<SnapshotReview>("SnapshotReview
   title: Schema.String,
   /** The step whose output the review looks at. */
   stepId: Schema.String,
+  reviewerId: Schema.optional(Schema.String),
+  ownerNodeId: Schema.optional(Schema.String),
 }) {}
 
 /**
@@ -80,6 +88,8 @@ export class ExecutionSnapshot extends Schema.Class<ExecutionSnapshot>("Executio
   workflowVersionId: Schema.String,
   teamId: Schema.String,
   projectId: Schema.String,
+  organizationRevision: Schema.optional(Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))),
+  runtimeProjectId: Schema.optional(Schema.String),
   steps: Schema.Array(SnapshotStep),
   review: Schema.optional(SnapshotReview),
   hardLimits: Schema.optional(Schema.Array(HardLimit)),

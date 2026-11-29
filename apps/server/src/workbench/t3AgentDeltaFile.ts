@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { emptyWorkbenchAgentDeltas, type WorkbenchAgentDeltas } from "./t3AgentInstanceStore.ts";
+import * as ServerConfig from "../config.ts";
 
 const DeltaSchema = Schema.Struct({
   defaultInstanceId: Schema.optionalKey(Schema.String),
@@ -103,3 +104,5 @@ const make = Effect.fn("T3AgentDeltaFile.make")(function* (stateDir: string) {
 });
 
 export const layer = (stateDir: string) => Layer.effect(T3AgentDeltaFile, make(stateDir));
+
+export const layerConfig = Layer.unwrap(Effect.map(ServerConfig.ServerConfig, (config) => layer(config.stateDir)));

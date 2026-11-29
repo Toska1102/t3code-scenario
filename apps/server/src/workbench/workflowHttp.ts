@@ -1,6 +1,9 @@
-import { AuthSettingsWriteScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, AuthSettingsWriteScope, ManualDispatchRequest } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as Option from "effect/Option";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import {
@@ -9,6 +12,7 @@ import {
   isWorkflowDraft,
 } from "../../../../packages/workbench-contracts/src/workflow/api.ts";
 import * as WorkbenchWorkflows from "./WorkbenchWorkflows.ts";
+import * as ManualDispatch from "./ManualDispatch.ts";
 
 const json = (body: unknown, status = 200) =>
   HttpServerResponse.jsonUnsafe(body, { status, headers: { "cache-control": "no-store" } });
@@ -83,6 +87,28 @@ const handle = Effect.fn("workbench.workflows.http")(function* () {
     const parsed = yield* request.json.pipe(Effect.result);
     if (parsed._tag === "Failure" || !isObject(parsed.success)) return invalid();
     const body = parsed.success;
+    const dispatchVersion = /^\/versions\/([1-9]\d*)\/dispatch$/.exec(suffix);
+    if (workflowId && request.method === "POST" && dispatchVersion) {
+      if (!session.scopes.includes(AuthOrchestrationOperateScope)) return json({ error: {
+        code: "scope_required", requiredScope: AuthOrchestrationOperateScope,
+        message: "当前会话没有派发执行权限。",
+      } }, 403);
+      if (url.search || !isRevision(Number(dispatchVersion[1]))) return invalid();
+      const decoded = Schema.decodeUnknownResult(ManualDispatchRequest, { onExcessProperty: "error" })(body);
+      if (decoded._tag === "Failure") return invalid();
+      const dispatcher = yield* Effect.serviceOption(ManualDispatch.ManualDispatch);
+      if (Option.isNone(dispatcher)) return json({ error: { code: "dispatch.unavailable", message: "Manual dispatch is unavailable." } }, 503);
+      return yield* dispatcher.value.submit({
+        ...decoded.success, projectId, workflowId, version: Number(dispatchVersion[1]),
+      }, session.subject).pipe(
+        Effect.map((result) => json(result)),
+        Effect.catch((error) => Effect.succeed(json({ error: {
+          code: error.code, message: error.message,
+          ...(error.taskId === undefined ? {} : { taskId: error.taskId }),
+          ...(error.stepId === undefined ? {} : { stepId: error.stepId }),
+        } }, error.status))),
+      );
+    }
     if (!workflowId && request.method === "POST") {
       if (
         typeof body.submissionKey !== "string" ||
@@ -169,6 +195,9 @@ export const layer = Layer.mergeAll(
     Layer.mergeAll(
       Layer.effect(EnvironmentAuth.EnvironmentAuth, EnvironmentAuth.EnvironmentAuth),
       Layer.effect(WorkbenchWorkflows.WorkbenchWorkflows, WorkbenchWorkflows.WorkbenchWorkflows),
+      Layer.effectContext(Effect.map(Effect.serviceOption(ManualDispatch.ManualDispatch), (service) =>
+        Option.isSome(service) ? Context.make(ManualDispatch.ManualDispatch, service.value) : Context.empty(),
+      )),
     ),
   ),
 );

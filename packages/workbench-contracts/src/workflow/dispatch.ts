@@ -14,6 +14,7 @@ export interface WorkflowDispatchDefinition {
     workflowVersionId: string;
     projectId: string;
     teamId: string;
+    organizationRevision?: number;
     steps: Array<{
       id: string;
       name: string;
@@ -22,7 +23,7 @@ export interface WorkflowDispatchDefinition {
       brief: string;
       dependsOn: string[];
     }>;
-    review?: { title: string; stepId: string };
+    review?: { title: string; stepId: string; reviewerId?: string; ownerNodeId?: string };
     hardLimits: Array<{ kind: string; value: string; stepId: string }>;
   };
 }

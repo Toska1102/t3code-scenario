@@ -37,6 +37,11 @@ import type * as WorkflowEngine from "./WorkflowEngine.ts";
 import * as WorkflowAgentThreads from "./WorkflowAgentThreads.ts";
 import * as WorkflowForge from "./WorkflowForge.ts";
 import * as Workflows from "./Workflows.ts";
+import { WorkflowAgents } from "./WorkflowAgents.ts";
+import { WorkbenchDispatchStore, layer as dispatchStoreLayer } from "../workbench/WorkbenchDispatchStore.ts";
+import * as WorkbenchAvailability from "../workbench/workbenchProviderAvailability.ts";
+import { layerKeyValues } from "./stepServices.ts";
+import { authorizeWorkbenchStart, guardWorkbenchStarts, guardWorkbenchAgents, makeWorkbenchExecutor } from "./workbenchExecutor.ts";
 
 /** A folder of definition files, or one file, in place of the folder in the T3 home. */
 const definitionsOverride = Config.String("T3CODE_WORKFLOWS").pipe(Config.option);
@@ -296,6 +301,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   >,
   where: string,
   kept: Effect.Effect<boolean>,
+  builtins: ReadonlyArray<WorkflowDefinition> = [],
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -419,6 +425,11 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       Effect.provideContext(services),
       Effect.result,
     );
+    if (definitions._tag === "Success" && definitions.success.some((definition) =>
+      builtins.some((builtin) => builtin.name === definition.name),
+    )) {
+      return { problem: { file: name, message: "This workflow name is reserved for a trusted built-in executor." } } as const;
+    }
     return definitions._tag === "Failure"
       ? ({ problem: loadProblem(definitions.failure, from, name) } as const)
       : ({ definitions: definitions.success } as const);
@@ -427,7 +438,8 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   const gathered = (files: ReadonlyMap<string, ReadonlyArray<WorkflowDefinition>>) =>
     [...files]
       .toSorted(([left], [right]) => left.localeCompare(right))
-      .map(([name, definitions]) => ({ name, definitions }));
+      .map(([name, definitions]) => ({ name, definitions }))
+      .concat(builtins.length === 0 ? [] : [{ name: "<built-in>", definitions: builtins }]);
 
   // Set once `reload` exists, which it schedules again; the indirection keeps its type inferred.
   let retryLater: Effect.Effect<void> = Effect.void;
@@ -558,7 +570,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
 
   yield* lock.withPermits(1)(reload());
   // No file defines anything yet, though runs kept from before may still be read.
-  if (!(yield* Deferred.isDone(ready))) yield* boot([]);
+  if (!(yield* Deferred.isDone(ready))) yield* boot(builtins);
 
   // The folder, not a file: an editor that saves by renaming replaces the file it was watching.
   yield* fileSystem.watch(directory).pipe(
@@ -954,21 +966,24 @@ export const layer = Layer.effectContext(
     const sql = yield* SqlClient.SqlClient;
     const settings = yield* ServerSettings.ServerSettingsService;
     const where = Option.getOrElse(override, () => config.workflowsDir);
+    const authorize = authorizeWorkbenchStart(yield* WorkbenchDispatchStore);
+    const availability = yield* WorkbenchAvailability.make;
+    const agents = Layer.effect(WorkflowAgents, Effect.map(WorkflowAgents, (service) => guardWorkbenchAgents(service, availability.checkStep))).pipe(Layer.provide(WorkflowAgentThreads.layer));
     const changes = yield* settings.subscribeChanges;
     const gated = yield* gate(
       make(
         Effect.map(
           Effect.promise((): Promise<typeof WorkflowEngine> => import("./WorkflowEngine.ts")),
-          (engine) => (definitions) =>
-            engine
-              .layer(definitions)
-              .pipe(Layer.provide(WorkflowAgentThreads.layer), Layer.provide(forge)),
+          (engine) => (definitions) => Layer.effect(Workflows.Workflows,
+            Effect.map(Workflows.Workflows, (service) => guardWorkbenchStarts(service, authorize)),
+          ).pipe(Layer.provide(engine.layer(definitions).pipe(Layer.provide(agents), Layer.provide(forge)))),
         ),
         where,
         sql`SELECT 1 FROM workflow_runs LIMIT 1`.pipe(
           Effect.map((rows) => rows.length > 0),
           Effect.orElseSucceed(() => true),
         ),
+        [makeWorkbenchExecutor(authorize)],
       ),
       where,
     );
@@ -984,4 +999,4 @@ export const layer = Layer.effectContext(
     );
     return gated.context;
   }),
-);
+).pipe(Layer.provide(dispatchStoreLayer), Layer.provide(layerKeyValues));

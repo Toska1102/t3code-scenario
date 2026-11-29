@@ -1309,9 +1309,17 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       }));
     }),
     storeSet: Effect.fn("Workflows.storeSet")(function* (key, value) {
+      if (key.startsWith("workbench/"))
+        return yield* new WorkflowInputError({
+          problem: "The workbench/ store namespace is reserved for internal dispatch state.",
+        });
       yield* keyValues.set(key, WorkflowStore.jsonText(value));
     }),
     storeDelete: Effect.fn("Workflows.storeDelete")(function* (key) {
+      if (key.startsWith("workbench/"))
+        return yield* new WorkflowInputError({
+          problem: "The workbench/ store namespace is reserved for internal dispatch state.",
+        });
       yield* keyValues.delete(key);
     }),
     watch,

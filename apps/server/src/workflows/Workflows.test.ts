@@ -15,6 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
@@ -22,7 +23,15 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { daily, every, Tick, webhook, WebhookRequest } from "./triggers.ts";
 import { issues, pullRequests } from "./forgeApi.ts";
-import { cancel, runs, signalAll, start, withdraw } from "./stepServices.ts";
+import {
+  cancel,
+  KeyValues,
+  layerKeyValues,
+  runs,
+  signalAll,
+  start,
+  withdraw,
+} from "./stepServices.ts";
 import {
   type InRun,
   invoke,
@@ -1039,6 +1048,103 @@ const exposedStore = () => {
 
 /** The review workflow sleeps first, which is waiting too; this is its wait for a verdict. */
 const atVerdict = (run: WorkflowRun) => run.status === "waiting" && run.detail === "verdict";
+
+const internalStoreKeys = [
+  "workbench/",
+  "workbench/task/forged",
+  "workbench/by-key/forged",
+  "workbench/manual-receipt/forged",
+  "workbench/intent/forged",
+  "workbench/result/forged",
+  "workbench/future-internal-key",
+] as const;
+
+it.effect.each(internalStoreKeys)("refuses native store writes to the internal key %s", (key) =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const result = yield* workflows
+          .storeSet(key, { submittedBy: "forged" })
+          .pipe(Effect.result);
+        assert.isTrue(Result.isFailure(result));
+        if (Result.isFailure(result))
+          assert.instanceOf(result.failure, Workflows.WorkflowInputError);
+        assert.deepStrictEqual(yield* workflows.stored("workbench/"), []);
+      }),
+      [],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect.each(internalStoreKeys)("refuses native store deletion of the internal key %s", (key) =>
+  Effect.gen(function* () {
+    const { boot, database } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const keyValues = yield* KeyValues;
+        yield* keyValues.set(key, '{"submittedBy":"trusted"}');
+        const overwrite = yield* workflows
+          .storeSet(key, { submittedBy: "forged" })
+          .pipe(Effect.result);
+        assert.isTrue(Result.isFailure(overwrite));
+        if (Result.isFailure(overwrite))
+          assert.instanceOf(overwrite.failure, Workflows.WorkflowInputError);
+        const result = yield* workflows.storeDelete(key).pipe(Effect.result);
+        assert.isTrue(Result.isFailure(result));
+        if (Result.isFailure(result))
+          assert.instanceOf(result.failure, Workflows.WorkflowInputError);
+        assert.deepStrictEqual(yield* workflows.stored("workbench/"), [
+          { key, value: { submittedBy: "trusted" } },
+        ]);
+      }).pipe(Effect.provide(layerKeyValues.pipe(Layer.provide(database)))),
+      [],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("keeps internal KeyValues writes and deletes available for dispatch state", () =>
+  Effect.gen(function* () {
+    const { boot, database } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const keyValues = yield* KeyValues;
+        yield* keyValues.set("workbench/task/trusted", '{"state":"registered"}');
+        yield* keyValues.set("workbench/task/trusted", '{"state":"running"}');
+        assert.deepStrictEqual(yield* workflows.stored("workbench/"), [
+          { key: "workbench/task/trusted", value: { state: "running" } },
+        ]);
+        yield* keyValues.delete("workbench/task/trusted");
+        assert.deepStrictEqual(yield* workflows.stored("workbench/"), []);
+      }).pipe(Effect.provide(layerKeyValues.pipe(Layer.provide(database)))),
+      [],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect.each(["switch", "workbench", "workbench-custom/task", "my/workbench/task"])(
+  "keeps native store mutations available for the ordinary key %s",
+  (key) =>
+    Effect.gen(function* () {
+      const { boot } = yield* harness();
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          yield* workflows.storeSet(key, { enabled: true });
+          yield* workflows.storeSet(key, { enabled: false });
+          assert.deepStrictEqual(yield* workflows.stored(key), [
+            { key, value: { enabled: false } },
+          ]);
+          yield* workflows.storeDelete(key);
+          assert.deepStrictEqual(yield* workflows.stored(key), []);
+        }),
+        [],
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
 
 it.effect("keeps a hard-limited task pending instead of launching an unconstrained provider", () =>
   Effect.gen(function* () {

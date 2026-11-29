@@ -34,7 +34,7 @@ const provider: ServerProvider = {
   status: "ready",
   auth: { status: "authenticated" },
   checkedAt: "2026-11-27T08:00:00Z",
-  models: [],
+  models: [{ slug: "test-model", name: "Test", isCustom: false, isDefault: true, capabilities: null }],
   slashCommands: [],
   skills: [],
 };
@@ -51,6 +51,21 @@ const input = {
   thread: undefined,
   limits: { tools: [], totalTokens: 4000 },
 };
+
+it.effect("refuses an unavailable pinned instance even without hard limits", () =>
+  Effect.gen(function* () {
+    const checks = yield* WorkflowProviderChecks.make;
+    const agents = checks.guard(WorkflowAgents.of({
+      start: () => Effect.die("an unavailable instance must not start"),
+      result: () => Effect.succeed({ ending: "completed", detail: "", reply: "done" }),
+      interrupt: () => Effect.succeed("ended"),
+    }));
+    const blocked = yield* agents.start({ ...input, limits: undefined }).pipe(Effect.flip);
+    assert.include(blocked.reason, "instance_unavailable");
+  }).pipe(Effect.provide(Layer.mock(ProviderRegistry)({
+    getProviders: Effect.succeed([{ ...provider, enabled: false }]),
+  }))),
+);
 
 it.effect("blocks a constrained step before creating a provider turn", () =>
   Effect.gen(function* () {

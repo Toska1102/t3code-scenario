@@ -87,6 +87,24 @@ export const make = Effect.gen(function* () {
             });
           }
         }
+        if (input.model !== undefined && input.environment === undefined) {
+          const instance = (yield* providers.getProviders).find(
+            (candidate) => candidate.instanceId === input.model!.instanceId,
+          );
+          if (
+            instance === undefined ||
+            !instance.enabled ||
+            !instance.installed ||
+            instance.auth.status !== "authenticated" ||
+            instance.status === "error" ||
+            instance.status === "disabled" ||
+            instance.availability === "unavailable"
+          ) {
+            return yield* new WorkflowAgentError({
+              reason: `Step ${input.origin.step}: instance_unavailable. ${recovery.instance_unavailable}.`,
+            });
+          }
+        }
         return yield* agents.start(input);
       }),
     });

@@ -62,6 +62,11 @@ import * as WorkflowRuntime from "../workflows/WorkflowRuntime.ts";
 import * as WorkflowAgentThreads from "../workflows/WorkflowAgentThreads.ts";
 import * as WorkbenchFiles from "../workbench/files/bootstrap.ts";
 import * as WorkbenchGoals from "../workbench/WorkbenchGoals.ts";
+import * as ManualDispatchBootstrap from "../workbench/manualDispatchBootstrap.ts";
+import * as WorkbenchAgentDeltas from "../workbench/t3AgentDeltaFile.ts";
+import * as WorkbenchRuntimeReviews from "../workbench/WorkbenchRuntimeReviews.ts";
+import * as WorkbenchDispatchStore from "../workbench/WorkbenchDispatchStore.ts";
+import { layerKeyValues } from "../workflows/stepServices.ts";
 import * as GoalProject from "../workbench/goalProjectLocation.ts";
 import * as GoalStore from "../workbench/WorkbenchGoalStore.ts";
 import * as ThreadIssueService from "./ThreadIssueService.ts";
@@ -323,8 +328,14 @@ const layerThreadLaunchProvided = ThreadLaunchService.layer.pipe(
     ).pipe(Layer.provideMerge(layerProjectService)),
   ),
 );
+const layerWorkbenchRuntimeReviews = WorkbenchRuntimeReviews.layer.pipe(
+  Layer.provide(WorkbenchDispatchStore.layer),
+  Layer.provide(layerKeyValues),
+);
 const layerWorkflowsProvided = WorkflowRuntime.layer.pipe(
+  Layer.provide(layerWorkbenchRuntimeReviews),
   Layer.provide(WorkbenchFiles.layerService),
+  Layer.provide(WorkbenchAgentDeltas.layerConfig),
   Layer.provide(
     Layer.mergeAll(
       layerThreadLaunchProvided,
@@ -347,6 +358,11 @@ const layerWorkbenchGoalsProvided = WorkbenchGoals.layer.pipe(
     ).pipe(Layer.provideMerge(layerProjectService)),
   ),
   Layer.provide(PeerMcpClient.layer.pipe(Layer.provideMerge(PeerLinks.layer))),
+);
+const layerManualDispatchProvided = ManualDispatchBootstrap.layer.pipe(
+  Layer.provide(layerWorkflowsProvided),
+  Layer.provide(layerWorkbenchRuntimeReviews),
+  Layer.provide(GoalProject.layer.pipe(Layer.provide(layerProjectService))),
 );
 const layerSecretRequestsProvided = SecretRequests.layer.pipe(
   Layer.provide(layerThreadManagementProvided),
@@ -461,7 +477,9 @@ export const layerProduction = Layer.mergeAll(
   layerThreadLaunchProvided,
   layerScheduledTaskProvided,
   layerWorkflowsProvided,
+  layerWorkbenchRuntimeReviews,
   layerWorkbenchGoalsProvided,
+  layerManualDispatchProvided,
   layerScratchThreadPromotionProvided,
   layerSecretRequestsProvided,
   layerFeedbackStoreProvided,

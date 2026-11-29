@@ -1,0 +1,40 @@
+import { DatabaseSync } from "node:sqlite";
+import { expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { createWorkbenchReviewSqliteStore } from "../../../../packages/workbench-adapters/src/sqlite/workbenchReviewSqliteStore.ts";
+import { createWorkbenchReviewService } from "../../../../packages/workbench-core/src/tasks/workbenchReviewService.ts";
+import { ExecutionSnapshot } from "./WorkbenchSchema.ts";
+import { make } from "./WorkbenchRuntimeReviews.ts";
+
+it.effect("manual reviews audit deputies, reject stale decisions, and retain independent work during rework", () => Effect.gen(function* () {
+  const database = yield* Effect.acquireRelease(Effect.sync(() => new DatabaseSync(":memory:")), (db) => Effect.sync(() => db.close()));
+  const service = createWorkbenchReviewService({ store: createWorkbenchReviewSqliteStore(database) });
+  const runtime = make(service, Effect.succeed([]));
+  const snapshot = new ExecutionSnapshot({
+    workflowVersionId: "version-1", projectId: "project", teamId: "team",
+    steps: [
+      { id: "draft", name: "Draft", agentInstanceId: "fixture", model: "model", brief: "Draft" },
+      { id: "final", name: "Final", agentInstanceId: "fixture", model: "model", brief: "Finalize", dependsOn: ["draft"] },
+      { id: "independent", name: "Independent", agentInstanceId: "fixture", model: "model", brief: "Independent" },
+    ],
+    review: { title: "Review", stepId: "final", reviewerId: "assigned", ownerNodeId: "reviewer" },
+  });
+  yield* runtime.ensure("task", snapshot);
+  yield* runtime.complete("task", "draft", 1);
+  yield* runtime.complete("task", "final", 1);
+  yield* runtime.complete("task", "independent", 1);
+  expect(service.listOpenReviews({ reviewerId: "assigned" })).toHaveLength(1);
+  expect(Option.isNone(yield* runtime.decision("task", "final", 1))).toBe(true);
+  service.decideReview({ taskId: "task", stepId: "review/final", attempt: 1, decision: "return", returnToStepId: "draft", reason: "Correct the evidence", requestId: "return-1" }, { actorId: "deputy" });
+  const returned = Option.getOrThrow(yield* runtime.decision("task", "final", 1));
+  expect(returned).toMatchObject({ assignedReviewerId: "assigned", decidedByActorId: "deputy", status: "returned", returnToStepId: "draft" });
+  expect(service.getTask("task")?.stepRuns.independent).toMatchObject({ attempt: 1, status: "succeeded" });
+  expect(service.getTask("task")?.stepRuns.draft).toMatchObject({ attempt: 2 });
+  yield* runtime.ensure("task", snapshot);
+  yield* runtime.complete("task", "draft", 2);
+  yield* runtime.complete("task", "final", 2);
+  expect(() => service.decideReview({ taskId: "task", stepId: "review/final", attempt: 1, decision: "approve" }, { actorId: "deputy" })).toThrow();
+  service.decideReview({ taskId: "task", stepId: "review/final", attempt: 2, decision: "approve", requestId: "approve-2" }, { actorId: "deputy" });
+  expect(Option.getOrThrow(yield* runtime.decision("task", "final", 2)).status).toBe("approved");
+}).pipe(Effect.scoped));
