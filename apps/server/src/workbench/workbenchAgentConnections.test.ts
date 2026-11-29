@@ -300,6 +300,7 @@ it.effect.each([
   { stage: "rejected settings rename", committed: false, leaveJournal: false },
   { stage: "failed secret restoration", committed: false, leaveJournal: true },
   { stage: "rejected delta rename", committed: true, leaveJournal: true },
+  { stage: "post-rename settings error", committed: true, leaveJournal: false },
 ] as const)(
   "recovers a provider and delta save after $stage",
   ({ stage, committed, leaveJournal }) =>
@@ -335,8 +336,16 @@ it.effect.each([
         ...fs,
         rename: (source, destination) =>
           Effect.suspend(() => {
-            if (armed && destination === (committed ? deltaPath : config.settingsPath)) {
-              settingsRenameRejected = !committed;
+            if (!armed) return fs.rename(source, destination);
+            if (stage === "post-rename settings error" && destination === config.settingsPath) {
+              return fs
+                .rename(source, destination)
+                .pipe(Effect.andThen(Effect.fail(renameFailure)));
+            }
+            if (
+              destination === (stage === "rejected delta rename" ? deltaPath : config.settingsPath)
+            ) {
+              settingsRenameRejected = destination === config.settingsPath;
               return Effect.fail(renameFailure);
             }
             if (
@@ -385,34 +394,35 @@ it.effect.each([
         yield* deltaFile.write(before);
         armed = true;
         const port = createT3AgentSettingsPort(settings);
-        yield* Effect.promise(() =>
-          expect(
-            port.updateProviderInstanceConfigs(
-              [
-                {
-                  instanceId,
-                  update: async (current) => ({
-                    ...current!,
-                    environment: [
-                      { name: "TOKEN", value: nextSecret, sensitive: true },
-                      { name: "AFTER", value: reference, sensitive: true },
-                    ],
-                  }),
-                },
-                {
-                  instanceId: secondId,
-                  update: async (current) => ({ ...current!, enabled: false }),
-                },
-              ],
-              after,
-            ),
-          ).rejects.toThrow(),
-        );
+        const completed = stage === "post-rename settings error";
+        yield* Effect.promise(async () => {
+          const save = port.updateProviderInstanceConfigs(
+            [
+              {
+                instanceId,
+                update: async (current) => ({
+                  ...current!,
+                  environment: [
+                    { name: "TOKEN", value: nextSecret, sensitive: true },
+                    { name: "AFTER", value: reference, sensitive: true },
+                  ],
+                }),
+              },
+              {
+                instanceId: secondId,
+                update: async (current) => ({ ...current!, enabled: false }),
+              },
+            ],
+            after,
+          );
+          if (completed) await save;
+          else await expect(save).rejects.toThrow();
+        });
         expect(yield* fs.exists(journalPath)).toBe(leaveJournal);
         if (leaveJournal && (yield* HostProcess.Platform) !== "win32") {
           expect((yield* fs.stat(journalPath)).mode & 0o777).toBe(0o600);
         }
-        expect(JSON.parse(yield* fs.readFileString(deltaPath))).toEqual(before);
+        expect(JSON.parse(yield* fs.readFileString(deltaPath))).toEqual(completed ? after : before);
       }).pipe(
         Effect.provide(T3AgentDeltaFile.layer(config.stateDir)),
         Effect.provide(firstProcess),

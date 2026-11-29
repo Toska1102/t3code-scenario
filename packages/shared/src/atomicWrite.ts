@@ -143,4 +143,7 @@ export const writeFileAtomically = (input: {
     }),
   );
 
-export const writeFileStringAtomically = writeFileAtomically;
+export const writeFileStringAtomically = (input: {
+  readonly filePath: string;
+  readonly contents: string | Iterable<string>;
+}) => writeFileAtomically(input);

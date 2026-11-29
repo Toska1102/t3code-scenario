@@ -1,5 +1,6 @@
-import * as Effect from "effect/Effect";
+import type { ServerSettingsError } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -10,7 +11,6 @@ import { workbenchAgentDeltaFileName, writeWorkbenchAgentDeltas } from "../setti
 import { emptyWorkbenchAgentDeltas, type WorkbenchAgentDeltas } from "./t3AgentInstanceStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import type { ServerSettingsError } from "@t3tools/contracts";
 
 const DeltaSchema = Schema.Struct({
   defaultInstanceId: Schema.optionalKey(Schema.String),

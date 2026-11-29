@@ -917,7 +917,7 @@ const make = Effect.fn("ServerSettings.make")(function* (ownsSettings: boolean) 
     },
   );
 
-  const firstRecovery = yield* Cache.makeWith(() => recoverSettingsWrite(), {
+  const firstRecovery = yield* Cache.makeWith((_key: typeof cacheKey) => recoverSettingsWrite(), {
     capacity: 1,
     timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
   });
@@ -1287,12 +1287,12 @@ const make = Effect.fn("ServerSettings.make")(function* (ownsSettings: boolean) 
   const settlePendingSettingsWrite = Effect.gen(function* () {
     if (!pendingSettingsWrite) return;
     const committed = yield* recoverSettingsWrite();
-    pendingSettingsWrite = false;
     yield* invalidateMaterialized;
     if (committed) {
       const { settings } = yield* reloadSettings;
       yield* emitChange(settings);
     }
+    pendingSettingsWrite = false;
     return committed;
   }).pipe(Effect.uninterruptible);
 

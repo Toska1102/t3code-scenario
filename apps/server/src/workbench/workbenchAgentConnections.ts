@@ -33,7 +33,8 @@ export const createT3AgentSettingsPort = (
 ): T3AgentSettingsPort => ({
   async getProviderInstance(instanceId) {
     const all = await Effect.runPromise(settings.getSettings);
-    return all.providerInstances[ProviderInstanceId.make(instanceId)];
+    const id = ProviderInstanceId.make(instanceId);
+    return Object.hasOwn(all.providerInstances, id) ? all.providerInstances[id] : undefined;
   },
   async updateProviderInstanceConfigs(edits, deltas) {
     await Effect.runPromise(
@@ -45,9 +46,7 @@ export const createT3AgentSettingsPort = (
                 const next = { ...current };
                 for (const edit of edits) {
                   const instanceId = ProviderInstanceId.make(edit.instanceId);
-                  const instance = Object.hasOwn(current, instanceId)
-                    ? current[instanceId]
-                    : undefined;
+                  const instance = Object.hasOwn(next, instanceId) ? next[instanceId] : undefined;
                   next[instanceId] = await edit.update(instance);
                 }
                 return next;
