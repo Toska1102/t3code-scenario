@@ -1,0 +1,12 @@
+import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
+
+export const isSqliteBusy = (cause: unknown) =>
+  cause instanceof Error && "errcode" in cause && cause.errcode === 5;
+
+export const sqliteEffect = Effect.fn("workbenchSqlite.operation")(<Value>(action: () => Value) =>
+  Effect.try({ try: action, catch: (cause) => cause }).pipe(
+    Effect.retry({ while: isSqliteBusy, schedule: Schedule.spaced("25 millis"), times: 200 }),
+    Effect.orDie,
+  ),
+);

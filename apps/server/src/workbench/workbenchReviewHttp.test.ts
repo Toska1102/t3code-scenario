@@ -4,6 +4,9 @@ import { EnvironmentHttpApi } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as NodeSqlite from "node:sqlite";
 import * as Effect from "effect/Effect";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Etag from "effect/http/Etag";
@@ -51,13 +54,24 @@ it.effect(
   "real T3 auth gates SQLite review HTTP and records the session actor, not the claimed actor",
   () =>
     Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const filename = yield* fs.makeTempFileScoped({ prefix: "t3-review-contention-" });
       const database = yield* Effect.acquireRelease(
-        Effect.sync(() => new NodeSqlite.DatabaseSync(":memory:")),
+        Effect.sync(() => new NodeSqlite.DatabaseSync(filename)),
         (connection) => Effect.sync(() => connection.close()),
       );
-      const service = createWorkbenchReviewService({
-        store: createWorkbenchReviewSqliteStore(database),
+      const native = createWorkbenchReviewService({
+        store: createWorkbenchReviewSqliteStore(database, { busyTimeoutMs: 0 }),
       });
+      const attempted = Deferred.makeUnsafe<void>();
+      const service = { ...native, decideReview: (...args: Parameters<typeof native.decideReview>) => {
+        Effect.runSync(Deferred.succeed(attempted, undefined));
+        return native.decideReview(...args);
+      } };
+      const writer = yield* Effect.acquireRelease(
+        Effect.sync(() => new NodeSqlite.DatabaseSync(filename)),
+        (connection) => Effect.sync(() => connection.close()),
+      );
       service.createTask({
         taskId: "task-025",
         steps: [
@@ -134,7 +148,11 @@ it.effect(
         (yield* send("/api/workbench/reviews/decide", cookie, { ...input, attempt: -1 })).status,
       ).toBe(400);
       expect(yield* Effect.promise(() => queue.json())).toEqual({ reviews: [] });
-      const result = yield* send("/api/workbench/reviews/decide", cookie, input);
+      writer.exec("BEGIN IMMEDIATE");
+      const pending = yield* Effect.forkScoped(send("/api/workbench/reviews/decide", cookie, input));
+      yield* Deferred.await(attempted);
+      writer.exec("COMMIT");
+      const result = yield* Fiber.join(pending);
       expect(result.status).toBe(200);
       const body = yield* Effect.promise(() => result.json());
       expect(body).toMatchObject({
@@ -154,5 +172,5 @@ it.effect(
       expect(yield* Effect.promise(() => snapshot.json())).toMatchObject({
         task: { stepRuns: { review: { status: "approved" } } },
       });
-    }),
+    }).pipe(Effect.provide(NodeServices.layer)),
 );

@@ -12,6 +12,7 @@ import { ServerConfig } from "../config.ts";
 import type * as Workflows from "../workflows/Workflows.ts";
 import { WorkbenchDispatchStore } from "./WorkbenchDispatchStore.ts";
 import type { ExecutionSnapshot, WorkbenchTask } from "./WorkbenchSchema.ts";
+import { sqliteEffect } from "./workbenchSqlite.ts";
 
 const reviewsOf = (snapshot: ExecutionSnapshot) =>
   snapshot.reviews ?? (snapshot.review ? [snapshot.review] : []);
@@ -31,7 +32,7 @@ export const make = (
     if (reviews.length === 0 || service.getTask(taskId)) return;
     if (reviews.some((review) => !review.reviewerId))
       return yield* Effect.die(new Error("The manual review has no assigned reviewer."));
-    yield* Effect.sync(() =>
+    yield* sqliteEffect(() =>
       service.createTask({
         taskId,
         steps: [
@@ -140,7 +141,7 @@ export const layer = Layer.effect(
       (connection) => Effect.sync(() => connection.close()),
     );
     return make(
-      createWorkbenchReviewService({ store: createWorkbenchReviewSqliteStore(database) }),
+      createWorkbenchReviewService({ store: createWorkbenchReviewSqliteStore(database, { busyTimeoutMs: 0 }) }),
       tasks.unsettled,
     );
   }),

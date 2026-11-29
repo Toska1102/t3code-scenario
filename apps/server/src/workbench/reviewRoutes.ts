@@ -24,7 +24,7 @@ export const layer = Layer.unwrap(
     const service = Option.isSome(runtimeReviews)
       ? runtimeReviews.value.service
       : createWorkbenchReviewService({
-          store: createWorkbenchReviewSqliteStore(database),
+          store: createWorkbenchReviewSqliteStore(database, { busyTimeoutMs: 0 }),
         });
     const notify =
       Option.isSome(runtimeReviews) && Option.isSome(workflows)

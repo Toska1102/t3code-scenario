@@ -12,36 +12,26 @@ import { ask } from "./workflowAgent.ts";
 
 const decodePayload = Schema.decodeUnknownEffect(WorkbenchGoalRunPayload);
 export const makeWorkbenchGoalExecutor = (execution: GoalExecution["Service"]) =>
-  workflow(
-    GOAL_EXECUTOR_NAME,
-    {
-      version: GOAL_EXECUTOR_VERSION,
-      payload: WorkbenchGoalRunPayload,
-      returns: Schema.Void,
-    },
-    (payload, run) =>
-      Effect.gen(function* () {
-        yield* execution.authorize(payload, run.id).pipe(Effect.orDie);
-        const context = yield* Effect.context<InRun>();
-        for (let cycle = 0; ; cycle++) {
-          const outcome = yield* step(
-            `advance/${cycle}`,
-            { returns: GoalExecutionOutcome, retry: { times: 0 } },
-            execution.advance(payload.taskId, cycle).pipe(Effect.provideContext(context)),
-          );
-          if (outcome.status === "completed") return;
-          yield* ask(`goal-control/${cycle}`, {
-            title: outcome.message,
-            choices: ["continue"],
-            data: {
-              taskId: payload.taskId,
-              messages: outcome.messages,
-              reviewVersion: outcome.reviewVersion,
-            },
-          });
-        }
-      }),
-  );
+  workflow(GOAL_EXECUTOR_NAME, {
+    version: GOAL_EXECUTOR_VERSION,
+    payload: WorkbenchGoalRunPayload,
+    returns: Schema.Void,
+  }, (payload, run) => Effect.gen(function* () {
+    const context = yield* Effect.context<InRun>();
+    for (let cycle = 0; ; cycle++) {
+      const outcome = yield* step(`advance/${cycle}`, { returns: GoalExecutionOutcome, retry: { times: 0 } },
+        execution.authorize(payload, run.id).pipe(
+          Effect.andThen(execution.advance(payload.taskId, cycle)),
+          Effect.provideContext(context),
+        ));
+      if (outcome.status === "completed") return;
+      yield* ask(`goal-control/${cycle}`, {
+        title: outcome.message,
+        choices: ["continue"],
+        data: { taskId: payload.taskId, messages: outcome.messages, reviewVersion: outcome.reviewVersion },
+      });
+    }
+  }));
 
 export const guardGoalStarts = (
   service: Workflows.Workflows["Service"],

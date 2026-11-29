@@ -30,12 +30,14 @@ import * as T3AgentDeltaFile from "./t3AgentDeltaFile.ts";
 import { modelsForInstance } from "./t3AgentInstanceStore.ts";
 import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
 import * as WorkflowProviderChecks from "../workflows/WorkflowProviderChecks.ts";
-import { jsonSchemaOf, step, type InRun } from "../workflows/workflow.ts";
+import { jsonSchemaOf, RunContext, step, type InRun } from "../workflows/workflow.ts";
 import { layersOf } from "../workflows/workbenchExecutor.ts";
 import { checkDispatch } from "./WorkbenchDispatch.ts";
 import { ExecutionSnapshot, SnapshotStep } from "./WorkbenchSchema.ts";
 import { GoalProject } from "./goalProjectLocation.ts";
 import { WorkbenchFiles, type WorkbenchFilesError } from "./files/WorkbenchFiles.ts";
+import { isSqliteBusy } from "./workbenchSqlite.ts";
+import { goalLeafPrompt, goalAnswerPrompt } from "./workbenchGoalPrompts.ts";
 import {
   GoalDatabase,
   GoalError,
@@ -155,7 +157,7 @@ const readText = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(2
 const make = Effect.gen(function* () {
   const { database } = yield* GoalDatabase;
   const store = yield* Effect.try({ try: () => openGoalStore(database), catch: storageFailure });
-  const reviewStore = createWorkbenchReviewSqliteStore(database);
+  const reviewStore = createWorkbenchReviewSqliteStore(database, { busyTimeoutMs: 0 });
   const review = createWorkbenchReviewService({ store: reviewStore });
   const workspaces = yield* GoalProject;
   const agents = yield* WorkflowAgents;
@@ -164,11 +166,10 @@ const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const agentDeltas = yield* T3AgentDeltaFile.T3AgentDeltaFile;
   const checks = yield* WorkflowProviderChecks.make;
-  database.exec("PRAGMA busy_timeout = 0");
   const io = <Value>(action: () => Value) =>
     Effect.try({ try: action, catch: storageFailure }).pipe(
       Effect.retry({
-        while: ({ cause }) => cause instanceof Error && "errcode" in cause && cause.errcode === 5,
+        while: ({ cause }) => isSqliteBusy(cause),
         schedule: Schedule.spaced("25 millis"),
         times: 200,
       }),
@@ -280,6 +281,7 @@ const make = Effect.gen(function* () {
     root: boolean,
     messages: ReadonlyArray<GoalState["messages"][number]> = [],
   ) {
+    const run = yield* RunContext;
     const task = yield* io(() => store.get(taskId));
     yield* io(() => {
       for (const message of messages)
@@ -328,7 +330,7 @@ const make = Effect.gen(function* () {
       turn = yield* agents
         .start({
           key: `workbench-goal/${taskId}/${activityKey}/${activity.attempt}`,
-          origin: { runId: taskId, workflow: "workbench-goal", step: stage },
+          origin: { runId: run.runId, workflow: GOAL_EXECUTOR_NAME, step: stage },
           title: `${stage}: ${task.goal.slice(0, 100)}`,
           prompt,
           outputSchema: jsonSchemaOf(returns, true),
@@ -392,6 +394,7 @@ const make = Effect.gen(function* () {
   });
 
   const execute = Effect.fn("WorkbenchGoals.execute")(function* (taskId: string, cycle: number) {
+    const run = yield* RunContext;
     const call = Effect.fnUntraced(function* <Value, Encoded>(
       ...args: Parameters<typeof agentActivity<Value, Encoded>>
     ) {
@@ -410,7 +413,7 @@ const make = Effect.gen(function* () {
       const result = yield* step.try(
         `${cycle}/${args[1]}`,
         { returns: args[5], retry: { times: 0 } },
-        agentActivity(...args),
+        agentActivity(...args).pipe(Effect.provideService(RunContext, run)),
       );
       if (result.outcome === "failed") return yield* invalid(result.reason);
       return result.value;
@@ -444,14 +447,9 @@ const make = Effect.gen(function* () {
       const waiting = task.steps.filter((item) => item.status === "waiting_input");
       if (task.planSaved && waiting.length > 0) {
         const response = yield* call(
-          taskId,
-          `clarification-answer/${message.requestId}`,
-          "clarification-answer",
-          root,
-          `Respond in the original root conversation. Route this answer only to the waiting subtasks it actually resolves. Return message and answers containing stepId and the resolved input. If information is still missing, ask in message and leave those steps out of answers.\nOriginal goal: ${task.goal}\nWaiting subtasks: ${jsonText(waiting)}\nUser: ${message.text}`,
-          WorkbenchGoalExecutionAnswers,
-          true,
-          [message],
+          taskId, `clarification-answer/${message.requestId}`, "clarification-answer", root,
+          goalAnswerPrompt(task.goal, waiting, message.text),
+          WorkbenchGoalExecutionAnswers, true, [message],
         );
         if (
           new Set(response.answers.map((answer) => answer.stepId)).size !==
@@ -643,7 +641,7 @@ const make = Effect.gen(function* () {
       form: [],
       input: {},
       snapshot: new ExecutionSnapshot({
-        workflowVersionId: `goal/${taskId}/${task.revision}`,
+        workflowVersionId: task.execution!.workflowVersionId!,
         teamId: context.teamId,
         projectId: task.projectId,
         steps,
@@ -761,7 +759,7 @@ const make = Effect.gen(function* () {
               `leaf/${item.id}/${attempt}/${item.clarifications?.length ?? 0}`,
               item.id,
               role,
-              `Role: ${role.name}\nResponsibility: ${role.responsibility}\nInstructions: ${role.prompt}\nOriginal goal: ${current.goal}\nSubtask: ${item.id}\nAttempt: ${attempt}\nInput: ${item.input}\nClarifications: ${jsonText(item.clarifications ?? [])}\nUpstream outputs: ${jsonText(upstream)}\nExpected output: ${item.expectedOutput}${rework ? `\nReview return and rejected output to correct: ${jsonText(rework)}` : ""}\nReturn needsInput=false and text containing the deliverable. If essential information is missing, return needsInput=true and text containing a specific question for the root to ask the user; never present a question as a completed deliverable.`,
+              goalLeafPrompt({ role, goal: current.goal, step: item, attempt, upstream, rework }),
               WorkbenchGoalLeafResult,
               false,
             );
@@ -791,28 +789,13 @@ const make = Effect.gen(function* () {
           ),
         { concurrency: 8, discard: true },
       );
-      const current = yield* io(() => store.get(taskId));
-      if (current.steps.some((item) => item.status === "failed"))
-        return yield* invalid(
-          current.steps
-            .filter((item) => item.status === "failed")
-            .map((item) => `${item.id}: ${item.message}`)
-            .join("\n"),
-        );
     }
     task = yield* io(() => store.get(taskId));
     const waiting = task.steps.filter((item) => item.status === "waiting_input");
     if (waiting.length > 0) {
       const key = `clarification/${goalKey(waiting.map((item) => [item.id, item.attempt, item.clarifications, item.message]))}`;
-      const question = yield* call(
-        taskId,
-        key,
-        "clarification",
-        root,
-        `Ask the user for missing execution information in the original root conversation. Explain what is needed without claiming these subtasks succeeded.\nRoot instructions: ${root.prompt}\nOriginal goal: ${task.goal}\nWaiting subtasks: ${jsonText(waiting)}`,
-        readText,
-        true,
-      );
+      const question = yield* call(taskId, key, "clarification", root,
+        `Ask the user for missing execution information in the original root conversation. Explain what is needed without claiming these subtasks succeeded. Mention any independently failed branches and their recovery needs.\nRoot instructions: ${root.prompt}\nOriginal goal: ${task.goal}\nWaiting subtasks: ${jsonText(waiting)}\nFailed subtasks: ${jsonText(task.steps.filter((item) => item.status === "failed"))}`, readText, true);
       yield* change(taskId, (state) => {
         state.status = "waiting_input";
         state.message = question;
@@ -820,6 +803,9 @@ const make = Effect.gen(function* () {
       });
       return;
     }
+    if (task.steps.some((item) => item.status === "failed"))
+      return yield* invalid(task.steps.filter((item) => item.status === "failed")
+        .map((item) => `${item.id}: ${item.message}`).join("\n"));
     const reviewed = yield* io(() => review.getTask(taskId)!);
     if ([...gates.values()].flat().some((id) => reviewed.stepRuns[id]?.status !== "approved")) {
       yield* change(taskId, (state) => {
@@ -968,6 +954,8 @@ const make = Effect.gen(function* () {
               handled: false,
               actorId: actor,
             });
+            const key = `workbench-goal/${taskId}/message/${goalKey(input.requestId)}`;
+            (state.runIntents ??= {})[key] = { key, taskId, projectId, ownerId: state.actor };
             recordGoalMessage(state, {
               id: `user/${input.requestId}`,
               role: "user",
@@ -1002,14 +990,10 @@ const make = Effect.gen(function* () {
           ? `workbench-goal/${taskId}/message/${goalKey(pending.requestId)}`
           : `workbench-goal/${taskId}`;
       const payload = { taskId, projectId: task.projectId, ownerId: task.actor, key };
-      yield* change(taskId, (state) => {
-        (state.runIntents ??= {})[key] = payload;
-      });
-      return {
-        payload,
-        name: task.execution.executorName,
-        version: task.execution.executorVersion,
-      };
+      const intent = task.runIntents?.[key];
+      if (!intent || !Schema.toEquivalence(WorkbenchGoalRunPayload)(intent, payload))
+        return yield* invalid("The original durable goal start intent is unavailable or does not match.");
+      return { payload, name: task.execution.executorName, version: task.execution.executorVersion };
     }),
     authorize: Effect.fn("GoalExecution.authorize")(function* (payload, runId) {
       const task = yield* io(() => store.get(payload.taskId));

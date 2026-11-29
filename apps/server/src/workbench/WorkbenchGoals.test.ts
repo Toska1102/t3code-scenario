@@ -20,13 +20,15 @@ import { WorkbenchGoals, layer } from "./WorkbenchGoals.ts";
 import * as GoalExecution from "./WorkbenchGoalExecution.ts";
 import * as WorkflowEngine from "../workflows/WorkflowEngine.ts";
 import * as WorkflowForge from "../workflows/WorkflowForge.ts";
+import { workflow } from "../workflows/workflow.ts";
+import * as Schema from "effect/Schema";
 import { makeWorkbenchGoalExecutor, guardGoalStarts } from "../workflows/workbenchGoalExecutor.ts";
 import WorkflowsMigration from "../persistence/Migrations/110_Workflows.ts";
 import WorkflowSkippedRunsMigration from "../persistence/Migrations/113_WorkflowSkippedRuns.ts";
 import WorkflowRunTagsMigration from "../persistence/Migrations/115_WorkflowRunTags.ts";
 import WorkflowMailSenderMigration from "../persistence/Migrations/117_WorkflowMailSender.ts";
 import WorkflowPoolsMigration from "../persistence/Migrations/118_WorkflowPools.ts";
-import { ProjectId } from "@t3tools/contracts";
+import { GOAL_EXECUTOR_NAME, ProjectId, WorkbenchGoalRunPayload } from "@t3tools/contracts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as T3AgentDeltaFile from "./t3AgentDeltaFile.ts";
@@ -151,9 +153,11 @@ const withGoals = <Value, Error>(
     | Scope.Scope
     | T3AgentDeltaFile.T3AgentDeltaFile
     | ServerSettings.ServerSettingsService
+    | Workflows.Workflows
   >,
   storageRoot?: string | GoalProject["Service"]["resolve"],
   providerLayer: Layer.Layer<ProviderRegistry> = providers,
+  registeredVersions: readonly number[] = [1, 2],
 ) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -213,7 +217,7 @@ const withGoals = <Value, Error>(
           Layer.effect(
             Workflows.Workflows,
             Effect.map(Workflows.Workflows, (service) => guardGoalStarts(service, execution)),
-          ).pipe(Layer.provide(WorkflowEngine.layer([makeWorkbenchGoalExecutor(execution)]))),
+          ).pipe(Layer.provide(WorkflowEngine.layer(registeredVersions.map((version) => version === 1 ? makeWorkbenchGoalExecutor(execution) : workflow(GOAL_EXECUTOR_NAME, {version, payload: WorkbenchGoalRunPayload, returns: Schema.Void}, () => Effect.die("A goal must never implicitly select another executor version.")))))),
         ),
       ).pipe(
         Layer.provideMerge(executionLayer),
@@ -1177,8 +1181,81 @@ it.effect("reviews the successful output attempt after a failed leaf retry", () 
         yield* goals.wakePending;
         yield* goals.awaitIdle(taskId);
         expect((yield* goals.get("project-1", taskId)).status).toBe("completed");
-      }),
-    ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+      })).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+    }),
+);
+
+it.live(
+  "routes execution clarification through the root and resumes only the waiting leaf after restart",
+  () => Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const folder = yield* fs.makeTempDirectoryScoped({ prefix: "t3-goal-clarification-" });
+    const filename = path.join(folder, "statev2.sqlite");
+    let db = database(filename);
+    const agents = scriptedAgents((input) => Effect.succeed(
+      input.origin.step === "plan"
+        ? { message: "Research and draft", needsInput: false, steps: [plannedStep("research"), plannedStep("draft"), { ...plannedStep("draft", ["draft"]), id: "finish" }] }
+        : input.origin.step === "draft"
+          ? input.prompt.includes("Budget is 42")
+            ? { needsInput: false, text: "Draft using budget 42" }
+            : { needsInput: true, text: "What is the budget?" }
+          : input.origin.step === "clarification-answer" ? { message: "Resuming draft", answers: [{ stepId: "draft", input: "Budget is 42" }] }
+          : input.origin.step === "clarification" ? "Please tell us the budget."
+            : input.origin.step === "research" ? { needsInput: false, text: "Verified research" }
+              : "Formal conclusion",
+    ));
+    const taskId = yield* withGoals(db, agents.service, Effect.gen(function* () {
+      const goals = yield* WorkbenchGoals;
+      const { taskId } = yield* goals.submit("project-1", "admin", { goal: "Budget report", requestId: "execution-question" });
+      yield* goals.awaitIdle(taskId);
+      expect(yield* goals.get("project-1", taskId)).toMatchObject({
+        status: "waiting_input", result: null,
+        steps: [{ id: "research", status: "succeeded" }, { id: "draft", status: "waiting_input", attempt: 1 }, { id: "finish", status: "pending" }],
+        conversation: expect.arrayContaining([{ id: expect.any(String), role: "assistant", actorId: "root", text: "Please tell us the budget." }]),
+      });
+      expect(agents.calls.some((input) => input.origin.step === "finish" || input.origin.step === "synthesis")).toBe(false);
+      return taskId;
+    }), folder);
+    db.close();
+    db = new NodeSqlite.DatabaseSync(filename);
+    yield* withGoals(db, agents.service, Effect.gen(function* () {
+      const goals = yield* WorkbenchGoals;
+      yield* goals.message("project-1", taskId, "admin", { text: "Budget is 42", requestId: "budget-answer" });
+      yield* goals.awaitIdle(taskId);
+      expect(yield* goals.get("project-1", taskId)).toMatchObject({ status: "completed", steps: [
+        { id: "research", attempt: 1 }, { id: "draft", attempt: 1, output: "Draft using budget 42" },
+        { id: "finish", status: "succeeded" },
+      ] });
+      expect(agents.calls.filter((input) => input.origin.step === "plan")).toHaveLength(1);
+      expect(agents.calls.filter((input) => input.origin.step === "research")).toHaveLength(1);
+      expect(agents.calls.find((input) => input.origin.step === "clarification")?.thread).toBe("thread-plan");
+    }), folder).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "asks execution questions even when an independent branch fails",
+  () => Effect.gen(function* () {
+    const db = database();
+    const agents = scriptedAgents((input) => Effect.succeed(
+      input.origin.step === "plan"
+        ? { message: "Two branches", needsInput: false, steps: [plannedStep("research"), plannedStep("draft")] }
+        : input.origin.step === "research" ? null
+          : input.origin.step === "draft" ? { needsInput: true, text: "What is the budget?" }
+            : "Please provide the budget. Research also needs retrying.",
+    ));
+    yield* withGoals(db, agents.service, Effect.gen(function* () {
+      const goals = yield* WorkbenchGoals;
+      const { taskId } = yield* goals.submit("project-1", "admin", { goal: "Report", requestId: "mixed-blockers" });
+      yield* goals.awaitIdle(taskId);
+      expect(yield* goals.get("project-1", taskId)).toMatchObject({
+        status: "waiting_input", result: null,
+        steps: [{ status: "failed" }, { status: "waiting_input" }],
+        conversation: expect.arrayContaining([expect.objectContaining({ role: "assistant", actorId: "root", text: "Please provide the budget. Research also needs retrying." })]),
+      });
+      expect(createWorkbenchReviewService({ store: createWorkbenchReviewSqliteStore(db) }).listOpenReviews()).toEqual([]);
+    })).pipe(Effect.ensuring(Effect.sync(() => db.close())));
   }),
 );
 
@@ -1281,46 +1358,94 @@ it.effect(
 it.effect("pins an immutable business plan and a real versioned T3 executor run", () =>
   Effect.gen(function* () {
     const db = database();
-    const agents = scriptedAgents((input) =>
-      Effect.succeed(
-        input.origin.step === "plan"
-          ? { message: "Draft", needsInput: false, steps: [plannedStep("draft")] }
-          : "Verified output",
-      ),
-    );
-    yield* withGoals(
-      db,
-      agents.service,
-      Effect.gen(function* () {
-        const goals = yield* WorkbenchGoals;
-        const { taskId } = yield* goals.submit("project-1", "admin", {
-          goal: "Report",
-          requestId: "pinned-run",
-        });
-        yield* goals.awaitIdle(taskId);
-        const snapshot = yield* goals.get("project-1", taskId);
-        expect(snapshot).toMatchObject({
-          execution: {
-            workflowVersionId: expect.any(String),
-            executorName: "workbench-root-goal",
-            executorVersion: 1,
-            runId: expect.any(String),
-          },
-        });
-        const available = yield* Effect.serviceOption(Workflows.Workflows);
-        expect(Option.isSome(available)).toBe(true);
-        if (Option.isNone(available)) return;
-        const run = yield* available.value.get(snapshot.execution!.runId!);
-        expect(run.run).toMatchObject({
-          workflow: "workbench-root-goal",
-          version: 1,
-          status: "completed",
-        });
-        expect(run.steps.some((entry) => entry.name.includes("leaf/draft"))).toBe(true);
-      }),
-    ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+    const agents = scriptedAgents((input) => Effect.succeed(input.origin.step === "plan"
+      ? { message: "Draft", needsInput: false, steps: [plannedStep("draft")] }
+      : "Verified output"));
+    yield* withGoals(db, agents.service, Effect.gen(function* () {
+      const goals = yield* WorkbenchGoals;
+      const { taskId } = yield* goals.submit("project-1", "admin", { goal: "Report", requestId: "pinned-run" });
+      yield* goals.awaitIdle(taskId);
+      const snapshot = yield* goals.get("project-1", taskId);
+      expect(snapshot).toMatchObject({ execution: {
+        workflowVersionId: expect.any(String), executorName: "workbench-root-goal", executorVersion: 1, runId: expect.any(String),
+      } });
+      const available = yield* Effect.serviceOption(Workflows.Workflows);
+      expect(Option.isSome(available)).toBe(true);
+      if (Option.isNone(available)) return;
+      const run = yield* available.value.get(snapshot.execution!.runId!);
+      expect(run.run).toMatchObject({ workflow: "workbench-root-goal", version: 1, status: "completed" });
+      expect(run.steps.some((entry) => entry.name.includes("leaf/draft"))).toBe(true);
+      expect(agents.calls.every((input) => input.origin.runId === run.run.runId && input.origin.workflow === GOAL_EXECUTOR_NAME)).toBe(true);
+    })).pipe(Effect.ensuring(Effect.sync(() => db.close())));
   }),
 );
+
+it.effect("rejects unpinned, forged and mismatched executor starts", () => Effect.gen(function* () {
+  const db = database();
+  const agents = scriptedAgents(() => Effect.succeed({ message: "Which period?", needsInput: true, steps: [] }));
+  yield* withGoals(db, agents.service, Effect.gen(function* () {
+    const goals = yield* WorkbenchGoals;
+    const workflows = yield* Workflows.Workflows;
+    const { taskId } = yield* goals.submit("project-1", "admin", { goal: "Report", requestId: "guarded" });
+    yield* goals.awaitIdle(taskId);
+    const key = `workbench-goal/${taskId}`;
+    const payload = { taskId, projectId: "project-1", ownerId: "admin", key };
+    for (const options of [{ idempotencyKey: key }, { idempotencyKey: key, version: 2 }, { idempotencyKey: "other", version: 1 }]) {
+      expect((yield* Effect.exit(workflows.start(GOAL_EXECUTOR_NAME, payload, options)))._tag).toBe("Failure");
+    }
+    expect((yield* Effect.exit(workflows.start(GOAL_EXECUTOR_NAME, { ...payload, ownerId: "intruder" }, { idempotencyKey: key, version: 1 })))._tag).toBe("Failure");
+    expect((yield* workflows.list()).map((run) => run.version)).toEqual([1]);
+    expect(agents.calls).toHaveLength(1);
+  })).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+}));
+
+it.effect("fails closed when the registered immutable business plan is missing or changed", () => Effect.gen(function* () {
+  for (const mutation of ["DELETE FROM workbench_goal_versions", "UPDATE workbench_goal_versions SET snapshot = '{}'", "UPDATE workbench_goals SET snapshot = json_set(snapshot, '$.steps[0].input', 'Changed input')", "UPDATE workbench_goal_versions SET snapshot = replace(snapshot, 'Work on draft', 'Changed input'); UPDATE workbench_goals SET snapshot = replace(snapshot, 'Work on draft', 'Changed input')"]) {
+    const db = database();
+    const agents = scriptedAgents((input) => Effect.succeed(input.origin.step === "plan"
+      ? { message: "Draft", needsInput: false, steps: [plannedStep("draft")] }
+      : input.origin.step === "draft" ? { needsInput: true, text: "Which budget?" }
+        : input.origin.step === "clarification-answer" ? { message: "Resuming", answers: [{ stepId: "draft", input: "Budget 42" }] }
+          : "Which budget?"));
+    yield* withGoals(db, agents.service, Effect.gen(function* () {
+      const goals = yield* WorkbenchGoals;
+      const { taskId } = yield* goals.submit("project-1", "admin", { goal: "Report", requestId: "immutable" });
+      yield* goals.awaitIdle(taskId);
+      const calls = agents.calls.length;
+      db.exec(mutation);
+      yield* goals.message("project-1", taskId, "admin", { text: "Budget 42", requestId: "answer" });
+      yield* goals.awaitIdle(taskId);
+      expect(yield* goals.get("project-1", taskId)).toMatchObject({ status: "failed", result: null });
+      expect(agents.calls).toHaveLength(calls);
+    })).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+  }
+}));
+
+it.effect("does not substitute the newest executor when the pinned version is unavailable", () => Effect.gen(function* () {
+  const db = database();
+  const agents = scriptedAgents(() => Effect.succeed("Must not start"));
+  yield* withGoals(db, agents.service, Effect.gen(function* () {
+    const goals = yield* WorkbenchGoals;
+    const workflows = yield* Workflows.Workflows;
+    const { taskId } = yield* goals.submit("project-1", "admin", { goal: "Report", requestId: "unavailable" });
+    yield* goals.awaitIdle(taskId);
+    expect(yield* goals.get("project-1", taskId)).toMatchObject({ status: "failed", execution: { executorVersion: 1 } });
+    expect(yield* workflows.list()).toEqual([]);
+    expect(agents.calls).toHaveLength(0);
+  }), undefined, providers, [2]).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+}));
+
+it("commits the exact executor start intent with the goal before any T3 start", () => {
+  const db = database();
+  try {
+    const state = openGoalStore(db).create("project-1", "admin", { goal: "Report", requestId: "transactional-start" });
+    const key = `workbench-goal/${state.taskId}`;
+    expect(state.runIntents).toEqual({ [key]: { key, taskId: state.taskId, projectId: "project-1", ownerId: "admin" } });
+    expect(state.execution).toEqual({ executorName: GOAL_EXECUTOR_NAME, executorVersion: 1 });
+  } finally {
+    db.close();
+  }
+});
 
 it.effect(
   "independent leaves start concurrently and a failed branch retries without rerunning valid outputs",
@@ -1401,6 +1526,7 @@ it.live(
         let taskId = "";
         let materialId = "";
         let interrupted = true;
+        let identity: import("@t3tools/contracts").WorkbenchGoalSnapshot["execution"];
         const startedDraft = Deferred.makeUnsafe<void>();
         const agents = scriptedAgents((input) =>
           Effect.gen(function* () {
@@ -1444,6 +1570,7 @@ it.live(
               { allowMaterials: true },
             )).taskId;
             yield* Deferred.await(startedDraft);
+            identity = (yield* goals.get("project-1", taskId)).execution;
             yield* files.remove({ projectId: "project-1", actor, materialId });
           }),
           folder,
@@ -1457,6 +1584,7 @@ it.live(
           Effect.gen(function* () {
             const goals = yield* WorkbenchGoals;
             yield* goals.awaitIdle(taskId);
+            expect((yield* goals.get("project-1", taskId)).execution).toEqual(identity);
             expect(yield* goals.get("project-1", taskId)).toMatchObject({
               status: "completed",
               result: { text: "synthesis durable output" },

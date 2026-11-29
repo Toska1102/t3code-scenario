@@ -13,9 +13,10 @@ type JsonRow = { snapshot: string };
 
 export function createWorkbenchReviewSqliteStore(
   database: NodeSqlite.DatabaseSync,
+  options: { readonly busyTimeoutMs?: 0 | 5000 } = {},
 ): WorkbenchReviewStore {
   database.exec(`
-    PRAGMA busy_timeout = 5000;
+    PRAGMA busy_timeout = ${options.busyTimeoutMs ?? 5000};
     PRAGMA foreign_keys = ON;
     PRAGMA journal_mode = WAL;
     PRAGMA synchronous = FULL;

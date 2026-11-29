@@ -5,6 +5,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
@@ -19,6 +20,7 @@ import {
 } from "../auth/http.ts";
 import * as ServerHttp from "../http.ts";
 import { createWorkbenchReviewApp, type WorkbenchReviewAppResponse } from "./workbenchReviewApp.ts";
+import { isSqliteBusy } from "./workbenchSqlite.ts";
 
 const authenticateAdmin = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
@@ -47,6 +49,7 @@ const respond = Effect.fn("WorkbenchReviewHttp.respond")(
       try: action,
       catch: (cause) => ({ _tag: "ReviewOperationFailed" as const, cause }),
     }).pipe(
+      Effect.retry({ while: (error) => isSqliteBusy(error.cause), schedule: Schedule.spaced("25 millis"), times: 200 }),
       Effect.map((response) =>
         HttpServerResponse.jsonUnsafe(response.body, {
           status: response.status,
