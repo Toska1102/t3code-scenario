@@ -10,10 +10,16 @@ export async function verifyManualDispatch({
   orgUrl,
   model,
   reviewerId,
+  agentTrail,
 }) {
   const workflows = `${base}/projects/${projectId}/workflows`;
   const request = page.request;
-  const historical = process.env.WORKBENCH_TEST_VERSION_REUSE === "1";
+  const historical = !agentTrail && process.env.WORKBENCH_TEST_VERSION_REUSE === "1";
+  const workspace = process.env.WORKBENCH_TEST_MANUAL_WORKSPACE;
+  const trail = agentTrail ? await import("./agenttrail-browser.mjs") : null;
+  const evidence = trail ? await trail.createAgentTrailEvidence(workspace) : null;
+  const ownerId = evidence ? "recruiting" : "root";
+  const stepId = "receipt";
   const expectedBytes = "Historical input evidence.\n原始凭据\n";
   const createWorkflow = async (policy = {}, attach = false, first = false) => {
     const materials = [];
@@ -46,7 +52,7 @@ export async function verifyManualDispatch({
           ...draft,
           name: "编号回执",
           deliverable: "编号回执",
-          memberIds: reviewerId ? ["root", "reviewer"] : ["root"],
+          memberIds: reviewerId ? [ownerId, "reviewer"] : [ownerId],
           inputFields: [
             {
               key: "reference",
@@ -69,15 +75,16 @@ export async function verifyManualDispatch({
           ],
           steps: [
             {
-              id: "receipt",
+              id: stepId,
               title: "生成回执",
               mode: "execution",
-              ownerId: "root",
+              ownerId,
               dependsOn: [],
               position: { x: 0, y: 0 },
               config: {
-                prompt:
-                  'The receipt number is {reference}. Set the output text to exactly "Receipt {reference}" and the files array to []. The attachment is archival evidence.',
+                prompt: evidence
+                  ? `Call Pi's read tool on ${evidence.filename} in the working directory. Set the structured output text to the file's single line verbatim without the trailing newline, and set files to []. Use t3_submit_output to submit the result. The form reference {reference} is only a label.`
+                  : 'The receipt number is {reference}. Set the output text to exactly "Receipt {reference}" and the files array to []. The attachment is archival evidence.',
                 inputRefs: [{ kind: "dispatch", fieldKey: "reference" }],
                 outputKey: "receipt",
                 outputLabel: "编号回执",
@@ -142,18 +149,21 @@ export async function verifyManualDispatch({
       const fetched = await request.get(resultUrl);
       NodeAssert.ok(fetched.ok(), `Result returned ${fetched.status()}`);
       result = await fetched.json();
-      if (result.receipt) break;
+      if (result.receipt && (!evidence || result.receipt.state === "saved")) break;
       NodeAssert.ok(
         !["failed", "cancelled"].includes(result.taskStatus),
         `Manual task stopped in ${result.taskStatus}`,
       );
       await NodeTimersPromises.setTimeout(1000);
     } while (Date.now() < deadline);
-    NodeAssert.ok(result.receipt, `No persisted result (last status ${result.taskStatus})`);
+    NodeAssert.ok(
+      result.receipt && (!evidence || result.receipt.state === "saved"),
+      `No persisted result (last status ${result.taskStatus})`,
+    );
     return result;
   }
   for (let index = 0; index < 2; index++) {
-    const marker = NodeCrypto.randomUUID();
+    const marker = evidence ? "AgentTrail workspace read" : NodeCrypto.randomUUID();
     if (index === 0) {
       await page.goto(editor);
       const continueFirst = page.getByRole("button", { name: "继续首次派发", exact: true });
@@ -288,8 +298,31 @@ export async function verifyManualDispatch({
       NodeAssert.equal(approved?.decidedByActorId, reviewerId);
       NodeAssert.equal(approved?.attempt, index === 0 ? 2 : 1);
     }
-    const resultUrl = `${base}/projects/${projectId}/tasks/${receipt.taskId}/result`;
+    const taskUrl = `${base}/projects/${projectId}/tasks/${receipt.taskId}`;
+    const resultUrl = `${taskUrl}/result`;
     const result = await waitForResult(resultUrl);
+    if (evidence) {
+      const saved = result.receipt;
+      NodeAssert.ok(
+        saved.taskId === receipt.taskId &&
+          saved.projectId === projectId &&
+          saved.attemptId === receipt.runId &&
+          saved.text === evidence.marker &&
+          saved.savedAt &&
+          saved.files.length === 0,
+        "The formal receipt must contain the exact line read from the workspace file",
+      );
+      await trail.verifyAgentTrailRead({
+        page,
+        taskUrl,
+        taskId: receipt.taskId,
+        stepId,
+        workspace,
+        port: agentTrail.port,
+        filename: evidence.filename,
+      });
+      return;
+    }
     NodeAssert.ok(JSON.stringify(result.receipt).includes(marker));
     await page.reload();
     NodeAssert.deepEqual((await (await request.get(resultUrl)).json()).receipt, result.receipt);

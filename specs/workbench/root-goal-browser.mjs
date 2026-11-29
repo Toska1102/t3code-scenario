@@ -11,13 +11,17 @@ const { chromium } = require(process.env.WORKBENCH_PLAYWRIGHT ?? "playwright");
 const origin = process.env.WORKBENCH_TEST_ORIGIN;
 const credential = process.env.WORKBENCH_TEST_CREDENTIAL;
 NodeAssert.ok(origin && credential);
-const clarify = process.env.WORKBENCH_TEST_CLARIFICATION === "1";
-const failDelivery = process.env.WORKBENCH_TEST_DELIVERY_RECOVERY === "1";
-const recoveryPath = process.env.WORKBENCH_TEST_RECOVERY_DB;
+const agentTrail = process.env.WORKBENCH_TEST_AGENTTRAIL
+  ? JSON.parse(process.env.WORKBENCH_TEST_AGENTTRAIL)
+  : null;
+const clarify = !agentTrail && process.env.WORKBENCH_TEST_CLARIFICATION === "1";
+const failDelivery = !agentTrail && process.env.WORKBENCH_TEST_DELIVERY_RECOVERY === "1";
+const recoveryPath = agentTrail ? undefined : process.env.WORKBENCH_TEST_RECOVERY_DB;
 NodeAssert.ok(!failDelivery || recoveryPath, "Delivery recovery requires --branch-recovery");
 let recoveryDatabase;
-const browser = await chromium.launch();
-try {
+let browser;
+async function run() {
+  browser = await chromium.launch();
   const page = await browser.newPage();
   const api = page.request;
   NodeAssert.equal(
@@ -53,7 +57,11 @@ try {
     true,
   );
   console.log("PASS fresh installation enabled durable workflows from project UI");
-  const provider = process.env.WORKBENCH_TEST_PROVIDER;
+  const provider = agentTrail ? "pi" : process.env.WORKBENCH_TEST_PROVIDER;
+  if (agentTrail) {
+    const { saveAgentTrailPi } = await import("./agenttrail-browser.mjs");
+    await saveAgentTrailPi(api, base, agentTrail);
+  }
   let selected;
   for (let i = 0; i < 60 && !selected; i++) {
     const catalog = await api.get(`${base}/agents`);
@@ -101,11 +109,13 @@ try {
   );
   const stored = await organizationReply.json();
   const attachmentCode =
-    process.env.WORKBENCH_TEST_IMAGE === "1"
+    !agentTrail && process.env.WORKBENCH_TEST_IMAGE === "1"
       ? String(NodeCrypto.randomInt(10_000_000, 100_000_000))
       : null;
-  const marker = { recruiting: NodeCrypto.randomUUID(), payroll: NodeCrypto.randomUUID() };
-  const reviewGoal = process.env.WORKBENCH_TEST_GOAL_REVIEW === "1";
+  const marker = agentTrail
+    ? null
+    : { recruiting: NodeCrypto.randomUUID(), payroll: NodeCrypto.randomUUID() };
+  const reviewGoal = !agentTrail && process.env.WORKBENCH_TEST_GOAL_REVIEW === "1";
   const delegation = reviewGoal
     ? "Recruiting recommends hiring channels first. Payroll must estimate the budget for those specific channels, so its step must depend on the recruiting step."
     : "Delegate one independent step to recruiting and one to payroll.";
@@ -120,8 +130,9 @@ try {
     tools: null,
     models: [model.id],
     tokenLimit: null,
-    prompt:
-      id === "root"
+    prompt: agentTrail
+      ? ""
+      : id === "root"
         ? (clarify
             ? "The planned hire count is essential. If the user has not specified a hire count, set needsInput=true and ask exactly 'How many hires?' with no steps. Once the user provides a number, set needsInput=false and plan both branches. "
             : "") +
@@ -172,7 +183,7 @@ try {
     }
   }
   let reviewerId;
-  if (reviewGoal || process.env.WORKBENCH_TEST_MANUAL_REVIEW === "1") {
+  if (reviewGoal || (!agentTrail && process.env.WORKBENCH_TEST_MANUAL_REVIEW === "1")) {
     const response = await api.get(`${orgUrl}/people`);
     NodeAssert.ok(response.ok());
     reviewerId = (await response.json()).people.find((person) => person.name === "我")?.id;
@@ -222,7 +233,9 @@ try {
       model: model.id,
       orgUrl,
       reviewerId,
+      agentTrail,
     });
+    if (agentTrail) return;
   }
   if (recoveryPath) {
     NodeAssert.ok(NodeFS.existsSync(recoveryPath), "Expected the isolated acceptance database");
@@ -504,7 +517,23 @@ try {
   console.log(
     `PASS ${selected.provider}: browser goal, two leaf outputs, durable delivery and root follow-up recalling both outputs`,
   );
+}
+
+try {
+  await run();
+} catch (error) {
+  if (!agentTrail) throw error;
+  // Playwright's API errors can include authenticated request headers.
+  if (error instanceof NodeAssert.AssertionError) {
+    console.error(error.message);
+  } else {
+    const location = error instanceof Error && error.stack?.match(/([\w-]+-browser\.mjs:\d+):\d+/u);
+    console.error(
+      `AgentTrail browser journey failed during a browser, network, or fixture operation${location ? ` (${location[1]})` : ""}`,
+    );
+  }
+  process.exitCode = 1;
 } finally {
   recoveryDatabase?.close();
-  await browser.close();
+  await browser?.close();
 }
