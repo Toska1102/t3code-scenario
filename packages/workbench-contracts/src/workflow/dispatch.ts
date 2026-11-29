@@ -1,0 +1,28 @@
+export interface WorkflowDispatchDefinition {
+  form: {
+    title: string;
+    description: string;
+    fields: Array<{
+      id: string;
+      label: string;
+      kind: "shortText" | "longText" | "file";
+      required: boolean;
+      help: string;
+    }>;
+  };
+  snapshot: {
+    workflowVersionId: string;
+    projectId: string;
+    teamId: string;
+    steps: Array<{
+      id: string;
+      name: string;
+      agentInstanceId: string;
+      model: string;
+      brief: string;
+      dependsOn: string[];
+    }>;
+    review?: { title: string; stepId: string };
+    hardLimits: Array<{ kind: string; value: string; stepId: string }>;
+  };
+}

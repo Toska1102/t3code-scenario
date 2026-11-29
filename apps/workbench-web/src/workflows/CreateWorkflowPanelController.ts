@@ -150,10 +150,19 @@ export class CreateWorkflowPanelController {
     // Already created through this panel: creation happened exactly once.
     if (this.createdDraft || this.state.submitting) return;
     this.set({ submitting: true, lastError: null });
-    const result = await this.operations.createWorkflowDraft({
-      description: this.state.description,
-      materials: this.state.materials,
-    });
+    let result: ProjectResultLike;
+    try {
+      result = await this.operations.createWorkflowDraft({
+        description: this.state.description,
+        materials: this.state.materials,
+      });
+    } catch (error) {
+      this.set({
+        submitting: false,
+        lastError: error instanceof Error ? error.message : "创建失败，请重试。",
+      });
+      return;
+    }
     if (!result.ok) {
       this.set({ submitting: false });
       this.applyProblems(result.problems);

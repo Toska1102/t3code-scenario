@@ -89,6 +89,18 @@ try {
   await page.getByRole("heading", { name: "浏览器更新的项目" }).waitFor();
   await page.reload();
   await page.getByRole("heading", { name: "浏览器更新的项目" }).waitFor();
+  await page.getByRole("textbox", { name: "工作内容" }).fill("为本周招聘活动制作简报");
+  await page.locator('input[type="file"]').setInputFiles({ name: "招聘说明.txt", mimeType: "text/plain", buffer: Buffer.from("持久化材料验收") });
+  const createdWorkflow = page.waitForResponse((res) => res.request().method() === "POST" && /\/workflows$/.test(res.url()));
+  await page.getByRole("button", { name: "创建工作流草稿 →" }).click();
+  const workflowReply = await createdWorkflow;
+  NodeAssert.equal(workflowReply.ok(), true);
+  const { value: draft } = await workflowReply.json();
+  NodeAssert.equal(draft.materials[0].fileName, "招聘说明.txt");
+  await page.getByRole("button", { name: "历史版本" }).waitFor();
+  await page.reload();
+  await page.getByRole("button", { name: "历史版本" }).waitFor();
+  console.log("PASS project file upload, workflow creation and editor reload");
   console.log(
     "PASS T3 authentication, team overview, project navigation, creation, update and persistence after reload",
   );

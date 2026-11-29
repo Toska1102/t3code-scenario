@@ -10,6 +10,7 @@ import {
 import type { CoveragePreview } from "./members.ts";
 
 export interface WorkflowGenerationRequest {
+  signal?: AbortSignal;
   draft: WorkflowDraft;
   teamGraph: TeamGraphSnapshot;
   coverage: CoveragePreview;

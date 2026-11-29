@@ -5,13 +5,14 @@ import {
   type WorkbenchSavedReceipt,
 } from "@t3tools/contracts";
 
+import { workbenchFetch } from "../http";
 import type { MaterialsDraftItem } from "./materialsDraftController.ts";
 import { workbenchMaterialMimeType } from "@t3tools/shared/workbenchMaterialsShared";
 
 export function createWorkbenchFilesClient(
   projectId: string,
   taskId?: string,
-  fetcher: (request: Request) => Promise<Response> = fetch,
+  fetcher?: (request: Request) => Promise<Response>,
   origin = window.location.origin,
 ) {
   const base = workbenchFilesPath(projectId);
@@ -20,13 +21,14 @@ export function createWorkbenchFilesClient(
     return `${base}/tasks/${encodeURIComponent(taskId)}`;
   };
   const request = async (path: string, init?: RequestInit) => {
-    const response = await fetcher(
-      new Request(new URL(path, origin), {
-        credentials: "same-origin",
-        cache: "no-store",
-        ...init,
-      }),
-    );
+    const options = {
+      credentials: "same-origin",
+      cache: "no-store",
+      ...init,
+    } satisfies RequestInit;
+    const response = fetcher
+      ? await fetcher(new Request(new URL(path, origin), options))
+      : await workbenchFetch(path, options);
     if (!response.ok) {
       const body = await response.json().catch(() => undefined);
       throw new Error(

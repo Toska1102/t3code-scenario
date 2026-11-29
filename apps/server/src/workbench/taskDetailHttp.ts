@@ -86,7 +86,7 @@ export const layer = Layer.unwrap(
         ),
         HttpRouter.route(
           "GET",
-          "/tasks/:taskId/result",
+          "/tasks/:taskId/execution/result",
           route(service, (service, projectId, taskId) => service.result(projectId, taskId)),
         ),
         HttpRouter.route(

@@ -47,6 +47,7 @@ export interface ProductMounts {
     projectId: string;
     prompt: string;
     attachments: readonly File[];
+    submissionKey: string;
   }) => Promise<WorkflowLink>;
   renderAssistant?: (context: ProductMountContext) => ReactNode;
   renderNewWorkflow?: (context: ProductMountContext) => ReactNode;

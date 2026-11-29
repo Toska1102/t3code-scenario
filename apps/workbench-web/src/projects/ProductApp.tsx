@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 
 import { ProductShell } from "../product-shell/ProductShell";
 import { useWorkbenchIdentity } from "../WorkbenchSession";
@@ -10,6 +10,7 @@ import { ProjectList } from "./ProjectList";
 import type { ProductMounts } from "./productMounts";
 import { parseProductRoute, routeHref } from "./productRoutes";
 import { TeamHome } from "./TeamHome";
+import { workflowMounts } from "./workflowMounts";
 import { rootGoalMounts } from "./rootGoalMounts";
 
 const defaultMounts: ProductMounts = {};
@@ -20,13 +21,14 @@ function subscribeRoute(changed: () => void) {
 }
 
 export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: ProductMounts }) {
-  const mounts = { ...rootGoalMounts, ...overrides };
   const hash = useSyncExternalStore(subscribeRoute, () => window.location.hash);
   const route = parseProductRoute(hash);
   const identity = useWorkbenchIdentity();
   const [dialog, setDialog] = useState<
     { page: "agents" | "create-team" } | { page: "organization"; teamId: string }
   >();
+  const openAgents = useCallback(() => setDialog({ page: "agents" }), []);
+  const mounts = { ...rootGoalMounts, ...workflowMounts(openAgents), ...overrides };
   const [revision, setRevision] = useState(0);
   const [agentStatus, setAgentStatus] = useState<string>();
   function organization(teamId: string) {

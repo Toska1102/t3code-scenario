@@ -83,6 +83,11 @@ export interface WorkflowDraft {
 
 /** Immutable snapshot created by 只确认工作流 (story 26/27). Dispatch pins one of these. */
 export interface WorkflowVersionRecord {
+  versionId?: string;
+  projectId?: string;
+  draftRevision?: number;
+  teamGraph?: TeamGraphSnapshot;
+  memberIds?: string[];
   workflowId: string;
   versionNumber: number;
   name: string;
@@ -96,7 +101,7 @@ export interface WorkflowVersionRecord {
 
 /** Read-only view of the team organization the workflow validates against. */
 export type NodeBinding =
-  | { kind: "human"; personName: string }
+  | { kind: "human"; personName: string; personId?: string }
   | { kind: "agent"; instanceId: string; agentName: string }
   | null;
 
@@ -108,6 +113,11 @@ export interface TeamGraphReviewRule {
 
 /** Multi-parent org node (story 10: one or more parents in the adjacent layer). */
 export interface TeamGraphNode {
+  responsibility?: string;
+  prompt?: string;
+  allowedTools?: string[];
+  allowedModels?: string[];
+  tokenLimit?: number | null;
   id: string;
   name: string;
   /** Empty for the root. */
@@ -168,6 +178,11 @@ export type WorkflowProblemCode =
   | "graph.duplicateEdge"
   | "graph.selfEdge"
   | "generator.output.invalid"
+  | "generator.unavailable"
+  | "generator.failed"
+  | "workflow.request.failed"
+  | "organization.revision.conflict"
+  | "organization.required"
   | "draft.revision.conflict"
   | "draft.notFound"
   | "policy.review.unmet";

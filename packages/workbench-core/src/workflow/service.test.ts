@@ -117,6 +117,18 @@ function ports(overrides: Partial<WorkflowServicePorts> = {}): WorkflowServicePo
 }
 
 describe("workflow service", () => {
+  it("allows exactly one writer of a revision and rejects invented future revisions", async () => {
+    const service = createWorkflowService(ports());
+    await service.saveDraft(validDraft("wf-race"));
+    const draft = (await service.loadDraft("wf-race"))!;
+    const results = await Promise.all([
+      service.saveDraft({ ...draft, name: "first" }),
+      service.saveDraft({ ...draft, name: "second" }),
+    ]);
+    expect(results.filter((result) => result.ok)).toHaveLength(1);
+    expect(await service.saveDraft({ ...draft, revision: 100 })).toMatchObject({ ok: false });
+  });
+
   it("confirms a structurally complete draft into an immutable version without any runtime condition (D01, story 26)", async () => {
     const service = createWorkflowService(ports());
     await service.saveDraft(validDraft("wf-1"));
@@ -172,11 +184,20 @@ describe("workflow service", () => {
     await service.saveDraft(validDraft("wf-1"));
     await service.confirmDraft("wf-1");
     const stored = await service.loadDraft("wf-1");
-    await service.saveDraft({ ...stored!, name: "简历审核改", revision: stored!.revision + 1 });
+    await service.saveDraft({ ...stored!, name: "简历审核改" });
     const second = await service.confirmDraft("wf-1");
     expect(second.ok && second.value.versionNumber === 2).toBe(true);
     const versions = await service.listHistory("wf-1");
     expect(versions.map((version) => version.versionNumber)).toEqual([1, 2]);
+  });
+
+  it("reuses an unchanged confirmation submitted again after reloading", async () => {
+    const service = createWorkflowService(ports());
+    await service.saveDraft(validDraft("wf-1"));
+    const first = await service.confirmDraft("wf-1");
+    const reloaded = (await service.loadDraft("wf-1"))!;
+    expect(await service.confirmDraft(reloaded.id, reloaded.revision, reloaded)).toEqual(first);
+    expect(await service.listHistory(reloaded.id)).toHaveLength(1);
   });
 
   it("never mutates a published version; revisions start from the version snapshot (R02)", async () => {
@@ -201,6 +222,67 @@ describe("workflow service", () => {
     const result = await service.saveDraft(stale);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.problems[0]?.code).toBe("draft.revision.conflict");
+  });
+
+  it("limits generation to selected members and ancestors without exposing unrelated nodes", async () => {
+    const store = createMemoryWorkflowStore();
+    const draft = { ...validDraft("scoped"), memberIds: ["recruit"] };
+    await store.saveDraft(draft);
+    let visibleNodeIds: string[] = [];
+    let visibleRuleOwners: string[] = [];
+    const service = createWorkflowService(
+      ports({
+        store,
+        currentTeamGraph: async () => ({
+          ...graph,
+          nodes: graph.nodes.map((node) =>
+            node.id === "od"
+              ? { ...node, reviewRules: [{ reviewerNodeId: "hr", taskTypeKeywords: ["简历"] }] }
+              : node,
+          ),
+        }),
+        generator: {
+          generate: async (request) => {
+            visibleNodeIds = request.teamGraph.nodes.map((node) => node.id);
+            visibleRuleOwners = request.coverage.appliedReviewRules.map((rule) => rule.ownerNodeId);
+            return [{ ...draft.steps[0], ownerId: "od" }];
+          },
+        },
+      }),
+    );
+    expect(await service.generateSteps(draft.id, draft.revision)).toMatchObject({
+      ok: false,
+      problems: [{ code: "generator.output.invalid" }],
+    });
+    expect(visibleNodeIds).toEqual(["hr", "recruit"]);
+    expect(visibleRuleOwners).not.toContain("od");
+    expect(await service.loadDraft(draft.id)).toEqual(draft);
+  });
+
+  it("does not persist generated steps after the caller cancels", async () => {
+    const store = createMemoryWorkflowStore();
+    const draft = validDraft("cancelled");
+    await store.saveDraft(draft);
+    const started = Promise.withResolvers<void>();
+    const output = Promise.withResolvers<unknown>();
+    const service = createWorkflowService(
+      ports({
+        store,
+        generator: {
+          generate: async () => {
+            started.resolve();
+            return output.promise;
+          },
+        },
+      }),
+    );
+    const controller = new AbortController();
+    const pending = service.generateSteps(draft.id, draft.revision, draft, controller.signal);
+    await started.promise;
+    controller.abort();
+    output.resolve(draft.steps);
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(await service.loadDraft(draft.id)).toEqual(draft);
   });
 
   it("generates steps through the injected generator, validating output and keeping the previous draft on failure", async () => {

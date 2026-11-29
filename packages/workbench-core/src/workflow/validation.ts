@@ -38,6 +38,12 @@ function transitiveAncestors(steps: WorkflowStep[], stepId: string): Set<string>
  */
 export function confirmProblems(draft: WorkflowDraft, graph: TeamGraphSnapshot): WorkflowProblem[] {
   const problems: WorkflowProblem[] = [];
+  if (!graph.teamId || graph.nodes.length === 0)
+    problems.push({
+      code: "organization.required",
+      target: { kind: "workflow" },
+      message: "确认前请选择团队并保存组织架构。",
+    });
   if (!draft.name.trim()) {
     problems.push({
       code: "workflow.name.required",
@@ -143,8 +149,15 @@ export function confirmProblems(draft: WorkflowDraft, graph: TeamGraphSnapshot):
     }
     if (step.mode === "execution" && owner.binding?.kind === "agent") {
       if (
-        !TOOL_NARROWING_ORDER.has(step.config.tools) ||
-        !toolsWithin(owner.tools, step.config.tools)
+        owner.allowedTools !== undefined
+          ? step.config.tools !== "无工具" &&
+            step.config.tools
+              .split(/[,，]/)
+              .map((tool) => tool.trim())
+              .filter(Boolean)
+              .some((tool) => !owner.allowedTools!.includes(tool))
+          : !TOOL_NARROWING_ORDER.has(step.config.tools) ||
+            !toolsWithin(owner.tools, step.config.tools)
       ) {
         problems.push({
           code: "step.tools.exceedsOrg",
@@ -152,7 +165,7 @@ export function confirmProblems(draft: WorkflowDraft, graph: TeamGraphSnapshot):
           message: `「${step.title}」的工具超出组织节点允许范围（${owner.tools}）。`,
         });
       }
-      if (step.config.model !== owner.model) {
+      if (!(owner.allowedModels ?? [owner.model]).includes(step.config.model)) {
         problems.push({
           code: "step.model.exceedsOrg",
           target: { kind: "step", id: step.id },

@@ -514,7 +514,7 @@ it.effect(
         expect(yield* Effect.promise(() => list.json())).toEqual([
           { taskId: "task-025", title: "Actual task", status: "running" },
         ]);
-        const initialResult = yield* get("project-a", "/result");
+        const initialResult = yield* get("project-a", "/execution/result");
         expect(yield* Effect.promise(() => initialResult.json())).toBeNull();
         yield* store.runEnded("run-025", "completed", null, null);
         yield* saveTask("workbench/task/task-025", {
@@ -533,9 +533,9 @@ it.effect(
         yield* workflows.storeSet("workbench/result/task-025", formalResult);
         const completed = yield* get("project-a");
         expect(yield* Effect.promise(() => completed.json())).toMatchObject({ status: "done" });
-        const result = yield* get("project-a", "/result");
+        const result = yield* get("project-a", "/execution/result");
         expect(yield* Effect.promise(() => result.json())).toEqual(formalResult);
-        expect((yield* get("project-b", "/result")).status).toBe(404);
+        expect((yield* get("project-b", "/execution/result")).status).toBe(404);
         yield* store.runStarted({
           runId: "foreign-run",
           workflow: "workbench-executor",
@@ -554,7 +554,7 @@ it.effect(
           ...formalResult,
           taskId: "foreign-task",
         });
-        expect((yield* get("project-a", "/result")).status).toBe(503);
+        expect((yield* get("project-a", "/execution/result")).status).toBe(503);
         yield* saveTask("workbench/task/task-025", {
           ...savedRecord,
           snapshot: { ...savedRecord.snapshot, workflowVersionId: "wrong-version" },

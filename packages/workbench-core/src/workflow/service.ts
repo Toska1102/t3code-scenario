@@ -1,13 +1,13 @@
+import * as Schema from "effect/Schema";
 import type {
   WorkflowDraft,
-  WorkflowProblem,
   WorkflowResult,
   WorkflowVersionRecord,
 } from "../../../workbench-contracts/src/workflow/types.ts";
 import { parseGeneratedSteps, type WorkflowGenerator } from "./generator.ts";
 import { coveragePreview } from "./members.ts";
 import { confirmProblems } from "./validation.ts";
-import type { WorkflowStore } from "./store.ts";
+import { revisionConflict, sameVersionContent, type WorkflowStore } from "./store.ts";
 
 export interface WorkflowServicePorts {
   store: WorkflowStore;
@@ -37,7 +37,10 @@ export interface NewDraftInput {
 export function createWorkflowService(ports: WorkflowServicePorts) {
   const { store, newId, now, actor } = ports;
 
-  async function createDraft(input: NewDraftInput = {}): Promise<WorkflowDraft> {
+  async function createDraft(
+    input: NewDraftInput = {},
+    submissionKey?: string,
+  ): Promise<WorkflowDraft> {
     const draft: WorkflowDraft = {
       id: newId("wf"),
       revision: 1,
@@ -53,8 +56,7 @@ export function createWorkflowService(ports: WorkflowServicePorts) {
       lastConfirmedVersionNumber: null,
       lastConfirmedRevision: null,
     };
-    await store.saveDraft(draft);
-    return draft;
+    return store.createDraft(draft, submissionKey);
   }
 
   async function loadDraft(id: string): Promise<WorkflowDraft | null> {
@@ -64,28 +66,26 @@ export function createWorkflowService(ports: WorkflowServicePorts) {
   /** Always saveable, even incomplete (story 26). Rejects stale revisions. */
   async function saveDraft(draft: WorkflowDraft): Promise<WorkflowResult<WorkflowDraft>> {
     const stored = await store.getDraft(draft.id);
-    if (!stored) {
-      if (draft.revision !== 1) {
-        return { ok: false, problems: [revisionConflict()] };
-      }
-    } else if (draft.revision < stored.revision) {
-      return { ok: false, problems: [revisionConflict()] };
-    }
-    const next: WorkflowDraft = { ...draft, revision: draft.revision + 1 };
-    await store.saveDraft(next);
+    if ((!stored && draft.revision !== 1) || (stored && draft.revision !== stored.revision))
+      return revisionConflict();
+    const next: WorkflowDraft = {
+      ...draft,
+      revision: draft.revision + 1,
+      status: "draft",
+      baseVersionNumber: stored?.baseVersionNumber ?? null,
+      lastConfirmedVersionNumber: stored?.lastConfirmedVersionNumber ?? null,
+      lastConfirmedRevision: stored?.lastConfirmedRevision ?? null,
+    };
+    if (!(await store.compareAndSetDraft(next, stored?.revision ?? null)))
+      return revisionConflict();
     return { ok: true, value: next };
   }
 
-  function revisionConflict(): WorkflowProblem {
-    return {
-      code: "draft.revision.conflict",
-      target: { kind: "workflow" },
-      message: "这份草稿已被其他窗口修改，请刷新后重试。",
-    };
-  }
-
-  async function listHistory(workflowId: string): Promise<WorkflowVersionRecord[]> {
-    const versions = await store.listVersions(workflowId);
+  async function listHistory(
+    workflowId: string,
+    beforeVersion?: number,
+  ): Promise<WorkflowVersionRecord[]> {
+    const versions = await store.listVersions(workflowId, beforeVersion);
     return [...versions].sort((a, b) => a.versionNumber - b.versionNumber);
   }
 
@@ -95,8 +95,13 @@ export function createWorkflowService(ports: WorkflowServicePorts) {
    * materials and working directories never participate (D01), and nothing
    * here starts an execution.
    */
-  async function confirmDraft(workflowId: string): Promise<WorkflowResult<WorkflowVersionRecord>> {
-    const draft = await store.getDraft(workflowId);
+  async function confirmDraft(
+    workflowId: string,
+    expectedRevision?: number,
+    submitted?: WorkflowDraft,
+  ): Promise<WorkflowResult<WorkflowVersionRecord>> {
+    const stored = await store.getDraft(workflowId);
+    const draft = submitted ?? stored;
     if (!draft) {
       return {
         ok: false,
@@ -105,21 +110,41 @@ export function createWorkflowService(ports: WorkflowServicePorts) {
         ],
       };
     }
+    if (
+      !stored ||
+      draft.id !== workflowId ||
+      (expectedRevision !== undefined && draft.revision !== expectedRevision)
+    )
+      return revisionConflict();
     // Idempotent retry of the same submission returns the same version.
     if (
-      draft.lastConfirmedVersionNumber !== null &&
-      draft.lastConfirmedRevision === draft.revision
+      stored.status === "confirmed" &&
+      stored.lastConfirmedVersionNumber !== null &&
+      (expectedRevision === undefined ||
+        expectedRevision === stored.revision ||
+        expectedRevision === stored.lastConfirmedRevision)
     ) {
-      const existing = await store.getVersion(workflowId, draft.lastConfirmedVersionNumber);
-      if (existing) return { ok: true, value: existing };
+      const existing = await store.getVersion(workflowId, stored.lastConfirmedVersionNumber);
+      if (existing && (!submitted || sameVersionContent(existing, { ...existing, ...submitted })))
+        return { ok: true, value: existing };
     }
+    if (submitted) {
+      const previous = await store.getVersionByDraftRevision(workflowId, draft.revision);
+      if (previous) {
+        return sameVersionContent(previous, { ...previous, ...submitted })
+          ? { ok: true, value: previous }
+          : revisionConflict();
+      }
+    }
+    if (stored.revision !== draft.revision) return revisionConflict();
     const graph = await ports.currentTeamGraph();
     const problems = confirmProblems(draft, graph);
     if (problems.length) return { ok: false, problems };
-    const versions = await listHistory(workflowId);
-    const record: WorkflowVersionRecord = {
+    const record: Omit<WorkflowVersionRecord, "versionNumber"> = {
       workflowId,
-      versionNumber: (versions[versions.length - 1]?.versionNumber ?? 0) + 1,
+      draftRevision: draft.revision,
+      teamGraph: graph,
+      memberIds: draft.memberIds,
       name: draft.name,
       description: draft.description,
       inputFields: draft.inputFields,
@@ -128,22 +153,26 @@ export function createWorkflowService(ports: WorkflowServicePorts) {
       confirmedAt: now(),
       confirmedBy: actor(),
     };
-    await store.appendVersion(record);
-    await store.saveDraft({
-      ...draft,
-      status: "confirmed",
-      baseVersionNumber: record.versionNumber,
-      lastConfirmedVersionNumber: record.versionNumber,
-      lastConfirmedRevision: draft.revision,
+    return store.confirm({
+      workflowId,
+      expectedRevision: draft.revision,
+      record,
+      teamGraph: graph,
+      draft,
     });
-    return { ok: true, value: record };
   }
 
   /** 编辑流程 (story 27): an editable revision draft from a confirmed version. */
-  async function startRevision(workflowId: string, versionNumber: number): Promise<WorkflowDraft> {
+  async function startRevision(
+    workflowId: string,
+    versionNumber: number,
+    expectedRevision?: number,
+  ): Promise<WorkflowDraft> {
     const record = await store.getVersion(workflowId, versionNumber);
     if (!record) throw new Error(`未找到「${workflowId}」的版本 v${versionNumber}`);
     const stored = await store.getDraft(workflowId);
+    if (expectedRevision !== undefined && stored?.revision !== expectedRevision)
+      throw new WorkflowRevisionConflict({ message: "这份草稿已被其他窗口修改，请刷新后重试。" });
     const draft: WorkflowDraft = {
       id: workflowId,
       revision: stored ? stored.revision + 1 : 1,
@@ -152,13 +181,14 @@ export function createWorkflowService(ports: WorkflowServicePorts) {
       status: "draft",
       inputFields: record.inputFields,
       deliverable: record.deliverable,
-      memberIds: [...new Set(record.steps.map((step) => step.ownerId))],
+      memberIds: record.memberIds ?? [...new Set(record.steps.map((step) => step.ownerId))],
       steps: record.steps,
       baseVersionNumber: versionNumber,
       lastConfirmedVersionNumber: null,
       lastConfirmedRevision: null,
     };
-    await store.saveDraft(draft);
+    if (!(await store.compareAndSetDraft(draft, stored?.revision ?? null)))
+      throw new WorkflowRevisionConflict({ message: "这份草稿已被其他窗口修改，请刷新后重试。" });
     return draft;
   }
 
@@ -167,21 +197,28 @@ export function createWorkflowService(ports: WorkflowServicePorts) {
    * and validated before it touches the draft, and a failure keeps the last
    * draft intact. Generated source is never executed.
    */
-  async function generateSteps(workflowId: string): Promise<WorkflowResult<string[]>> {
+  async function generateSteps(
+    workflowId: string,
+    expectedRevision?: number,
+    submitted?: WorkflowDraft,
+    signal?: AbortSignal,
+  ): Promise<WorkflowResult<string[]>> {
+    signal?.throwIfAborted();
     const generator = ports.generator;
     if (!generator) {
       return {
         ok: false,
         problems: [
           {
-            code: "generator.output.invalid",
+            code: "generator.unavailable",
             target: { kind: "workflow" },
             message: "未接入项目助手生成器。",
           },
         ],
       };
     }
-    const draft = await store.getDraft(workflowId);
+    const stored = await store.getDraft(workflowId);
+    const draft = submitted ?? stored;
     if (!draft) {
       return {
         ok: false,
@@ -191,11 +228,58 @@ export function createWorkflowService(ports: WorkflowServicePorts) {
       };
     }
     const graph = await ports.currentTeamGraph();
+    if (
+      !stored ||
+      draft.id !== workflowId ||
+      stored.revision !== draft.revision ||
+      (expectedRevision !== undefined && draft.revision !== expectedRevision)
+    )
+      return revisionConflict();
     const coverage = coveragePreview(graph, draft.memberIds, draft.name);
-    const raw = await generator.generate({ draft, teamGraph: graph, coverage });
-    const parsed = parseGeneratedSteps(raw, draft, graph);
+    const scopedGraph = {
+      ...graph,
+      nodes: graph.nodes.filter((node) => coverage.candidateIds.includes(node.id)),
+    };
+    const scopedCoverage = coveragePreview(scopedGraph, draft.memberIds, draft.name);
+    let raw: unknown;
+    try {
+      raw = await generator.generate({
+        draft,
+        teamGraph: scopedGraph,
+        coverage: scopedCoverage,
+        ...(signal ? { signal } : {}),
+      });
+    } catch {
+      signal?.throwIfAborted();
+      return {
+        ok: false,
+        problems: [
+          {
+            code: "generator.failed",
+            target: { kind: "workflow" },
+            message: "项目助手生成失败，请重试；草稿未改动。",
+          },
+        ],
+      };
+    }
+    signal?.throwIfAborted();
+    const parsed = parseGeneratedSteps(raw, draft, scopedGraph);
     if (!parsed.ok) return parsed;
-    await store.saveDraft({ ...draft, revision: draft.revision + 1, steps: parsed.value });
+    if (
+      !(await store.compareAndSetDraft(
+        {
+          ...draft,
+          status: "draft",
+          baseVersionNumber: stored.baseVersionNumber,
+          lastConfirmedRevision: stored.lastConfirmedRevision,
+          lastConfirmedVersionNumber: stored.lastConfirmedVersionNumber,
+          revision: draft.revision + 1,
+          steps: parsed.value,
+        },
+        draft.revision,
+      ))
+    )
+      return revisionConflict();
     return { ok: true, value: parsed.value.map((step) => step.id) };
   }
 
@@ -209,3 +293,8 @@ export function createWorkflowService(ports: WorkflowServicePorts) {
     listHistory,
   };
 }
+
+export class WorkflowRevisionConflict extends Schema.TaggedError<WorkflowRevisionConflict>()(
+  "WorkflowRevisionConflict",
+  { message: Schema.String },
+) {}

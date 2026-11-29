@@ -23,7 +23,7 @@ export interface WorkflowEditorOperations {
   saveDraft(draft: WorkflowDraft): Promise<WorkflowResult<WorkflowDraft>>;
   confirmDraft(draft: WorkflowDraft): Promise<WorkflowResult<WorkflowVersionRecord>>;
   generateSteps(draft: WorkflowDraft): Promise<WorkflowResult<string[]>>;
-  listHistory(workflowId: string): Promise<WorkflowVersionRecord[]>;
+  listHistory(workflowId: string, beforeVersion?: number): Promise<WorkflowVersionRecord[]>;
   startRevision(workflowId: string, versionNumber: number): Promise<WorkflowDraft>;
   /** Reload the persisted draft after the service mutated it (e.g. after generate). */
   loadDraft?(id: string): Promise<WorkflowDraft | null>;
@@ -76,7 +76,11 @@ function initialState(
     selectedStepId: draft.steps[0]?.id ?? null,
     selectedEdge: null,
     zoom: 1,
-    confirmedVersion: null,
+    confirmedVersion:
+      draft.status === "confirmed"
+        ? (versions.find((version) => version.versionNumber === draft.lastConfirmedVersionNumber) ??
+          null)
+        : null,
   };
 }
 
@@ -247,9 +251,9 @@ export class WorkflowEditorController {
       inputRefs: [],
       outputKey: "",
       outputLabel: "",
-      tools: "读取文件",
+      tools: node?.allowedTools !== undefined ? node.tools : "读取文件",
       tokens: Math.min(6000, node?.tokens ?? 6000),
-      model: node?.model ?? "Claude Sonnet",
+      model: node?.model ?? "",
     };
   }
 
@@ -369,7 +373,16 @@ export class WorkflowEditorController {
   async regenerate(): Promise<void> {
     if (this.state.status !== "idle") return;
     this.set({ status: "generating", lastError: null });
-    const result = await this.operations.generateSteps({ ...this.state.draft });
+    let result: WorkflowResult<string[]>;
+    try {
+      result = await this.operations.generateSteps({ ...this.state.draft });
+    } catch (error) {
+      this.set({
+        status: "idle",
+        lastError: error instanceof Error ? error.message : "生成失败，请重试。",
+      });
+      return;
+    }
     if (!result.ok) {
       this.set({
         status: "idle",
@@ -394,7 +407,16 @@ export class WorkflowEditorController {
   async saveDraft(): Promise<boolean> {
     if (this.state.status !== "idle") return false;
     this.set({ status: "saving", lastError: null });
-    const result = await this.operations.saveDraft(this.state.draft);
+    let result: WorkflowResult<WorkflowDraft>;
+    try {
+      result = await this.operations.saveDraft(this.state.draft);
+    } catch (error) {
+      this.set({
+        status: "idle",
+        lastError: error instanceof Error ? error.message : "保存失败，请重试。",
+      });
+      return false;
+    }
     if (!result.ok) {
       this.set({
         status: "idle",
@@ -426,7 +448,17 @@ export class WorkflowEditorController {
       };
     }
     this.set({ status: "confirming", lastError: null });
-    const result = await this.operations.confirmDraft(this.state.draft);
+    let result: WorkflowResult<WorkflowVersionRecord>;
+    try {
+      result = await this.operations.confirmDraft(this.state.draft);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "确认失败，请重试。";
+      this.set({ status: "idle", lastError: message });
+      return {
+        ok: false,
+        problems: [{ code: "workflow.request.failed", target: { kind: "workflow" }, message }],
+      };
+    }
     if (!result.ok) {
       this.set({
         status: "idle",
@@ -437,14 +469,19 @@ export class WorkflowEditorController {
     const versions = await this.operations
       .listHistory(this.state.draft.id)
       .catch(() => this.state.versions);
+    const persisted = this.operations.loadDraft
+      ? await this.operations.loadDraft(this.state.draft.id).catch(() => null)
+      : null;
     this.set({
       status: "idle",
       draft: {
-        ...this.state.draft,
+        ...(persisted ?? { ...this.state.draft, revision: this.state.draft.revision + 1 }),
         status: "confirmed",
         baseVersionNumber: result.value.versionNumber,
+        lastConfirmedVersionNumber: result.value.versionNumber,
       },
       confirmedVersion: result.value,
+      dirty: false,
       versions,
       historyOpen: false,
     });
@@ -452,8 +489,12 @@ export class WorkflowEditorController {
   }
 
   continueToDispatch(): void {
-    if (this.state.problems.length) return;
-    this.callbacks.onContinueDispatch?.(this.state.draft, this.state.confirmedVersion);
+    if (this.state.problems.length || this.state.status !== "idle") return;
+    const version =
+      !this.state.dirty && this.state.draft.status === "confirmed"
+        ? this.state.confirmedVersion
+        : null;
+    this.callbacks.onContinueDispatch?.(this.state.draft, version);
   }
 
   backToProject(): void {
@@ -478,6 +519,22 @@ export class WorkflowEditorController {
     this.set({ historyOpen: !this.state.historyOpen, versions });
   }
 
+  async loadEarlierHistory(): Promise<void> {
+    if (this.state.status !== "idle") return;
+    const before = this.state.versions[0]?.versionNumber;
+    if (before === undefined || before <= 1) return;
+    this.set({ status: "saving", lastError: null });
+    try {
+      const earlier = await this.operations.listHistory(this.state.draft.id, before);
+      this.set({ status: "idle", versions: [...earlier, ...this.state.versions] });
+    } catch (error) {
+      this.set({
+        status: "idle",
+        lastError: error instanceof Error ? error.message : "读取历史版本失败，请重试。",
+      });
+    }
+  }
+
   async editVersion(versionNumber: number): Promise<void> {
     if (this.state.dirty) {
       const proceed = await this.guard(
@@ -485,7 +542,15 @@ export class WorkflowEditorController {
       );
       if (!proceed) return;
     }
-    const draft = await this.operations.startRevision(this.state.draft.id, versionNumber);
+    let draft: WorkflowDraft;
+    try {
+      draft = await this.operations.startRevision(this.state.draft.id, versionNumber);
+    } catch (error) {
+      this.set({
+        lastError: error instanceof Error ? error.message : "无法编辑历史版本，请重试。",
+      });
+      return;
+    }
     this.set({
       draft,
       dirty: true,

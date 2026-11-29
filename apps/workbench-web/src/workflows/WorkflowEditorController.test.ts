@@ -112,6 +112,73 @@ function makeController(
 }
 
 describe("workflow editor controller", () => {
+  it("restores the confirmed pin but carries edited drafts to first dispatch without claiming the older version", async () => {
+    const draft: WorkflowDraft = {
+      ...newDraft(),
+      name: "Review",
+      status: "confirmed",
+      lastConfirmedVersionNumber: 2,
+      steps: [
+        {
+          id: "review",
+          title: "Review",
+          ownerId: "recruit",
+          mode: "execution",
+          dependsOn: [],
+          position: { x: 0, y: 0 },
+          config: {
+            prompt: "Review",
+            inputRefs: [{ kind: "dispatch", fieldKey: "position" }],
+            outputKey: "report",
+            outputLabel: "Report",
+            tools: "读取文件",
+            tokens: 4000,
+            model: "Claude Sonnet",
+          },
+        },
+      ],
+    };
+    const version: WorkflowVersionRecord = {
+      workflowId: draft.id,
+      versionNumber: 2,
+      name: draft.name,
+      description: draft.description,
+      deliverable: draft.deliverable,
+      inputFields: draft.inputFields,
+      steps: draft.steps,
+      confirmedAt: "2026-11-29T00:00:00Z",
+      confirmedBy: "admin",
+    };
+    const dispatched: Array<WorkflowVersionRecord | null> = [];
+    const controller = new WorkflowEditorController(
+      operations({
+        saveDraft: async (edited) => ({
+          ok: true,
+          value: { ...edited, status: "draft", revision: edited.revision + 1 },
+        }),
+      }),
+      {
+        confirm: () => true,
+        onContinueDispatch: (_draft, confirmed) => {
+          dispatched.push(confirmed);
+        },
+      },
+      draft,
+      graph,
+      [version],
+    );
+    expect(controller.getState().confirmedVersion).toEqual(version);
+    expect(controller.getState().problems).toEqual([]);
+    controller.continueToDispatch();
+    expect(dispatched).toEqual([version]);
+    controller.setName("Unsaved");
+    controller.continueToDispatch();
+    expect(dispatched).toEqual([version, null]);
+    expect(await controller.saveDraft()).toBe(true);
+    controller.continueToDispatch();
+    expect(dispatched).toEqual([version, null, null]);
+  });
+
   it("starts with the design's default subtitle and no selection", () => {
     const controller = makeController();
     expect(controller.getState().selectedStepId).toBeNull();

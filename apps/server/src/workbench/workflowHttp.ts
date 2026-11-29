@@ -1,0 +1,174 @@
+import { AuthSettingsWriteScope } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import {
+  isObject,
+  isRevision,
+  isWorkflowDraft,
+} from "../../../../packages/workbench-contracts/src/workflow/api.ts";
+import * as WorkbenchWorkflows from "./WorkbenchWorkflows.ts";
+
+const json = (body: unknown, status = 200) =>
+  HttpServerResponse.jsonUnsafe(body, { status, headers: { "cache-control": "no-store" } });
+const invalid = () =>
+  json({ error: { code: "invalid_request", message: "工作流请求格式无效。" } }, 400);
+
+const handle = Effect.fn("workbench.workflows.http")(function* () {
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  const auth = yield* EnvironmentAuth.EnvironmentAuth;
+  const admitted = yield* auth.authenticateHttpRequest(request).pipe(Effect.result);
+  if (admitted._tag === "Failure") {
+    const credential = EnvironmentAuth.isServerAuthCredentialError(admitted.failure);
+    return json(
+      {
+        error: {
+          code: credential ? "unauthenticated" : "authentication_failed",
+          message: credential ? "请先登录。" : "暂时无法验证身份。",
+        },
+      },
+      credential ? 401 : 500,
+    );
+  }
+  const session = admitted.success;
+  const scope = AuthSettingsWriteScope;
+  if (!session.scopes.includes(scope))
+    return json(
+      {
+        error: {
+          code: "scope_required",
+          requiredScope: scope,
+          message: "当前会话没有此操作权限。",
+        },
+      },
+      403,
+    );
+  const params = yield* HttpRouter.params;
+  const projectId = params.projectId;
+  const workflowId = params.workflowId;
+  if (!projectId) return invalid();
+  const url = new URL(request.url, "http://localhost");
+  const path = url.pathname;
+  const suffix = workflowId
+    ? path.slice(
+        path.indexOf("/workflows/") + "/workflows/".length + encodeURIComponent(workflowId).length,
+      )
+    : "";
+  let command: WorkbenchWorkflows.WorkflowCommand;
+  if (request.method === "GET") {
+    if (!workflowId) command = { action: "list", projectId };
+    else if (!suffix) command = { action: "load", projectId, workflowId };
+    else if (suffix === "/versions") {
+      const before = url.searchParams.get("beforeVersion");
+      if (before !== null && (!/^[1-9]\d*$/.test(before) || !isRevision(Number(before))))
+        return invalid();
+      command = {
+        action: "history",
+        projectId,
+        workflowId,
+        ...(before === null ? {} : { beforeVersion: Number(before) }),
+      };
+    } else {
+      const match = /^\/versions\/(\d+)(?:\/(dispatch|form))?$/.exec(suffix);
+      if (!match || !isRevision(Number(match[1]))) return invalid();
+      command = {
+        action: match[2] === "dispatch" ? "dispatch" : match[2] === "form" ? "form" : "version",
+        projectId,
+        workflowId,
+        versionNumber: Number(match[1]),
+      };
+    }
+  } else {
+    const parsed = yield* request.json.pipe(Effect.result);
+    if (parsed._tag === "Failure" || !isObject(parsed.success)) return invalid();
+    const body = parsed.success;
+    if (!workflowId && request.method === "POST") {
+      if (
+        typeof body.submissionKey !== "string" ||
+        !body.submissionKey.trim() ||
+        body.submissionKey.length > 200 ||
+        (body.description !== undefined && typeof body.description !== "string") ||
+        (body.name !== undefined && typeof body.name !== "string") ||
+        !Array.isArray(body.materials)
+      )
+        return invalid();
+      const materials = [];
+      for (const entry of body.materials) {
+        if (!isObject(entry) || typeof entry.id !== "string" || typeof entry.fileName !== "string")
+          return invalid();
+        materials.push({ id: entry.id, fileName: entry.fileName });
+      }
+      command = {
+        action: "create",
+        projectId,
+        input: {
+          submissionKey: body.submissionKey,
+          materials,
+          ...(typeof body.name === "string" ? { name: body.name } : {}),
+          ...(typeof body.description === "string" ? { description: body.description } : {}),
+        },
+      };
+    } else if (workflowId && request.method === "POST" && suffix === "/revisions") {
+      if (!isRevision(body.versionNumber) || !isRevision(body.revision)) return invalid();
+      command = {
+        action: "revise",
+        projectId,
+        workflowId,
+        versionNumber: body.versionNumber,
+        revision: body.revision,
+      };
+    } else if (
+      workflowId &&
+      ((request.method === "PUT" && !suffix) ||
+        (request.method === "POST" && ["/confirm", "/generate"].includes(suffix)))
+    ) {
+      if (!isWorkflowDraft(body.draft) || body.draft.id !== workflowId) return invalid();
+      command = {
+        action: suffix === "/confirm" ? "confirm" : suffix === "/generate" ? "generate" : "save",
+        projectId,
+        workflowId,
+        draft: body.draft,
+      };
+    } else return json({ error: { code: "not_found" } }, 404);
+  }
+  const service = yield* WorkbenchWorkflows.WorkbenchWorkflows;
+  return yield* service.execute(command, `${session.subject}:${session.sessionId}`).pipe(
+    Effect.map((body) => {
+      const problems =
+        isObject(body) && body.ok === false && Array.isArray(body.problems) ? body.problems : [];
+      const codes = problems.filter(isObject).map((problem) => problem.code);
+      return json(
+        body,
+        codes.some(
+          (code) => code === "draft.revision.conflict" || code === "organization.revision.conflict",
+        )
+          ? 409
+          : codes.includes("generator.unavailable")
+            ? 503
+            : codes.includes("generator.failed")
+              ? 502
+              : problems.length
+                ? 422
+                : 200,
+      );
+    }),
+    Effect.catch((error) =>
+      Effect.succeed(json({ error: { code: error.code, message: error.message } }, error.status)),
+    ),
+  );
+});
+
+const prefix = "/api/workbench/projects/:projectId/workflows";
+export const layer = Layer.mergeAll(
+  HttpRouter.add("*", prefix, handle()),
+  HttpRouter.add("*", `${prefix}/:workflowId`, handle()),
+  HttpRouter.add("*", `${prefix}/:workflowId/*`, handle()),
+).pipe(
+  HttpRouter.provideRequest(
+    Layer.mergeAll(
+      Layer.effect(EnvironmentAuth.EnvironmentAuth, EnvironmentAuth.EnvironmentAuth),
+      Layer.effect(WorkbenchWorkflows.WorkbenchWorkflows, WorkbenchWorkflows.WorkbenchWorkflows),
+    ),
+  ),
+);

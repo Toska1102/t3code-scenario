@@ -1,4 +1,5 @@
-import { useCallback, useState, type FormEvent } from "react";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import { useCallback, useRef, useState, type FormEvent } from "react";
 
 import { ResourceMessage } from "../product-shell/ProductShell";
 import { productClient } from "./productClient";
@@ -143,7 +144,11 @@ export function ProjectDetail({
                 )}
             </section>
           </section>
-          <WorkflowComposer projectId={projectId} projectName={resource.value.project.name} mounts={mounts} />
+          <WorkflowComposer
+            projectId={projectId}
+            projectName={resource.value.project.name}
+            mounts={mounts}
+          />
           <section className="product-workflows" aria-label="任务工作流">
             <h2>任务工作流</h2>
             {activity.resource.status === "loading" && (
@@ -235,7 +240,7 @@ export function ProjectDetail({
   );
 }
 
-function WorkflowComposer({
+export function WorkflowComposer({
   projectId,
   projectName,
   mounts,
@@ -244,6 +249,9 @@ function WorkflowComposer({
   projectName: string;
   mounts: ProductMounts;
 }) {
+  const submission = useRef<{ prompt: string; attachments: readonly File[]; key: string } | null>(
+    null,
+  );
   const [prompt, setPrompt] = useState("");
   const [attachments, setAttachments] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
@@ -262,7 +270,15 @@ function WorkflowComposer({
     setBusy(true);
     setError(undefined);
     try {
+      if (
+        !submission.current ||
+        submission.current.prompt !== prompt ||
+        submission.current.attachments !== attachments
+      ) {
+        submission.current = { prompt, attachments, key: SecureRandom.uuidV4Unsafe() };
+      }
       const workflow = await mounts.createWorkflow({
+        submissionKey: submission.current.key,
         projectId,
         prompt: prompt.trim(),
         attachments,
@@ -329,7 +345,8 @@ function WorkflowComposer({
             multiple
             disabled={busy}
             onChange={(event) => {
-              setAttachments((files) => [...files, ...Array.from(event.target.files ?? [])]);
+              const selected = Array.from(event.currentTarget.files ?? []);
+              setAttachments((files) => [...files, ...selected]);
               event.target.value = "";
             }}
           />

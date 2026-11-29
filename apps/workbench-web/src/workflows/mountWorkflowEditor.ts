@@ -203,6 +203,15 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
         );
         list.append(rowNode);
       }
+      if ((state.versions[0]?.versionNumber ?? 1) > 1)
+        list.append(
+          button(
+            "wb-btn wb-btn-outline",
+            "加载更早版本",
+            () => void controller.loadEarlierHistory(),
+            state.status !== "idle",
+          ),
+        );
       left.append(list);
     }
     const ioRow = el("div", "wb-io-row");
@@ -698,7 +707,14 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
 
     const runParams = el("div", "wb-run-params");
     const tools = el("select");
-    for (const tool of ["无工具", "读取文件", "读写文件"]) {
+    const ownerNode = controller
+      .getState()
+      .teamGraph.nodes.find((node) => node.id === step.ownerId);
+    const toolOptions =
+      ownerNode?.allowedTools !== undefined
+        ? [...new Set(["无工具", ...ownerNode.allowedTools, ownerNode.tools, step.config.tools])]
+        : ["无工具", "读取文件", "读写文件"];
+    for (const tool of toolOptions) {
       const option = el("option", undefined, tool);
       (option as HTMLOptionElement).value = tool;
       if (tool === step.config.tools) option.selected = true;
@@ -722,7 +738,7 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
 
     const model = el("input");
     model.value = step.config.model;
-    model.placeholder = "Claude Sonnet";
+    model.placeholder = ownerNode?.allowedModels?.join(", ") ?? "模型 ID";
     model.addEventListener("change", () =>
       controller.updateStepConfig(step.id, { model: model.value }),
     );
@@ -780,7 +796,7 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
         "wb-btn wb-btn-accent",
         "继续首次派发",
         () => controller.continueToDispatch(),
-        state.problems.length > 0,
+        state.problems.length > 0 || state.status !== "idle",
       ),
     );
     footer.append(actions);
