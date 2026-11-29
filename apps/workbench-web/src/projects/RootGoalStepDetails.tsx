@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { WorkbenchGoalStepActivity } from "../../../../packages/contracts/src/workbenchGoals";
 import type { ChatMessage } from "../workbench/task-detail/conversations";
 import { ConversationMessages } from "../workbench/task-detail/ConversationMessages";
@@ -25,34 +25,36 @@ export function RootGoalStepDetails({
 }) {
   const attempt = typeof step.attempt === "number" ? step.attempt : 1;
   const [history, setHistory] = useState<readonly ChatMessage[]>([]);
+  const historyCache = useRef(new Map<string, ChatMessage>());
   const [historyError, setHistoryError] = useState<string>();
-  const [settledHistory, setSettledHistory] = useState(-1);
   const [historyRevision, setHistoryRevision] = useState(0);
+  const [settledHistoryRevision, setSettledHistoryRevision] = useState(-1);
+  const historyLoading = settledHistoryRevision !== historyRevision;
   const [activity, setActivity] = useState<WorkbenchGoalStepActivity>();
   const [activityError, setActivityError] = useState<string>();
-  const [settledActivity, setSettledActivity] = useState(-1);
   const [activityRevision, setActivityRevision] = useState(0);
-  const historyLoading = settledHistory !== historyRevision;
+  const [settledActivityRevision, setSettledActivityRevision] = useState(-1);
+  const activityLoading = settledActivityRevision !== activityRevision;
   useEffect(() => {
     const controller = new AbortController();
     void rootGoalClient
       .stepHistory(projectId, taskId, stepId, attempt, controller.signal, (messages) => {
-        setHistory((previous) => [
-          ...new Map([...previous, ...messages].map((message) => [message.id, message])).values(),
-        ]);
+        for (const message of messages) historyCache.current.set(message.id, message);
+        setHistory([...historyCache.current.values()]);
       })
       .then(
         (messages) => {
           if (!controller.signal.aborted) {
+            historyCache.current = new Map(messages.map((message) => [message.id, message]));
             setHistory(messages);
             setHistoryError(undefined);
-            setSettledHistory(historyRevision);
+            setSettledHistoryRevision(historyRevision);
           }
         },
         (cause: unknown) => {
           if (!controller.signal.aborted) {
             setHistoryError(cause instanceof Error ? cause.message : "内部线程记录读取失败。");
-            setSettledHistory(historyRevision);
+            setSettledHistoryRevision(historyRevision);
           }
         },
       );
@@ -66,13 +68,13 @@ export function RootGoalStepDetails({
         if (!controller.signal.aborted) {
           setActivity(value);
           setActivityError(undefined);
-          setSettledActivity(activityRevision);
+          setSettledActivityRevision(activityRevision);
         }
       },
       (cause: unknown) => {
         if (!controller.signal.aborted) {
           setActivityError(cause instanceof Error ? cause.message : "AgentTrail 活动读取失败。");
-          setSettledActivity(activityRevision);
+          setSettledActivityRevision(activityRevision);
         }
       },
     );

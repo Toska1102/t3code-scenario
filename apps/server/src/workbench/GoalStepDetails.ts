@@ -35,7 +35,6 @@ const missing = () =>
     code: "not_found",
     message: "Goal step not found in this project.",
   });
-const isGoalError = Schema.is(GoalError);
 const unavailable = (cause?: unknown) =>
   new GoalError({
     status: 503,
@@ -44,6 +43,7 @@ const unavailable = (cause?: unknown) =>
     cause,
   });
 const encodeBinding = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const isGoalError = Schema.is(GoalError);
 
 const make = Effect.gen(function* () {
   const { database } = yield* GoalDatabase;

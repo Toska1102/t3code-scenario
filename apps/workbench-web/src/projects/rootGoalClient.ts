@@ -49,13 +49,13 @@ export const rootGoalClient = {
     stepId: string,
     attempt: number,
     signal: AbortSignal,
-    onMessages: (messages: ChatMessage[]) => void,
+    onPage: (messages: readonly ChatMessage[]) => void,
   ) {
     return readTaskHistory(
       `${taskPath(projectId, taskId)}/steps/${encodeURIComponent(stepId)}/messages?expectedAttempt=${attempt}`,
       workbenchFetch,
       signal,
-      onMessages,
+      onPage,
     );
   },
   async stepActivity(

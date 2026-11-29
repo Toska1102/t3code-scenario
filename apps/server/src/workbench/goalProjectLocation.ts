@@ -10,6 +10,8 @@ import * as Option from "effect/Option";
 import { ServerConfig } from "../config.ts";
 import * as FileSystem from "effect/FileSystem";
 import { ProjectOperationError, ProjectService } from "../project/ProjectService.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 
 const encodeProjectLocation = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 
@@ -45,12 +47,28 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const { stateDir } = yield* ServerConfig;
     const projects = yield* ProjectService;
+    const storedProjects = yield* ProjectStore.ProjectStoreV2;
+    const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
     const fs = yield* FileSystem.FileSystem;
     return GoalProject.of({
       find: Effect.fn("GoalProject.find")(function* (projectId, directory) {
         const location = goalProjectLocation(stateDir, projectId, directory);
-        const project = yield* projects.getByWorkspaceRoot(location.workspaceRoot);
-        return Option.isSome(project) ? project.value.id : undefined;
+        const project = yield* workspacePaths
+          .normalizeWorkspaceRoot(location.workspaceRoot, { createIfMissing: false })
+          .pipe(
+            Effect.flatMap((workspaceRoot) =>
+              storedProjects.findActiveByWorkspaceRoot(workspaceRoot),
+            ),
+            Effect.mapError(
+              (cause) =>
+                new ProjectOperationError({
+                  operation: "read-project",
+                  workspaceRoot: location.workspaceRoot,
+                  cause,
+                }),
+            ),
+          );
+        return Option.isSome(project) ? project.value.projectId : undefined;
       }),
       resolve: Effect.fn("GoalProject.resolve")(function* (projectId, directory, title) {
         const location = goalProjectLocation(stateDir, projectId, directory);
@@ -77,4 +95,4 @@ export const layer = Layer.effect(
       }),
     });
   }),
-);
+).pipe(Layer.provide(ProjectStore.layer), Layer.provide(WorkspacePaths.layer));

@@ -1,4 +1,5 @@
 import { act } from "react";
+import { getByRole } from "@testing-library/dom";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { renderDom } from "../../test/renderDom";
@@ -431,7 +432,9 @@ it.each(["completed", "succeeded"])(
     expect(screen.container.querySelector('[aria-label="任务状态"]')?.textContent).toBe(
       "待保存正式结果",
     );
-    const progress = screen.container.querySelector('[aria-label="子任务进度（只读）"]')!;
+    const progress = screen.container.querySelector<HTMLElement>(
+      '[aria-label="子任务进度（只读）"]',
+    )!;
     expect(progress.textContent).toContain("资料研究");
     expect(progress.querySelector("textarea, input, form")).toBeNull();
     expect(

@@ -347,9 +347,9 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
       const prefix = `leaf/${stepId}/${attempt}/`;
       const row = database
         .prepare(
-          "SELECT activity_key, snapshot FROM workbench_goal_activities WHERE task_id = ? AND activity_key >= ? AND activity_key < ? ORDER BY rowid DESC LIMIT 1",
+          "SELECT activity_key, snapshot FROM workbench_goal_activities WHERE task_id = ? AND activity_key >= ? AND activity_key < ? AND instr(substr(activity_key, length(?) + 1), '/') = 0 ORDER BY rowid DESC LIMIT 1",
         )
-        .get(taskId, prefix, `${prefix.slice(0, -1)}0`) as
+        .get(taskId, prefix, `${prefix.slice(0, -1)}0`, prefix) as
         | { activity_key: string; snapshot: string }
         | undefined;
       return row

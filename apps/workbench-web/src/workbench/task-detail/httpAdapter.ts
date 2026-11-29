@@ -15,7 +15,7 @@ export async function readTaskHistory(
   path: string,
   transport: typeof fetch = workbenchFetch,
   signal?: AbortSignal,
-  onMessages?: (messages: ChatMessage[]) => void,
+  onPage?: (messages: readonly ChatMessage[]) => void,
 ) {
   const [base, search] = path.split("?");
   const query = new URLSearchParams(search);
@@ -33,9 +33,8 @@ export async function readTaskHistory(
     if (!Array.isArray(page.messages) || !("nextCursor" in page))
       throw new Error("会话记录不完整，请重试。");
     for (const message of page.messages) messages.set(message.id, message);
-    const history = [...messages.values()];
-    onMessages?.(history);
-    if (page.nextCursor === null) return history;
+    onPage?.(page.messages);
+    if (page.nextCursor === null) return [...messages.values()];
     const cursor = JSON.stringify(page.nextCursor);
     if (cursors.has(cursor)) throw new Error("会话分页未前进，请重新读取。");
     cursors.add(cursor);

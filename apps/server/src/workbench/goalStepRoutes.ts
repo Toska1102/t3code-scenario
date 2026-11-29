@@ -11,14 +11,14 @@ import * as auth from "./auth.ts";
 import * as GoalStepDetails from "./GoalStepDetails.ts";
 import { GoalError } from "./WorkbenchGoalStore.ts";
 
-const decodeCursor = Schema.decodeUnknownEffect(TaskDetailHistoryCursor);
 const invalid = () =>
   new GoalError({
     status: 400,
     code: "invalid_request",
     message: "Invalid step history cursor. Thread targets are resolved by the server only.",
   });
-const read = Effect.fn("GoalStepHttp.read")(
+const decodeCursor = Schema.decodeUnknownEffect(TaskDetailHistoryCursor);
+const read = Effect.fnUntraced(
   function* (kind: "messages" | "activity") {
     const scopes = yield* auth.WorkbenchAdminScopes;
     if (!scopes.includes(AuthOrchestrationReadScope))
