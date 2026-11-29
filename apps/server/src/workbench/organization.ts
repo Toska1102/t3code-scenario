@@ -49,21 +49,19 @@ const people = Effect.gen(function* () {
   const scopes = yield* WorkbenchAdminScopes;
   if (scopes.includes(AuthAccessReadScope)) {
     const auth = yield* EnvironmentAuth.EnvironmentAuth;
-    const sessions = yield* auth
-      .listSessions()
-      .pipe(
-        Effect.mapError(
-          (cause) =>
-            new OrganizationService.OrganizationRequestError({
-              status: 503,
-              error: {
-                code: "internal_error",
-                message: "The reviewer directory could not be loaded.",
-              },
-              cause,
-            }),
-        ),
-      );
+    const sessions = yield* auth.listSessions().pipe(
+      Effect.mapError(
+        (cause) =>
+          new OrganizationService.OrganizationRequestError({
+            status: 503,
+            error: {
+              code: "internal_error",
+              message: "The reviewer directory could not be loaded.",
+            },
+            cause,
+          }),
+      ),
+    );
     for (const session of sessions) {
       if (
         [AuthSettingsWriteScope, AuthOrchestrationReadScope, AuthOrchestrationOperateScope].every(
