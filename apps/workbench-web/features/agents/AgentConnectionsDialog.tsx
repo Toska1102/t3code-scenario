@@ -1137,12 +1137,12 @@ function Switch({
 }
 
 function formatTime(iso: string): string {
-  const date = new Date(iso);
-  if (!Number.isFinite(date.getTime())) return iso;
+  const timestamp = Date.parse(iso);
+  if (!Number.isFinite(timestamp)) return iso;
   return new Intl.DateTimeFormat(document.documentElement.lang || undefined, {
     hour: "2-digit",
     minute: "2-digit",
-  }).format(date);
+  }).format(timestamp);
 }
 
 const cardStyle: CSSProperties = {
