@@ -1,5 +1,6 @@
 import {
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   AuthSettingsWriteScope,
   ManualDispatchRequest,
 } from "@t3tools/contracts";
@@ -68,6 +69,28 @@ const handle = Effect.fn("workbench.workflows.http")(function* () {
     : "";
   let command: WorkbenchWorkflows.WorkflowCommand;
   if (request.method === "GET") {
+    const source = /^\/versions\/([1-9]\d*)\/dispatch\/source$/.exec(suffix);
+    if (workflowId && source) {
+      if (!session.scopes.includes(AuthOrchestrationReadScope))
+        return json(
+          { error: { code: "scope_required", requiredScope: AuthOrchestrationReadScope } },
+          403,
+        );
+      const taskId = url.searchParams.get("taskId");
+      const version = Number(source[1]);
+      if (!taskId || !isRevision(version)) return invalid();
+      const dispatcher = yield* Effect.serviceOption(ManualDispatch.ManualDispatch);
+      if (Option.isNone(dispatcher))
+        return json({ error: { code: "dispatch.unavailable" } }, 503);
+      return yield* dispatcher.value
+        .sourceMaterials({ projectId, workflowId, version, taskId }, session.subject)
+        .pipe(
+          Effect.map((materials) => json(materials)),
+          Effect.catch((error) =>
+            Effect.succeed(json({ error: { code: error.code, message: error.message } }, error.status)),
+          ),
+        );
+    }
     if (!workflowId) command = { action: "list", projectId };
     else if (!suffix) command = { action: "load", projectId, workflowId };
     else if (suffix === "/versions") {
@@ -110,6 +133,11 @@ const handle = Effect.fn("workbench.workflows.http")(function* () {
       if (url.search || !isRevision(Number(dispatchVersion[1]))) return invalid();
       const decoded = decodeManualDispatchRequest(body);
       if (decoded._tag === "Failure") return invalid();
+      if (decoded.success.reuse && !session.scopes.includes(AuthOrchestrationReadScope))
+        return json(
+          { error: { code: "scope_required", requiredScope: AuthOrchestrationReadScope } },
+          403,
+        );
       const dispatcher = yield* Effect.serviceOption(ManualDispatch.ManualDispatch);
       if (Option.isNone(dispatcher))
         return json(

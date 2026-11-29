@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import type { AgentConnectionsGateway } from "../../../../packages/workbench-core/src/agents/application/AgentConnectionsGateway";
 import type { OrganizationDialogProps } from "../../features/teams/organization";
 import type { Project } from "./productClient";
-import type { ProductRoute } from "./productRoutes";
+import type { DispatchOrigin, ProductRoute } from "./productRoutes";
 import type {
   ProjectActivity,
   ProjectActivityTask,
@@ -57,8 +57,8 @@ export interface ProductMounts {
   }) => Promise<WorkflowLink>;
   renderAssistant?: (context: ProductMountContext) => ReactNode;
   renderNewWorkflow?: (context: ProductMountContext) => ReactNode;
-  renderWorkflow?: (context: ProductMountContext & { workflow: WorkflowLink }) => ReactNode;
-  renderDispatch?: (context: ProductMountContext & { workflow: WorkflowLink }) => ReactNode;
+  renderWorkflow?: (context: ProductMountContext & { workflow: WorkflowLink; dispatchOrigin?: DispatchOrigin }) => ReactNode;
+  renderDispatch?: (context: ProductMountContext & { workflow: WorkflowLink; dispatchOrigin?: DispatchOrigin }) => ReactNode;
   renderTask?: (context: ProductMountContext & { taskId: string }) => ReactNode;
   renderGoalTask?: (context: ProductMountContext & { taskId: string }) => ReactNode;
 }

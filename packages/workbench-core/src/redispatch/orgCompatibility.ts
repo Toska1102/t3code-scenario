@@ -13,6 +13,10 @@ export interface OrgCompatibilityResult {
   issues: OrgCompatibilityIssue[];
 }
 
+export function matchesReviewKeyword(keyword: string, workflowName: string): boolean {
+  return keyword === "*" || workflowName.includes(keyword);
+}
+
 export function classifyOrgChange(
   previous: OrgRevision,
   current: OrgRevision,
@@ -60,13 +64,14 @@ export function classifyOrgChange(
   }
 
   for (const rule of current.reviewRules) {
-    if (!rule.mandatory) {
-      continue;
-    }
+    if (!rule.mandatory || !matchesReviewKeyword(rule.taskType, snapshot.workflowName)) continue;
     const covered = snapshot.steps.some(
-      (step) => step.mandatoryReview && step.taskType === rule.taskType,
+      (step) =>
+        step.mandatoryReview &&
+        step.orgNodeId === rule.reviewerNodeId &&
+        step.taskType !== undefined &&
+        matchesReviewKeyword(rule.taskType, step.taskType),
     );
-    // 无条件复核覆盖：快照确认时已通过的规则必然被步骤覆盖，确认前存在的规则则必须在此拦截。
     if (!covered) {
       issues.push({ kind: "mandatory-review-uncovered", taskType: rule.taskType });
     }

@@ -1,4 +1,4 @@
-import { ManualDispatchRequest } from "@t3tools/contracts";
+import { ManualDispatchRequest, type ManualDispatchSourceMaterials } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -45,6 +45,10 @@ type Submission = typeof ManualDispatchRequest.Type & {
 export class ManualDispatch extends Context.Service<
   ManualDispatch,
   {
+    readonly sourceMaterials: (
+      scope: { projectId: string; workflowId: string; version: number; taskId: string },
+      actor: string,
+    ) => Effect.Effect<ManualDispatchSourceMaterials, ManualDispatchError>;
     readonly submit: (
       command: Submission,
       actor: string,
@@ -65,6 +69,12 @@ const fingerprint = (command: Submission) =>
     version: command.version,
     input: Object.entries(command.input).sort(([left], [right]) => left.localeCompare(right)),
     materialIds: [...new Set(command.materialIds ?? [])].sort(),
+    ...(command.reuse && {
+      reuse: {
+        taskId: command.reuse.taskId,
+        materialIds: [...new Set(command.reuse.materialIds)].sort(),
+      },
+    }),
   });
 const submissionKey = (command: Submission, actor: string) =>
   `manual/${JSON.stringify([actor, command.projectId, command.workflowId, command.requestId])}`;
@@ -95,7 +105,13 @@ const make = Effect.gen(function* () {
               cause,
             })
           : isWorkflowDispatchUnsupported(cause)
-            ? invalid(cause.message, cause.stepId, cause)
+            ? new ManualDispatchError({
+                status: 422,
+                code: "dispatch.revision.required",
+                message: cause.message,
+                ...(cause.stepId === undefined ? {} : { stepId: cause.stepId }),
+                cause,
+              })
             : new ManualDispatchError({
                 status: 500,
                 code: "dispatch.storage.failed",
@@ -122,7 +138,78 @@ const make = Effect.gen(function* () {
         message: "Workflows are disabled. Enable workflows before dispatching.",
       });
   });
+  const sourceTask = Effect.fn("ManualDispatch.sourceTask")(function* (
+    scope: { projectId: string; workflowId: string; taskId: string; version?: number },
+  ) {
+    const notFound = new ManualDispatchError({
+      status: 404,
+      code: "dispatch.source.notFound",
+      message: "找不到这个工作流下的历史任务。",
+    });
+    const task = yield* store.get(scope.taskId).pipe(Effect.mapError(() => notFound));
+    const pinned = /^(.*)\/v([1-9]\d*)$/.exec(task.workflowVersionId);
+    if (
+      task.snapshot.projectId !== scope.projectId ||
+      !pinned ||
+      pinned[1] !== scope.workflowId ||
+      (scope.version !== undefined && Number(pinned[2]) !== scope.version)
+    )
+      return yield* notFound;
+    return task;
+  });
+  const loadVersion = Effect.fn("ManualDispatch.loadVersion")(function* (
+    scope: { workflowId: string; version: number },
+    workflowStore: ReturnType<typeof openSqliteWorkflowStore>,
+  ) {
+    const version = yield* Effect.tryPromise({
+      try: () => workflowStore.getVersion(scope.workflowId, scope.version),
+      catch: (cause) =>
+        new ManualDispatchError({
+          status: 500,
+          code: "dispatch.storage.failed",
+          message: "Cannot read the stored workflow version.",
+          cause,
+        }),
+    });
+    if (!version)
+      return yield* new ManualDispatchError({
+        status: 404,
+        code: "workflow.notFound",
+        message: "This confirmed workflow version does not exist in this project.",
+      });
+    return version;
+  });
+  const materialUnavailable = (cause?: unknown) =>
+    new ManualDispatchError({
+      status: 422,
+      code: "dispatch.material.unavailable",
+      message: "A selected material is unavailable or belongs to another project or administrator.",
+      cause,
+    });
   return ManualDispatch.of({
+    sourceMaterials: Effect.fn("ManualDispatch.sourceMaterials")(function* (scope, actor) {
+      const task = yield* sourceTask(scope);
+      if (!task.materialIds?.length || Option.isNone(files)) return { fields: {}, materials: [] };
+      const workflowStore = yield* io(() => openSqliteWorkflowStore(db, scope.projectId));
+      const version = yield* loadVersion(scope, workflowStore);
+      const fileFields = new Set(
+        version.inputFields.filter((field) => field.kind === "file").map((field) => field.key),
+      );
+      const available = yield* files.value
+        .list({ projectId: scope.projectId, actor: { kind: "workbench-admin", userId: actor } })
+        .pipe(Effect.mapError(materialUnavailable));
+      const attached = new Set(task.materialIds);
+      const materials = available
+        .filter((material) => attached.has(material.materialId))
+        .map(({ materialId, name }) => ({ materialId, name }));
+      const ids = new Set(materials.map((material) => material.materialId));
+      return {
+        fields: Object.fromEntries(
+          Object.entries(task.input).filter(([field, value]) => fileFields.has(field) && ids.has(value)),
+        ),
+        materials,
+      };
+    }),
     submit: Effect.fn("ManualDispatch.submit")(function* (command, actor) {
       if (
         !actor.trim() ||
@@ -160,22 +247,21 @@ const make = Effect.gen(function* () {
         : yield* Effect.gen(function* () {
             yield* enabled;
             const context = yield* io(() => workflowStore.context());
-            const version = yield* Effect.tryPromise({
-              try: () => workflowStore.getVersion(command.workflowId, command.version),
-              catch: (cause) =>
-                new ManualDispatchError({
-                  status: 500,
-                  code: "dispatch.storage.failed",
-                  message: "Cannot read the stored workflow version.",
-                  cause,
-                }),
-            });
-            if (!version)
-              return yield* new ManualDispatchError({
-                status: 404,
-                code: "workflow.notFound",
-                message: "This confirmed workflow version does not exist in this project.",
+            const version = yield* loadVersion(command, workflowStore);
+            const reusedIds = new Set(command.reuse?.materialIds);
+            const newIds = new Set(command.materialIds);
+            const materialIds = [...new Set([...newIds, ...reusedIds])];
+            if (materialIds.length > 20 || [...reusedIds].some((id) => newIds.has(id)))
+              return yield* invalid("Invalid material selection.");
+            if (command.reuse) {
+              const source = yield* sourceTask({
+                projectId: command.projectId,
+                workflowId: command.workflowId,
+                taskId: command.reuse.taskId,
               });
+              if ([...reusedIds].some((id) => !source.materialIds?.includes(id)))
+                return yield* materialUnavailable();
+            }
             const definition = yield* io(() =>
               workflowDispatchDefinition(version, context.teamGraph),
             );
@@ -187,7 +273,7 @@ const make = Effect.gen(function* () {
               if (
                 field.kind === "file" &&
                 command.input[field.id] &&
-                !command.materialIds?.includes(command.input[field.id]!)
+                !materialIds.includes(command.input[field.id]!)
               )
                 return yield* invalid(
                   `Field "${field.label}" must reference a selected uploaded material.`,
@@ -219,26 +305,8 @@ const make = Effect.gen(function* () {
               return yield* invalid(
                 "The project needs an existing work directory before dispatching.",
               );
-            if ((command.materialIds?.length ?? 0) > 0 && Option.isNone(files))
+            if (materialIds.length > 0 && Option.isNone(files))
               return yield* invalid("Material storage is unavailable.");
-            if (Option.isSome(files))
-              for (const materialId of new Set(command.materialIds ?? [])) {
-                yield* files.value
-                  .read({
-                    projectId: command.projectId,
-                    actor: { kind: "workbench-admin", userId: actor },
-                    materialId,
-                  })
-                  .pipe(
-                    Effect.mapError((cause) =>
-                      invalid(
-                        "A selected material is unavailable or belongs to another project or administrator.",
-                        undefined,
-                        cause,
-                      ),
-                    ),
-                  );
-              }
             const runtimeProjectId = yield* projects
               .resolve(command.projectId, context.project.workDirectory, context.project.name)
               .pipe(
@@ -275,10 +343,19 @@ const make = Effect.gen(function* () {
                     workflowVersionId: snapshot.workflowVersionId,
                     input: command.input,
                     snapshot: new ExecutionSnapshot({ ...snapshot, runtimeProjectId }),
-                    materialIds: [...new Set(command.materialIds ?? [])],
+                    materialIds,
                     submittedBy: actor,
                   });
                   yield* keys.set(receiptKey, submission);
+                  if (materialIds.length && Option.isSome(files))
+                    yield* files.value
+                      .reserve({
+                        projectId: command.projectId,
+                        actor: { kind: "workbench-admin", userId: actor },
+                        taskId: created.task.taskId,
+                        materialIds,
+                      })
+                      .pipe(Effect.mapError(materialUnavailable));
                   return { task: created.task, form: definition.form.fields };
                 }),
               )

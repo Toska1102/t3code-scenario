@@ -79,6 +79,21 @@ describe("classifyOrgChange", () => {
     expect(classifyOrgChange(hrOrg, current, withReviewStep).compatible).toBe(true);
   });
 
+  it("applies a wildcard review only when the designated reviewer covers the workflow", () => {
+    const current = {
+      ...hrOrg,
+      reviewRules: [{ taskType: "*", reviewerNodeId: "node-hr", mandatory: true }],
+    };
+    expect(classifyOrgChange(hrOrg, current, resumeReviewV1).compatible).toBe(true);
+    const wrongReviewer = resumeReviewV1.steps.map((step) =>
+      step.mandatoryReview ? { ...step, orgNodeId: "node-ta" } : step,
+    );
+    expect(classifyOrgChange(hrOrg, current, snapshotWithSteps(wrongReviewer)).issues).toContainEqual({
+      kind: "mandatory-review-uncovered",
+      taskType: "*",
+    });
+  });
+
   it("收紧 Token 上限并与步骤配置冲突时不兼容", () => {
     const tightened = revisionWith(
       hrOrg.nodes.map((node) => (node.id === "node-ta" ? { ...node, tokenLimit: 100 } : node)),

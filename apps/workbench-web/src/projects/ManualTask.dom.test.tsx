@@ -87,7 +87,7 @@ it("mounts the real task detail with scoped reads, read-only history, pinned red
     expect(screen.container.textContent).not.toContain("建立时间");
     expect(
       screen.container.querySelector(
-        'a[href="#/projects/project-a/workflows/hiring/versions/2/dispatch"]',
+        'a[href="#/projects/project-a/workflows/hiring/versions/2/dispatch?fromVersion=2&fromTask=manual-2"]',
       ),
     ).not.toBeNull();
     const before = reads;

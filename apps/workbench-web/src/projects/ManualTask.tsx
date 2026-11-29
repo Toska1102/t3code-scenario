@@ -96,7 +96,11 @@ export function ManualTask({
         {...(workflow
           ? {
               workflowHref: routeHref({ page: "workflow", ...workflow }),
-              redispatchHref: routeHref({ page: "dispatch", ...workflow }),
+              redispatchHref: routeHref({
+                page: "dispatch",
+                ...workflow,
+                dispatchOrigin: { version: workflow.version, taskId },
+              }),
             }
           : {})}
         reviewSlot={<RootGoalReview snapshot={snapshot} onChanged={refresh} />}

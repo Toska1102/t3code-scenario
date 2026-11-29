@@ -124,11 +124,13 @@ function MountedCapability({
       return mounts.renderDispatch!({
         ...context,
         workflow: { id: route.workflowId, version: route.version },
+        ...(route.dispatchOrigin ? { dispatchOrigin: route.dispatchOrigin } : {}),
       });
     case "workflow":
       return mounts.renderWorkflow!({
         ...context,
         workflow: { id: route.workflowId, version: route.version },
+        ...(route.dispatchOrigin ? { dispatchOrigin: route.dispatchOrigin } : {}),
       });
   }
 }

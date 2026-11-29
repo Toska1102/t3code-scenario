@@ -5,10 +5,21 @@ export type ProductRoute =
   | { page: "project"; projectId: string }
   | { page: "settings"; projectId: string }
   | { page: "assistant" | "new-workflow"; projectId: string }
-  | { page: "workflow" | "dispatch"; projectId: string; workflowId: string; version: string }
+  | {
+      page: "workflow" | "dispatch";
+      projectId: string;
+      workflowId: string;
+      version: string;
+      dispatchOrigin?: DispatchOrigin;
+    }
   | { page: "task"; projectId: string; taskId: string }
   | { page: "goal-task"; projectId: string; taskId: string }
   | { page: "not-found" };
+
+export interface DispatchOrigin {
+  version: string;
+  taskId?: string;
+}
 
 export function routeHref(route: ProductRoute): string {
   const encode = encodeURIComponent;
@@ -26,8 +37,13 @@ export function routeHref(route: ProductRoute): string {
     case "new-workflow":
       return `#/projects/${encode(route.projectId)}/${route.page}`;
     case "workflow":
-    case "dispatch":
-      return `#/projects/${encode(route.projectId)}/workflows/${encode(route.workflowId)}/versions/${encode(route.version)}${route.page === "dispatch" ? "/dispatch" : ""}`;
+    case "dispatch": {
+      const origin = route.dispatchOrigin;
+      const query = origin
+        ? `?${new URLSearchParams({ fromVersion: origin.version, ...(origin.taskId ? { fromTask: origin.taskId } : {}) })}`
+        : "";
+      return `#/projects/${encode(route.projectId)}/workflows/${encode(route.workflowId)}/versions/${encode(route.version)}${route.page === "dispatch" ? "/dispatch" : ""}${query}`;
+    }
     case "task":
       return `#/projects/${encode(route.projectId)}/tasks/${encode(route.taskId)}`;
     case "goal-task":
@@ -39,7 +55,7 @@ export function routeHref(route: ProductRoute): string {
 
 export function parseProductRoute(hash: string): ProductRoute {
   try {
-    const path = hash.replace(/^#/, "") || "/";
+    const [path = "/", query] = (hash.replace(/^#/, "") || "/").split("?");
     if (path === "/") return { page: "home" };
     if (path === "/projects") return { page: "projects", teamId: null };
     if (path === "/projects/new") return { page: "create", teamId: null };
@@ -63,10 +79,16 @@ export function parseProductRoute(hash: string): ProductRoute {
       if (segments.length === 4 && action === "goals" && segments[3])
         return { page: "goal-task", projectId, taskId: segments[3] };
       if (action === "workflows" && segments[3] && segments[4] === "versions" && segments[5]) {
+        const params = new URLSearchParams(query);
+        const fromVersion = params.get("fromVersion");
+        const taskId = params.get("fromTask");
+        const dispatchOrigin = fromVersion && /^[1-9]\d*$/.test(fromVersion)
+          ? { dispatchOrigin: { version: fromVersion, ...(taskId ? { taskId } : {}) } }
+          : {};
         if (segments.length === 6)
-          return { page: "workflow", projectId, workflowId: segments[3], version: segments[5] };
+          return { page: "workflow", projectId, workflowId: segments[3], version: segments[5], ...dispatchOrigin };
         if (segments.length === 7 && segments[6] === "dispatch")
-          return { page: "dispatch", projectId, workflowId: segments[3], version: segments[5] };
+          return { page: "dispatch", projectId, workflowId: segments[3], version: segments[5], ...dispatchOrigin };
       }
     }
   } catch {

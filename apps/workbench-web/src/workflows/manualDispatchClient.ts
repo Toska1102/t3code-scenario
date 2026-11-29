@@ -1,10 +1,26 @@
+import type { ManualDispatchRequest, ManualDispatchSourceMaterials } from "@t3tools/contracts";
 import { workbenchFetch } from "../http";
 import { readResponse } from "../projects/productClient";
 
-export interface ManualDispatchInput {
-  requestId: string;
-  input: Readonly<Record<string, string>>;
-  materialIds?: readonly string[];
+export type ManualDispatchInput = typeof ManualDispatchRequest.Type;
+
+function dispatchPath(projectId: string, workflowId: string, version: string) {
+  return `/api/workbench/projects/${encodeURIComponent(projectId)}/workflows/${encodeURIComponent(workflowId)}/versions/${encodeURIComponent(version)}/dispatch`;
+}
+
+export async function loadDispatchSource(
+  projectId: string,
+  workflowId: string,
+  version: string,
+  taskId: string,
+  signal: AbortSignal,
+) {
+  return readResponse<ManualDispatchSourceMaterials>(
+    await workbenchFetch(`${dispatchPath(projectId, workflowId, version)}/source?${new URLSearchParams({ taskId })}`, {
+      signal,
+      cache: "no-store",
+    }),
+  );
 }
 
 export async function dispatchWorkflow(
@@ -18,7 +34,7 @@ export async function dispatchWorkflow(
     throw new Error("请先确认工作流，再派发此版本。");
   const receipt = await readResponse<{ taskId: string; runId: string }>(
     await workbenchFetch(
-      `/api/workbench/projects/${encodeURIComponent(projectId)}/workflows/${encodeURIComponent(workflowId)}/versions/${version}/dispatch`,
+      dispatchPath(projectId, workflowId, version),
       {
         method: "POST",
         credentials: "same-origin",

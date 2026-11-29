@@ -104,7 +104,7 @@ const organization = (name = "Reviewer", instanceId = "fixture-agent") => ({
         tools: null as string[] | null,
         tokenLimit: null as number | null,
         models: ["fixture-model"],
-        reviewRules: [],
+        reviewRules: [] as { taskType: string; reviewerNodeId: string; required: boolean }[],
       },
     ],
   },
@@ -285,11 +285,11 @@ const harness = Effect.fnUntraced(function* (
   );
   const session = yield* auth.issueSession({
     subject: "actual-admin",
-    scopes: [AuthSettingsWriteScope, AuthOrchestrationOperateScope],
+    scopes: [AuthSettingsWriteScope, AuthOrchestrationOperateScope, AuthOrchestrationReadScope],
   });
   const anotherSession = yield* auth.issueSession({
     subject: "actual-admin",
-    scopes: [AuthSettingsWriteScope, AuthOrchestrationOperateScope],
+    scopes: [AuthSettingsWriteScope, AuthOrchestrationOperateScope, AuthOrchestrationReadScope],
   });
   const reader = yield* auth.issueSession({
     subject: "reader",
@@ -297,7 +297,7 @@ const harness = Effect.fnUntraced(function* (
   });
   const otherActor = yield* auth.issueSession({
     subject: "other-admin",
-    scopes: [AuthSettingsWriteScope, AuthOrchestrationOperateScope],
+    scopes: [AuthSettingsWriteScope, AuthOrchestrationOperateScope, AuthOrchestrationReadScope],
   });
   const settingsOnly = yield* auth.issueSession({
     subject: "settings-only-admin",
@@ -446,6 +446,15 @@ const harness = Effect.fnUntraced(function* (
           Context.make(EnvironmentAuth.EnvironmentAuth, auth),
         ),
       );
+    const source = (taskId: string, token = session.token, endpoint = base) =>
+      Effect.promise(() =>
+        handler(
+          new Request(`http://localhost${endpoint}/source?${new URLSearchParams({ taskId })}`, {
+            headers: { authorization: `Bearer ${token}` },
+          }),
+          Context.make(EnvironmentAuth.EnvironmentAuth, auth),
+        ),
+      );
     const submit = Effect.fnUntraced(function* (
       requestId: string,
       values = input,
@@ -458,6 +467,7 @@ const harness = Effect.fnUntraced(function* (
     });
     return {
       request,
+      source,
       submit,
       store,
       started,
@@ -767,8 +777,58 @@ it.live("refuses an incompatible current organization before creating a task or 
       const server = yield* fixture.boot();
       const response = yield* server.request({ requestId: "incompatible-org", input });
       expect(response.status).toBe(422);
+      expect(yield* Effect.promise(() => response.json())).toMatchObject({
+        error: { code: "dispatch.revision.required", stepId: "review" },
+      });
       expect(yield* server.store.intents).toEqual([]);
       expect(yield* server.workflows.list()).toEqual([]);
+    }),
+  ),
+);
+
+it.live("applies a live wildcard review rule and accepts a confirmed revision with review coverage", () =>
+  live(
+    Effect.gen(function* () {
+      const fixture = yield* harness();
+      const current = organization();
+      current.organization.nodes.push({
+        ...structuredClone(current.organization.nodes[0]!),
+        id: "human-reviewer",
+        name: "Human reviewer",
+        parentIds: ["root"],
+        assignee: { kind: "person", personId: "actual-admin" },
+      });
+      current.organization.nodes[0]!.reviewRules = [{ taskType: "*", reviewerNodeId: "human-reviewer", required: true }];
+      fixture.reviseOrganization(8, current);
+      const server = yield* fixture.boot({ blocked: true });
+      const requestId = "wildcard-review";
+      const refused = yield* server.request({ requestId, input });
+      expect(refused.status).toBe(422);
+      expect(yield* Effect.promise(() => refused.json())).toMatchObject({
+        error: { code: "dispatch.revision.required", stepId: "review" },
+      });
+      expect(yield* server.workflows.list()).toEqual([]);
+      const draft = yield* Effect.promise(() => fixture.author.startRevision("workflow", 1));
+      const execution = draft.steps[0]!;
+      draft.memberIds.push("human-reviewer");
+      draft.inputFields.push({ key: "priority", label: "Priority", kind: "shortText", required: true, description: "" });
+      draft.steps.push({
+        ...execution,
+        id: "human_review",
+        ownerId: "human-reviewer",
+        mode: "humanReview",
+        dependsOn: [execution.id],
+        config: { ...execution.config, inputRefs: [{ kind: "step", stepId: execution.id }], outputKey: "approval" },
+      });
+      expect(yield* Effect.promise(() => fixture.author.confirmDraft("workflow", draft.revision, draft))).toMatchObject({ ok: true, value: { versionNumber: 2 } });
+      const revised = fixture.base.replace("/1/dispatch", "/2/dispatch");
+      expect((yield* server.request({ requestId, input }, fixture.session.token, revised)).status).toBe(422);
+      const accepted = yield* server.request({ requestId, input: { ...input, priority: "urgent" } }, fixture.session.token, revised);
+      expect(accepted.status).toBe(200);
+      const result = receipt(yield* Effect.promise(() => accepted.json()));
+      expect((yield* server.store.get(result.taskId)).snapshot).toMatchObject({
+        workflowVersionId: "workflow/v2", organizationRevision: 8, review: { reviewerId: "actual-admin" },
+      });
     }),
   ),
 );
@@ -1524,6 +1584,33 @@ it.live("checks real attachment project and subject ownership before recording d
         materialIds: [],
       });
       expect(changed.status).toBe(409);
+      const source = yield* server.source(result.taskId);
+      expect(source.status).toBe(200);
+      expect(yield* Effect.promise(() => source.json())).toEqual({
+        fields: {},
+        materials: [{ materialId: own.materialId, name: "resume.txt" }],
+      });
+      expect((yield* server.source(result.taskId, fixture.settingsOnly.token)).status).toBe(403);
+      const otherSource = yield* server.source(result.taskId, fixture.otherActor.token);
+      expect(yield* Effect.promise(() => otherSource.json())).toEqual({ fields: {}, materials: [] });
+      expect((yield* server.source(result.taskId, fixture.session.token, fixture.base.replace("/workflows/workflow/", "/workflows/foreign/"))).status).toBe(404);
+      const fresh = yield* server.submit("fresh-history-dispatch");
+      expect((yield* server.store.get(fresh.taskId)).materialIds ?? []).toEqual([]);
+      const reuse = { taskId: result.taskId, materialIds: [own.materialId] };
+      const command = { requestId: "reuse-history", input, reuse };
+      expect((yield* server.request(command, fixture.otherActor.token)).status).toBe(422);
+      expect((yield* server.request({ ...command, reuse: { ...reuse, materialIds: [foreignProject.materialId] } })).status).toBe(422);
+      const selected = yield* server.request(command);
+      expect(selected.status).toBe(200);
+      const redispatched = receipt(yield* Effect.promise(() => selected.json()));
+      expect(redispatched.taskId).not.toBe(result.taskId);
+      expect((yield* server.store.get(redispatched.taskId)).materialIds).toEqual([own.materialId]);
+      yield* server.files.remove({ projectId: "project", actor: { kind: "workbench-admin", userId: "actual-admin" }, materialId: own.materialId });
+      expect((yield* server.request({ ...command, requestId: "revoked-history" })).status).toBe(422);
+      const retry = yield* server.request(command, fixture.anotherSession.token);
+      expect(retry.status).toBe(200);
+      expect(yield* Effect.promise(() => retry.json())).toEqual(redispatched);
+      expect(yield* server.workflows.list()).toHaveLength(3);
     }),
   ),
 );

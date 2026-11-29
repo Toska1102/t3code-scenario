@@ -5,7 +5,8 @@ import { createWorkflowHttpClient } from "../workflows/workflowHttpClient";
 import { mountWorkflowEditor } from "../workflows/mountWorkflowEditor";
 import { browserAgentGateway } from "./agentClient";
 import { WorkflowComposer } from "./ProjectDetail";
-import { routeHref } from "./productRoutes";
+import { routeHref, type DispatchOrigin } from "./productRoutes";
+import { startWorkflowRevision } from "./workflowRevision";
 import type { ProductMounts, WorkflowLink } from "./productMounts";
 import { ManualDispatch } from "./ManualDispatch";
 
@@ -37,6 +38,7 @@ const createWorkflow: NonNullable<ProductMounts["createWorkflow"]> = async ({
 function WorkflowEditor(props: {
   projectId: string;
   workflow: WorkflowLink;
+  dispatchOrigin?: DispatchOrigin;
   openAgents: () => void;
 }) {
   const [attempt, setAttempt] = useState(0);
@@ -52,16 +54,20 @@ function WorkflowEditor(props: {
 function WorkflowEditorSession({
   projectId,
   workflow,
+  dispatchOrigin,
   openAgents,
   onRetry,
 }: {
   projectId: string;
   workflow: WorkflowLink;
+  dispatchOrigin?: DispatchOrigin;
   openAgents: () => void;
   onRetry: () => void;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const [error, setError] = useState("");
+  const originVersion = dispatchOrigin?.version;
+  const originTaskId = dispatchOrigin?.taskId;
   useEffect(() => {
     let active = true;
     let editor: ReturnType<typeof mountWorkflowEditor> | undefined;
@@ -95,16 +101,7 @@ function WorkflowEditorSession({
           return client.confirmDraft(draft);
         },
         startRevision: async (id: string, version: number) => {
-          const current = await client.loadDraft(id);
-          if (
-            current.status === "draft" &&
-            !window.confirm(
-              `从 v${version} 开始修订会替换已保存的草稿「${current.name}」。确定继续吗？`,
-            )
-          ) {
-            throw new Error("已保留当前草稿。");
-          }
-          const draft = await client.startRevision(id, version);
+          const draft = await startWorkflowRevision(client, id, version);
           editable = true;
           return draft;
         },
@@ -152,6 +149,7 @@ function WorkflowEditorSession({
                 projectId,
                 workflowId: current.id,
                 version: String(confirmed.versionNumber),
+                ...(originVersion ? { dispatchOrigin: { version: originVersion, ...(originTaskId ? { taskId: originTaskId } : {}) } } : {}),
               });
           }
           void continueDispatch()
@@ -173,7 +171,7 @@ function WorkflowEditorSession({
       active = false;
       editor?.destroy();
     };
-  }, [projectId, workflow.id, workflow.version, openAgents]);
+  }, [projectId, workflow.id, workflow.version, originVersion, originTaskId, openAgents]);
   return (
     <>
       <div ref={container} />
@@ -197,8 +195,13 @@ export function workflowMounts(openAgents: () => void): ProductMounts {
         mounts={{ createWorkflow }}
       />
     ),
-    renderWorkflow: ({ project, workflow }) => (
-      <WorkflowEditor projectId={project.id} workflow={workflow} openAgents={openAgents} />
+    renderWorkflow: ({ project, workflow, dispatchOrigin }) => (
+      <WorkflowEditor
+        projectId={project.id}
+        workflow={workflow}
+        openAgents={openAgents}
+        {...(dispatchOrigin ? { dispatchOrigin } : {})}
+      />
     ),
   };
 }

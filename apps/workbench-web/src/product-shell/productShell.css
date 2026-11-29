@@ -419,6 +419,16 @@ body {
   min-height: 100px;
   resize: vertical;
 }
+.product-dispatch-modal fieldset .product-dispatch-material-choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.product-dispatch-material-choice input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+}
 .product-dispatch-field-label {
   margin: 0 0 7.5px;
   color: var(--product-muted);

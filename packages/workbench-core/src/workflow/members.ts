@@ -2,6 +2,7 @@ import type {
   TeamGraphNode,
   TeamGraphSnapshot,
 } from "../../../workbench-contracts/src/workflow/types.ts";
+import { matchesReviewKeyword } from "../redispatch/orgCompatibility.ts";
 
 export interface CandidateEntry {
   node: TeamGraphNode;
@@ -50,7 +51,7 @@ export function candidatePool(graph: TeamGraphSnapshot, memberIds: string[]): Ca
 
 export function ruleApplies(node: TeamGraphNode, workflowName: string): boolean {
   return node.reviewRules.some((rule) =>
-    rule.taskTypeKeywords.some((keyword) => workflowName.includes(keyword)),
+    rule.taskTypeKeywords.some((keyword) => matchesReviewKeyword(keyword, workflowName)),
   );
 }
 
@@ -61,7 +62,8 @@ export function applicableReviewRules(
   const rules: Array<{ ownerNodeId: string; reviewerNodeId: string }> = [];
   for (const node of graph.nodes) {
     for (const rule of node.reviewRules) {
-      if (!rule.taskTypeKeywords.some((keyword) => workflowName.includes(keyword))) continue;
+      if (!rule.taskTypeKeywords.some((keyword) => matchesReviewKeyword(keyword, workflowName)))
+        continue;
       rules.push({ ownerNodeId: node.id, reviewerNodeId: rule.reviewerNodeId });
     }
   }

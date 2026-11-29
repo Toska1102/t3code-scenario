@@ -20,9 +20,16 @@ describe("planRedispatch", () => {
   it("只能显式切换到同流程已确认版本", () => {
     const plan = planRedispatch({
       source: { kind: "version", versionId: "wf-resume-v1" },
-      versions: [resumeReviewV1, resumeReviewV2],
+      versions: [
+        resumeReviewV1,
+        resumeReviewV2,
+        { ...resumeReviewV2, versionId: "foreign", workflowId: "foreign-workflow" },
+        { ...resumeReviewV2, versionId: "draft", status: "draft" },
+      ],
       tasks: sampleTasks,
+      selectedVersionId: "foreign",
     });
+    expect(plan.selectedVersionId).toBe("wf-resume-v1");
     expect(plan.switchableVersions.map((version) => version.versionId)).toEqual([
       "wf-resume-v1",
       "wf-resume-v2",
@@ -66,6 +73,24 @@ describe("rematchFields", () => {
     const result = rematchFields(resumeReviewV1, resumeReviewV1.fields, values, true);
     expect(result.fields.find((field) => field.id === "field-role")?.value).toBe("后端工程师");
     expect(result.missingRequired.map((field) => field.id)).toEqual(["field-resume"]);
+  });
+
+  it("does not rematch changed field kinds and identifies newly required existing fields", () => {
+    const previous = [
+      { id: "role", kind: "short-text" as const, label: "Role", required: false },
+      { id: "evidence", kind: "short-text" as const, label: "Evidence", required: true },
+    ];
+    const target = {
+      ...resumeReviewV2,
+      fields: [
+        { ...previous[0]!, required: true },
+        { ...previous[1]!, kind: "file" as const },
+      ],
+    };
+    const result = rematchFields(target, previous, { role: "Engineer", evidence: "notes" }, true);
+    expect(result.fields.map((field) => field.value)).toEqual(["Engineer", ""]);
+    expect(result.newRequiredFieldIds).toEqual(["role", "evidence"]);
+    expect(result.missingRequired.map((field) => field.id)).toEqual(["evidence"]);
   });
 
   it("切到新增必填字段的版本时明确列出需补填项", () => {

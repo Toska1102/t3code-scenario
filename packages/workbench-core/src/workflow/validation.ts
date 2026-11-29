@@ -206,9 +206,9 @@ export function confirmProblems(draft: WorkflowDraft, graph: TeamGraphSnapshot):
     const reviewedSteps = draft.steps.filter(
       (step) => step.ownerId === rule.ownerNodeId && step.mode === "execution",
     );
+    if (reviewedSteps.length === 0) continue;
     const satisfied =
       reviewer !== undefined &&
-      reviewedSteps.length > 0 &&
       draft.steps.some(
         (step) =>
           step.ownerId === rule.reviewerNodeId &&

@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { ManualDispatchRequest, type ManualDispatchSourceMaterials } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Schema from "effect/Schema";
+import {
+  confirmedWorkflowVersions,
+  matchDispatchFields,
+} from "../../../../packages/workbench-core/src/redispatch/redispatch";
 
 import { MaterialsPanel } from "../files/MaterialsPanel";
 import { createMaterialsDraftController } from "../files/materialsDraftController";
@@ -8,52 +14,43 @@ import { ResourceMessage } from "../product-shell/ProductShell";
 import { ProductModal } from "../product-shell/ProductModal";
 import { workbenchFetch } from "../http";
 import { createWorkflowHttpClient } from "../workflows/workflowHttpClient";
-import { dispatchWorkflow, type ManualDispatchInput } from "../workflows/manualDispatchClient";
+import { dispatchWorkflow, loadDispatchSource, type ManualDispatchInput } from "../workflows/manualDispatchClient";
 import { productClient } from "./productClient";
 import type { ProductMountContext, WorkflowLink } from "./productMounts";
-import { routeHref } from "./productRoutes";
+import { routeHref, type DispatchOrigin } from "./productRoutes";
 import { useResource } from "./useResource";
+import type { WorkflowVersionRecord } from "../../../../packages/workbench-contracts/src/workflow/types";
+import { startWorkflowRevision } from "./workflowRevision";
 
-const drafts = new Map<
-  string,
-  {
-    values: Record<string, string>;
-    materials: Map<string, ReturnType<typeof createMaterialsDraftController>>;
-  }
->();
+type DispatchFormDefinition = Awaited<
+  ReturnType<ReturnType<typeof createWorkflowHttpClient>["getDispatchForm"]>
+>;
+
+type DispatchDraft = {
+  fields: DispatchFormDefinition["fields"];
+  values: Record<string, string>;
+  materials: Map<string, ReturnType<typeof createMaterialsDraftController>>;
+  reusedIds: readonly string[];
+  retainedIds: readonly string[];
+  newRequired: ReadonlySet<string>;
+  rejected?: { version: string; submission: ManualDispatchInput };
+};
+
+const drafts = new Map<string, DispatchDraft>();
+const decodeSubmission = Schema.decodeUnknownSync(ManualDispatchRequest);
 
 function canLeave(key: string) {
   const draft = drafts.get(key);
   const dirty =
     draft &&
-    (Object.values(draft.values).some(Boolean) ||
+    (draft.reusedIds.length || Object.values(draft.values).some(Boolean) ||
       [...draft.materials.values()].some((controller) => controller.getState().items.length));
   return !dirty || window.confirm("保留本次输入和材料并离开？取消则继续填写。");
 }
 
 function readSubmission(key: string): ManualDispatchInput | undefined {
   try {
-    const value: unknown = JSON.parse(sessionStorage.getItem(key) ?? "null");
-    if (
-      !value ||
-      typeof value !== "object" ||
-      !("requestId" in value) ||
-      typeof value.requestId !== "string" ||
-      !value.requestId ||
-      !("input" in value) ||
-      !value.input ||
-      typeof value.input !== "object" ||
-      Array.isArray(value.input) ||
-      Object.values(value.input).some((field) => typeof field !== "string")
-    )
-      return;
-    if (
-      "materialIds" in value &&
-      (!Array.isArray(value.materialIds) ||
-        value.materialIds.some((id) => typeof id !== "string" || !id))
-    )
-      return;
-    return value as ManualDispatchInput;
+    return decodeSubmission(JSON.parse(sessionStorage.getItem(key) ?? "null"));
   } catch {
     return;
   }
@@ -72,42 +69,111 @@ export function ManualDispatch({
   navigate,
   onClose,
   identity,
+  dispatchOrigin,
 }: ProductMountContext & {
   workflow: WorkflowLink;
+  dispatchOrigin?: DispatchOrigin;
 }) {
   const sending = useRef(false);
+  const originVersion = dispatchOrigin?.version ?? workflow.version;
+  const taskId = dispatchOrigin?.taskId;
+  const client = useMemo(
+    () => createWorkflowHttpClient(project.id, { fetch: workbenchFetch }),
+    [project.id],
+  );
+  const historyKey = JSON.stringify([project.id, workflow.id]);
+  const [older, setOlder] = useState<{
+    key: string;
+    versions: WorkflowVersionRecord[];
+    exhausted: boolean;
+  }>();
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [historyError, setHistoryError] = useState<string>();
+  const loadVersions = useCallback(async () => {
+    const versions = await client.listHistory(workflow.id);
+    return confirmedWorkflowVersions(versions, workflow.id).sort(
+      (left, right) => right.versionNumber - left.versionNumber,
+    );
+  }, [client, workflow.id]);
+  const history = useResource(loadVersions);
+  const olderPage = older?.key === historyKey ? older : undefined;
+  const versions =
+    history.resource.status === "ready"
+      ? [...history.resource.value, ...(olderPage?.versions ?? [])]
+      : [];
+  const oldest = versions.at(-1)?.versionNumber;
+  const canLoadOlder = oldest !== undefined && oldest > 1 && !olderPage?.exhausted;
+  async function loadOlder() {
+    if (!canLoadOlder || loadingOlder) return;
+    setLoadingOlder(true);
+    setHistoryError(undefined);
+    try {
+      const page = confirmedWorkflowVersions(
+        await client.listHistory(workflow.id, oldest),
+        workflow.id,
+      )
+        .filter((version) => version.versionNumber < oldest)
+        .sort((left, right) => right.versionNumber - left.versionNumber);
+      setOlder({
+        key: historyKey,
+        versions: [...(olderPage?.versions ?? []), ...page],
+        exhausted: page.length === 0,
+      });
+    } catch (cause) {
+      setHistoryError(cause instanceof Error ? cause.message : "无法读取更早版本，请重试。");
+    } finally {
+      setLoadingOlder(false);
+    }
+  }
+  const loadSource = useCallback(
+    (signal: AbortSignal) =>
+      taskId
+        ? loadDispatchSource(project.id, workflow.id, originVersion, taskId, signal)
+        : Promise.resolve(undefined),
+    [project.id, workflow.id, originVersion, taskId],
+  );
+  const source = useResource(loadSource);
   const load = useCallback(
     async (signal: AbortSignal) => {
       if (!/^[1-9]\d*$/.test(workflow.version) || !Number.isSafeInteger(Number(workflow.version)))
         throw new Error("请先在工作流编辑器确认版本，再填写本次输入。");
-      const form = await createWorkflowHttpClient(project.id, {
-        fetch: workbenchFetch,
-      }).getDispatchForm(workflow.id, Number(workflow.version));
+      const form = await client.getDispatchForm(workflow.id, Number(workflow.version));
       if (signal.aborted) throw new Error("读取已取消。");
       return form;
     },
-    [project.id, workflow.id, workflow.version],
+    [client, workflow.id, workflow.version],
   );
   const { resource, retry } = useResource(load);
-  const storageKey = `workbench:manual-dispatch:${JSON.stringify([identity.sessionId ?? "browser", project.id, workflow.id, workflow.version])}`;
+  const draftKey = `workbench:manual-dispatch:${JSON.stringify([identity.sessionId ?? "browser", project.id, workflow.id, originVersion, ...(taskId ? [taskId] : [])])}`;
+  const storageKey =
+    taskId || originVersion !== workflow.version ? `${draftKey}:${workflow.version}` : draftKey;
   return (
     <ProductModal
       title={resource.status === "ready" ? `派发${resource.value.title}` : "派发任务"}
       className="product-dispatch-modal"
       onClose={() => {
-        if (!sending.current && canLeave(storageKey)) onClose();
+        if (!sending.current && canLeave(draftKey)) onClose();
       }}
     >
       {resource.status === "ready" ? (
         <DispatchForm
-          key={storageKey}
+          key={JSON.stringify([draftKey, storageKey])}
+          draftKey={draftKey}
           storageKey={storageKey}
           projectId={project.id}
           workflow={workflow}
+          originVersion={originVersion}
+          taskId={taskId}
+          history={history}
+          versions={versions}
+          olderVersions={
+            canLoadOlder ? { load: loadOlder, loading: loadingOlder, error: historyError } : undefined
+          }
+          source={source}
           form={resource.value}
           navigate={navigate}
           onClose={onClose}
-          mayLeave={() => !sending.current && canLeave(storageKey)}
+          mayLeave={() => !sending.current && canLeave(draftKey)}
           beginSubmit={() => {
             if (sending.current) return false;
             sending.current = true;
@@ -127,9 +193,16 @@ export function ManualDispatch({
 function DispatchForm({
   projectId,
   workflow,
+  originVersion,
+  taskId,
+  history,
+  versions,
+  olderVersions,
+  source,
   form,
   navigate,
   onClose,
+  draftKey,
   storageKey,
   mayLeave,
   beginSubmit,
@@ -137,27 +210,58 @@ function DispatchForm({
 }: {
   projectId: string;
   workflow: WorkflowLink;
-  form: Awaited<ReturnType<ReturnType<typeof createWorkflowHttpClient>["getDispatchForm"]>>;
+  originVersion: string;
+  taskId: string | undefined;
+  history: ReturnType<typeof useResource<WorkflowVersionRecord[]>>;
+  versions: WorkflowVersionRecord[];
+  olderVersions: { load: () => Promise<void>; loading: boolean; error: string | undefined } | undefined;
+  source: ReturnType<typeof useResource<ManualDispatchSourceMaterials | undefined>>;
+  form: DispatchFormDefinition;
   navigate: ProductMountContext["navigate"];
   onClose: () => void;
+  draftKey: string;
   storageKey: string;
   mayLeave: () => boolean;
   beginSubmit: () => boolean;
   endSubmit: () => void;
 }) {
   const files = useMemo(() => createWorkbenchFilesClient(projectId), [projectId]);
-  const [draft] = useState(() => {
-    const existing = drafts.get(storageKey);
-    if (existing) return existing;
+  const [restored] = useState(() => readSubmission(storageKey));
+  const [draft] = useState<DispatchDraft>(() => {
+    const previous = drafts.get(draftKey);
+    const { matching, newRequired } = matchDispatchFields(
+      form.fields,
+      previous?.fields ?? form.fields,
+    );
+    const values = restored?.input ?? previous?.values ?? {};
+    const matchingIds = new Set(matching.map((field) => field.id));
+    const matchingFiles = matching.filter((field) => field.kind === "file");
+    const removedFiles = previous?.fields.filter(
+      (field) => field.kind === "file" && !matchingIds.has(field.id),
+    );
+    const removedFileIds = new Set(removedFiles?.map((field) => values[field.id]));
     const next = {
-      values: { ...readSubmission(storageKey)?.input },
+      fields: form.fields,
+      values: Object.fromEntries(Object.entries(values).filter(([id]) => matchingIds.has(id))),
       materials: new Map(
         form.fields
           .filter((field) => field.kind === "file")
-          .map((field) => [field.id, createMaterialsDraftController()]),
+          .map((field) => [field.id, previous?.materials.get(field.id) ?? createMaterialsDraftController()]),
       ),
+      reusedIds: restored ? (restored.reuse?.materialIds ?? []) : (previous?.reusedIds ?? []),
+      retainedIds:
+        restored?.materialIds ??
+        (matchingFiles.length
+          ? (previous?.retainedIds ?? []).filter((id) => !removedFileIds.has(id))
+          : []),
+      newRequired: new Set(
+        [...newRequired.map((field) => field.id), ...(previous?.newRequired ?? [])].filter((id) =>
+          form.fields.some((field) => field.id === id && field.required),
+        ),
+      ),
+      ...(previous?.rejected ? { rejected: previous.rejected } : {}),
     };
-    drafts.set(storageKey, next);
+    drafts.set(draftKey, next);
     return next;
   });
   const materials = draft.materials;
@@ -166,21 +270,77 @@ function DispatchForm({
     [projectId],
   );
   const activity = useResource(loadActivity);
-  const [restored] = useState(() => readSubmission(storageKey));
-  const [values, setValues] = useState<Record<string, string>>(() => ({
-    ...restored?.input,
-    ...draft.values,
-  }));
+  const [values, setValues] = useState(draft.values);
+  const [reusedIds, setReusedIds] = useState(draft.reusedIds);
+  const [retainedIds, setRetainedIds] = useState(draft.retainedIds);
+  const previousMaterials = source.resource.status === "ready" ? source.resource.value : undefined;
+  const fileFieldIds = new Set(materials.keys());
+  const compatiblePreviousMaterials = previousMaterials?.materials.filter(({ materialId }) => {
+    const boundFields = Object.entries(previousMaterials.fields).filter(
+      ([, value]) => value === materialId,
+    );
+    return boundFields.length === 0 || boundFields.some(([id]) => fileFieldIds.has(id));
+  });
+  const hasCurrentVersion = versions.some((version) => String(version.versionNumber) === workflow.version);
+  const unavailableSelections = reusedIds.filter(
+    (id) => !previousMaterials?.materials.some((material) => material.materialId === id),
+  );
   function updateValues(next: Record<string, string>) {
-    drafts.set(storageKey, { ...draft, values: next });
+    draft.values = next;
     setValues(next);
+  }
+  function updateReusedIds(next: readonly string[]) {
+    draft.reusedIds = next;
+    setReusedIds(next);
+  }
+  function toggleMaterial(id: string, checked: boolean) {
+    updateReusedIds(checked ? [...reusedIds, id] : reusedIds.filter((value) => value !== id));
+  }
+  function clearRetainedMaterials() {
+    const next = { ...values };
+    for (const id of fileFieldIds) delete next[id];
+    updateValues(next);
+    draft.retainedIds = [];
+    setRetainedIds([]);
   }
   const [busy, setBusy] = useState(false);
   const [locked, setLocked] = useState(Boolean(restored));
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<{ message: string; revisionRequired?: boolean }>();
   const submission = useRef<ManualDispatchInput>(restored);
+  const uncertain = useRef(Boolean(restored));
   const request = useRef<AbortController>(undefined);
   useEffect(() => () => request.current?.abort(), []);
+  const dispatchOrigin = { version: originVersion, ...(taskId ? { taskId } : {}) };
+  function switchVersion(version: string) {
+    if (busy || locked || !versions.some((entry) => String(entry.versionNumber) === version)) return;
+    navigate({ page: "dispatch", projectId, workflowId: workflow.id, version, dispatchOrigin });
+  }
+  async function reviseWorkflow() {
+    if (!beginSubmit()) return;
+    setBusy(true);
+    try {
+      await startWorkflowRevision(
+        createWorkflowHttpClient(projectId, { fetch: workbenchFetch }),
+        workflow.id,
+        Number(workflow.version),
+      );
+      navigate({
+        page: "workflow",
+        projectId,
+        workflowId: workflow.id,
+        version: "draft",
+        dispatchOrigin,
+      });
+    } catch (cause) {
+      setError({
+        message: cause instanceof Error ? cause.message : "无法开始修订，请重试。",
+        revisionRequired: true,
+      });
+    } finally {
+      endSubmit();
+      setBusy(false);
+    }
+  }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!beginSubmit()) return;
@@ -195,25 +355,47 @@ function DispatchForm({
         );
         if (controller.signal.aborted) return;
         const input = { ...values };
-        const materialIds: string[] = [];
+        const materialIds = new Set(retainedIds);
+        if (reusedIds.length && !previousMaterials)
+          throw new Error("请重新读取历史材料后重试。");
+        const incompatibleIds = new Set(
+          previousMaterials?.materials
+            .filter((material) => !compatiblePreviousMaterials?.includes(material))
+            .map((material) => material.materialId),
+        );
+        const selected = reusedIds.filter((id) => !incompatibleIds.has(id));
+        if (unavailableSelections.length)
+          throw new Error("已选择的历史材料不可用，请取消复用后重试。");
         for (const field of form.fields) {
           if (field.kind === "file") {
             const items = materials.get(field.id)!.getState().items;
             if (items.some((item) => item.status !== "uploaded" || !item.materialId))
               throw new Error(`请完成「${field.label}」的文件上传后重试。`);
             const ids = items.flatMap((item) => (item.materialId ? [item.materialId] : []));
-            input[field.id] = ids[0] ?? "";
-            materialIds.push(...ids);
+            const historicalId = previousMaterials?.fields[field.id];
+            input[field.id] = ids[0]
+              ?? (retainedIds.includes(input[field.id] ?? "") ? input[field.id] : undefined)
+              ?? (historicalId && selected.includes(historicalId) ? historicalId : "");
+            for (const id of ids) materialIds.add(id);
           }
           if (field.required && !input[field.id]?.trim())
             throw new Error(`请填写「${field.label}」。`);
         }
-        submission.current = {
-          requestId: SecureRandom.uuidV4Unsafe(),
+        const payload = {
           input,
-          ...(materialIds.length ? { materialIds } : {}),
+          ...(materialIds.size ? { materialIds: [...materialIds] } : {}),
+          ...(taskId && selected.length ? { reuse: { taskId, materialIds: selected } } : {}),
         };
-        drafts.set(storageKey, { ...draft, values: input });
+        const previous = draft.rejected?.version === workflow.version ? draft.rejected.submission : undefined;
+        const requestId = previous &&
+          JSON.stringify(payload) === JSON.stringify({
+            input: previous.input,
+            ...(previous.materialIds && { materialIds: previous.materialIds }),
+            ...(previous.reuse && { reuse: previous.reuse }),
+          })
+          ? previous.requestId
+          : SecureRandom.uuidV4Unsafe();
+        submission.current = { ...payload, requestId };
         storeSubmission(storageKey, submission.current);
       }
       setLocked(true);
@@ -226,21 +408,31 @@ function DispatchForm({
       );
       if (controller.signal.aborted) return;
       storeSubmission(storageKey);
-      drafts.delete(storageKey);
+      drafts.delete(draftKey);
       navigate({ page: "task", projectId, taskId: receipt.taskId });
     } catch (cause) {
       if (controller.signal.aborted) return;
+      const status =
+        cause && typeof cause === "object" && "status" in cause ? cause.status : undefined;
       if (
-        cause &&
-        typeof cause === "object" &&
-        "status" in cause &&
-        [400, 403, 404, 422].includes(Number(cause.status))
+        submission.current &&
+        [400, 403, 404, 422].includes(Number(status)) &&
+        (!uncertain.current || status === 422)
       ) {
+        draft.rejected = { version: workflow.version, submission: submission.current };
         submission.current = undefined;
+        uncertain.current = false;
         storeSubmission(storageKey);
         setLocked(false);
+      } else if (submission.current) {
+        uncertain.current = true;
       }
-      setError(cause instanceof Error ? cause.message : "派发失败，请重试。");
+      const code = cause && typeof cause === "object" && "code" in cause ? cause.code : undefined;
+      if (code === "dispatch.material.unavailable" && taskId) source.retry();
+      setError({
+        message: cause instanceof Error ? cause.message : "派发失败，请重试。",
+        revisionRequired: code === "dispatch.revision.required",
+      });
     } finally {
       endSubmit();
       if (!controller.signal.aborted) setBusy(false);
@@ -263,6 +455,75 @@ function DispatchForm({
       <form aria-label={form.title} onSubmit={(event) => void submit(event)}>
         <fieldset disabled={busy || locked}>
           <legend>本次输入</legend>
+          {history.resource.status === "failed" ? (
+            <ResourceMessage resource={history.resource} retry={history.retry} />
+          ) : versions.length > (hasCurrentVersion ? 1 : 0) ? (
+            <label>
+              <span>已确认版本</span>
+              <select value={workflow.version} onChange={(event) => switchVersion(event.target.value)}>
+                {!hasCurrentVersion && (
+                  <option value={workflow.version}>v{workflow.version} · {form.title}</option>
+                )}
+                {versions.map((version) => (
+                  <option key={version.versionNumber} value={version.versionNumber}>
+                    v{version.versionNumber} · {version.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+          {olderVersions && (
+            <div>
+              <button
+                type="button"
+                className="product-button"
+                disabled={olderVersions.loading}
+                onClick={() => void olderVersions.load()}
+              >
+                {olderVersions.loading ? "读取中…" : "加载更早版本"}
+              </button>
+              {olderVersions.error && <p role="alert">{olderVersions.error}</p>}
+            </div>
+          )}
+          {taskId && (
+            <section aria-label="历史材料">
+              {source.resource.status !== "ready" ? (
+                <ResourceMessage resource={source.resource} retry={source.retry} />
+              ) : compatiblePreviousMaterials?.length ? (
+                <>
+                  <h3>选择要复用的历史材料</h3>
+                  {compatiblePreviousMaterials.map(({ materialId, name }) => (
+                    <label key={materialId} className="product-dispatch-material-choice">
+                      <input
+                        type="checkbox"
+                        checked={reusedIds.includes(materialId)}
+                        onChange={(event) => toggleMaterial(materialId, event.target.checked)}
+                      />
+                      <span>{name}</span>
+                    </label>
+                  ))}
+                </>
+              ) : (
+                <p className="product-muted">此版本没有可复用的历史材料。</p>
+              )}
+              {source.resource.status === "ready" && unavailableSelections.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => updateReusedIds(reusedIds.filter((id) => !unavailableSelections.includes(id)))}
+                >
+                  取消复用已不可用的材料
+                </button>
+              )}
+            </section>
+          )}
+          {draft.newRequired.size > 0 && (
+            <p role="status">
+              新增必填项：{form.fields.filter((field) => draft.newRequired.has(field.id)).map((field) => field.label).join("、")}
+            </p>
+          )}
+          {retainedIds.length > 0 && !locked && (
+            <button type="button" onClick={clearRetainedMaterials}>移除已保留的上传材料</button>
+          )}
           {form.fields.map((field) =>
             field.kind === "file" ? (
               <section key={field.id} className="product-dispatch-materials">
@@ -353,8 +614,13 @@ function DispatchForm({
         </section>
         {error && (
           <p role="alert" className="product-error">
-            {error}
+            {error.message}
           </p>
+        )}
+        {error?.revisionRequired && (
+          <button type="button" className="product-button" disabled={busy || locked} onClick={() => void reviseWorkflow()}>
+            修订 v{workflow.version} 并保留本次输入
+          </button>
         )}
         {locked && (
           <p role="status">提交结果尚未确认。重试会使用同一提交标识找回任务，不会再建一单。</p>

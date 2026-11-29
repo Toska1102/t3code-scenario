@@ -33,6 +33,10 @@ export class DispatchFormDefinition extends Schema.Class<DispatchFormDefinition>
 export const DispatchInput = Schema.Record(Schema.String, Schema.String);
 export type DispatchInput = typeof DispatchInput.Type;
 
+const ManualDispatchMaterialIds = Schema.Array(
+  Schema.String.check(Schema.isMinLength(1)),
+).check(Schema.isMaxLength(20));
+
 export const ManualDispatchRequest = Schema.Struct({
   requestId: Schema.String.check(
     Schema.isMinLength(1),
@@ -40,10 +44,19 @@ export const ManualDispatchRequest = Schema.Struct({
     Schema.isPattern(/\S/),
   ),
   input: DispatchInput,
-  materialIds: Schema.optional(
-    Schema.Array(Schema.String.check(Schema.isMinLength(1))).check(Schema.isMaxLength(20)),
+  materialIds: Schema.optional(ManualDispatchMaterialIds),
+  reuse: Schema.optional(
+    Schema.Struct({
+      taskId: Schema.String.check(Schema.isMinLength(1)),
+      materialIds: ManualDispatchMaterialIds.check(Schema.isMinLength(1)),
+    }),
   ),
 });
+
+export interface ManualDispatchSourceMaterials {
+  readonly fields: Readonly<Record<string, string>>;
+  readonly materials: ReadonlyArray<{ readonly materialId: string; readonly name: string }>;
+}
 
 /** A hard limit the workflow asks the executor to guarantee, and the executor reports on. */
 export class HardLimit extends Schema.Class<HardLimit>("HardLimit")({
