@@ -1,4 +1,4 @@
-import { useCallback, useState, useSyncExternalStore } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { ProductShell } from "../product-shell/ProductShell";
 import { useWorkbenchIdentity } from "../WorkbenchSession";
@@ -25,9 +25,25 @@ export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: Pro
   const route = parseProductRoute(hash);
   const identity = useWorkbenchIdentity();
   const [dialog, setDialog] = useState<
-    { page: "agents" | "create-team" } | { page: "organization"; teamId: string }
+    | { page: "agents"; opener: Element | null }
+    | { page: "create-team" }
+    | { page: "organization"; teamId: string }
   >();
-  const openAgents = useCallback(() => setDialog({ page: "agents" }), []);
+  const agentTrigger = useRef<HTMLElement | null>(null);
+  const openAgents = useCallback(() => {
+    setDialog({ page: "agents", opener: document.activeElement });
+  }, []);
+  useLayoutEffect(() => {
+    if (dialog?.page === "agents" && dialog.opener instanceof HTMLElement) {
+      agentTrigger.current = dialog.opener;
+    } else if (!dialog && agentTrigger.current) {
+      agentTrigger.current.focus();
+      agentTrigger.current = null;
+    }
+  }, [dialog]);
+  function closeAgents() {
+    setDialog(undefined);
+  }
   const mounts = { ...rootGoalMounts, ...workflowMounts(openAgents), ...overrides };
   const [revision, setRevision] = useState(0);
   const [agentStatus, setAgentStatus] = useState<string>();
@@ -43,7 +59,7 @@ export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: Pro
       : { page: "projects" as const, teamId: null };
   return (
     <ProductShell
-      onAgents={() => setDialog({ page: "agents" })}
+      onAgents={openAgents}
       agentStatus={agentStatus}
       back={back}
       breadcrumb={route.page === "home" ? undefined : "Agent 团队工作台 / 项目"}
@@ -89,11 +105,7 @@ export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: Pro
         />
       )}
       {dialog?.page === "agents" && (
-        <AgentsMount
-          mounts={mounts}
-          onClose={() => setDialog(undefined)}
-          onSummary={setAgentStatus}
-        />
+        <AgentsMount mounts={mounts} onClose={closeAgents} onSummary={setAgentStatus} />
       )}
       {dialog?.page === "create-team" && (
         <CreateTeamDialog

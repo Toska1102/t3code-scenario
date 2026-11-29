@@ -26,7 +26,7 @@ export function DispatchDialog({
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState<string>();
   const [submitted, setSubmitted] = useState(false);
-  const pending = useRef<DispatchSubmission | null>(null);
+  const [pending, setPending] = useState<DispatchSubmission>();
   const submitting = useRef(false);
   function close() {
     if (submitting.current) return;
@@ -36,7 +36,8 @@ export function DispatchDialog({
     event.preventDefault();
     if (submitting.current || submitted) return;
     const data = new FormData(event.currentTarget);
-    if (!pending.current) {
+    let submission = pending;
+    if (!submission) {
       const values: DispatchSubmission["values"] = {};
       for (const field of version.inputFields) {
         const value = data.get(field.key);
@@ -46,18 +47,19 @@ export function DispatchDialog({
         }
         if (value !== null) values[field.key] = value;
       }
-      pending.current = {
+      submission = {
         requestId: SecureRandom.uuidV4Unsafe(),
         workflowId: version.workflowId,
         versionNumber: version.versionNumber,
         values,
       };
+      setPending(submission);
     }
     submitting.current = true;
     setBusy(true);
     setError(undefined);
     try {
-      await onSubmit(pending.current);
+      await onSubmit(submission);
       setSubmitted(true);
       setDirty(false);
     } catch {
@@ -73,7 +75,7 @@ export function DispatchDialog({
         使用{version.name} v{version.versionNumber}。每次填写本次输入，提交后创建独立任务。
       </p>
       <form onSubmit={submit} onChange={() => setDirty(true)}>
-        <fieldset disabled={busy || Boolean(pending.current)}>
+        <fieldset disabled={busy || Boolean(pending)}>
           <legend>本次输入</legend>
           {version.inputFields.map((field) => (
             <label key={field.key}>
@@ -139,13 +141,7 @@ export function DispatchDialog({
               type="submit"
               disabled={busy || submitted}
             >
-              {submitted
-                ? "已派发"
-                : busy
-                  ? "派发中…"
-                  : pending.current
-                    ? "重试原派发"
-                    : "派发并运行"}
+              {submitted ? "已派发" : busy ? "派发中…" : pending ? "重试原派发" : "派发并运行"}
             </button>
           </div>
         </footer>

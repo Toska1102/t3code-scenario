@@ -82,7 +82,7 @@
       // CLI archive and desktop sidecar stage them from this manifest.
       "ignoreDependencies": [
         "@effect/platform-node-shared",
-        "@t3tools/web",
+        "@t3tools/workbench-web",
         "@napi-rs/keyring",
         "ffi-rs",
         "transcribe-cpp",
@@ -112,9 +112,11 @@
       "ignoreDependencies": ["playwright-core", "electron-builder"],
     },
     "apps/workbench-web": {
-      // The task-detail surface is a component set mounted by a host app that
-      // owns index.html and the Tailwind stylesheet pipeline; the plugin is
-      // wired in its vite.config, and this dep stays for the utility classes.
+      "entry": [
+        "src/main.tsx",
+        "test/visual/{capture,fixture,controls.test}.{mjs,tsx}",
+        "src/workflows/devHarness/devHarness.ts",
+      ],
       "ignoreDependencies": ["tailwindcss"],
     },
     "apps/web": {

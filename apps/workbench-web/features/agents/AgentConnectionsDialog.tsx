@@ -88,12 +88,8 @@ export function AgentConnectionsDialog({ gateway, open, onClose }: AgentConnecti
   useEffect(() => {
     if (!visible || !dialog.current) return;
     const element = dialog.current;
-    const trigger = document.activeElement;
     element.showModal();
-    return () => {
-      element.close();
-      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus();
-    };
+    return () => element.close();
   }, [visible]);
 
   if (!open) return null;

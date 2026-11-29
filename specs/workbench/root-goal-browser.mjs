@@ -94,6 +94,49 @@ try {
         ? "Delegate exactly one independent step to each leaf. Synthesize both replies, preserving each evidence identifier. Use no tools."
         : `Give one short recommendation and include this evidence identifier verbatim: ${marker[id]}. Use no tools.`,
   }));
+  const goalUrl = `${base}/projects/${project.id}/goals`;
+  if (recoveryPath) {
+    const audit = new NodeSqlite.DatabaseSync(recoveryPath, { readOnly: true });
+    try {
+      for (const constraint of [{ tools: ["read"] }, { tokenLimit: 8000 }]) {
+        const update = await api.put(orgUrl, {
+          data: {
+            team: stored.team,
+            expectedRevision: stored.revision,
+            organization: {
+              rootNodeId: "root",
+              nodes: nodes.map((node) => (node.id === "root" ? { ...node, ...constraint } : node)),
+            },
+          },
+        });
+        NodeAssert.equal(update.status(), 200);
+        stored.revision = (await (await api.get(orgUrl)).json()).revision;
+        await page.goto(`${origin}/#/projects/${project.id}`);
+        await page.getByRole("textbox", { name: "目标", exact: true }).fill("验证根节点执行限制");
+        const accepted = page.waitForResponse(
+          (reply) => reply.url() === goalUrl && reply.request().method() === "POST",
+        );
+        await page.getByRole("button", { name: "交给根节点", exact: true }).click();
+        const { taskId } = await (await accepted).json();
+        await page
+          .getByText(/requires limits this provider cannot enforce/)
+          .first()
+          .waitFor();
+        const refused = await (await api.get(`${goalUrl}/${taskId}`)).json();
+        NodeAssert.equal(refused.status, "failed");
+        NodeAssert.equal(refused.result, null);
+        NodeAssert.equal(
+          audit
+            .prepare("SELECT count(*) AS started FROM workbench_goal_activities WHERE task_id=?")
+            .get(taskId).started,
+          0,
+        );
+      }
+      console.log("PASS constrained root goals refused before any provider turn");
+    } finally {
+      audit.close();
+    }
+  }
   const saved = await api.put(orgUrl, {
     data: {
       team: stored.team,
@@ -113,7 +156,6 @@ try {
         AND instr(NEW.activity_key, 'leaf/' || json_extract(s.value,'$.id') || '/')=1
       ) BEGIN SELECT RAISE(FAIL, 'acceptance payroll checkpoint unavailable'); END`);
   }
-  const goalUrl = `${base}/projects/${project.id}/goals`;
   let submissions = 0;
   page.on("request", (request) => {
     if (request.url() === goalUrl && request.method() === "POST") submissions++;

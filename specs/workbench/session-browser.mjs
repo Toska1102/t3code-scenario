@@ -91,13 +91,11 @@ try {
   await page.getByRole("heading", { name: "浏览器更新的项目" }).waitFor();
   await page.getByRole("link", { name: "新建任务工作流", exact: true }).click();
   await page.getByRole("textbox", { name: "工作内容" }).fill("为本周招聘活动制作简报");
-  await page
-    .locator('input[type="file"]')
-    .setInputFiles({
-      name: "招聘说明.txt",
-      mimeType: "text/plain",
-      buffer: Buffer.from("持久化材料验收"),
-    });
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "招聘说明.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("持久化材料验收"),
+  });
   const createdWorkflow = page.waitForResponse(
     (res) => res.request().method() === "POST" && /\/workflows$/.test(res.url()),
   );

@@ -1,5 +1,5 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
+import * as NodeAssert from "node:assert/strict";
+import * as NodeTest from "node:test";
 import { boards } from "./boards.mjs";
 import { createWorkflowService } from "../../../../packages/workbench-core/src/workflow/service.ts";
 import { createMemoryWorkflowStore } from "../../../../packages/workbench-core/src/workflow/store.ts";
@@ -7,139 +7,151 @@ import { AgentConnections } from "../../../../packages/workbench-core/src/agents
 import { boardOrganization } from "../../../../packages/workbench-core/src/teams/organization/organization.fixture.ts";
 import { createOrganizationService } from "../../../../packages/workbench-core/src/teams/organization/SaveOrganization.ts";
 
-test("manifest covers exactly the ten exports, including three provider states", () => {
-  assert.equal(boards.length, 10);
-  assert.equal(new Set(boards.map((board) => board.id)).size, 10);
-  assert.deepEqual(
+NodeTest.test("manifest covers exactly the ten exports, including three provider states", () => {
+  NodeAssert.equal(boards.length, 10);
+  NodeAssert.equal(new Set(boards.map((board) => board.id)).size, 10);
+  NodeAssert.deepEqual(
     boards.filter((board) => board.provider).map((board) => board.provider),
     ["Pi", "Codex", "Claude"],
   );
-  assert.ok(boards.every((board) => board.route.startsWith("#/") && board.anchors.length > 0));
+  NodeAssert.ok(boards.every((board) => board.route.startsWith("#/") && board.anchors.length > 0));
 });
 
-test("workflow controls preserve a failed draft and report a missing generator honestly", async () => {
-  const store = createMemoryWorkflowStore();
-  const service = createWorkflowService({
-    store,
-    newId: () => "workflow",
-    now: () => "2026-11-29T00:00:00Z",
-    actor: () => "fixture",
-    currentTeamGraph: async () => ({ teamId: "hr", teamName: "HR", revision: 1, nodes: [] }),
-  });
-  const draft = await service.createDraft({ name: "未完成的流程" });
-  const confirmed = await service.confirmDraft(draft.id);
-  assert.equal(confirmed.ok, false);
-  assert.deepEqual(await service.loadDraft(draft.id), draft);
-  const generated = await service.generateSteps(draft.id);
-  assert.equal(generated.ok, false);
-  assert.equal(generated.problems[0].code, "generator.output.invalid");
-  assert.deepEqual(await service.loadDraft(draft.id), draft);
-  assert.deepEqual(await service.listHistory(draft.id), []);
-});
+NodeTest.test(
+  "workflow controls preserve a failed draft and report a missing generator honestly",
+  async () => {
+    const store = createMemoryWorkflowStore();
+    const service = createWorkflowService({
+      store,
+      newId: () => "workflow",
+      now: () => "2026-11-29T00:00:00Z",
+      actor: () => "fixture",
+      currentTeamGraph: async () => ({ teamId: "hr", teamName: "HR", revision: 1, nodes: [] }),
+    });
+    const draft = await service.createDraft({ name: "未完成的流程" });
+    const confirmed = await service.confirmDraft(draft.id);
+    NodeAssert.equal(confirmed.ok, false);
+    NodeAssert.deepEqual(await service.loadDraft(draft.id), draft);
+    const generated = await service.generateSteps(draft.id);
+    NodeAssert.equal(generated.ok, false);
+    NodeAssert.equal(generated.problems[0].code, "generator.output.invalid");
+    NodeAssert.deepEqual(await service.loadDraft(draft.id), draft);
+    NodeAssert.deepEqual(await service.listHistory(draft.id), []);
+  },
+);
 
-test("Agent availability distinguishes authentication from enablement; disabling is reversible", async () => {
-  let instances = [
-    {
-      instanceId: "pi",
-      provider: "pi",
-      displayName: "Pi",
-      enabled: true,
-      authState: "unauthenticated",
-      isDefault: false,
-      sourceLabel: "fixture",
-      launch: {},
-      envVars: [],
-      models: [],
-    },
-  ];
-  const service = new AgentConnections({
-    store: {
-      load: async () => structuredClone(instances),
-      save: async (next) => {
-        instances = structuredClone(next);
+NodeTest.test(
+  "Agent availability distinguishes authentication from enablement; disabling is reversible",
+  async () => {
+    let instances = [
+      {
+        instanceId: "pi",
+        provider: "pi",
+        displayName: "Pi",
+        enabled: true,
+        authState: "unauthenticated",
+        isDefault: false,
+        sourceLabel: "fixture",
+        launch: {},
+        envVars: [],
+        models: [],
       },
-    },
-  });
-  assert.equal((await service.getSnapshot()).availableCount, 0);
-  await assert.rejects(service.setDefaultInstance("pi"), { code: "default_unavailable" });
-  const disabled = await service.setInstanceEnabled("pi", false);
-  assert.equal(disabled.impact.blocksNewDispatch, true);
-  assert.equal(disabled.impact.startedStepsContinueOnSnapshot, true);
-  await service.setInstanceEnabled("pi", true);
-  assert.equal((await service.getSnapshot()).instances[0].enabled, true);
-  assert.equal((await service.getSnapshot()).availableCount, 0);
-});
-
-test("Agent save failure preserves stored configuration and invalid environment keys are rejected", async () => {
-  const stored = [
-    {
-      instanceId: "codex",
-      provider: "codex",
-      displayName: "Codex",
-      enabled: true,
-      authState: "authenticated",
-      isDefault: true,
-      sourceLabel: "fixture",
-      launch: { executable: "codex" },
-      envVars: [],
-      models: [],
-    },
-  ];
-  const service = new AgentConnections({
-    store: {
-      load: async () => structuredClone(stored),
-      save: async () => {
-        throw new Error("offline");
+    ];
+    const service = new AgentConnections({
+      store: {
+        load: async () => structuredClone(instances),
+        save: async (next) => {
+          instances = structuredClone(next);
+        },
       },
-    },
-  });
-  await assert.rejects(
-    service.saveInstance("codex", {
-      launch: {},
-      envVars: [{ name: "invalid key", value: "x", secret: false }],
-    }),
-    { code: "invalid_env_var" },
-  );
-  await assert.rejects(
-    service.saveInstance("codex", { launch: { executable: "custom" }, envVars: [] }),
-    /offline/,
-  );
-  assert.equal((await service.getSnapshot()).instances[0].launch.executable, "codex");
-});
+    });
+    NodeAssert.equal((await service.getSnapshot()).availableCount, 0);
+    await NodeAssert.rejects(service.setDefaultInstance("pi"), { code: "default_unavailable" });
+    const disabled = await service.setInstanceEnabled("pi", false);
+    NodeAssert.equal(disabled.impact.blocksNewDispatch, true);
+    NodeAssert.equal(disabled.impact.startedStepsContinueOnSnapshot, true);
+    await service.setInstanceEnabled("pi", true);
+    NodeAssert.equal((await service.getSnapshot()).instances[0].enabled, true);
+    NodeAssert.equal((await service.getSnapshot()).availableCount, 0);
+  },
+);
 
-test("organization save rejects stale revisions and invalid roots without overwriting state", async () => {
-  let state = {
-    revision: 1,
-    team: { name: "HR 团队", description: "" },
-    organization: boardOrganization(),
-  };
-  const service = createOrganizationService({
-    repository: {
-      load: async () => structuredClone(state),
-      save: async (_id, expected, data) => {
-        assert.equal(expected, state.revision, "stale revision");
-        state = { ...structuredClone(data), revision: state.revision + 1 };
-        return { revision: state.revision };
+NodeTest.test(
+  "Agent save failure preserves stored configuration and invalid environment keys are rejected",
+  async () => {
+    const stored = [
+      {
+        instanceId: "codex",
+        provider: "codex",
+        displayName: "Codex",
+        enabled: true,
+        authState: "authenticated",
+        isDefault: true,
+        sourceLabel: "fixture",
+        launch: { executable: "codex" },
+        envVars: [],
+        models: [],
       },
-    },
-  });
-  const original = structuredClone(state);
-  await assert.rejects(
-    service.saveOrganization({
-      teamId: "hr",
-      expectedRevision: 0,
-      team: state.team,
-      organization: state.organization,
-    }),
-    /stale revision/,
-  );
-  await assert.rejects(
-    service.saveOrganization({
-      teamId: "hr",
-      expectedRevision: 1,
-      team: state.team,
-      organization: { ...state.organization, rootNodeId: "missing" },
-    }),
-  );
-  assert.deepEqual(state, original);
-});
+    ];
+    const service = new AgentConnections({
+      store: {
+        load: async () => structuredClone(stored),
+        save: async () => {
+          throw new Error("offline");
+        },
+      },
+    });
+    await NodeAssert.rejects(
+      service.saveInstance("codex", {
+        launch: {},
+        envVars: [{ name: "invalid key", value: "x", secret: false }],
+      }),
+      { code: "invalid_env_var" },
+    );
+    await NodeAssert.rejects(
+      service.saveInstance("codex", { launch: { executable: "custom" }, envVars: [] }),
+      /offline/,
+    );
+    NodeAssert.equal((await service.getSnapshot()).instances[0].launch.executable, "codex");
+  },
+);
+
+NodeTest.test(
+  "organization save rejects stale revisions and invalid roots without overwriting state",
+  async () => {
+    let state = {
+      revision: 1,
+      team: { name: "HR 团队", description: "" },
+      organization: boardOrganization(),
+    };
+    const service = createOrganizationService({
+      repository: {
+        load: async () => structuredClone(state),
+        save: async (_id, expected, data) => {
+          NodeAssert.equal(expected, state.revision, "stale revision");
+          state = { ...structuredClone(data), revision: state.revision + 1 };
+          return { revision: state.revision };
+        },
+      },
+    });
+    const original = structuredClone(state);
+    await NodeAssert.rejects(
+      service.saveOrganization({
+        teamId: "hr",
+        expectedRevision: 0,
+        team: state.team,
+        organization: state.organization,
+      }),
+      /stale revision/,
+    );
+    await NodeAssert.rejects(
+      service.saveOrganization({
+        teamId: "hr",
+        expectedRevision: 1,
+        team: state.team,
+        organization: { ...state.organization, rootNodeId: "missing" },
+      }),
+    );
+    NodeAssert.deepEqual(state, original);
+  },
+);

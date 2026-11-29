@@ -1,26 +1,32 @@
-import { createHash } from "node:crypto";
-import { readFile, writeFile, mkdir } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
-import assert from "node:assert/strict";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+import * as NodeUtil from "node:util";
+import * as NodeAssert from "node:assert/strict";
 import { boards } from "./boards.mjs";
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
-const app = resolve(root, "apps/workbench-web");
-const { values } = parseArgs({
+const root = NodePath.resolve(
+  NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
+  "../../../..",
+);
+const app = NodePath.resolve(root, "apps/workbench-web");
+const { values } = NodeUtil.parseArgs({
   options: {
     reference: {
       type: "string",
-      default: resolve(root, "../t3code-core-study/.scratch/agent-team-workbench/reference"),
+      default: NodePath.resolve(
+        root,
+        "../t3code-core-study/.scratch/agent-team-workbench/reference",
+      ),
     },
     out: { type: "string", default: "/private/tmp/workbench-visual" },
     "audit-only": { type: "boolean", default: false },
     "capture-only": { type: "boolean", default: false },
   },
 });
-const out = resolve(values.out);
-await mkdir(out, { recursive: true });
+const out = NodePath.resolve(values.out);
+await NodeFSP.mkdir(out, { recursive: true });
 const report = {
   scope:
     "Isolated ProductApp with production components/CSS; in-memory domain services and HTTP fixture. Not a live-server integration proof.",
@@ -34,12 +40,16 @@ const report = {
   boards: [],
   checks: [],
 };
-const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const digest = (bytes) => NodeCrypto.createHash("sha256").update(bytes).digest("hex");
 for (const board of boards) {
-  const html = await readFile(resolve(root, "docs/design-html", `${board.id}.html`));
-  const geometryBytes = await readFile(resolve(values.reference, `${board.id}.json`));
+  const html = await NodeFSP.readFile(
+    NodePath.resolve(root, "docs/design-html", `${board.id}.html`),
+  );
+  const geometryBytes = await NodeFSP.readFile(
+    NodePath.resolve(values.reference, `${board.id}.json`),
+  );
   const geometry = JSON.parse(geometryBytes);
-  const png = await readFile(resolve(values.reference, `${board.id}.png`));
+  const png = await NodeFSP.readFile(NodePath.resolve(values.reference, `${board.id}.png`));
   if (png.toString("hex", 0, 8) !== "89504e470d0a1a0a") throw new Error(`${board.id}: not PNG`);
   const width = png.readUInt32BE(16);
   const height = png.readUInt32BE(20);
@@ -57,12 +67,12 @@ for (const board of boards) {
   });
 }
 async function saveReport() {
-  await writeFile(resolve(out, "report.json"), JSON.stringify(report, null, 2));
+  await NodeFSP.writeFile(NodePath.resolve(out, "report.json"), JSON.stringify(report, null, 2));
 }
 await saveReport();
 if (values["audit-only"]) {
   console.log(
-    `Audited ${report.boards.length} board triplets; no browser verification performed. ${resolve(out, "report.json")}`,
+    `Audited ${report.boards.length} board triplets; no browser verification performed. ${NodePath.resolve(out, "report.json")}`,
   );
 } else {
   let server;
@@ -149,7 +159,11 @@ if (values["audit-only"]) {
           const reference = /^\/__reference\/([\w-]+)\.html$/.exec(url.pathname);
           if (reference && boards.some((board) => board.id === reference[1])) {
             response.setHeader("content-type", "text/html; charset=utf-8");
-            response.end(await readFile(resolve(root, "docs/design-html", `${reference[1]}.html`)));
+            response.end(
+              await NodeFSP.readFile(
+                NodePath.resolve(root, "docs/design-html", `${reference[1]}.html`),
+              ),
+            );
             return;
           }
           if (!url.pathname.startsWith("/api/")) return next();
@@ -228,7 +242,7 @@ if (values["audit-only"]) {
     };
     server = await createServer({
       root: app,
-      configFile: resolve(app, "vite.config.ts"),
+      configFile: NodePath.resolve(app, "vite.config.ts"),
       plugins: [fixture],
       server: { host: "127.0.0.1", port: 0, proxy: {}, fs: { allow: [root] } },
     });
@@ -285,7 +299,7 @@ if (values["audit-only"]) {
           threshold: report.thresholds.channel,
         },
       );
-      await writeFile(diffPath, Buffer.from(result.diff, "base64"));
+      await NodeFSP.writeFile(diffPath, Buffer.from(result.diff, "base64"));
       delete result.diff;
       return result;
     }
@@ -333,7 +347,7 @@ if (values["audit-only"]) {
           await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
         });
         const actual = await page.screenshot({
-          path: resolve(out, `${board.id}.actual.png`),
+          path: NodePath.resolve(out, `${board.id}.actual.png`),
           animations: "disabled",
         });
         board.runtime = await page.evaluate((anchors) => {
@@ -381,21 +395,25 @@ if (values["audit-only"]) {
                   ),
           };
         });
-        const png = await readFile(resolve(values.reference, `${board.id}.png`));
-        board.pngComparison = await compare(actual, png, resolve(out, `${board.id}.png-diff.png`));
+        const png = await NodeFSP.readFile(NodePath.resolve(values.reference, `${board.id}.png`));
+        board.pngComparison = await compare(
+          actual,
+          png,
+          NodePath.resolve(out, `${board.id}.png-diff.png`),
+        );
         await page.goto(`${origin}/__reference/${board.id}.html`);
         await page.evaluate(async () => document.fonts.ready);
         const reference = page.locator(`[data-pencil-name=${JSON.stringify(board.name)}]`);
         if ((await reference.count()) !== 1)
           throw new Error(`${board.id}: ambiguous HTML board root`);
         const htmlBaseline = await reference.screenshot({
-          path: resolve(out, `${board.id}.html.png`),
+          path: NodePath.resolve(out, `${board.id}.html.png`),
           animations: "disabled",
         });
         board.htmlComparison = await compare(
           actual,
           htmlBaseline,
-          resolve(out, `${board.id}.html-diff.png`),
+          NodePath.resolve(out, `${board.id}.html-diff.png`),
         );
         delete board.geometry;
         await saveReport();
@@ -430,7 +448,9 @@ if (values["audit-only"]) {
         report.checks.push({ name, status: "passed" });
       } catch (error) {
         report.checks.push({ name, status: "failed", error: error.message });
-        await page.screenshot({ path: resolve(out, `${name}.failure.png`) }).catch(() => undefined);
+        await page
+          .screenshot({ path: NodePath.resolve(out, `${name}.failure.png`) })
+          .catch(() => undefined);
       } finally {
         await context.close();
         await saveReport();
@@ -440,12 +460,15 @@ if (values["audit-only"]) {
       await page.getByRole("textbox", { name: "目标", exact: true }).fill("审核本次研发岗位简历");
       await page.getByRole("button", { name: "交给根节点", exact: true }).click();
       await page.getByRole("heading", { name: "根节点会话", exact: true }).waitFor();
-      assert.match(page.url(), /\/goals\/goal-/);
+      NodeAssert.match(page.url(), /\/goals\/goal-/);
       await page.goto(`${origin}/test/visual/index.html#/projects/recruiting/tasks/task-1`);
       const progress = page.getByRole("region", { name: "子任务进度（只读）" });
       await progress.waitFor();
-      assert.equal(await progress.locator("input,textarea,form").count(), 0);
-      assert.equal(await page.getByRole("textbox", { name: "发给根节点", exact: true }).count(), 1);
+      NodeAssert.equal(await progress.locator("input,textarea,form").count(), 0);
+      NodeAssert.equal(
+        await page.getByRole("textbox", { name: "发给根节点", exact: true }).count(),
+        1,
+      );
     });
     await check(
       "workflow-edit-focus-and-validation",
@@ -454,10 +477,10 @@ if (values["audit-only"]) {
         const input = page.getByLabel("任务名称", { exact: false });
         await input.fill("");
         await input.pressSequentially("可持续编辑的流程");
-        assert.equal(await input.inputValue(), "可持续编辑的流程");
-        assert.equal(await input.evaluate((node) => node === document.activeElement), true);
+        NodeAssert.equal(await input.inputValue(), "可持续编辑的流程");
+        NodeAssert.equal(await input.evaluate((node) => node === document.activeElement), true);
         await input.fill("");
-        assert.equal(
+        NodeAssert.equal(
           await page.getByRole("button", { name: "只确认工作流", exact: true }).isDisabled(),
           true,
         );
@@ -470,7 +493,7 @@ if (values["audit-only"]) {
       await trigger.click();
       const dialog = page.locator(".agent-connections-dialog");
       await dialog.waitFor();
-      assert.equal(
+      NodeAssert.equal(
         await dialog.getByRole("button", { name: "设为默认", exact: true }).isDisabled(),
         true,
         "Unavailable Pi cannot become default",
@@ -497,7 +520,7 @@ if (values["audit-only"]) {
       );
       for (let index = 0; index < 35; index++) {
         await page.keyboard.press("Tab");
-        assert.equal(
+        NodeAssert.equal(
           await dialog.evaluate((node) => node.contains(document.activeElement)),
           true,
           "Focus escaped the agent dialog",
@@ -505,7 +528,7 @@ if (values["audit-only"]) {
       }
       await page.keyboard.press("Escape");
       await dialog.waitFor({ state: "detached" });
-      assert.equal(
+      NodeAssert.equal(
         await trigger.evaluate((node) => node === document.activeElement),
         true,
         "Closing the agent dialog must restore trigger focus",
@@ -525,23 +548,21 @@ if (values["audit-only"]) {
           else await request.fulfill({ json: { taskId: "task-1" } });
         });
         await modal.getByRole("button", { name: "派发并运行" }).click();
-        assert.equal(attempts.length, 0);
+        NodeAssert.equal(attempts.length, 0);
         await modal.getByLabel("岗位名称", { exact: false }).fill("研发工程师");
         await modal.getByLabel("岗位要求", { exact: false }).fill("三年以上研发经验");
-        await modal
-          .getByLabel("简历文件", { exact: false })
-          .setInputFiles({
-            name: "resume.txt",
-            mimeType: "text/plain",
-            buffer: Buffer.from("isolated fixture resume"),
-          });
+        await modal.getByLabel("简历文件", { exact: false }).setInputFiles({
+          name: "resume.txt",
+          mimeType: "text/plain",
+          buffer: Buffer.from("isolated fixture resume"),
+        });
         await modal.getByRole("button", { name: "派发并运行" }).click();
         await modal.getByRole("alert").waitFor();
         await modal.getByRole("button", { name: "重试原派发" }).click();
         await modal.waitFor({ state: "detached" });
-        assert.equal(attempts.length, 2);
-        assert.ok(attempts[0]);
-        assert.equal(attempts[0], attempts[1]);
+        NodeAssert.equal(attempts.length, 2);
+        NodeAssert.ok(attempts[0]);
+        NodeAssert.equal(attempts[0], attempts[1]);
       },
     );
     await check("empty-team-and-access-denied", "#/", async (page) => {
@@ -558,7 +579,7 @@ if (values["audit-only"]) {
       );
       await page.goto(`${origin}/test/visual/index.html#/projects/recruiting`);
       await page.getByRole("alert").filter({ hasText: "当前会话没有执行此操作的权限。" }).waitFor();
-      assert.equal(await page.getByRole("button", { name: "交给根节点" }).count(), 0);
+      NodeAssert.equal(await page.getByRole("button", { name: "交给根节点" }).count(), 0);
     });
     for (const width of [390, 768]) {
       for (const board of boards.filter((entry) =>
@@ -585,10 +606,10 @@ if (values["audit-only"]) {
             }
             await page.locator(board.ready).first().waitFor();
             await page.screenshot({
-              path: resolve(out, `${board.id}.${width}.png`),
+              path: NodePath.resolve(out, `${board.id}.${width}.png`),
               animations: "disabled",
             });
-            assert.equal(
+            NodeAssert.equal(
               await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
               false,
               "page overflows horizontally",
@@ -626,6 +647,6 @@ if (values["audit-only"]) {
     await browser?.close();
     await server?.close();
     await saveReport();
-    console.log(`${report.status}: ${resolve(out, "report.json")}`);
+    console.log(`${report.status}: ${NodePath.resolve(out, "report.json")}`);
   }
 }

@@ -25,8 +25,12 @@ export function createBrowserAgentConnectionsTransport(
       method: request.method,
       cache: "no-store",
       credentials: "same-origin",
-      headers: request.body === undefined ? undefined : { "content-type": "application/json" },
-      body: request.body === undefined ? undefined : JSON.stringify(request.body),
+      ...(request.body === undefined
+        ? {}
+        : {
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(request.body),
+          }),
     });
     const text = await response.text();
     let body: unknown;
