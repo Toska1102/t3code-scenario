@@ -586,7 +586,9 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
     const port = (stepId: string, side: "source" | "target") => {
       const step = nodeById.get(stepId)!;
       return {
-        x: (step.position.x - minX) * canvasColumnSpacing + (side === "source" ? canvasNodeWidth : 0),
+        x:
+          (step.position.x - minX) * canvasColumnSpacing +
+          (side === "source" ? canvasNodeWidth : 0),
         y: step.position.y - minY + canvasNodeHeight / 2,
       };
     };

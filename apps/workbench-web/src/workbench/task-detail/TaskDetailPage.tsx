@@ -420,12 +420,7 @@ export function TaskDetailPage({
                           <span className="mt-1 block text-xs text-[#9AA8BC]">#{task.taskId}</span>
                         )}
                       </span>
-                      <span
-                        className={cn(
-                          "task-status-badge",
-                          TASK_BADGE_STYLE[task.status],
-                        )}
-                      >
+                      <span className={cn("task-status-badge", TASK_BADGE_STYLE[task.status])}>
                         {task.status === "pending-delivery"
                           ? t("待保存正式结果", "Waiting to save formal results")
                           : TASK_STATUS_LABEL[task.status]}
