@@ -38,7 +38,9 @@ async function freePort(count = 1) {
     } catch (error) {
       if (error.code !== "EADDRINUSE" && error.code !== "ERR_SOCKET_BAD_PORT") throw error;
     } finally {
-      await Promise.all(listeners.map((listener) => new Promise((resolve) => listener.close(resolve))));
+      await Promise.all(
+        listeners.map((listener) => new Promise((resolve) => listener.close(resolve))),
+      );
     }
   }
   throw new Error("Could not reserve a free loopback port range");
