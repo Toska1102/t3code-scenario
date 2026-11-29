@@ -915,13 +915,24 @@ if (values["audit-only"]) {
           .getByRole("combobox", { name: "切换会话", exact: true })
           .selectOption({ label: "根节点会话" });
         const composer = conversations.getByRole("form", { name: "根节点消息", exact: true });
-        await composer.getByRole("textbox", { name: "发给根节点", exact: true }).fill(followUpText);
+        const filePicker = composer.getByRole("button", { name: "选择文件", exact: true });
+        const messageInput = composer.getByRole("textbox", { name: "发给根节点", exact: true });
+        const send = composer.getByRole("button", { name: "发送给根节点", exact: true });
+        await filePicker.focus();
+        await page.keyboard.press("Tab");
+        NodeAssert.equal(
+          await messageInput.evaluate((node) => node === document.activeElement),
+          true,
+        );
+        await messageInput.fill(followUpText);
+        await page.keyboard.press("Tab");
+        NodeAssert.equal(await send.evaluate((node) => node === document.activeElement), true);
         const responseEvent = page.waitForResponse(
           (response) =>
             new URL(response.url()).pathname.endsWith("/tasks/task-1/root-conversation/messages") &&
             response.request().method() === "POST",
         );
-        await composer.getByRole("button", { name: "发送给根节点", exact: true }).click();
+        await page.keyboard.press("Enter");
         const response = await responseEvent;
         NodeAssert.equal(response.status(), 202);
         const input = response.request().postDataJSON();

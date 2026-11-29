@@ -1,33 +1,25 @@
+import type { ReactNode } from "react";
 import type { ChatMessage } from "./conversations";
 import { useCopy } from "../../i18n/LanguageProvider";
-import { cn } from "./cn";
 
 export function ConversationMessages({
   messages,
+  label,
   onRetry,
 }: {
-  messages: readonly ChatMessage[];
+  messages: readonly (ChatMessage & { author?: string; materials?: ReactNode })[];
+  label?: string;
   onRetry?: (message: ChatMessage) => void;
 }) {
   const t = useCopy();
   return (
-    <div className="mt-3 min-h-0 flex-1 space-y-3 overflow-auto">
+    <ol role="list" aria-label={label} className="task-chat-history">
       {messages.map((message) => (
-        <div
-          key={message.id}
-          data-message-id={message.id}
-          className={cn("flex", message.role === "user" ? "justify-end" : "justify-start")}
-        >
-          <div
-            className={cn(
-              "max-w-[70%] min-w-0 rounded-lg px-3 py-2 text-sm break-words",
-              message.role === "user"
-                ? "bg-[#14324A] text-[#F3F4F7]"
-                : "border border-[#2A384B] bg-[#101A29] text-[#F3F4F7]",
-              message.status === "failed" && "border-red-400/70",
-            )}
-          >
+        <li key={message.id} data-message-id={message.id} data-role={message.role}>
+          {message.author && <span className="task-chat-author">{message.author}</span>}
+          <div className="task-chat-bubble" data-failed={message.status === "failed" || undefined}>
             <p className="whitespace-pre-wrap">{message.text}</p>
+            {message.materials}
             {message.textTruncated && (
               <p className="mt-1 text-xs text-[#9AA8BC]">{t("记录已截断", "Record truncated")}</p>
             )}
@@ -44,8 +36,8 @@ export function ConversationMessages({
               </div>
             )}
           </div>
-        </div>
+        </li>
       ))}
-    </div>
+    </ol>
   );
 }

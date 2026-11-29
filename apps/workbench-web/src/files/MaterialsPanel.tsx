@@ -1,4 +1,4 @@
-import { useId, useSyncExternalStore } from "react";
+import { useId, useSyncExternalStore, type ReactNode } from "react";
 import { useCopy } from "../i18n/LanguageProvider";
 import type { Translate } from "../i18n/runtime";
 
@@ -39,6 +39,7 @@ export function MaterialsPanel(props: {
   readonly onRemoveUploaded?: (materialId: string) => void | Promise<void>;
   readonly onUpload?: MaterialsDraftUpload;
   readonly disabled?: boolean;
+  readonly renderPicker?: (picker: ReactNode) => ReactNode;
 }) {
   const state = useSyncExternalStore(
     props.controller.subscribe.bind(props.controller),
@@ -50,45 +51,48 @@ export function MaterialsPanel(props: {
   const label = props.label ?? t("添加附件", "Add attachments");
   const emptyText = props.emptyText ?? t("尚未选择文件", "No files selected");
 
-  return (
+  const picker = (
+    <div className="relative flex shrink-0 items-center gap-2">
+      <input
+        id={inputId}
+        aria-label={label}
+        type="file"
+        multiple
+        tabIndex={-1}
+        className="sr-only! start-0 top-0"
+        disabled={props.disabled}
+        onChange={(event) => {
+          const files = [...(event.target.files ?? [])];
+          event.target.value = "";
+          props.controller.addFiles(files);
+          if (props.onUpload) void props.controller.upload(props.onUpload);
+        }}
+      />
+      <button
+        type="button"
+        className={
+          props.renderPicker ? "product-button" : "text-foreground/75 text-xs hover:text-foreground"
+        }
+        disabled={props.disabled}
+        onClick={() => document.getElementById(inputId)?.click()}
+      >
+        {t("选择文件", "Choose files")}
+      </button>
+    </div>
+  );
+  const materials = (
     <section
       aria-label={t("{label}列表", "{label} list", { label })}
       className="flex flex-col gap-2"
+      data-empty={props.renderPicker && !state.items.length && !state.lastError ? "true" : undefined}
     >
-      <div className="relative flex items-center gap-2">
-        <label className="sr-only start-0 top-0" htmlFor={inputId}>
-          {label}
-        </label>
-        <input
-          id={inputId}
-          type="file"
-          multiple
-          className="sr-only start-0 top-0"
-          disabled={props.disabled}
-          onChange={(event) => {
-            const files = [...(event.target.files ?? [])];
-            event.target.value = "";
-            props.controller.addFiles(files);
-            if (!props.onUpload) return;
-            void props.controller.upload(props.onUpload);
-          }}
-        />
-        <button
-          type="button"
-          className="text-foreground/75 text-xs hover:text-foreground"
-          disabled={props.disabled}
-          onClick={() => document.getElementById(inputId)?.click()}
-        >
-          {t("选择文件", "Choose files")}
-        </button>
-      </div>
-
+      {!props.renderPicker && picker}
       <div role="status" aria-live="polite" id={errorId}>
         {state.lastError ? <p className="text-destructive text-xs">{state.lastError}</p> : null}
       </div>
 
       {state.items.length === 0 ? (
-        <p className="text-muted-foreground text-xs">{emptyText}</p>
+        !props.renderPicker && <p className="text-muted-foreground text-xs">{emptyText}</p>
       ) : (
         <ul className="flex flex-col gap-1">
           {state.items.map((item) => {
@@ -137,7 +141,8 @@ export function MaterialsPanel(props: {
                 <input
                   id={replaceId}
                   type="file"
-                  className="sr-only start-0 top-0"
+                  className="sr-only! start-0 top-0"
+                  tabIndex={-1}
                   disabled={disabled}
                   onChange={(event) => {
                     const file = event.target.files?.[0];
@@ -162,6 +167,14 @@ export function MaterialsPanel(props: {
         </ul>
       )}
     </section>
+  );
+  return props.renderPicker ? (
+    <>
+      {props.renderPicker(picker)}
+      {materials}
+    </>
+  ) : (
+    materials
   );
 }
 

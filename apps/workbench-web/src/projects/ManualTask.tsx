@@ -144,6 +144,18 @@ export function ManualTask({
             destination={destination?.section === "review" ? destination : undefined}
           />
         }
+        reviewHref={routeHref({
+          page: "task",
+          projectId: project.id,
+          taskId,
+          destination: { section: "review" },
+        })}
+        resultsHref={routeHref({
+          page: "task",
+          projectId: project.id,
+          taskId,
+          destination: { section: "results" },
+        })}
         resultsSlot={
           <TaskOutputs
             key={taskId}

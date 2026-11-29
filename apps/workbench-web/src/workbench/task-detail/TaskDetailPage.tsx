@@ -27,6 +27,8 @@ export interface TaskDetailPageProps {
   readonly reviewSlot?: ReactNode;
   /** Results area owned by the delivery flow; rendered next to the review slot. */
   readonly resultsSlot?: ReactNode;
+  readonly reviewHref?: string;
+  readonly resultsHref?: string;
   readonly rootConversation?: ReactNode;
   readonly taskListNotice?: ReactNode;
   readonly readOnly?: boolean;
@@ -65,6 +67,8 @@ export function TaskDetailPage({
   onOpenAgentConnections,
   reviewSlot,
   resultsSlot,
+  reviewHref,
+  resultsHref,
   rootConversation,
   taskListNotice,
   readOnly = false,
@@ -447,7 +451,7 @@ export function TaskDetailPage({
             </ul>
           </section>
         </aside>
-        <main className="task-main flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-4 sm:px-6">
+        <main className="task-main min-h-0 min-w-0 flex-1 overflow-y-auto">
           <label className="task-mobile-picker flex items-center gap-2 py-2 text-sm lg:hidden">
             <span className="shrink-0">{t("项目任务", "Project tasks")}</span>
             <select
@@ -463,14 +467,23 @@ export function TaskDetailPage({
             </select>
           </label>
           {taskListNotice && <div className="lg:hidden">{taskListNotice}</div>}
-          {onOpenOrganization && (
-            <button
-              type="button"
-              className="task-project-settings self-start lg:hidden"
-              onClick={onOpenOrganization}
-            >
-              {t("组织架构", "Organization")}
-            </button>
+          {(onOpenOrganization || (!showNavigation && onOpenProjectSettings)) && (
+            <div className="flex flex-wrap gap-x-4 lg:hidden">
+              {onOpenOrganization && (
+                <button type="button" className="task-project-settings" onClick={onOpenOrganization}>
+                  {t("组织架构", "Organization")}
+                </button>
+              )}
+              {!showNavigation && onOpenProjectSettings && (
+                <button
+                  type="button"
+                  className="task-project-settings"
+                  onClick={onOpenProjectSettings}
+                >
+                  {t("项目设置", "Project settings")}
+                </button>
+              )}
+            </div>
           )}
           <div className="task-toolbar flex flex-wrap items-center justify-between gap-3 border-b border-[#2A384B] py-4">
             <h2 className="border-b-2 border-cyan-300 pb-4 text-sm font-medium text-cyan-300">
@@ -535,9 +548,17 @@ export function TaskDetailPage({
             </div>
           ) : null}
           {snapshot ? (
-            <div className="flex min-h-0 flex-1 flex-col">
+            <div className="task-run-view flex flex-col">
               <div className="task-title flex items-center justify-between py-4">
                 <h1 className="text-lg font-semibold">{snapshot.title}</h1>
+                {(resultsHref || (reviewHref && snapshot.status === "awaiting-review")) && (
+                  <div className="task-destination-links flex flex-wrap gap-x-4">
+                    {reviewHref && snapshot.status === "awaiting-review" && (
+                      <a href={reviewHref}>{t("处理评审", "Open review")}</a>
+                    )}
+                    {resultsHref && <a href={resultsHref}>{t("查看结果", "View results")}</a>}
+                  </div>
+                )}
                 <span className={cn("task-status-badge", TASK_BADGE_STYLE[snapshot.status])}>
                   {statusLabels[snapshot.status]} ·{" "}
                   {t("{completed} / {total} 步完成", "{completed} / {total} steps completed", {
@@ -712,17 +733,17 @@ export function TaskDetailPage({
                       )
                     }
                   />
-                  {reviewSlot || resultsSlot ? (
-                    <div className="task-output-grid grid gap-3 py-3">
-                      {reviewSlot}
-                      {resultsSlot}
-                    </div>
-                  ) : null}
                 </div>
               </div>
             </div>
           ) : runtime.phase === "loading" || runtime.phase === "idle" ? (
             <p className="py-10 text-sm text-[#9AA8BC]">{t("正在加载任务…", "Loading…")}</p>
+          ) : null}
+          {snapshot && (reviewSlot || resultsSlot) ? (
+            <div className="task-output-grid grid gap-3 py-3">
+              {reviewSlot}
+              {resultsSlot}
+            </div>
           ) : null}
         </main>
       </div>

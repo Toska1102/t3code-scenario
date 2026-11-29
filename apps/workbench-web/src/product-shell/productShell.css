@@ -677,13 +677,36 @@ body {
   margin: 32px 0;
 }
 .product-project-detail .product-composer-label {
-  margin: 6px 0;
+  margin: 4px 0;
 }
 .product-project-detail .product-composer-label textarea {
   display: block;
+  padding: 14px 18px;
+  font-size: 19px;
+  line-height: 27px;
+}
+.product-project-detail .product-composer footer .product-primary {
+  min-height: 50px;
+}
+.product-project-detail .product-composer footer .product-primary::after {
+  content: "";
+  width: 16px;
+  height: 16px;
+  background: currentColor;
+  clip-path: polygon(
+    100% 50%,
+    55% 95%,
+    46% 86%,
+    76% 56%,
+    0 56%,
+    0 44%,
+    76% 44%,
+    46% 14%,
+    55% 5%
+  );
 }
 .product-project-detail .root-goal-materials {
-  margin-bottom: 0;
+  margin-bottom: 4px;
 }
 .product-project-detail .root-goal-materials summary {
   padding: 0;
@@ -701,7 +724,7 @@ body {
   line-height: 24px;
 }
 .product-detail-grid .root-goal-composer-hint {
-  margin: 8px 0 0;
+  margin: 4px 0 0;
 }
 .root-goal-materials {
   margin-bottom: 16px;

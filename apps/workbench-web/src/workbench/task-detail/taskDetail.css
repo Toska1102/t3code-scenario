@@ -114,6 +114,7 @@
   color: #9aa8bc;
 }
 .task-main {
+  --task-toolbar-height: 65px;
   padding-inline: 24px;
 }
 .task-mobile-picker > select {
@@ -121,7 +122,7 @@
   flex: 1;
 }
 .task-toolbar {
-  min-height: 65px;
+  min-height: var(--task-toolbar-height);
   padding-block: 0;
 }
 .task-toolbar h2 {
@@ -165,8 +166,17 @@
   gap: 6px 10px;
   padding-block: 12px;
 }
-.task-title .task-status-badge {
+.task-title .task-status-badge,
+.task-title .task-destination-links {
   margin-inline-start: auto;
+}
+.task-title .task-destination-links + .task-status-badge {
+  margin-inline-start: 0;
+}
+.task-destination-links a {
+  color: #9aa8bc;
+  font-size: 15px;
+  line-height: 20px;
 }
 .task-title h1 {
   margin: 0;
@@ -325,6 +335,13 @@
   color: #1addff;
   text-decoration: underline;
 }
+.task-run-view {
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100% - var(--task-toolbar-height));
+  padding-bottom: 24px;
+  box-sizing: border-box;
+}
 .task-output-grid:empty {
   display: none;
 }
@@ -340,6 +357,9 @@
   justify-content: space-between;
   gap: 8px 16px;
   padding-top: 24px;
+}
+.task-conversations-header > div {
+  gap: 15px;
 }
 .task-conversations-header h3 {
   margin: 0;
@@ -358,12 +378,147 @@
   font-size: 15px;
   line-height: 20px;
 }
+.task-chat-history {
+  display: grid;
+  align-content: start;
+  gap: 15px;
+  margin: 15px 0 0;
+  padding: 0;
+  list-style: none;
+  flex: 1 0 auto;
+}
+.task-chat-history > li {
+  display: flex;
+  align-items: flex-start;
+  gap: 15px;
+}
+.task-chat-history > li[data-role="user"] {
+  flex-direction: row-reverse;
+}
+.task-chat-author {
+  min-width: 40px;
+  max-width: min(24%, 120px);
+  padding-top: 10px;
+  text-align: center;
+  color: #9aa8bc;
+  font-size: 15px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+.task-chat-bubble {
+  min-width: 0;
+  max-width: 80%;
+  border: 1px solid #2a384b;
+  border-radius: 15px;
+  padding: 12.5px 18px;
+  background: #121d2e;
+  line-height: 29px;
+  overflow-wrap: anywhere;
+}
+.task-chat-bubble p {
+  margin: 0;
+}
+.task-chat-history > li[data-role="user"] .task-chat-bubble {
+  border-color: transparent;
+  background: #1addff26;
+}
+.task-chat-history .task-chat-bubble[data-failed] {
+  border-color: #f87171b3;
+}
+.task-chat-composer {
+  display: grid;
+  gap: 8px;
+  margin-top: 15px;
+}
+.task-chat-composer > section[data-empty] {
+  position: absolute;
+}
+.task-chat-composer > section > ul {
+  margin: 0;
+  padding-inline-start: 0;
+  list-style: none;
+}
+.task-chat-composer > section > ul > li {
+  flex-wrap: wrap;
+  font-size: 15px;
+}
+.task-chat-input {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  padding: 11.25px;
+  border: 1px solid #2a384b;
+  border-radius: 15px;
+  background: #0a0f1a;
+}
+.task-chat-input .task-chat-text {
+  flex: 1;
+  min-width: 0;
+  min-height: 45px;
+  max-height: 180px;
+  box-sizing: border-box;
+  field-sizing: content;
+  resize: vertical;
+  border: 0;
+  border-radius: 12.5px;
+  padding: 10px;
+  background: transparent;
+  color: #f3f4f7;
+  font: inherit;
+  line-height: 25px;
+}
+.task-chat-input textarea::placeholder {
+  color: #9aa8bc;
+}
+.task-chat-input .product-button {
+  min-height: 45px;
+  padding: 6px 15px;
+  line-height: 25px;
+  white-space: normal;
+}
+.task-chat-input > button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  background: #1addff;
+  color: #0a0f1a;
+  border: 1px solid #1addff;
+  border-radius: 12.5px;
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+.task-chat-input > button::before {
+  content: "";
+  flex: 0 0 16px;
+  height: 16px;
+  background: currentColor;
+  clip-path: polygon(
+    50% 0,
+    95% 45%,
+    86% 54%,
+    56% 24%,
+    56% 100%,
+    44% 100%,
+    44% 24%,
+    14% 54%,
+    5% 45%
+  );
+}
+.task-chat-input > button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
 @media (max-width: 1279px) {
   .task-progress-panel {
     flex-direction: column;
   }
   .task-step-canvas {
     flex: none;
+  }
+  .task-run-view {
+    min-height: 0;
   }
   .task-progress-panel > aside {
     width: 100%;
@@ -374,6 +529,21 @@
 @media (max-width: 767px) {
   .task-main {
     padding-inline: 12px;
+  }
+  .task-chat-input {
+    flex-wrap: wrap;
+    padding: 8px;
+  }
+  .task-chat-input .task-chat-text {
+    flex-basis: 8em;
+  }
+  .task-chat-input > button {
+    margin-inline-start: auto;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .task-chat-history > li {
+    gap: 8px;
   }
   .task-toolbar {
     gap: 12px;

@@ -1,4 +1,12 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ChangeEvent,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import { useWorkbenchIdentity } from "../WorkbenchSession";
@@ -13,6 +21,7 @@ import type { Project } from "./productClient";
 import { routeHref } from "./productRoutes";
 import { rootGoalClient } from "./rootGoalClient";
 import { manualRootClient } from "./manualRootClient";
+import { TaskChatInput } from "../workbench/task-detail/TaskChatInput";
 
 interface Draft {
   text: string;
@@ -268,6 +277,36 @@ function ScopedRootComposer({
       }
     }
   }
+  const messageLabel = t("发给根节点", "Message to the root agent");
+  const sendLabel = t("发送给根节点", "Send to the root agent");
+  const submitDisabled =
+    busy ||
+    unsettledMaterials ||
+    tooManyMaterials ||
+    !draft.text.trim() ||
+    (!taskId && !project.teamId);
+  const submitStatus = busy
+    ? t("发送中…", "Sending…")
+    : draft.pending
+      ? t("重试原提交", "Retry original submission")
+      : undefined;
+  const textareaProps = {
+    required: true,
+    value: draft.text,
+    disabled: busy || (!taskId && !project.teamId),
+    readOnly: Boolean(draft.pending),
+    placeholder: taskId
+      ? t(
+          "补充材料、答复澄清，或请根节点恢复当前任务…",
+          "Add materials, answer a question, or ask the root agent to resume…",
+        )
+      : t(
+          "希望团队完成什么？说明目标、约束和预期交付物。",
+          "Describe the goal, constraints, and expected deliverables.",
+        ),
+    onChange: (event: ChangeEvent<HTMLTextAreaElement>) =>
+      update({ ...draft, text: event.target.value }),
+  };
   const materialControls = (
     <>
       <MaterialsPanel
@@ -284,6 +323,18 @@ function ScopedRootComposer({
         onUpload={upload}
         onRemoveUploaded={removeMaterial}
         disabled={filesDisabled}
+        {...(manual && {
+          renderPicker: (picker: ReactNode) => (
+            <TaskChatInput
+              {...textareaProps}
+              aria-label={messageLabel}
+              picker={picker}
+              sendDisabled={submitDisabled}
+              sendLabel={submitStatus ?? t("发送", "Send")}
+              sendAccessibleLabel={submitStatus ?? sendLabel}
+            />
+          ),
+        })}
       />
       {(draft.selected ?? [])
         .filter(
@@ -314,6 +365,43 @@ function ScopedRootComposer({
       )}
     </>
   );
+  const feedback = (
+    <>
+      {error && (
+        <p className="product-error" role="alert">
+          {error}
+        </p>
+      )}
+      {draft.pending && !busy && (
+        <p role="status">
+          {t(
+            "发送结果尚未确认。重试沿用原内容和请求编号，不会另建任务或重复发送。",
+            "Sending is unconfirmed. Retrying uses the same content and request ID without creating a duplicate task or message.",
+          )}
+        </p>
+      )}
+      {sent && (
+        <p role="status">
+          {t(
+            "消息已交给根节点，正在重新读取任务；进度和结果以服务端记录为准。",
+            "Message sent to the root agent. Reloading the task to show progress and results from the server.",
+          )}
+        </p>
+      )}
+    </>
+  );
+  if (manual) {
+    return (
+      <form
+        className="task-chat-composer"
+        aria-label={t("根节点消息", "Root agent message")}
+        onSubmit={submit}
+      >
+        {materialControls}
+        {feedback}
+      </form>
+    );
+  }
   return (
     <form
       className="product-card product-composer"
@@ -328,14 +416,12 @@ function ScopedRootComposer({
         </h2>
         {!taskId && <span className="product-badge">{t("团队根节点", "Team root agent")}</span>}
       </div>
-      {!manual && (
-        <p className="product-muted root-goal-composer-hint">
-          {t(
-            "目标交给团队根节点，自动拆分与派单；子任务只读，正式结论由根节点提交。",
-            "The root agent splits and assigns the work, then submits the formal result. Subtasks are read-only.",
-          )}
-        </p>
-      )}
+      <p className="product-muted root-goal-composer-hint">
+        {t(
+          "目标交给团队根节点，自动拆分与派单；子任务只读，正式结论由根节点提交。",
+          "The root agent splits and assigns the work, then submits the formal result. Subtasks are read-only.",
+        )}
+      </p>
       {!taskId && draft.receipt && (
         <a
           className="product-button"
@@ -357,26 +443,8 @@ function ScopedRootComposer({
         </p>
       )}
       <label className="product-composer-label">
-        <span>{taskId ? t("发给根节点", "Message to the root agent") : t("目标", "Goal")}</span>
-        <textarea
-          aria-label={taskId ? t("发给根节点", "Message to the root agent") : t("目标", "Goal")}
-          required
-          value={draft.text}
-          disabled={busy || (!taskId && !project.teamId)}
-          readOnly={Boolean(draft.pending)}
-          placeholder={
-            taskId
-              ? t(
-                  "补充材料、答复澄清，或请根节点恢复当前任务…",
-                  "Add materials, answer a question, or ask the root agent to resume…",
-                )
-              : t(
-                  "希望团队完成什么？说明目标、约束和预期交付物。",
-                  "Describe the goal, constraints, and expected deliverables.",
-                )
-          }
-          onChange={(event) => update({ ...draft, text: event.target.value })}
-        />
+        <span>{taskId ? messageLabel : t("目标", "Goal")}</span>
+        <textarea {...textareaProps} aria-label={taskId ? messageLabel : t("目标", "Goal")} />
       </label>
       {!taskId && (
         <details
@@ -401,27 +469,7 @@ function ScopedRootComposer({
           </label>
         </details>
       )}
-      {error && (
-        <p className="product-error" role="alert">
-          {error}
-        </p>
-      )}
-      {draft.pending && !busy && (
-        <p role="status">
-          {t(
-            "发送结果尚未确认。重试沿用原内容和请求编号，不会另建任务或重复发送。",
-            "Sending is unconfirmed. Retrying uses the same content and request ID without creating a duplicate task or message.",
-          )}
-        </p>
-      )}
-      {sent && (
-        <p role="status">
-          {t(
-            "消息已交给根节点，正在重新读取任务；进度和结果以服务端记录为准。",
-            "Message sent to the root agent. Reloading the task to show progress and results from the server.",
-          )}
-        </p>
-      )}
+      {feedback}
       <footer className="product-title-row">
         <a className="product-button" href={routeHref({ page: "settings", projectId: project.id })}>
           {t("项目设置", "Project settings")}
@@ -429,21 +477,9 @@ function ScopedRootComposer({
         <button
           className="product-button product-primary"
           type="submit"
-          disabled={
-            busy ||
-            unsettledMaterials ||
-            tooManyMaterials ||
-            !draft.text.trim() ||
-            (!taskId && !project.teamId)
-          }
+          disabled={submitDisabled}
         >
-          {busy
-            ? t("发送中…", "Sending…")
-            : draft.pending
-              ? t("重试原提交", "Retry original submission")
-              : taskId
-                ? t("发送给根节点", "Send to the root agent")
-                : t("交给根节点", "Submit to the root agent")}
+          {submitStatus ?? (taskId ? sendLabel : t("交给根节点", "Submit to the root agent"))}
         </button>
       </footer>
     </form>

@@ -110,12 +110,15 @@ export function CapabilityPage({
     <MountBoundary onClose={close} t={t}>
       {route.page !== "dispatch" && (
         <ProjectBreadcrumb>
-          {resource.value.name} /{" "}
-          {route.page === "workflow" || route.page === "new-workflow"
-            ? t("任务工作流", "Task workflow")
-            : route.page === "assistant"
-              ? t("项目助手", "Project assistant")
-              : t("具体任务", "Task details")}
+          {resource.value.name}
+          <span className="product-muted">
+            {" / "}
+            {route.page === "workflow" || route.page === "new-workflow"
+              ? t("任务工作流", "Task workflow")
+              : route.page === "assistant"
+                ? t("项目助手", "Project assistant")
+                : t("具体任务", "Task details")}
+          </span>
         </ProjectBreadcrumb>
       )}
       <MountedCapability route={route} mounts={mounts} context={context} />

@@ -4,6 +4,7 @@ import { useCopy } from "../../i18n/LanguageProvider";
 import { conversationScopeKey, isRootConversation } from "./domain";
 import type { ConversationStore } from "./conversations";
 import { ConversationMessages } from "./ConversationMessages";
+import { TaskChatInput } from "./TaskChatInput";
 
 /**
  * The 会话 section: conversation switcher, message list and composer. All
@@ -89,26 +90,25 @@ export function ConversationPanel({
               : {})}
           />
           {writable ? (
-            <div className="flex items-end gap-3 border-t border-[#2A384B] py-4">
-              <textarea
+            <form
+              className="task-chat-composer"
+              onSubmit={(event) => {
+                event.preventDefault();
+                onSend(active.scope, draft);
+              }}
+            >
+              <TaskChatInput
+                aria-label={t("发给根节点", "Message to the root agent")}
                 value={draft}
                 placeholder={composerPlaceholder}
+                sendDisabled={!store.canSend(active.scope, draft)}
+                sendLabel={sending ? t("发送中…", "Sending…") : t("发送", "Send")}
                 onChange={(event) => {
                   store.setDraft(active.scope, event.target.value);
                   onDraftChange();
                 }}
-                rows={2}
-                className="min-h-11 flex-1 resize-none rounded-lg border border-[#2A384B] bg-[#101A29] px-4 py-3 text-sm text-[#F3F4F7] placeholder:text-[#9AA8BC]"
               />
-              <button
-                type="button"
-                disabled={!store.canSend(active.scope, draft)}
-                onClick={() => onSend(active.scope, draft)}
-                className="rounded-lg bg-cyan-400 px-4 py-2.5 text-sm font-medium text-[#0A0F1A] disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                {sending ? t("发送中…", "Sending…") : t("发送", "Send")}
-              </button>
-            </div>
+            </form>
           ) : (
             <p className="py-4 text-sm text-[#9AA8BC]">
               {conversations.some((conversation) => isRootConversation(conversation.scope))

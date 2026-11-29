@@ -155,8 +155,14 @@ export function ProjectDetail({
       {resource.status === "ready" && (
         <>
           <ProjectBreadcrumb>
-            {resource.value.team ? `${resource.value.team.name} / ` : ""}
-            {resource.value.project.name}
+            {resource.value.team ? (
+              <>
+                {resource.value.team.name}
+                <span className="product-muted"> / {resource.value.project.name}</span>
+              </>
+            ) : (
+              resource.value.project.name
+            )}
           </ProjectBreadcrumb>
           <div className="product-title-row">
             <div>
