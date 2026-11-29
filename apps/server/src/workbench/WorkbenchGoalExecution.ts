@@ -1,0 +1,951 @@
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
+import { ProviderInstanceId } from "@t3tools/contracts";
+import { isModelDispatchable } from "../../../../packages/workbench-core/src/agents/domain/AgentAvailability.ts";
+import {
+  WorkbenchGoalPlan,
+  WorkbenchGoalSnapshot,
+  WorkbenchGoalMaterialIds,
+  WorkbenchGoalLeafResult,
+  WorkbenchGoalExecutionAnswers,
+  WorkbenchGoalRunPayload,
+  GOAL_EXECUTOR_NAME,
+  GOAL_EXECUTOR_VERSION,
+  type SubmitWorkbenchGoal,
+  type SendWorkbenchGoalMessage,
+} from "../../../../packages/contracts/src/workbenchGoals.ts";
+import {
+  validateOrganization,
+  type OrgNode,
+} from "../../../../packages/workbench-core/src/teams/organization/Organization.ts";
+import { createWorkbenchReviewSqliteStore } from "../../../../packages/workbench-adapters/src/sqlite/workbenchReviewSqliteStore.ts";
+import type { WorkbenchReviewStep } from "../../../../packages/workbench-core/src/tasks/workbenchReview.ts";
+import { createWorkbenchReviewService } from "../../../../packages/workbench-core/src/tasks/workbenchReviewService.ts";
+import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as T3AgentDeltaFile from "./t3AgentDeltaFile.ts";
+import { modelsForInstance } from "./t3AgentInstanceStore.ts";
+import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
+import * as WorkflowProviderChecks from "../workflows/WorkflowProviderChecks.ts";
+import { jsonSchemaOf, step, type InRun } from "../workflows/workflow.ts";
+import { layersOf } from "../workflows/workbenchExecutor.ts";
+import { checkDispatch } from "./WorkbenchDispatch.ts";
+import { ExecutionSnapshot, SnapshotStep } from "./WorkbenchSchema.ts";
+import { GoalProject } from "./goalProjectLocation.ts";
+import { WorkbenchFiles, type WorkbenchFilesError } from "./files/WorkbenchFiles.ts";
+import {
+  GoalDatabase,
+  GoalError,
+  goalKey,
+  goalTaskId,
+  openGoalStore,
+  recordGoalMessage,
+  type GoalState,
+} from "./WorkbenchGoalStore.ts";
+
+const isMaterialIds = Schema.is(WorkbenchGoalMaterialIds);
+
+export class GoalExecution extends Context.Service<
+  GoalExecution,
+  {
+    readonly submit: (
+      projectId: string,
+      actor: string,
+      input: typeof SubmitWorkbenchGoal.Type,
+      access?: { readonly allowMaterials: boolean },
+    ) => Effect.Effect<{ taskId: string }, GoalError>;
+    readonly get: (
+      projectId: string,
+      taskId: string,
+    ) => Effect.Effect<WorkbenchGoalSnapshot, GoalError>;
+    readonly message: (
+      projectId: string,
+      taskId: string,
+      actor: string,
+      input: typeof SendWorkbenchGoalMessage.Type,
+      access?: { readonly allowMaterials: boolean },
+    ) => Effect.Effect<{ taskId: string }, GoalError>;
+    readonly pending: Effect.Effect<readonly string[], GoalError>;
+    readonly state: (taskId: string) => Effect.Effect<GoalState, GoalError>;
+    readonly attachRun: (taskId: string, key: string, runId: string) => Effect.Effect<void, GoalError>;
+    readonly prepareRun: (taskId: string) => Effect.Effect<{ payload: typeof WorkbenchGoalRunPayload.Type; name: string; version: number }, GoalError>;
+    readonly authorize: (payload: typeof WorkbenchGoalRunPayload.Type, runId?: string) => Effect.Effect<void, GoalError>;
+    readonly fail: (taskId: string, message: string) => Effect.Effect<void, GoalError>;
+    readonly changed: (taskId: string, reviewVersion: number) => Effect.Effect<boolean, GoalError>;
+    readonly advance: (taskId: string, cycle: number) => Effect.Effect<typeof GoalExecutionOutcome.Type, GoalError, InRun>;
+  }
+>()("t3/workbench/WorkbenchGoalExecution/GoalExecution") {}
+
+export const GoalExecutionOutcome = Schema.Struct({
+  status: Schema.String,
+  message: Schema.String,
+  messages: Schema.Number,
+  reviewVersion: Schema.Number,
+});
+
+const isGoalError = Schema.is(GoalError);
+const storageFailure = (cause: unknown) =>
+  isGoalError(cause)
+    ? cause
+    : new GoalError({
+        status: 500,
+        code: "storage_failed",
+        message: "Goal storage failed. Retry in this conversation; saved outputs will be reused.",
+        cause,
+      });
+const invalid = (message: string) =>
+  new GoalError({ status: 422, code: "not_executable", message });
+const authorizeMaterials = (materialIds: readonly string[], allowMaterials: boolean) => {
+  if (materialIds.length && !allowMaterials)
+    throw new GoalError({
+      status: 403,
+      code: "scope_required",
+      message: "File and operation permissions are required to use goal attachments.",
+    });
+};
+const authorizeMessageMaterials = (
+  task: GoalState,
+  actor: string,
+  materialIds: readonly string[],
+  allowMaterials: boolean,
+) => {
+  const effective = [...(task.materialIds ?? []), ...materialIds];
+  authorizeMaterials(effective, allowMaterials);
+  if (effective.length && task.actor !== actor)
+    throw new GoalError({
+      status: 404,
+      code: "not_found",
+      message: "The goal was not found for this actor.",
+    });
+};
+const isMaterialAccessFailure = (error: GoalError) =>
+  error.code === "scope_required" || error.code === "not_found";
+const rejectMessage = (state: GoalState, requestId: string) => {
+  const message = state.messages.find((entry) => entry.requestId === requestId);
+  if (!message || message.handled) return;
+  message.handled = true;
+  recordGoalMessage(state, {
+    id: `rejected/${requestId}`,
+    role: "assistant",
+    actorId: "workbench",
+    text: "这条消息提交后任务新增了附件，原权限不足，未交给根节点。请由任务发起者重新发送。",
+  });
+};
+const jsonText = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const readText = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200_000));
+
+const make = Effect.gen(function* () {
+  const { database } = yield* GoalDatabase;
+  const store = yield* Effect.try({ try: () => openGoalStore(database), catch: storageFailure });
+  const reviewStore = createWorkbenchReviewSqliteStore(database);
+  const review = createWorkbenchReviewService({ store: reviewStore });
+  const workspaces = yield* GoalProject;
+  const agents = yield* WorkflowAgents;
+  const files = yield* WorkbenchFiles;
+  const providers = yield* ProviderRegistry;
+  const settings = yield* ServerSettings.ServerSettingsService;
+  const agentDeltas = yield* T3AgentDeltaFile.T3AgentDeltaFile;
+  const checks = yield* WorkflowProviderChecks.make;
+  database.exec("PRAGMA busy_timeout = 0");
+  const io = <Value>(action: () => Value) =>
+    Effect.try({ try: action, catch: storageFailure }).pipe(
+      Effect.retry({
+        while: ({ cause }) => cause instanceof Error && "errcode" in cause && cause.errcode === 5,
+        schedule: Schedule.spaced("25 millis"),
+        times: 200,
+      }),
+    );
+  const change = (taskId: string, action: (state: GoalState) => void) =>
+    io(() => store.mutate(taskId, action));
+  const fileFailure = (cause: WorkbenchFilesError) =>
+    new GoalError({
+      status:
+        cause.code === "not_found"
+          ? 404
+          : cause.code === "invalid"
+            ? 422
+            : cause.code === "conflict"
+              ? 409
+              : 503,
+      code: `materials_${cause.code}`,
+      message: cause.message,
+      cause,
+    });
+  const reserve = Effect.fn("WorkbenchGoals.reserveMaterials")(function* (
+    projectId: string,
+    taskId: string,
+    actor: string,
+    materialIds: readonly string[],
+  ) {
+    if (!isMaterialIds(materialIds))
+      return yield* invalid("Attach at most 20 valid file receipts to a goal.");
+    if (materialIds.length === 0) return;
+    yield* files
+      .reserve({
+        projectId,
+        taskId,
+        actor: { kind: "workbench-admin", userId: actor },
+        materialIds,
+      })
+      .pipe(Effect.mapError(fileFailure));
+  });
+  const capture = (task: GoalState) =>
+    task.materialIds?.length
+      ? files
+          .capture({
+            projectId: task.projectId,
+            taskId: task.taskId,
+            actor: { kind: "workbench-admin", userId: task.actor },
+            materialIds: task.materialIds,
+          })
+          .pipe(Effect.mapError(fileFailure))
+      : Effect.void;
+
+  const binding = Effect.fn("WorkbenchGoals.binding")(function* (node: OrgNode | undefined) {
+    if (
+      !node ||
+      node.type !== "role" ||
+      node.assignee?.kind !== "agent" ||
+      !node.models[0]?.trim()
+    ) {
+      return yield* invalid(
+        "A required role has no runnable agent and model. Fix its binding and reply here to retry.",
+      );
+    }
+    const model = { instanceId: node.assignee.instanceId, model: node.models[0] };
+    const provider = (yield* providers.getProviders).find(
+      (item) => item.instanceId === model.instanceId,
+    );
+    const configured = (yield* settings.getSettings.pipe(Effect.mapError(storageFailure)))
+      .providerInstances[ProviderInstanceId.make(model.instanceId)];
+    const deltas = yield* agentDeltas.read.pipe(Effect.mapError(storageFailure));
+    if (
+      !provider ||
+      !(configured?.enabled ?? provider.enabled) ||
+      !provider.installed ||
+      provider.auth.status !== "authenticated" ||
+      provider.status === "error" ||
+      provider.status === "disabled" ||
+      provider.availability === "unavailable" ||
+      !modelsForInstance(provider, deltas).some(
+        (item) => item.id === model.model && isModelDispatchable(item),
+      )
+    ) {
+      return yield* invalid(
+        `Role ${node.name} has an unavailable provider or model. Restore its connection and reply here to retry.`,
+      );
+    }
+    if (node.tools !== null || node.tokenLimit !== null) {
+      const issues = yield* checks.checkStep({
+        step: node.id,
+        instanceId: model.instanceId,
+        limits: {
+          tools: node.tools ?? [],
+          totalTokens: node.tokenLimit ?? Number.MAX_SAFE_INTEGER,
+        },
+      });
+      if (issues.length > 0)
+        return yield* invalid(
+          `Role ${node.name} requires limits this provider cannot enforce. Update the role constraints and reply here to retry.`,
+        );
+    }
+    return model;
+  });
+
+  const agentActivity = Effect.fn("WorkbenchGoals.agentActivity")(function* <Value, Encoded>(
+    taskId: string,
+    key: string,
+    stage: string,
+    node: OrgNode,
+    prompt: string,
+    returns: Schema.Codec<Value, Encoded>,
+    root: boolean,
+    messages: ReadonlyArray<GoalState["messages"][number]> = [],
+  ) {
+    const task = yield* io(() => store.get(taskId));
+    yield* io(() => {
+      for (const message of messages)
+        authorizeMessageMaterials(
+          task,
+          message.actorId ?? task.actor,
+          [],
+          message.allowMaterials === true,
+        );
+    });
+    const context = task.executionContext ?? (yield* io(() => store.context(task.projectId)));
+    const activityKey = `${key}/${goalKey([node, prompt])}`;
+    let activity = yield* io(() => store.activity(taskId, activityKey));
+    if (activity.output !== undefined) {
+      return yield* Schema.decodeUnknownEffect(returns)(activity.output).pipe(
+        Effect.mapError(() =>
+          invalid("The saved agent output is invalid. Repair the task before retrying."),
+        ),
+      );
+    }
+    if (activity.failed) activity = { attempt: activity.attempt + 1 };
+    let turn = activity.turn;
+    if (!turn) {
+      if (activity.materialIds === undefined) {
+        activity = { ...activity, materialIds: task.materialIds ?? [] };
+        yield* io(() => store.saveActivity(taskId, activityKey, activity));
+      }
+      const thread = root ? task.rootThread : undefined;
+      const project =
+        thread === undefined
+          ? yield* workspaces
+              .resolve(task.projectId, context.project, task.goal.slice(0, 100))
+              .pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new GoalError({
+                      status: 422,
+                      code: "workspace_unavailable",
+                      message: "无法打开项目工作目录，请检查目录设置后重试。",
+                      cause,
+                    }),
+                ),
+              )
+          : undefined;
+      const model = yield* binding(node);
+      turn = yield* agents
+        .start({
+          key: `workbench-goal/${taskId}/${activityKey}/${activity.attempt}`,
+          origin: { runId: taskId, workflow: "workbench-goal", step: stage },
+          title: `${stage}: ${task.goal.slice(0, 100)}`,
+          prompt,
+          outputSchema: jsonSchemaOf(returns, true),
+          model: root && task.rootThread ? undefined : model,
+          project,
+          environment: undefined,
+          thread,
+          materials: {
+            projectId: task.projectId,
+            taskId,
+            ownerId: task.actor,
+            materialIds: activity.materialIds ?? [],
+          },
+        })
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new GoalError({
+                status: 422,
+                code: "agent_start_failed",
+                message: `The ${stage} agent could not start. Check its provider and reply here to retry.`,
+                cause,
+              }),
+          ),
+        );
+      activity = { ...activity, turn };
+      const rootThread = root ? turn.threadId : undefined;
+      yield* io(() => store.started(taskId, activityKey, activity, rootThread));
+    }
+    const ended = yield* agents.result(turn).pipe(
+      Effect.mapError(
+        (cause) =>
+          new GoalError({
+            status: 422,
+            code: "agent_result_unavailable",
+            message: `The ${stage} agent's result could not be read. Reply here to reconnect to the same turn.`,
+            cause,
+          }),
+      ),
+    );
+    if (ended.ending !== "completed") {
+      yield* io(() => store.saveActivity(taskId, activityKey, { ...activity, failed: true }));
+      return yield* invalid(
+        `The ${stage} branch ${ended.ending}. Reply here to retry; successful branches are retained.`,
+      );
+    }
+    const decoded = yield* Schema.decodeUnknownEffect(returns, { onExcessProperty: "error" })(
+      ended.output,
+    ).pipe(
+      Effect.mapError(() =>
+        invalid(`The ${stage} agent did not return the required output. Reply here to retry.`),
+      ),
+      Effect.tapError(() =>
+        io(() => store.saveActivity(taskId, activityKey, { ...activity, failed: true })),
+      ),
+    );
+    const output = ended.output;
+    if (output === undefined) return yield* invalid(`The ${stage} agent returned no output.`);
+    yield* io(() => store.saveActivity(taskId, activityKey, { ...activity, output }));
+    return decoded;
+  });
+
+  const execute = Effect.fn("WorkbenchGoals.execute")(function* (taskId: string, cycle: number) {
+    const call = Effect.fnUntraced(function* <Value, Encoded>(...args: Parameters<typeof agentActivity<Value, Encoded>>) {
+      const result = yield* step.try(
+        `${cycle}/${args[1]}`,
+        { returns: args[5], retry: { times: 0 } },
+        agentActivity(...args),
+      );
+      if (result.outcome === "failed") return yield* invalid(result.reason);
+      return result.value;
+    });
+    let task = yield* io(() => store.get(taskId));
+    if (
+      task.materialIds?.length &&
+      task.messages.some(
+        (entry) => !entry.handled && (!entry.allowMaterials || entry.actorId !== task.actor),
+      )
+    ) {
+      task = yield* change(taskId, (state) => {
+        for (const entry of state.messages)
+          if (!entry.handled && (!entry.allowMaterials || entry.actorId !== state.actor))
+            rejectMessage(state, entry.requestId);
+      });
+    }
+    yield* capture(task);
+    if (task.planSaved) yield* io(() => store.verifyPlan(task));
+    const context = task.executionContext ?? (yield* io(() => store.context(task.projectId)));
+    if (validateOrganization(context.organization).length > 0)
+      return yield* invalid(
+        "The organization is invalid. Save a valid organization and reply here to retry.",
+      );
+    const root = context.organization.nodes.find(
+      (node) => node.id === context.organization.rootNodeId,
+    );
+    if (!root)
+      return yield* invalid("The project has no root role. Save the organization and retry here.");
+    for (const message of task.messages.filter((item) => !item.handled)) {
+      const waiting = task.steps.filter((item) => item.status === "waiting_input");
+      if (task.planSaved && waiting.length > 0) {
+        const response = yield* call(
+          taskId, `clarification-answer/${message.requestId}`, "clarification-answer", root,
+          `Respond in the original root conversation. Route this answer only to the waiting subtasks it actually resolves. Return message and answers containing stepId and the resolved input. If information is still missing, ask in message and leave those steps out of answers.\nOriginal goal: ${task.goal}\nWaiting subtasks: ${jsonText(waiting)}\nUser: ${message.text}`,
+          WorkbenchGoalExecutionAnswers, true,
+        );
+        if (new Set(response.answers.map((answer) => answer.stepId)).size !== response.answers.length ||
+          response.answers.some((answer) => !waiting.some((item) => item.id === answer.stepId)))
+          return yield* invalid("The root routed an answer to a subtask that is not waiting for input.");
+        task = yield* change(taskId, (state) => {
+          for (const answer of response.answers) {
+            const target = state.steps.find((item) => item.id === answer.stepId)!;
+            target.clarifications = [...(target.clarifications ?? []), {
+              question: target.message!, answer: answer.input, requestId: message.requestId,
+            }];
+            target.status = "pending";
+            delete target.message;
+          }
+          state.messages.find((item) => item.requestId === message.requestId)!.handled = true;
+          state.status = "running";
+          state.message = response.message;
+          recordGoalMessage(state, { id: `reply/${message.requestId}`, role: "assistant", text: response.message, actorId: root.id });
+        });
+        continue;
+      }
+      if ((!task.planSaved && task.status === "waiting_input") || (!task.planSaved && task.status === "failed")) {
+        task = yield* change(taskId, (state) => {
+          state.round++;
+          state.planSaved = false;
+          state.status = "queued";
+        });
+        break;
+      }
+      const response = yield* call(
+        taskId,
+        `message/${message.requestId}`,
+        "message",
+        root,
+        `Reply as the root role to this user message in the original goal conversation.\nOriginal goal: ${task.goal}\nTask status: ${task.status}\nUser: ${message.text}`,
+        readText,
+        true,
+        [message],
+      ).pipe(Effect.catchIf(isMaterialAccessFailure, () => Effect.undefined));
+      if (response === undefined) {
+        task = yield* change(taskId, (state) => rejectMessage(state, message.requestId));
+        continue;
+      }
+      task = yield* change(taskId, (state) => {
+        state.messages.find((item) => item.requestId === message.requestId)!.handled = true;
+        state.message = response;
+        recordGoalMessage(state, {
+          id: `reply/${message.requestId}`,
+          role: "assistant",
+          text: response,
+          actorId: root.id,
+        });
+      });
+    }
+    if (task.status === "completed") return;
+    if (!task.planSaved && task.status === "waiting_input" && !task.messages.some((item) => !item.handled)) return;
+
+    if (!task.planSaved) {
+      yield* change(taskId, (state) => {
+        state.status = "planning";
+      });
+      const incoming = task.messages.filter((item) => !item.handled);
+      const plan = yield* call(
+        taskId,
+        `plan/${task.round}`,
+        "plan",
+        root,
+        `Act as the team's root planner. Use the original goal and role responsibilities to delegate only to bound leaf roles. Return steps with id, nodeId, input, dependsOn, expectedOutput, taskType. If essential information is missing, set needsInput=true, steps=[] and ask a specific question in message. Never request internal thread ids.\nRoot instructions: ${root.prompt}\nOriginal goal: ${task.goal}\nOrganization: ${jsonText(context.organization)}\nUser answers: ${jsonText(incoming.map((item) => item.text))}`,
+        WorkbenchGoalPlan,
+        true,
+        incoming,
+      ).pipe(Effect.catchIf(isMaterialAccessFailure, () => Effect.undefined));
+      if (plan === undefined) {
+        dirty.add(taskId);
+        return;
+      }
+      if (plan.needsInput && plan.steps.length > 0)
+        return yield* invalid(
+          "The planner mixed a question with executable work. Reply here to request a corrected plan.",
+        );
+      if (!plan.needsInput && plan.steps.length === 0)
+        return yield* invalid(
+          "The planner returned no executable leaf work. Reply here to retry planning.",
+        );
+      task = yield* change(taskId, (state) => {
+        if (!plan.needsInput) {
+          const current = store.context(state.projectId);
+          if (
+            current.teamId !== context.teamId ||
+            current.revision !== context.revision ||
+            current.project !== context.project
+          )
+            throw invalid("项目或团队配置在规划期间已变更，请在根节点会话中重试。");
+          state.executionContext = context;
+        }
+        state.steps = plan.steps.map((item) => ({
+          ...item,
+          dependsOn: [...item.dependsOn],
+          status: "pending",
+          attempt: 1,
+        }));
+        if (!plan.needsInput) store.pinPlan(state, context, plan.steps);
+        state.revision = context.revision;
+        state.message = plan.message;
+        recordGoalMessage(state, {
+          id: `plan/${state.round}`,
+          role: "assistant",
+          text: plan.message,
+          actorId: root.id,
+        });
+        state.planSaved = !plan.needsInput;
+        state.status = plan.needsInput ? "waiting_input" : "running";
+        for (const item of state.messages)
+          if (incoming.some((entry) => entry.requestId === item.requestId)) item.handled = true;
+      });
+      if (plan.needsInput) return;
+    }
+    if (task.revision !== context.revision)
+      return yield* invalid(
+        "The organization changed after planning. Restore the pinned revision or submit a new goal; no stale assignments were dispatched.",
+      );
+    const steps = yield* Effect.forEach(task.steps, (item) =>
+      Effect.gen(function* () {
+        const node = context.organization.nodes.find((candidate) => candidate.id === item.nodeId);
+        if (
+          !node ||
+          node.id === root.id ||
+          context.organization.nodes.some((candidate) => candidate.parentIds.includes(node.id))
+        )
+          return yield* invalid(
+            `Step ${item.id} is not bound to a leaf role. Reply here to correct the plan.`,
+          );
+        if (
+          !item.id.trim() ||
+          item.id.includes("/") ||
+          !item.expectedOutput.trim() ||
+          !item.taskType.trim()
+        )
+          return yield* invalid(
+            "The plan contains an invalid subtask identifier or expected output.",
+          );
+        const model =
+          item.status === "succeeded" &&
+          item.output &&
+          node.assignee?.kind === "agent" &&
+          node.models[0]
+            ? { instanceId: node.assignee.instanceId, model: node.models[0] }
+            : yield* binding(node);
+        return new SnapshotStep({
+          id: item.id,
+          name: node.name,
+          agentInstanceId: model.instanceId,
+          model: model.model,
+          brief: item.input,
+          dependsOn: item.dependsOn,
+        });
+      }),
+    );
+    const gate = checkDispatch({
+      form: [],
+      input: {},
+      snapshot: new ExecutionSnapshot({
+        workflowVersionId: `goal/${taskId}/${task.revision}`,
+        teamId: context.teamId,
+        projectId: task.projectId,
+        steps,
+      }),
+      capabilities: { instanceAvailable: () => true, enforces: () => false },
+    });
+    if (gate) return yield* invalid(gate.message);
+    const layers = layersOf(steps);
+    if (typeof layers === "string") return yield* invalid(layers);
+
+    const reviewSteps: WorkbenchReviewStep[] = steps.map((item) => ({
+      stepId: item.id,
+      dependsOn: [...(item.dependsOn ?? [])],
+      executor: item.name,
+    }));
+    const gates = new Map<string, string[]>();
+    for (const item of task.steps) {
+      const ancestors = new Set([item.nodeId]);
+      for (let depth = 0; depth < context.organization.nodes.length; depth++) {
+        for (const node of context.organization.nodes)
+          if (ancestors.has(node.id)) for (const parent of node.parentIds) ancestors.add(parent);
+      }
+      for (const node of context.organization.nodes.filter((entry) => ancestors.has(entry.id))) {
+        for (const rule of node.reviewRules.filter(
+          (entry) => entry.required && (entry.taskType === "*" || entry.taskType === item.taskType),
+        )) {
+          const reviewer = context.organization.nodes.find(
+            (entry) => entry.id === rule.reviewerNodeId,
+          );
+          if (reviewer?.assignee?.kind !== "person")
+            return yield* invalid(
+              `Required review ${rule.id} has no human reviewer. Fix the assignment and retry.`,
+            );
+          const id = `review/${item.id}/${node.id}/${rule.id}`;
+          gates.set(item.id, [...(gates.get(item.id) ?? []), id]);
+          reviewSteps.push({
+            stepId: id,
+            dependsOn: [item.id],
+            executor: reviewer.name,
+            reviewerId: reviewer.assignee.personId,
+          });
+        }
+      }
+    }
+    yield* io(() => {
+      if (!review.getTask(taskId)) review.createTask({ taskId, steps: reviewSteps });
+      const failed = store.get(taskId).steps.filter((item) => item.status === "failed");
+      if (failed.length > 0)
+        reviewStore.mutateTask(taskId, (state) => {
+          for (const item of failed) {
+            const run = state.stepRuns[item.id]!;
+            if (run.attempt === item.attempt) {
+              run.attempt++;
+              run.status = "pending";
+            }
+          }
+          return state;
+        });
+    });
+    yield* change(taskId, (state) => {
+      state.status = "running";
+    });
+    for (const group of layers) {
+      const reviewed = yield* io(() => review.getTask(taskId)!);
+      const ready = group.filter((item) => task.steps.find((entry) => entry.id === item.id)?.status !== "waiting_input" &&
+        (item.dependsOn ?? []).every(
+          (upstream) =>
+            reviewed.stepRuns[upstream]?.status === "succeeded" &&
+            (gates.get(upstream) ?? []).every((id) => reviewed.stepRuns[id]?.status === "approved"),
+        ),
+      );
+      yield* Effect.forEach(
+        ready,
+        (entry) =>
+          Effect.gen(function* () {
+            const current = yield* io(() => store.get(taskId));
+            const item = current.steps.find((candidate) => candidate.id === entry.id)!;
+            const attempt = reviewed.stepRuns[item.id]!.attempt;
+            if (item.status === "succeeded" && item.attempt === attempt) return;
+            const returned = reviewed.reviews.findLast(
+              (record) =>
+                record.status === "returned" &&
+                record.returnToStepId === item.id &&
+                reviewed.stepRuns[record.stepId]?.attempt === record.attempt + 1,
+            );
+            const rework =
+              current.rework?.[item.id] ??
+              (returned && item.attempt < attempt
+                ? {
+                    review: returned,
+                    ...(item.output === undefined ? {} : { output: item.output }),
+                  }
+                : undefined);
+            yield* change(taskId, (state) => {
+              if (rework) (state.rework ??= {})[item.id] = rework;
+              const target = state.steps.find((candidate) => candidate.id === item.id)!;
+              target.status = "running";
+              target.attempt = attempt;
+              delete target.message;
+              delete target.output;
+            });
+            const role = context.organization.nodes.find(
+              (candidate) => candidate.id === item.nodeId,
+            )!;
+            const upstream = item.dependsOn.map((id) => ({
+              id,
+              output: current.steps.find((candidate) => candidate.id === id)?.output,
+            }));
+            const output = yield* call(
+              taskId,
+              `leaf/${item.id}/${attempt}/${item.clarifications?.length ?? 0}`,
+              item.id,
+              role,
+              `Role: ${role.name}\nResponsibility: ${role.responsibility}\nInstructions: ${role.prompt}\nOriginal goal: ${current.goal}\nSubtask: ${item.id}\nAttempt: ${attempt}\nInput: ${item.input}\nClarifications: ${jsonText(item.clarifications ?? [])}\nUpstream outputs: ${jsonText(upstream)}\nExpected output: ${item.expectedOutput}${rework ? `\nReview return and rejected output to correct: ${jsonText(rework)}` : ""}\nReturn needsInput=false and text containing the deliverable. If essential information is missing, return needsInput=true and text containing a specific question for the root to ask the user; never present a question as a completed deliverable.`,
+              WorkbenchGoalLeafResult,
+              false,
+            );
+            if (output.needsInput) {
+              yield* change(taskId, (state) => {
+                const target = state.steps.find((candidate) => candidate.id === item.id)!;
+                target.status = "waiting_input";
+                target.message = output.text;
+              });
+              return;
+            }
+            yield* io(() => review.completeStep({ taskId, stepId: item.id, attempt }));
+            yield* change(taskId, (state) => {
+              const target = state.steps.find((candidate) => candidate.id === item.id)!;
+              target.output = output.text;
+              target.status = "succeeded";
+              delete state.rework?.[item.id];
+            });
+          }).pipe(
+            Effect.catch((error) =>
+              change(taskId, (state) => {
+                const item = state.steps.find((candidate) => candidate.id === entry.id)!;
+                item.status = "failed";
+                item.message = error.message;
+              }),
+            ),
+          ),
+        { concurrency: 8, discard: true },
+      );
+      const current = yield* io(() => store.get(taskId));
+      if (current.steps.some((item) => item.status === "failed"))
+        return yield* invalid(
+          current.steps
+            .filter((item) => item.status === "failed")
+            .map((item) => `${item.id}: ${item.message}`)
+            .join("\n"),
+        );
+    }
+    task = yield* io(() => store.get(taskId));
+    const waiting = task.steps.filter((item) => item.status === "waiting_input");
+    if (waiting.length > 0) {
+      const key = `clarification/${goalKey(waiting.map((item) => [item.id, item.attempt, item.clarifications, item.message]))}`;
+      const question = yield* call(taskId, key, "clarification", root,
+        `Ask the user for missing execution information in the original root conversation. Explain what is needed without claiming these subtasks succeeded.\nRoot instructions: ${root.prompt}\nOriginal goal: ${task.goal}\nWaiting subtasks: ${jsonText(waiting)}`, readText, true);
+      yield* change(taskId, (state) => {
+        state.status = "waiting_input";
+        state.message = question;
+        recordGoalMessage(state, { id: key, role: "assistant", text: question, actorId: root.id });
+      });
+      return;
+    }
+    const reviewed = yield* io(() => review.getTask(taskId)!);
+    if ([...gates.values()].flat().some((id) => reviewed.stepRuns[id]?.status !== "approved")) {
+      yield* change(taskId, (state) => {
+        state.status = "waiting_review";
+        state.message =
+          "Required review is pending. Use the review panel to approve or return this output.";
+      });
+      return;
+    }
+    task = yield* io(() => store.get(taskId));
+    if (task.steps.some((item) => item.status !== "succeeded" || !item.output))
+      return yield* invalid("Required subtask outputs are missing. Reply here to retry.");
+    const result = yield* call(
+      taskId,
+      `synthesis/${goalKey(task.steps.map((item) => [item.id, item.attempt, item.output]))}`,
+      "synthesis",
+      root,
+      `Write the team's formal conclusion addressing the original goal. Synthesize the verified subtask outputs, do not merely concatenate them.\nRoot instructions: ${root.prompt}\nOriginal goal: ${task.goal}\nOutputs with subtask and attempt identifiers: ${jsonText(task.steps)}\nReviews: ${jsonText(reviewed.reviews)}`,
+      readText,
+      true,
+    );
+    yield* change(taskId, (state) => {
+      state.status = "saving";
+      state.message = "Saving the formal result. Reply here to retry if saving fails.";
+    });
+    yield* io(() => store.complete(taskId, result, root.id));
+  });
+
+  const scopedTask = (projectId: string, taskId: string) =>
+    io(() => {
+      const task = store.get(taskId);
+      if (task.projectId !== projectId)
+        throw new GoalError({
+          status: 404,
+          code: "not_found",
+          message: "The goal was not found in this project.",
+        });
+      return task;
+    });
+  return GoalExecution.of({
+    submit: Effect.fn("WorkbenchGoals.submit")(function* (projectId, actor, input, access) {
+      if (!input.goal.trim() || !input.requestId.trim())
+        return yield* invalid("A nonblank goal and requestId are required.");
+      const existing = yield* io(() => store.byRequest(projectId, input.requestId));
+      yield* io(() =>
+        authorizeMaterials(
+          [...(existing?.materialIds ?? []), ...(input.materialIds ?? [])],
+          access?.allowMaterials === true,
+        ),
+      );
+      if (!existing)
+        yield* reserve(
+          projectId,
+          goalTaskId(projectId, input.requestId),
+          actor,
+          input.materialIds ?? [],
+        );
+      const task = yield* io(() =>
+        store.create(projectId, actor, input, (state) =>
+          authorizeMaterials(state.materialIds ?? [], access?.allowMaterials === true),
+        ),
+      );
+      yield* capture(task);
+      return { taskId: task.taskId };
+    }),
+    get: Effect.fn("WorkbenchGoals.get")(function* (projectId, taskId) {
+      const task = yield* scopedTask(projectId, taskId);
+      const { taskId: id, goal, status, message, result, steps, conversation, materialIds, execution } = task;
+      return {
+        taskId: id,
+        ...(execution && { execution }),
+        goal,
+        status,
+        message,
+        result,
+        steps,
+        ...(materialIds && { materialIds }),
+        ...(conversation && { conversation }),
+        ...(task.messages.some((entry) => !entry.handled) && { replyPending: true }),
+      };
+    }),
+    message: Effect.fn("WorkbenchGoals.message")(
+      function* (projectId, taskId, actor, input, access) {
+        const task = yield* scopedTask(projectId, taskId);
+        if (!input.text.trim() || !input.requestId.trim())
+          return yield* invalid("A nonblank message and requestId are required.");
+        yield* io(() =>
+          authorizeMessageMaterials(
+            task,
+            actor,
+            input.materialIds ?? [],
+            access?.allowMaterials === true,
+          ),
+        );
+        const previous = task.messages.find((item) => item.requestId === input.requestId);
+        if (!previous) {
+          const materialIds = [
+            ...new Set([...(task.materialIds ?? []), ...(input.materialIds ?? [])]),
+          ];
+          if (!isMaterialIds(materialIds))
+            return yield* invalid("Attach at most 20 files to a goal conversation.");
+          yield* reserve(projectId, taskId, actor, materialIds);
+        }
+        const saved = yield* change(taskId, (state) => {
+          authorizeMessageMaterials(
+            state,
+            actor,
+            input.materialIds ?? [],
+            access?.allowMaterials === true,
+          );
+          const existing = state.messages.find((item) => item.requestId === input.requestId);
+          if (
+            existing &&
+            (existing.text !== input.text ||
+              JSON.stringify(existing.materialIds ?? []) !==
+                JSON.stringify(input.materialIds ?? []) ||
+              (existing.actorId !== undefined && existing.actorId !== actor))
+          )
+            throw new GoalError({
+              status: 409,
+              code: "idempotency_conflict",
+              message: "This requestId already belongs to a different message.",
+            });
+          if (!existing) {
+            const materialIds = [
+              ...new Set([...(state.materialIds ?? []), ...(input.materialIds ?? [])]),
+            ];
+            if (!isMaterialIds(materialIds))
+              throw invalid("Attach at most 20 files to a goal conversation.");
+            if (materialIds.length) state.materialIds = materialIds;
+            state.messages.push({
+              text: input.text,
+              requestId: input.requestId,
+              materialIds: input.materialIds ?? [],
+              allowMaterials: access?.allowMaterials === true,
+              handled: false,
+              actorId: actor,
+            });
+            recordGoalMessage(state, {
+              id: `user/${input.requestId}`,
+              role: "user",
+              text: input.text,
+              actorId: actor,
+              ...(input.materialIds?.length ? { materialIds: input.materialIds } : {}),
+            });
+          }
+        });
+        yield* capture(saved);
+        return { taskId };
+      },
+    ),
+    pending: io(() => store.pending()),
+    state: Effect.fn("GoalExecution.state")((taskId: string) => io(() => store.get(taskId))),
+    changed: Effect.fn("GoalExecution.changed")((taskId: string, version: number) => io(() => store.get(taskId).messages.some((message) => !message.handled) || (review.getTask(taskId)?.version ?? 0) !== version)),
+    prepareRun: Effect.fn("GoalExecution.prepareRun")(function* (taskId) {
+      const task = yield* io(() => store.get(taskId));
+      if (!task.execution) return yield* invalid("The goal has no pinned executor identity; restore its original executor before resuming.");
+      const pending = task.messages.find((message) => !message.handled);
+      const key = task.result && pending ? `workbench-goal/${taskId}/message/${goalKey(pending.requestId)}` : `workbench-goal/${taskId}`;
+      const payload = { taskId, projectId: task.projectId, ownerId: task.actor, key };
+      yield* change(taskId, (state) => { (state.runIntents ??= {})[key] = payload; });
+      return { payload, name: task.execution.executorName, version: task.execution.executorVersion };
+    }),
+    authorize: Effect.fn("GoalExecution.authorize")(function* (payload, runId) {
+      const task = yield* io(() => store.get(payload.taskId));
+      const intent = task.runIntents?.[payload.key];
+      if (!intent || !Schema.toEquivalence(WorkbenchGoalRunPayload)(intent, payload) ||
+        task.execution?.executorName !== GOAL_EXECUTOR_NAME || task.execution.executorVersion !== GOAL_EXECUTOR_VERSION ||
+        (runId !== undefined && task.runIds?.[payload.key] !== undefined && task.runIds[payload.key] !== runId))
+        return yield* invalid("The executor requires the exact registered goal run intent.");
+      if (task.planSaved) yield* io(() => store.verifyPlan(task));
+    }),
+    attachRun: Effect.fn("GoalExecution.attachRun")((taskId: string, key: string, runId: string) => change(taskId, (state) => {
+      if (state.runIds?.[key] && state.runIds[key] !== runId) throw invalid("The registered goal run identity changed.");
+      (state.runIds ??= {})[key] = runId;
+      if (state.execution) state.execution = { ...state.execution, runId };
+    }).pipe(Effect.asVoid)),
+    fail: Effect.fn("GoalExecution.fail")((taskId: string, message: string) => change(taskId, (state) => {
+      state.status = state.result ? "completed" : "failed";
+      state.message = message;
+    }).pipe(Effect.asVoid)),
+    advance: Effect.fn("GoalExecution.advance")(function* (taskId, cycle) {
+      yield* execute(taskId, cycle).pipe(Effect.catch((error) =>
+        Effect.gen(function* () {
+          const needsPlan = yield* io(() => !review.getTask(taskId));
+          yield* change(taskId, (state) => {
+            state.status = state.result ? "completed" : "failed";
+            state.message = error.message;
+            if (needsPlan && !state.result) {
+              state.planSaved = false;
+              delete state.executionContext;
+            }
+          });
+        }),
+      ));
+      return yield* io(() => {
+        const task = store.get(taskId);
+        return { status: task.status, message: task.message, messages: task.messages.length, reviewVersion: review.getTask(taskId)?.version ?? 0 };
+      });
+    }),
+  });
+});
+
+export const layer = Layer.effect(GoalExecution, make);

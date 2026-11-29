@@ -112,12 +112,17 @@ export function createWorkbenchReviewService(options: CreateWorkbenchReviewServi
       // The execution engine drives plain steps; only review steps open on join.
       if (!step.reviewerId || run.status !== "pending") continue;
       if (!isReviewReady(state.task, step.stepId, succeeded)) continue;
+      const outputAttempts = Object.fromEntries(
+        step.dependsOn.map((stepId) => [stepId, state.stepRuns[stepId]!.attempt]),
+      );
+      run.attempt = Math.max(run.attempt, ...Object.values(outputAttempts));
       const record: WorkbenchReviewRecord = {
         taskId: state.task.taskId,
         stepId: step.stepId,
         attempt: run.attempt,
         status: "open",
         assignedReviewerId: step.reviewerId,
+        outputAttempts,
       };
       state.reviews.push(record);
       run.status = "waitingReview";
@@ -238,6 +243,9 @@ export function createWorkbenchReviewService(options: CreateWorkbenchReviewServi
           !run ||
           record.status !== "open" ||
           run.attempt !== input.attempt ||
+          Object.entries(record.outputAttempts ?? {}).some(
+            ([stepId, attempt]) => state.stepRuns[stepId]?.attempt !== attempt,
+          ) ||
           run.status !== "waitingReview"
         ) {
           throw new WorkbenchReviewError(

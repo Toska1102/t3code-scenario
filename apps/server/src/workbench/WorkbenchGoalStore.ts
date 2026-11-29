@@ -7,8 +7,10 @@ import * as Schema from "effect/Schema";
 import type {
   WorkbenchGoalMessage,
   WorkbenchGoalSnapshot,
+  WorkbenchGoalRunPayload,
   SubmitWorkbenchGoal,
 } from "../../../../packages/contracts/src/workbenchGoals.ts";
+import { GOAL_EXECUTOR_NAME, GOAL_EXECUTOR_VERSION, type WorkbenchGoalPlan } from "../../../../packages/contracts/src/workbenchGoals.ts";
 import { OrganizationDraft } from "@t3tools/contracts/workbenchOrganization";
 import { layerSchema } from "../../../../packages/workbench-adapters/src/sqlite/schema.ts";
 import { ServerConfig } from "../config.ts";
@@ -58,6 +60,8 @@ export interface GoalState extends Omit<Mutable<WorkbenchGoalSnapshot>, "steps">
   executionContext?: GoalContext;
   rework?: Record<string, { review: WorkbenchReviewRecord; output?: string }>;
   planSaved: boolean;
+  runIds?: Record<string, string>;
+  runIntents?: Record<string, typeof WorkbenchGoalRunPayload.Type>;
   messages: Array<{
     requestId: string;
     text: string;
@@ -107,6 +111,9 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
     CREATE TABLE IF NOT EXISTS workbench_goal_results (
       task_id TEXT PRIMARY KEY REFERENCES workbench_goals(task_id), result_id TEXT NOT NULL,
       text TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS workbench_goal_versions (
+      version_id TEXT PRIMARY KEY, snapshot TEXT NOT NULL
     );`);
 
   function transaction<Value>(action: () => Value) {
@@ -184,6 +191,20 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
   return {
     get,
     context,
+    pinPlan(state: GoalState, context: GoalContext, steps: WorkbenchGoalPlan["steps"]) {
+      const snapshot = JSON.stringify({ goal: state.goal, context, steps });
+      const versionId = `goal-plan/${goalKey(snapshot)}`;
+      database.prepare("INSERT INTO workbench_goal_versions VALUES (?, ?) ON CONFLICT(version_id) DO NOTHING").run(versionId, snapshot);
+      if (!state.execution) throw new GoalError({ status: 409, code: "unversioned_goal", message: "This goal has no pinned executor identity. It cannot resume under the current implementation." });
+      state.execution = { ...state.execution, workflowVersionId: versionId };
+    },
+    verifyPlan(state: GoalState) {
+      const versionId = state.execution?.workflowVersionId;
+      const row = database.prepare("SELECT snapshot FROM workbench_goal_versions WHERE version_id = ?").get(versionId ?? "") as { snapshot: string } | undefined;
+      const steps = state.steps.map(({ id, nodeId, input, dependsOn, expectedOutput, taskType }) => ({ id, nodeId, input, dependsOn, expectedOutput, taskType }));
+      if (!row || row.snapshot !== JSON.stringify({ goal: state.goal, context: state.executionContext, steps }))
+        throw new GoalError({ status: 409, code: "plan_version_mismatch", message: "The exact immutable goal plan is unavailable or does not match. Restore its version before resuming." });
+    },
     byRequest(projectId: string, requestId: string) {
       const row = database
         .prepare("SELECT task_id FROM workbench_goals WHERE project_id = ? AND request_id = ?")
@@ -232,6 +253,7 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
           taskId: goalTaskId(projectId, input.requestId),
           projectId,
           actor,
+          execution: { executorName: GOAL_EXECUTOR_NAME, executorVersion: GOAL_EXECUTOR_VERSION },
           goal: input.goal,
           ...(input.materialIds?.length ? { materialIds: input.materialIds } : {}),
           status: "queued",

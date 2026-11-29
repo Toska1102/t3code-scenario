@@ -5,14 +5,28 @@ import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
 import * as Fiber from "effect/Fiber";
 import * as Deferred from "effect/Deferred";
+import * as Option from "effect/Option";
+import * as Workflows from "../workflows/Workflows.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { WorkbenchGoals, layer } from "./WorkbenchGoals.ts";
-import { ProjectId } from "@t3tools/contracts";
+import * as GoalExecution from "./WorkbenchGoalExecution.ts";
+import * as WorkflowEngine from "../workflows/WorkflowEngine.ts";
+import * as WorkflowForge from "../workflows/WorkflowForge.ts";
+import { makeWorkbenchGoalExecutor, guardGoalStarts } from "../workflows/workbenchGoalExecutor.ts";
+import WorkflowsMigration from "../persistence/Migrations/110_Workflows.ts";
+import WorkflowSkippedRunsMigration from "../persistence/Migrations/113_WorkflowSkippedRuns.ts";
+import WorkflowRunTagsMigration from "../persistence/Migrations/115_WorkflowRunTags.ts";
+import WorkflowMailSenderMigration from "../persistence/Migrations/117_WorkflowMailSender.ts";
+import WorkflowPoolsMigration from "../persistence/Migrations/118_WorkflowPools.ts";
+import { ProjectId, ProviderInstanceId } from "@t3tools/contracts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as T3AgentDeltaFile from "./t3AgentDeltaFile.ts";
@@ -107,13 +121,17 @@ const scriptedAgents = (
           ending: output === null ? ("failed" as const) : ("completed" as const),
           detail: "",
           reply: "",
-          ...(output === null ? {} : { output: output as import("effect/Schema").Json }),
+          ...(output === null ? {} : { output: (typeof output === "string" && inputIsLeaf(inputs.get(turn.turnId)!)
+            ? { needsInput: false, text: output } : output) as import("effect/Schema").Json }),
         })),
       ),
     interrupt: () => Effect.succeed("ended" as const),
   });
   return { calls, service };
 };
+
+const inputIsLeaf = (input: Parameters<WorkflowAgents["Service"]["start"]>[0]) =>
+  input.key.includes("/leaf/");
 
 const withGoals = <Value, Error>(
   db: NodeSqlite.DatabaseSync,
@@ -149,9 +167,7 @@ const withGoals = <Value, Error>(
           }),
         ),
       );
-      return yield* test.pipe(
-        Effect.provide(
-          layer.pipe(
+      const executionLayer = GoalExecution.layer.pipe(
             Layer.provideMerge(fileLayer),
             Layer.provide(
               Layer.succeed(GoalProject, {
@@ -167,9 +183,28 @@ const withGoals = <Value, Error>(
             Layer.provide(providerLayer),
             Layer.provideMerge(agentPreferences),
             Layer.provide(NodeServices.layer),
-          ),
-        ),
       );
+      const sqlLayer = NodeSqliteClient.layer({ filename: db.location() ?? ":memory:", readerWorker: false, writerWorker: false });
+      const migrations = Layer.effectDiscard(Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const existing = yield* sql`SELECT 1 FROM sqlite_master WHERE name='workflow_runs'`;
+        if (existing.length === 0) yield* Effect.andThen(WorkflowsMigration, WorkflowSkippedRunsMigration).pipe(
+          Effect.andThen(WorkflowRunTagsMigration), Effect.andThen(WorkflowMailSenderMigration), Effect.andThen(WorkflowPoolsMigration),
+        );
+      })).pipe(Layer.provideMerge(sqlLayer));
+      const runtime = Layer.unwrap(Effect.map(GoalExecution.GoalExecution, (execution) =>
+        Layer.effect(Workflows.Workflows, Effect.map(Workflows.Workflows, (service) => guardGoalStarts(service, execution))).pipe(
+          Layer.provide(WorkflowEngine.layer([makeWorkbenchGoalExecutor(execution)])),
+        ),
+      )).pipe(
+        Layer.provideMerge(executionLayer),
+        Layer.provide(Layer.succeed(WorkflowAgents, agents)),
+        Layer.provide(Layer.succeed(WorkflowForge.WorkflowForge, WorkflowForge.unavailable)),
+        Layer.provide(migrations),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(NodeServices.layer),
+      );
+      return yield* test.pipe(Effect.provide(layer.pipe(Layer.provideMerge(runtime))));
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
@@ -1043,6 +1078,122 @@ it.live(
 );
 
 it.effect(
+  "reviews the successful output attempt after a failed leaf retry",
+  () =>
+    Effect.gen(function* () {
+      const db = database();
+      db.prepare("UPDATE workbench_organization_revisions SET snapshot = ?").run(
+        JSON.stringify({
+          organization: {
+            rootNodeId: "root",
+            nodes: [
+              node("root", []),
+              {
+                ...node("draft", ["root"]),
+                reviewRules: [{ id: "quality", taskType: "*", reviewerNodeId: "reviewer", required: true }],
+              },
+              { ...node("reviewer", ["root"]), assignee: { kind: "person", personId: "owner" } },
+            ],
+          },
+        }),
+      );
+      let fail = true;
+      const agents = scriptedAgents((input) => Effect.succeed(
+        input.origin.step === "plan"
+          ? { message: "Draft report", needsInput: false, steps: [plannedStep("draft")] }
+          : input.origin.step === "draft" && fail ? null : "Verified report",
+      ));
+      yield* withGoals(db, agents.service, Effect.gen(function* () {
+        const goals = yield* WorkbenchGoals;
+        const { taskId } = yield* goals.submit("project-1", "admin", { goal: "Report", requestId: "retry-review" });
+        yield* goals.awaitIdle(taskId);
+        fail = false;
+        yield* goals.message("project-1", taskId, "admin", { text: "Retry", requestId: "retry" });
+        yield* goals.awaitIdle(taskId);
+        const reviews = createWorkbenchReviewService({ store: createWorkbenchReviewSqliteStore(db) });
+        const [entry] = reviews.listOpenReviews();
+        expect(entry, JSON.stringify(yield* goals.get("project-1", taskId))).toMatchObject({ attempt: 2 });
+        expect(reviews.getReviewHistory({ taskId, stepId: entry!.stepId })).toMatchObject([
+          { attempt: 2, outputAttempts: { draft: 2 } },
+        ]);
+        expect(() => reviews.decideReview({ ...entry!, attempt: 1, decision: "approve" }, { actorId: "deputy" })).toThrow();
+        reviews.decideReview({ ...entry!, decision: "approve", requestId: "approve-2" }, { actorId: "deputy" });
+        yield* goals.wakePending;
+        yield* goals.awaitIdle(taskId);
+        expect((yield* goals.get("project-1", taskId)).status).toBe("completed");
+      })).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+    }),
+);
+
+it.effect(
+  "routes execution clarification through the root and resumes only the waiting leaf after restart",
+  () => Effect.gen(function* () {
+    const db = database();
+    const agents = scriptedAgents((input) => Effect.succeed(
+      input.origin.step === "plan"
+        ? { message: "Research and draft", needsInput: false, steps: [plannedStep("research"), plannedStep("draft"), { ...plannedStep("draft", ["draft"]), id: "finish" }] }
+        : input.origin.step === "draft"
+          ? input.prompt.includes("Budget is 42")
+            ? { needsInput: false, text: "Draft using budget 42" }
+            : { needsInput: true, text: "What is the budget?" }
+          : input.origin.step === "clarification-answer" ? { message: "Resuming draft", answers: [{ stepId: "draft", input: "Budget is 42" }] }
+          : input.origin.step === "clarification" ? "Please tell us the budget."
+            : input.origin.step === "research" ? { needsInput: false, text: "Verified research" }
+              : "Formal conclusion",
+    ));
+    const taskId = yield* withGoals(db, agents.service, Effect.gen(function* () {
+      const goals = yield* WorkbenchGoals;
+      const { taskId } = yield* goals.submit("project-1", "admin", { goal: "Budget report", requestId: "execution-question" });
+      yield* goals.awaitIdle(taskId);
+      expect(yield* goals.get("project-1", taskId)).toMatchObject({
+        status: "waiting_input", result: null,
+        steps: [{ id: "research", status: "succeeded" }, { id: "draft", status: "waiting_input", attempt: 1 }, { id: "finish", status: "pending" }],
+        conversation: expect.arrayContaining([{ id: expect.any(String), role: "assistant", actorId: "root", text: "Please tell us the budget." }]),
+      });
+      expect(agents.calls.some((input) => input.origin.step === "finish" || input.origin.step === "synthesis")).toBe(false);
+      return taskId;
+    }));
+    yield* withGoals(db, agents.service, Effect.gen(function* () {
+      const goals = yield* WorkbenchGoals;
+      yield* goals.message("project-1", taskId, "admin", { text: "Budget is 42", requestId: "budget-answer" });
+      yield* goals.awaitIdle(taskId);
+      expect(yield* goals.get("project-1", taskId)).toMatchObject({ status: "completed", steps: [
+        { id: "research", attempt: 1 }, { id: "draft", attempt: 1, output: "Draft using budget 42" },
+        { id: "finish", status: "succeeded" },
+      ] });
+      expect(agents.calls.filter((input) => input.origin.step === "plan")).toHaveLength(1);
+      expect(agents.calls.filter((input) => input.origin.step === "research")).toHaveLength(1);
+      expect(agents.calls.find((input) => input.origin.step === "clarification")?.thread).toBe("thread-plan");
+    })).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+  }),
+);
+
+it.effect(
+  "pins an immutable business plan and a real versioned T3 executor run",
+  () => Effect.gen(function* () {
+    const db = database();
+    const agents = scriptedAgents((input) => Effect.succeed(input.origin.step === "plan"
+      ? { message: "Draft", needsInput: false, steps: [plannedStep("draft")] }
+      : "Verified output"));
+    yield* withGoals(db, agents.service, Effect.gen(function* () {
+      const goals = yield* WorkbenchGoals;
+      const { taskId } = yield* goals.submit("project-1", "admin", { goal: "Report", requestId: "pinned-run" });
+      yield* goals.awaitIdle(taskId);
+      const snapshot = yield* goals.get("project-1", taskId);
+      expect(snapshot).toMatchObject({ execution: {
+        workflowVersionId: expect.any(String), executorName: "workbench-root-goal", executorVersion: 1, runId: expect.any(String),
+      } });
+      const available = yield* Effect.serviceOption(Workflows.Workflows);
+      expect(Option.isSome(available)).toBe(true);
+      if (Option.isNone(available)) return;
+      const run = yield* available.value.get(snapshot.execution!.runId!);
+      expect(run.run).toMatchObject({ workflow: "workbench-root-goal", version: 1, status: "completed" });
+      expect(run.steps.some((entry) => entry.name.includes("leaf/draft"))).toBe(true);
+    })).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+  }),
+);
+
+it.effect(
   "independent leaves start concurrently and a failed branch retries without rerunning valid outputs",
   () =>
     Effect.gen(function* () {
@@ -1525,7 +1676,7 @@ it.effect(
                     }
                   : input.origin.step === "synthesis"
                     ? "Team conclusion for the original goal."
-                    : "Verified research facts.";
+                    : { needsInput: false, text: "Verified research facts." };
               return {
                 ending: "completed" as const,
                 detail: "",

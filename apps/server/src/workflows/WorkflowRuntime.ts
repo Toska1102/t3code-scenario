@@ -45,6 +45,8 @@ import {
 import * as WorkbenchAvailability from "../workbench/workbenchProviderAvailability.ts";
 import { WorkbenchRuntimeReviews } from "../workbench/WorkbenchRuntimeReviews.ts";
 import { WorkbenchFiles } from "../workbench/files/WorkbenchFiles.ts";
+import { GoalExecution } from "../workbench/WorkbenchGoalExecution.ts";
+import { guardGoalStarts, makeWorkbenchGoalExecutor } from "./workbenchGoalExecutor.ts";
 import { layerKeyValues } from "./stepServices.ts";
 import {
   authorizeWorkbenchStart,
@@ -988,6 +990,7 @@ export const layer = Layer.effectContext(
     const availability = yield* WorkbenchAvailability.make;
     const reviews = yield* WorkbenchRuntimeReviews;
     const files = yield* Effect.serviceOption(WorkbenchFiles);
+    const goals = yield* Effect.serviceOption(GoalExecution);
     const agents = Layer.effect(
       WorkflowAgents,
       Effect.map(WorkflowAgents, (service) =>
@@ -1003,7 +1006,9 @@ export const layer = Layer.effectContext(
             Layer.effect(
               Workflows.Workflows,
               Effect.map(Workflows.Workflows, (service) =>
-                guardWorkbenchStarts(service, authorize),
+                Option.isSome(goals)
+                  ? guardGoalStarts(guardWorkbenchStarts(service, authorize), goals.value)
+                  : guardWorkbenchStarts(service, authorize),
               ),
             ).pipe(
               Layer.provide(
@@ -1026,7 +1031,7 @@ export const layer = Layer.effectContext(
           Effect.map((rows) => rows.length > 0),
           Effect.orElseSucceed(() => true),
         ),
-        [makeWorkbenchExecutor(authorize, reviews)],
+        [makeWorkbenchExecutor(authorize, reviews), ...(Option.isSome(goals) ? [makeWorkbenchGoalExecutor(goals.value)] : [])],
       ),
       where,
     );

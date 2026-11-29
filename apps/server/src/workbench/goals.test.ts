@@ -39,6 +39,11 @@ import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import type { TaskDetailHistoryPage } from "@t3tools/contracts";
 import * as Goals from "./WorkbenchGoals.ts";
+import * as GoalExecution from "./WorkbenchGoalExecution.ts";
+import * as WorkflowEngine from "../workflows/WorkflowEngine.ts";
+import * as Workflows from "../workflows/Workflows.ts";
+import * as WorkflowForge from "../workflows/WorkflowForge.ts";
+import { makeWorkbenchGoalExecutor, guardGoalStarts } from "../workflows/workbenchGoalExecutor.ts";
 import * as GoalStore from "./WorkbenchGoalStore.ts";
 import * as GoalRoutes from "./goals.ts";
 import * as ReviewRoutes from "./reviewRoutes.ts";
@@ -177,7 +182,9 @@ const withServer = <Value>(
                         ],
                       }
                   : requests.get(turn.turnId) === "leaf"
-                    ? "Internal leaf evidence"
+                    ? { needsInput: false, text: "Internal leaf evidence" }
+                    : requests.get(turn.turnId) === "independent"
+                      ? { needsInput: false, text: "Independent evidence" }
                     : "Formal team report",
             }),
       interrupt: () => Effect.succeed("ended" as const),
@@ -205,7 +212,7 @@ const withServer = <Value>(
       return Effect.succeed(ProjectId.make(options.existingProjectId ?? goalNativeProjectId(stateDir, projectId, directory)));
     },
   })));
-  const goalLayer = Goals.layer.pipe(
+  const executionLayer = GoalExecution.layer.pipe(
     Layer.provide(WorkbenchFiles.layerService),
     Layer.provide(
       goalProjects,
@@ -219,6 +226,16 @@ const withServer = <Value>(
       ),
     ),
   );
+  const runtime = Layer.unwrap(Effect.map(GoalExecution.GoalExecution, (execution) =>
+    Layer.effect(Workflows.Workflows, Effect.map(Workflows.Workflows, (service) => guardGoalStarts(service, execution))).pipe(
+      Layer.provide(WorkflowEngine.layer([makeWorkbenchGoalExecutor(execution)])),
+    ),
+  )).pipe(
+    Layer.provideMerge(executionLayer),
+    Layer.provide(agents),
+    Layer.provide(Layer.succeed(WorkflowForge.WorkflowForge, WorkflowForge.unavailable)),
+  );
+  const goalLayer = Goals.layer.pipe(Layer.provideMerge(runtime));
   const auth = EnvironmentAuth.layer.pipe(
     Layer.provide(ManagedPolicy.layerTest()),
     Layer.provide(ServerSecretStore.layer),

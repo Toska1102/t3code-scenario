@@ -9,6 +9,21 @@ export interface WorkbenchGoalStepActivity extends Pick<TaskDetailSnapshot, "age
 const text = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(100_000));
 const requestId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200));
 
+export const GOAL_EXECUTOR_NAME = "workbench-root-goal";
+export const GOAL_EXECUTOR_VERSION = 1;
+export const WorkbenchGoalExecution = Schema.Struct({
+  executorName: Schema.String,
+  executorVersion: Schema.Number,
+  workflowVersionId: Schema.optional(Schema.String),
+  runId: Schema.optional(Schema.String),
+});
+export const WorkbenchGoalRunPayload = Schema.Struct({
+  taskId: Schema.String,
+  projectId: Schema.String,
+  ownerId: Schema.String,
+  key: Schema.String,
+});
+
 export const WorkbenchGoalMaterialIds = Schema.Array(
   Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128)),
 ).check(Schema.isMaxLength(20));
@@ -31,6 +46,12 @@ export const WorkbenchGoalPlan = Schema.Struct({
 });
 export type WorkbenchGoalPlan = typeof WorkbenchGoalPlan.Type;
 
+export const WorkbenchGoalLeafResult = Schema.Struct({ needsInput: Schema.Boolean, text });
+export const WorkbenchGoalExecutionAnswers = Schema.Struct({
+  message: text,
+  answers: Schema.Array(Schema.Struct({ stepId: Schema.String, input: text })),
+});
+
 export const WorkbenchGoalMessage = Schema.Struct({
   id: Schema.String,
   role: Schema.Literals(["user", "assistant"]),
@@ -42,6 +63,7 @@ export type WorkbenchGoalMessage = typeof WorkbenchGoalMessage.Type;
 
 export const WorkbenchGoalSnapshot = Schema.Struct({
   taskId: Schema.String,
+  execution: Schema.optional(WorkbenchGoalExecution),
   goal: Schema.String,
   materialIds,
   status: Schema.Literals([
@@ -66,8 +88,9 @@ export const WorkbenchGoalSnapshot = Schema.Struct({
       dependsOn: Schema.Array(Schema.String),
       expectedOutput: Schema.String,
       taskType: Schema.String,
-      status: Schema.Literals(["pending", "running", "succeeded", "failed", "waiting_review"]),
+      status: Schema.Literals(["pending", "running", "succeeded", "failed", "waiting_review", "waiting_input"]),
       attempt: Schema.Number,
+      clarifications: Schema.optional(Schema.Array(Schema.Struct({ question: text, answer: text, requestId }))),
       output: Schema.optional(Schema.String),
       message: Schema.optional(Schema.String),
     }),

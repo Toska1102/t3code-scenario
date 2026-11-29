@@ -22,6 +22,7 @@ export interface WorkbenchReviewRecord {
   /** Attempt of the reviewed output; an approval belongs to exactly one attempt (D05). */
   attempt: number;
   status: "open" | "invalidated" | WorkbenchReviewDecision;
+  outputAttempts?: Record<string, number>;
   assignedReviewerId: string;
   /** The admin who actually acted; a deputy never gains ownership (D03). */
   decidedByActorId?: string;
