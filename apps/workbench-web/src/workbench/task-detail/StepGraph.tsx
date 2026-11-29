@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { graphLayout } from "./graph";
 import type { StepStatus, TaskGraph } from "./domain";
 import { cn } from "./cn";
@@ -44,13 +45,12 @@ function StepNodeView({
         height: NODE_H,
       }}
       className={cn(
-        "task-step-node absolute rounded-xl border bg-[#182635] px-6 py-4 text-left transition-colors",
+        "task-step-node absolute rounded-xl border px-6 py-3 text-left transition-colors",
         STATUS_STYLE[step.status],
-        selected && "ring-2 ring-cyan-300",
       )}
     >
       <span className="block truncate text-sm font-medium">{step.title}</span>
-      <span className="mt-1 block truncate text-xs text-[#9AA8BC]">
+      <span className="mt-1.5 block truncate text-xs text-[#9AA8BC]">
         {step.agentName} ·{" "}
         {step.status === "done"
           ? "已完成"
@@ -75,6 +75,7 @@ export function StepGraph({
   selectedStepId: string | null;
   onSelectStep: (stepId: string) => void;
 }) {
+  const arrowId = useId();
   const layout = graphLayout(graph);
   const lanesByLayer = new Map<number, number>();
   for (const node of layout.nodes) {
@@ -118,13 +119,34 @@ export function StepGraph({
           preserveAspectRatio="none"
           aria-hidden
         >
+          <defs>
+            <marker
+              id={arrowId}
+              viewBox="0 0 14 16"
+              refX="12"
+              refY="8"
+              markerWidth="14"
+              markerHeight="16"
+              markerUnits="userSpaceOnUse"
+              orient="auto"
+            >
+              <path
+                d="M2 2 12 8 2 14"
+                fill="none"
+                stroke="#4caf88"
+                strokeWidth="3"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </marker>
+          </defs>
           {layout.edges.map(({ from, to }) => {
             const source = positionOf.get(from.step.id);
             const target = positionOf.get(to.step.id);
             if (!source || !target) return null;
             const x1 = source.x + NODE_W;
             const y1 = source.y + NODE_H / 2;
-            const x2 = target.x;
+            const x2 = target.x - 8;
             const y2 = target.y + NODE_H / 2;
             const mid = (x1 + x2) / 2;
             return (
@@ -132,8 +154,10 @@ export function StepGraph({
                 key={`${from.step.id}-${to.step.id}`}
                 d={`M ${x1} ${y1} C ${mid} ${y1}, ${mid} ${y2}, ${x2} ${y2}`}
                 fill="none"
-                stroke="#43b38e"
+                stroke="#4caf88"
                 strokeWidth={3}
+                strokeLinecap="round"
+                markerEnd={`url(#${arrowId})`}
                 vectorEffect="non-scaling-stroke"
               />
             );

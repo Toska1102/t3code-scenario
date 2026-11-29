@@ -45,11 +45,11 @@ export interface TaskDetailPageProps {
 const shortTaskId = (title: string): string => /#\S+/.exec(title)?.[0] ?? "";
 
 const TASK_BADGE_STYLE: Record<TaskSummary["status"], string> = {
-  done: "border-emerald-400/60 text-emerald-300",
-  "awaiting-review": "border-amber-400/60 text-amber-300",
-  "pending-delivery": "border-amber-400/60 text-amber-300",
-  running: "border-cyan-300/60 text-cyan-300",
-  failed: "border-red-400/60 text-red-300",
+  done: "text-[#1cca5b]",
+  "awaiting-review": "text-[#ffcf66]",
+  "pending-delivery": "text-[#ffcf66]",
+  running: "text-cyan-300",
+  failed: "text-red-300",
 };
 
 export function TaskDetailPage({
@@ -384,7 +384,7 @@ export function TaskDetailPage({
             )}
           </section>
           <section className="flex min-h-0 flex-1 flex-col p-5">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-x-2">
               <h2 className="text-sm font-semibold">{t("项目任务", "Project tasks")}</h2>
               <button
                 type="button"
@@ -415,14 +415,14 @@ export function TaskDetailPage({
                       )}
                     >
                       <span className="min-w-0">
-                        <span className="block truncate text-sm font-medium">{task.title}</span>
-                        <span className="mt-0.5 block text-xs text-[#9AA8BC]">
-                          {shortTaskId(task.title) || `#${task.taskId}`}
-                        </span>
+                        <span className="block text-sm font-medium">{task.title}</span>
+                        {!shortTaskId(task.title) && (
+                          <span className="mt-1 block text-xs text-[#9AA8BC]">#{task.taskId}</span>
+                        )}
                       </span>
                       <span
                         className={cn(
-                          "shrink-0 rounded-full border px-2.5 py-1 text-xs",
+                          "task-status-badge",
                           TASK_BADGE_STYLE[task.status],
                         )}
                       >
@@ -438,8 +438,8 @@ export function TaskDetailPage({
           </section>
         </aside>
         <main className="task-main flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-4 sm:px-6">
-          <label className="flex items-center gap-2 py-2 text-sm lg:hidden">
-            {t("项目任务", "Project tasks")}
+          <label className="task-mobile-picker flex items-center gap-2 py-2 text-sm lg:hidden">
+            <span className="shrink-0">{t("项目任务", "Project tasks")}</span>
             <select
               aria-label={t("项目任务", "Project tasks")}
               value={selectedTaskId}
@@ -524,7 +524,7 @@ export function TaskDetailPage({
             <div className="flex min-h-0 flex-1 flex-col">
               <div className="task-title flex items-center justify-between py-4">
                 <h1 className="text-lg font-semibold">{snapshot.title}</h1>
-                <span className="rounded-full border border-emerald-400/60 px-3 py-1 text-xs text-emerald-300">
+                <span className={cn("task-status-badge", TASK_BADGE_STYLE[snapshot.status])}>
                   {snapshot.status === "pending-delivery"
                     ? t("待保存正式结果", "Waiting to save formal results")
                     : TASK_STATUS_LABEL[snapshot.status]}{" "}
@@ -588,79 +588,11 @@ export function TaskDetailPage({
                     </div>
                   ) : null}
                   {reviewSlot || resultsSlot ? (
-                    <div className="grid gap-3 py-3 md:grid-cols-2">
-                      {reviewSlot ? <section>{reviewSlot}</section> : null}
-                      {resultsSlot ? <section>{resultsSlot}</section> : null}
+                    <div className="task-output-grid grid gap-3 py-3">
+                      {reviewSlot}
+                      {resultsSlot}
                     </div>
                   ) : null}
-                  {!showRoot && historyError && (
-                    <div role="alert">
-                      {historyError}
-                      <button type="button" onClick={() => setHistoryAttempt((value) => value + 1)}>
-                        重新读取会话
-                      </button>
-                    </div>
-                  )}
-                  {!showRoot && ports.conversations.readHistoryPage && (
-                    <nav
-                      aria-label={t("会话分页", "Conversation pages")}
-                      className="flex items-center gap-3 py-2"
-                    >
-                      <button
-                        type="button"
-                        className="rounded-lg border border-[#2A384B] px-3 py-1 text-xs hover:bg-[#16233A] disabled:opacity-50"
-                        disabled={
-                          historyPages?.scopeKey !== activeScopeKey ||
-                          historyPages.cursors.length < 2
-                        }
-                        onClick={() =>
-                          setHistoryPages(
-                            (current) =>
-                              current && { ...current, cursors: current.cursors.slice(0, -1) },
-                          )
-                        }
-                      >
-                        较早记录
-                      </button>
-                      <span>
-                        第{" "}
-                        {historyPages?.scopeKey === activeScopeKey
-                          ? historyPages.cursors.length
-                          : 1}{" "}
-                        页
-                      </span>
-                      <button
-                        type="button"
-                        className="rounded-lg border border-[#2A384B] px-3 py-1 text-xs hover:bg-[#16233A] disabled:opacity-50"
-                        disabled={
-                          historyPage?.request !== historyRequest || !historyPage.nextCursor
-                        }
-                        onClick={() => {
-                          const next =
-                            historyPage?.request === historyRequest ? historyPage.nextCursor : null;
-                          if (!next) return;
-                          const cursors =
-                            historyPages?.scopeKey === activeScopeKey
-                              ? historyPages.cursors
-                              : [undefined];
-                          if (
-                            cursors.some(
-                              (cursor) => JSON.stringify(cursor) === JSON.stringify(next),
-                            )
-                          ) {
-                            setHistoryError("会话分页未前进，请重新读取。");
-                            return;
-                          }
-                          setHistoryPages({
-                            scopeKey: activeScopeKey,
-                            cursors: [...cursors, next],
-                          });
-                        }}
-                      >
-                        后续记录
-                      </button>
-                    </nav>
-                  )}
                   <ConversationPanel
                     rootConversation={showRoot ? rootConversation : undefined}
                     readOnly={readOnly}
@@ -677,6 +609,88 @@ export function TaskDetailPage({
                     onDraftChange={bumpStore}
                     onSend={handleSend}
                     onRetry={handleRetrySend}
+                    historyControls={
+                      !showRoot && (
+                        <>
+                          {historyError && (
+                            <div role="alert">
+                              {historyError}
+                              <button
+                                type="button"
+                                onClick={() => setHistoryAttempt((value) => value + 1)}
+                              >
+                                重新读取会话
+                              </button>
+                            </div>
+                          )}
+                          {ports.conversations.readHistoryPage && (
+                            <nav
+                              aria-label={t("会话分页", "Conversation pages")}
+                              className="flex items-center gap-3 py-2"
+                            >
+                              <button
+                                type="button"
+                                className="rounded-lg border border-[#2A384B] px-3 py-1 text-xs hover:bg-[#16233A] disabled:opacity-50"
+                                disabled={
+                                  historyPages?.scopeKey !== activeScopeKey ||
+                                  historyPages.cursors.length < 2
+                                }
+                                onClick={() =>
+                                  setHistoryPages(
+                                    (current) =>
+                                      current && {
+                                        ...current,
+                                        cursors: current.cursors.slice(0, -1),
+                                      },
+                                  )
+                                }
+                              >
+                                较早记录
+                              </button>
+                              <span>
+                                第{" "}
+                                {historyPages?.scopeKey === activeScopeKey
+                                  ? historyPages.cursors.length
+                                  : 1}{" "}
+                                页
+                              </span>
+                              <button
+                                type="button"
+                                className="rounded-lg border border-[#2A384B] px-3 py-1 text-xs hover:bg-[#16233A] disabled:opacity-50"
+                                disabled={
+                                  historyPage?.request !== historyRequest || !historyPage.nextCursor
+                                }
+                                onClick={() => {
+                                  const next =
+                                    historyPage?.request === historyRequest
+                                      ? historyPage.nextCursor
+                                      : null;
+                                  if (!next) return;
+                                  const cursors =
+                                    historyPages?.scopeKey === activeScopeKey
+                                      ? historyPages.cursors
+                                      : [undefined];
+                                  if (
+                                    cursors.some(
+                                      (cursor) => JSON.stringify(cursor) === JSON.stringify(next),
+                                    )
+                                  ) {
+                                    setHistoryError("会话分页未前进，请重新读取。");
+                                    return;
+                                  }
+                                  setHistoryPages({
+                                    scopeKey: activeScopeKey,
+                                    cursors: [...cursors, next],
+                                  });
+                                }}
+                              >
+                                后续记录
+                              </button>
+                            </nav>
+                          )}
+                        </>
+                      )
+                    }
                   />
                 </div>
               </div>

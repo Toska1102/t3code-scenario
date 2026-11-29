@@ -9,6 +9,7 @@ import {
 import { candidatePool } from "../../../../packages/workbench-core/src/workflow/members.ts";
 import type { DependencyEdge } from "../../../../packages/workbench-core/src/workflow/graph.ts";
 import { workflowEditorCss } from "./designTokens.ts";
+import "./dispatchDialog.css";
 import { translator, type Translate } from "../i18n/runtime";
 import {
   WorkflowEditorController,
@@ -547,7 +548,6 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
     const canvas = el("div", "wb-canvas");
     canvas.setAttribute("aria-label", t("工作流依赖图", "Workflow dependency graph"));
     canvas.toggleAttribute("data-readonly", state.draft.status === "confirmed");
-    canvas.append(el("div", "wb-canvas-grid-dim"));
     const scroll = el("div", "wb-canvas-scroll");
     canvas.append(scroll);
     const world = el("div", "wb-canvas-world");
@@ -583,28 +583,31 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
     world.style.transform = `scale(${state.zoom})`;
     stage.append(world);
     scroll.append(stage);
-    const center = (stepId: string) => {
+    const port = (stepId: string, side: "source" | "target") => {
       const step = nodeById.get(stepId)!;
       return {
-        x: (step.position.x - minX) * canvasColumnSpacing + canvasNodeWidth / 2,
+        x: (step.position.x - minX) * canvasColumnSpacing + (side === "source" ? canvasNodeWidth : 0),
         y: step.position.y - minY + canvasNodeHeight / 2,
       };
     };
 
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("class", "wb-edges");
+    svg.setAttribute("width", String(bounds.width));
+    svg.setAttribute("height", String(bounds.height));
     const canEdit = state.draft.status === "draft" && state.status === "idle";
     const selectedEdgeId = controller.selectedEdgeId();
     for (const step of state.draft.steps) {
       for (const dependency of step.dependsOn) {
         if (!nodeById.has(dependency)) continue;
-        const from = center(dependency);
-        const to = center(step.id);
+        const from = port(dependency, "source");
+        const to = port(step.id, "target");
         const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-        const bend = Math.max(60, Math.abs(to.x - from.x) / 2);
+        const end = to.x - 8;
+        const bend = Math.max(60, Math.abs(end - from.x) / 2);
         path.setAttribute(
           "d",
-          `M ${from.x} ${from.y} C ${from.x + bend} ${from.y}, ${to.x - bend} ${to.y}, ${to.x} ${to.y}`,
+          `M ${from.x} ${from.y} C ${from.x + bend} ${from.y}, ${end - bend} ${to.y}, ${end} ${to.y} M ${end - 10} ${to.y - 6} L ${end} ${to.y} L ${end - 10} ${to.y + 6}`,
         );
         path.setAttribute(
           "class",
@@ -682,10 +685,12 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
         "aria-label",
         t("连入「{step}」", "Connect to {step}", { step: step.title }),
       );
-      if (canEdit) {
-        target.addEventListener("pointerup", () => finishConnect(step.id));
-        node.append(target, source);
+      if (canEdit) target.addEventListener("pointerup", () => finishConnect(step.id));
+      else {
+        target.setAttribute("aria-hidden", "true");
+        source.setAttribute("aria-hidden", "true");
       }
+      node.append(target, source);
 
       if (canEdit)
         node.addEventListener("pointerdown", (event) => {
@@ -827,20 +832,23 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
     );
     grid.append(labeled("执行方式", mode));
 
-    const dependencies = el(
-      "div",
-      undefined,
-      step.dependsOn.length
-        ? step.dependsOn.map((id) => controller.stepTitle(id)).join("、")
-        : "无（起始步骤）",
+    const dependencies = el("div");
+    dependencies.append(
+      el("span", "wb-field-label", "依赖步骤"),
+      el(
+        "p",
+        "wb-step-dependencies",
+        step.dependsOn.length
+          ? step.dependsOn.map((id) => controller.stepTitle(id)).join("、")
+          : "无（起始步骤）",
+      ),
     );
-    dependencies.style.padding = "12px 0";
-    grid.append(labeled("依赖步骤", dependencies));
+    grid.append(dependencies);
     panel.append(grid);
 
     // 输入来源 (story 24): dispatch fields and upstream outputs, toggle to add/remove.
     const inputGrid = el("div", "wb-form-grid wb-step-io");
-    const inputSources = el("div");
+    const inputSources = el("div", "wb-input-sources");
     inputSources.append(el("div", "wb-field-label", "输入来源（勾选后缺失的须补齐）"));
     const stepById = new Map(state.draft.steps.map((candidate) => [candidate.id, candidate]));
     const upstreamIds = new Set<string>();
@@ -992,14 +1000,12 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
     isOn: () => boolean,
     onChange: (on: boolean) => void,
   ): HTMLElement {
-    const row = el("label", "wb-member-chip");
+    const row = el("label", "wb-input-source");
     const checkbox = el("input");
     checkbox.type = "checkbox";
     checkbox.checked = isOn();
-    checkbox.style.width = "16px";
     checkbox.addEventListener("change", () => onChange(checkbox.checked));
-    row.style.marginBottom = "8px";
-    row.append(checkbox, el("span", "wb-member-name", label));
+    row.append(checkbox, el("span", undefined, label));
     return row;
   }
 

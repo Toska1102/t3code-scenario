@@ -1,0 +1,58 @@
+.product-shell .product-dispatch-modal > header {
+  position: relative;
+  align-items: flex-start;
+  padding-inline-end: 32px;
+}
+
+.product-shell .product-dispatch-modal > header h2 {
+  line-height: 25px;
+}
+
+.product-shell .product-dispatch-modal > header button {
+  position: absolute;
+  inset-block-start: -10px;
+  inset-inline-end: -10px;
+  min-width: 32px;
+  min-height: 32px;
+  font-size: 22px;
+  font-weight: 400;
+  line-height: 1;
+}
+
+.product-shell .product-dispatch-modal fieldset {
+  gap: 15px;
+}
+
+.product-shell .product-dispatch-modal > .product-dispatch-tasks {
+  margin-top: 20px;
+  padding: 16px;
+  border: 1px solid var(--product-border);
+  border-radius: 12.5px;
+  background: #101a29;
+  overflow-wrap: anywhere;
+}
+
+.product-dispatch-modal > .product-dispatch-tasks h3:not(:first-child) {
+  margin-top: 16px;
+}
+
+.product-dispatch-modal > .product-dispatch-tasks ul {
+  margin-block: 8px;
+  padding-inline-start: 24px;
+}
+
+.product-dispatch-modal > .product-dispatch-tasks p + p {
+  margin-top: 8px;
+}
+
+.product-shell .product-dispatch-modal form footer .product-actions {
+  margin-inline-start: auto;
+}
+
+.product-shell .product-dispatch-modal form footer .product-button {
+  min-height: 50px;
+}
+
+.product-shell .product-dispatch-modal:has(> .product-dispatch-tasks) {
+  min-height: 0;
+}

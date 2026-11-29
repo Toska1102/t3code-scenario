@@ -21,6 +21,7 @@ export function ConversationPanel({
   onRetry,
   readOnly = false,
   rootConversation,
+  historyControls,
 }: {
   conversations: readonly ConversationDescriptor[];
   activeScopeKey: string;
@@ -32,6 +33,7 @@ export function ConversationPanel({
   onRetry: (scope: ConversationScope, messageId: string, text: string) => void;
   readOnly?: boolean;
   rootConversation?: ReactNode;
+  historyControls?: ReactNode;
 }) {
   const t = useCopy();
   const active =
@@ -43,9 +45,9 @@ export function ConversationPanel({
   const sending = store.isSending(active.scope);
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col">
-      <div className="flex items-center justify-between pt-4">
-        <div className="flex items-center gap-3">
+    <section className="task-conversations flex min-h-0 flex-1 flex-col">
+      <div className="task-conversations-header">
+        <div className="flex min-w-0 items-center gap-3">
           <h3 className="text-sm font-medium text-[#F3F4F7]">{t("会话", "Conversations")}</h3>
           <select
             aria-label={t("切换会话", "Switch conversation")}
@@ -70,8 +72,14 @@ export function ConversationPanel({
             ))}
           </select>
         </div>
-        <p className="text-xs text-[#9AA8BC]">切换任务时，进度、活动、评审与会话一起切换</p>
+        <p className="task-conversations-hint text-[#9AA8BC]">
+          {t(
+            "切换任务时，进度、活动、评审与会话一起切换",
+            "Switching tasks updates progress, activity, reviews, and conversations together.",
+          )}
+        </p>
       </div>
+      {historyControls}
       {rootConversation ?? (
         <>
           <ConversationMessages

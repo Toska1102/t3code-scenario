@@ -84,7 +84,7 @@ export function ActivityRail({
           </button>
         </div>
       ) : null}
-      <ol className="m-0 mt-2 flex-1 list-none overflow-auto px-5 pb-5">
+      <ol className="m-0 mt-2 shrink-0 list-none px-5 pb-5">
         {focusedActivities.length === 0 ? (
           <li className="pt-2 text-xs text-[#9AA8BC]">该步骤暂无活动</li>
         ) : null}
@@ -94,7 +94,7 @@ export function ActivityRail({
             <li key={activity.id} className="relative flex gap-3 py-3 pl-1">
               <span
                 className={cn(
-                  "mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full",
+                  "task-activity-dot h-2.5 w-2.5 shrink-0 rounded-full",
                   activity.kind === "conversation" ? "bg-cyan-300" : "bg-[#23272F]",
                 )}
               />
