@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
@@ -65,6 +66,7 @@ const setup = (
   reviews?: RuntimeReviews.WorkbenchRuntimeReviews["Service"],
   output?: Schema.Json,
   fileLayer?: Layer.Layer<WorkbenchFiles>,
+  agentOverrides?: Partial<WorkflowAgents["Service"]>,
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -92,6 +94,7 @@ const setup = (
           return { ending: "completed" as const, detail: "", reply, output: output ?? reply };
         }),
       interrupt: () => Effect.succeed("ended"),
+      ...agentOverrides,
     });
     const store = Context.get(
       yield* Layer.build(
@@ -144,6 +147,153 @@ const waitForQuestions = (
     ),
     Stream.runHead,
   );
+
+it.effect(
+  "rework stops pinned in-flight turns before replacement and retries interruption after restart",
+  () =>
+    Effect.gen(function* () {
+      const publishing = yield* Deferred.make<void>();
+      const independent = yield* Deferred.make<void>();
+      const stopped = yield* Deferred.make<void>();
+      const interruptAcknowledged = yield* Deferred.make<void>();
+      const confirmingStop = yield* Deferred.make<void>();
+      const replacementStarted = yield* Deferred.make<void>();
+      const finishIndependent = yield* Deferred.make<void>();
+      const interrupts: Array<Parameters<WorkflowAgents["Service"]["interrupt"]>[0]> = [];
+      let refuseStop = true;
+      let acknowledged = false;
+      const { starts, boot } = yield* setup(
+        false,
+        true,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        {
+          start: (request) =>
+            Effect.gen(function* () {
+              starts.push(request);
+              if (request.origin.step.endsWith("/attempt/2"))
+                yield* Deferred.succeed(replacementStarted, undefined);
+              return { threadId: request.key, turnId: request.key };
+            }),
+          result: (turn) =>
+            Effect.gen(function* () {
+              if (turn.turnId.includes("/step/publish/0")) {
+                yield* Deferred.succeed(publishing, undefined);
+                if (acknowledged) yield* Deferred.succeed(confirmingStop, undefined);
+                yield* Deferred.await(stopped);
+                return { ending: "stopped" as const, detail: "Returned for rework", reply: "" };
+              }
+              if (turn.turnId.includes("/step/independent/0")) {
+                yield* Deferred.succeed(independent, undefined);
+                yield* Deferred.await(finishIndependent);
+              }
+              return { ending: "completed" as const, detail: "", reply: "done", output: "done" };
+            }),
+          interrupt: (turn) =>
+            Effect.gen(function* () {
+              interrupts.push(turn);
+              if (refuseStop)
+                return yield* new WorkflowAgentError({ reason: "Provider stop unavailable" });
+              acknowledged = true;
+              yield* Deferred.succeed(interruptAcknowledged, undefined);
+              return "stopped" as const;
+            }),
+        },
+      );
+      const runId = yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          const execution = (id: string, dependsOn: Array<string> = []) => ({
+            id,
+            name: id,
+            brief: id,
+            dependsOn,
+            agentInstanceId: "local",
+            model: "test-model",
+          });
+          const started = yield* workflows.start(
+            workbenchExecutor.name,
+            new ExecutorPayload({
+              snapshot: snapshot({
+                steps: [
+                  execution("draft"),
+                  execution("publish", ["draft"]),
+                  execution("independent"),
+                ],
+                reviews: [
+                  { id: "editorial", title: "Editorial", stepId: "draft", dependsOn: ["draft"] },
+                ],
+              }),
+              input: {},
+            }),
+            { idempotencyKey: "in-flight-return" },
+          );
+          yield* Deferred.await(publishing);
+          yield* Deferred.await(independent);
+          yield* waitForQuestions(workflows, ["review/editorial"]);
+          yield* workflows.answer(started.runId, "review/editorial", {
+            choice: "return:draft",
+            reason: "Fix source",
+          });
+          const state = yield* workflows.waitFor(
+            started.runId,
+            (run) =>
+              run.status === "paused" ||
+              run.endedAt !== null ||
+              starts.some((entry) => entry.origin.step === "step/draft/attempt/2"),
+          );
+          assert.equal(state.status, "paused");
+          assert.equal(
+            starts.some((entry) => entry.origin.step.endsWith("/attempt/2")),
+            false,
+          );
+          assert.equal(interrupts.length, 1);
+          const original = starts.find((entry) => entry.origin.step === "step/publish")!;
+          assert.deepStrictEqual(interrupts[0], { threadId: original.key, turnId: original.key });
+          return started.runId;
+        }),
+      );
+      refuseStop = false;
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          yield* workflows.resume(runId);
+          yield* Deferred.await(interruptAcknowledged);
+          yield* Effect.raceFirst(
+            Deferred.await(confirmingStop),
+            Effect.andThen(
+              Deferred.await(replacementStarted),
+              Effect.sync(() => assert.fail("Replacement started before the pinned turn ended")),
+            ),
+          );
+          assert.equal(
+            starts.some((entry) => entry.origin.step.endsWith("/attempt/2")),
+            false,
+          );
+          yield* Deferred.succeed(stopped, undefined);
+          yield* waitForQuestions(workflows, ["review/editorial/attempt/2"]);
+          assert.equal(interrupts.length, 2);
+          assert.deepStrictEqual(interrupts[1], interrupts[0]);
+          assert.equal(
+            starts.filter((entry) => entry.origin.step === "step/independent").length,
+            1,
+          );
+          assert.equal(
+            starts.filter((entry) => entry.origin.step === "step/publish/attempt/2").length,
+            1,
+          );
+          yield* Deferred.succeed(finishIndependent, undefined);
+          yield* workflows.answer(runId, "review/editorial/attempt/2", { choice: "approve" });
+          assert.equal(
+            (yield* workflows.waitFor(runId, (run) => run.endedAt !== null)).status,
+            "completed",
+          );
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
 
 it.effect("mid-graph review approvals unlock only their own ready descendants", () =>
   Effect.gen(function* () {
@@ -520,14 +670,15 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect(
-  "structured delivery validates task-scoped material references and keeps verified file names",
-  () =>
+it.effect.each(["Report", ""])(
+  "structured delivery validates task-scoped file names with text %j",
+  (text) =>
     Effect.gen(function* () {
       const materialId = "wbmat-11111111-1111-4111-8111-111111111111";
       const reads: Array<Parameters<WorkbenchFiles["Service"]["read"]>[0]> = [];
       const files = Layer.mock(WorkbenchFiles)({
         maxUploadBytes: 1024,
+        capture: () => Effect.void,
         read: (request) =>
           Effect.sync(() => {
             reads.push(request);
@@ -549,7 +700,7 @@ it.effect(
         true,
         undefined,
         undefined,
-        { text: "Report", files: [{ materialId, name: "forged.txt" }] },
+        { text, files: [{ materialId, name: "forged.txt" }] },
         files,
       );
       yield* boot(
@@ -575,8 +726,8 @@ it.effect(
           );
           assert.equal(ended.status, "completed");
           assert.deepStrictEqual(ended.result, {
-            summary: "Report",
-            text: "Report",
+            summary: text || "verified.txt",
+            text,
             files: [{ materialId, name: "verified.txt" }],
           });
           assert.deepStrictEqual(reads, [
@@ -590,6 +741,174 @@ it.effect(
         }),
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "staged output files are captured before reviews and preserve historical attempts across restart",
+  () =>
+    Effect.gen(function* () {
+      const first = "wbmat-11111111-1111-4111-8111-111111111111";
+      const second = "wbmat-22222222-2222-4222-8222-222222222222";
+      const pinned = new Set<string>();
+      const completedWithFiles = yield* Deferred.make<boolean>();
+      const captures: Array<Parameters<WorkbenchFiles["Service"]["capture"]>[0]> = [];
+      const reviews = RuntimeReviews.make(
+        createWorkbenchReviewService({ store: createWorkbenchReviewMemoryStore() }),
+        Effect.succeed([]),
+      );
+      const bridge = {
+        ...reviews,
+        complete: (taskId: string, stepId: string, attempt: number) =>
+          Effect.andThen(
+            Deferred.succeed(completedWithFiles, pinned.has(attempt === 1 ? first : second)),
+            Effect.andThen(
+              Effect.sync(() => assert.equal(pinned.has(attempt === 1 ? first : second), true)),
+              reviews.complete(taskId, stepId, attempt),
+            ),
+          ),
+      };
+      const files = Layer.mock(WorkbenchFiles)({
+        maxUploadBytes: 1024,
+        read: (request) =>
+          Effect.gen(function* () {
+            if (request.taskId !== undefined && !pinned.has(request.materialId))
+              return yield* new WorkbenchFilesError({ code: "not_found", message: "Not captured" });
+            return {
+              materialId: request.materialId,
+              scope: { kind: "project" as const, projectId: "project-1" },
+              name: "verified.txt",
+              mimeType: "text/plain",
+              sizeBytes: 6,
+              digest: "digest",
+              stagedAt: "2026-11-29T00:00:00Z",
+              absolutePath: "/tmp/verified.txt",
+              bytes: new Uint8Array(6),
+            };
+          }),
+        capture: (request) =>
+          Effect.sync(() => {
+            captures.push(request);
+            for (const materialId of request.materialIds) pinned.add(materialId);
+          }),
+      });
+      const { starts, boot } = yield* setup(false, true, undefined, bridge, undefined, files, {
+        result: (turn) =>
+          Effect.succeed({
+            ending: "completed",
+            detail: "",
+            reply: "Report",
+            output: {
+              text: "Report",
+              files: [{ materialId: turn.turnId.includes("/attempt/2/") ? second : first }],
+            },
+          }),
+      });
+      const runId = yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          const started = yield* workflows.start(
+            workbenchExecutor.name,
+            new ExecutorPayload({
+              snapshot: snapshot({
+                review: {
+                  title: "Approve",
+                  stepId: "draft",
+                  reviewerId: "reviewer",
+                  ownerNodeId: "owner",
+                },
+              }),
+              input: { topic: "Report" },
+              materials: {
+                taskId: "file-review",
+                projectId: "project-1",
+                ownerId: "actor",
+                materialIds: [],
+              },
+            }),
+            { idempotencyKey: "file-review" },
+          );
+          const capturedBeforeComplete = yield* Effect.raceFirst(
+            Deferred.await(completedWithFiles),
+            workflows
+              .waitFor(started.runId, (run) => run.status === "paused" || run.endedAt !== null)
+              .pipe(Effect.map((run) => assert.fail(run.detail ?? run.status))),
+          );
+          assert.equal(capturedBeforeComplete, true);
+          yield* waitForQuestions(workflows, ["review/draft"]);
+          assert.deepStrictEqual([...pinned], [first]);
+          yield* Effect.sync(() =>
+            reviews.service.decideReview(
+              {
+                taskId: "file-review",
+                stepId: "review/draft",
+                attempt: 1,
+                decision: "return",
+                returnToStepId: "draft",
+                reason: "Update file",
+              },
+              { actorId: "reviewer" },
+            ),
+          );
+          yield* workflows.answer(started.runId, "review/draft", {
+            choice: "return:draft",
+            reason: "Update file",
+          });
+          yield* waitForQuestions(workflows, ["review/draft/attempt/2"]);
+          assert.deepStrictEqual([...pinned], [first, second]);
+          return started.runId;
+        }),
+      );
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          yield* waitForQuestions(workflows, ["review/draft/attempt/2"]);
+          yield* Effect.sync(() =>
+            reviews.service.decideReview(
+              { taskId: "file-review", stepId: "review/draft", attempt: 2, decision: "approve" },
+              { actorId: "reviewer" },
+            ),
+          );
+          yield* workflows.answer(runId, "review/draft/attempt/2", { choice: "approve" });
+          const ended = yield* workflows.waitFor(runId, (run) => run.endedAt !== null);
+          assert.equal(ended.status, "completed");
+          assert.deepStrictEqual(ended.result, {
+            summary: "Report",
+            text: "Report",
+            files: [{ materialId: second, name: "verified.txt" }],
+          });
+          assert.deepStrictEqual([...pinned], [first, second]);
+          assert.equal(starts.length, 2);
+          assert.ok(captures.length >= 2);
+          for (const capture of captures) {
+            assert.equal(capture.taskId, "file-review");
+            assert.equal(capture.projectId, "project-1");
+            assert.deepStrictEqual(capture.actor, { kind: "workbench-admin", userId: "actor" });
+          }
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect.each(["", " \n\t "])("empty final output %j cannot complete delivery", (output) =>
+  Effect.gen(function* () {
+    const { boot } = yield* setup(false, true, undefined, undefined, output);
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const started = yield* workflows.start(
+          workbenchExecutor.name,
+          new ExecutorPayload({ snapshot: snapshot(), input: { topic: "Report" } }),
+          { idempotencyKey: "empty-output" },
+        );
+        const ended = yield* workflows.waitFor(
+          started.runId,
+          (run) => run.endedAt !== null || run.status === "paused",
+        );
+        assert.equal(ended.status, "stopped");
+        assert.isNull(ended.result);
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
 it.effect("structured delivery fails closed on inaccessible file references", () =>

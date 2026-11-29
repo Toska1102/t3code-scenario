@@ -3,6 +3,7 @@
 // the executor never sees the business workflow's code, only validated data. A change to how
 // tasks execute is a new version registered beside this one, never an edit here.
 import * as Effect from "effect/Effect";
+import * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as Exit from "effect/Exit";
@@ -14,10 +15,18 @@ import type { WorkbenchDispatchStore } from "../workbench/WorkbenchDispatchStore
 import type { WorkbenchRuntimeReviews } from "../workbench/WorkbenchRuntimeReviews.ts";
 import { WorkbenchFiles } from "../workbench/files/WorkbenchFiles.ts";
 import * as Workflows from "./Workflows.ts";
-import { WorkflowAgentError, WorkflowAgents } from "./WorkflowAgents.ts";
+import { AgentTurn, WorkflowAgentError, WorkflowAgents } from "./WorkflowAgents.ts";
+import { KeyValues } from "./stepServices.ts";
 
 import { agent, ask } from "./workflowAgent.ts";
-import { RunContext, stop, workflow, type InRun, type WorkflowStop } from "./workflow.ts";
+import {
+  RunContext,
+  journaled,
+  stop,
+  workflow,
+  type InRun,
+  type WorkflowStop,
+} from "./workflow.ts";
 import {
   DispatchInput,
   ExecutionSnapshot,
@@ -307,6 +316,18 @@ const verifiedOutput = Effect.fn("workbenchExecutor.verifiedOutput")(function* (
       return { materialId: material.materialId, name: material.name };
     }),
   );
+  if (verified.length > 0) {
+    if (materials === undefined || Option.isNone(files))
+      return yield* stop("File output requires the trusted task material service.");
+    yield* files.value
+      .capture({
+        projectId: materials.projectId,
+        taskId: materials.taskId,
+        actor: { kind: "workbench-admin", userId: materials.ownerId },
+        materialIds: [...new Set(verified.map((reference) => reference.materialId))],
+      })
+      .pipe(Effect.catch(() => stop("The output files could not be captured for review.")));
+  }
   return { text: value.text, files: verified };
 });
 
@@ -339,8 +360,13 @@ export const makeWorkbenchExecutor = (
       asks: { review: "Review" },
     },
     Effect.fn("workbenchExecutor")(function* (payload) {
+      const context = yield* RunContext;
+      const keyValues = Context.get(context.forStep("workbench"), KeyValues);
+      const agents = yield* WorkflowAgents;
+      const attemptKey = (name: string) => `workbench/executor/${context.runId}/${name}`;
+      const encodeTurn = Schema.encodeEffect(Schema.fromJsonString(AgentTurn));
+      const decodeTurn = Schema.decodeUnknownEffect(Schema.fromJsonString(AgentTurn));
       if (authorize !== undefined) {
-        const context = yield* RunContext;
         const run = yield* context.store.run(context.runId);
         if (run === undefined || run.parent_run_id !== null)
           return yield* stop("Unregistered workbench execution.");
@@ -388,6 +414,9 @@ export const makeWorkbenchExecutor = (
         attempt: number,
       ): Effect.fn.Return<NodeResult, WorkflowStop, InRun> {
         if (node.kind === "execution") {
+          const name = attemptName("step", node.id, attempt);
+          if ((yield* keyValues.get(`${attemptKey(name)}/invalidated`)) !== undefined)
+            return { kind: "invalidated" };
           const values = { ...input };
           for (const upstream of node.dependsOn) {
             const output = outputs.get(upstream)!;
@@ -400,6 +429,20 @@ export const makeWorkbenchExecutor = (
             payload.materials,
             attempt,
             feedback.get(node.id),
+          ).pipe(
+            Effect.provideService(WorkflowAgents, {
+              ...agents,
+              start: (request) =>
+                agents.start(request).pipe(
+                  Effect.tap((turn) =>
+                    encodeTurn(turn).pipe(
+                      Effect.flatMap((value) => keyValues.set(`${attemptKey(name)}/turn`, value)),
+                      Effect.orDie,
+                    ),
+                  ),
+                  Effect.uninterruptible,
+                ),
+            }),
           );
           const output = yield* verifiedOutput(result.value, payload.materials, fileService);
           if (businessReview !== undefined)
@@ -550,6 +593,36 @@ export const makeWorkbenchExecutor = (
         const affected = new Set([result.target]);
         for (const node of ordered)
           if (node.dependsOn.some((upstream) => affected.has(upstream))) affected.add(node.id);
+        for (const node of ordered) {
+          if (node.kind !== "execution" || !affected.has(node.id) || outputs.has(node.id)) continue;
+          const name = attemptName("step", node.id, attempts.get(node.id) ?? 1);
+          yield* keyValues.set(`${attemptKey(name)}/invalidated`, "true");
+        }
+        for (const id of affected) {
+          const fiber = running.get(id);
+          if (fiber !== undefined) yield* Fiber.interrupt(fiber);
+          running.delete(id);
+        }
+        for (const node of ordered) {
+          if (node.kind !== "execution" || !affected.has(node.id) || outputs.has(node.id)) continue;
+          const name = attemptName("step", node.id, attempts.get(node.id) ?? 1);
+          const pinned = yield* keyValues.get(`${attemptKey(name)}/turn`);
+          if (pinned === undefined) continue;
+          const turn = yield* decodeTurn(pinned).pipe(Effect.orDie);
+          yield* journaled(
+            context,
+            name,
+            `workbench/${name}/rework/stop`,
+            Schema.Void,
+            agents
+              .interrupt({
+                threadId: turn.threadId,
+                turnId: turn.turnId,
+                ...(turn.environment === undefined ? {} : { environment: turn.environment }),
+              })
+              .pipe(Effect.andThen(agents.result(turn)), Effect.asVoid),
+          ).pipe(Effect.orDie);
+        }
         for (const id of affected) {
           const previous = outputs.get(id);
           feedback.set(id, {
@@ -560,24 +633,19 @@ export const makeWorkbenchExecutor = (
           suspended.delete(id);
           attempts.set(id, (attempts.get(id) ?? 1) + 1);
         }
-        for (const id of affected) {
-          const fiber = running.get(id);
-          if (fiber !== undefined) yield* Fiber.interrupt(fiber);
-          running.delete(id);
-        }
       }
       const sinkIds = nodes
         .filter((node) => !nodes.some((other) => other.dependsOn.includes(node.id)))
         .map((node) => node.id);
       const { text, files } = mergeOutputs(sinkIds);
       if (files.length > 20) return yield* stop("The formal result has too many files.");
+      if (!text.trim() && files.length === 0)
+        return yield* stop("The workflow produced no formal result.");
       const summary =
         text
           .trim()
           .split(/\r?\n\s*\r?\n/)[0]
-          ?.trim() ||
-        files.map((file) => file.name ?? file.materialId).join(", ") ||
-        snapshot.workflowVersionId;
+          ?.trim() || files.map((file) => file.name ?? file.materialId).join(", ");
       return new ExecutorOutcome({
         summary: summary.slice(0, 2000),
         text,

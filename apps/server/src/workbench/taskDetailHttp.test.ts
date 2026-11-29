@@ -499,9 +499,7 @@ it.effect(
         const savedRecord = yield* decodeTask(
           before.find((row) => row.key === "workbench/task/task-025")?.value,
         );
-        const saveTask = (key: string, value: unknown) =>
-          seed(key, WorkflowStore.jsonValue(JSON.stringify(value)));
-        yield* saveTask("workbench/task/foreign-task", {
+        yield* seed("workbench/task/foreign-task", {
           ...savedRecord,
           taskId: "foreign-task",
           projectId: "project-b",
@@ -520,7 +518,7 @@ it.effect(
         const initialResult = yield* get("project-a", "/execution/result");
         expect(yield* Effect.promise(() => initialResult.json())).toBeNull();
         yield* store.runEnded("run-025", "completed", null, null);
-        yield* saveTask("workbench/task/task-025", {
+        yield* seed("workbench/task/task-025", {
           ...savedRecord,
           status: "completed",
         });
@@ -547,18 +545,18 @@ it.effect(
           idempotencyKey: "foreign-dispatch",
           input: {},
         });
-        yield* saveTask("workbench/task/task-025", { ...savedRecord, runId: "foreign-run" });
+        yield* seed("workbench/task/task-025", { ...savedRecord, runId: "foreign-run" });
         expect((yield* get("project-a")).status).toBe(503);
         expect((yield* get("project-a", "/messages?kind=step-thread&stepId=draft")).status).toBe(
           503,
         );
-        yield* saveTask("workbench/task/task-025", savedRecord);
+        yield* seed("workbench/task/task-025", savedRecord);
         yield* seed("workbench/result/task-025", {
           ...formalResult,
           taskId: "foreign-task",
         });
         expect((yield* get("project-a", "/execution/result")).status).toBe(503);
-        yield* saveTask("workbench/task/task-025", {
+        yield* seed("workbench/task/task-025", {
           ...savedRecord,
           snapshot: { ...savedRecord.snapshot, workflowVersionId: "wrong-version" },
         });
