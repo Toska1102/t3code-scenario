@@ -84,7 +84,9 @@ export function MaterialsPanel(props: {
     <section
       aria-label={t("{label}列表", "{label} list", { label })}
       className="flex flex-col gap-2"
-      data-empty={props.renderPicker && !state.items.length && !state.lastError ? "true" : undefined}
+      data-empty={
+        props.renderPicker && !state.items.length && !state.lastError ? "true" : undefined
+      }
     >
       {!props.renderPicker && picker}
       <div role="status" aria-live="polite" id={errorId}>

@@ -474,11 +474,7 @@ function ScopedRootComposer({
         <a className="product-button" href={routeHref({ page: "settings", projectId: project.id })}>
           {t("项目设置", "Project settings")}
         </a>
-        <button
-          className="product-button product-primary"
-          type="submit"
-          disabled={submitDisabled}
-        >
+        <button className="product-button product-primary" type="submit" disabled={submitDisabled}>
           {submitStatus ?? (taskId ? sendLabel : t("交给根节点", "Submit to the root agent"))}
         </button>
       </footer>

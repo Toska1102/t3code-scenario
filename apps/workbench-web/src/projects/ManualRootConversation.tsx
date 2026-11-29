@@ -57,8 +57,7 @@ export function ManualRootConversation({
           value?.conversation.map((entry) => ({
             ...entry,
             status: "sent" as const,
-            author:
-              entry.role === "user" ? entry.actorId : t("团队根节点", "Team root agent"),
+            author: entry.role === "user" ? entry.actorId : t("团队根节点", "Team root agent"),
             materials: entry.materialIds?.length ? (
               <GoalMaterialLinks
                 projectId={project.id}

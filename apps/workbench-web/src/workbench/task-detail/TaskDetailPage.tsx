@@ -470,7 +470,11 @@ export function TaskDetailPage({
           {(onOpenOrganization || (!showNavigation && onOpenProjectSettings)) && (
             <div className="flex flex-wrap gap-x-4 lg:hidden">
               {onOpenOrganization && (
-                <button type="button" className="task-project-settings" onClick={onOpenOrganization}>
+                <button
+                  type="button"
+                  className="task-project-settings"
+                  onClick={onOpenOrganization}
+                >
                   {t("组织架构", "Organization")}
                 </button>
               )}

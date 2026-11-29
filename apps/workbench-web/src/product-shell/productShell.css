@@ -693,17 +693,7 @@ body {
   width: 16px;
   height: 16px;
   background: currentColor;
-  clip-path: polygon(
-    100% 50%,
-    55% 95%,
-    46% 86%,
-    76% 56%,
-    0 56%,
-    0 44%,
-    76% 44%,
-    46% 14%,
-    55% 5%
-  );
+  clip-path: polygon(100% 50%, 55% 95%, 46% 86%, 76% 56%, 0 56%, 0 44%, 76% 44%, 46% 14%, 55% 5%);
 }
 .product-project-detail .root-goal-materials {
   margin-bottom: 4px;
