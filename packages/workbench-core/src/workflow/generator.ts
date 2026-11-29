@@ -7,6 +7,7 @@ import {
   type WorkflowStepConfig,
   type WorkflowStepMode,
 } from "../../../workbench-contracts/src/workflow/types.ts";
+import { stepIdentityProblem } from "./graph.ts";
 import type { CoveragePreview } from "./members.ts";
 
 export interface WorkflowGenerationRequest {
@@ -147,6 +148,8 @@ export function parseGeneratedSteps(
       });
     }
   }
+  const invalidId = stepIdentityProblem(steps);
+  if (invalidId) problems.push(invalidId);
   if (problems.length) return { ok: false, problems };
   return { ok: true, value: steps };
 }

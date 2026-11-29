@@ -176,6 +176,7 @@ export type WorkflowProblemCode =
   | "step.output.required"
   | "graph.cycle"
   | "graph.danglingDependency"
+  | "graph.invalidStepId"
   | "graph.duplicateEdge"
   | "graph.selfEdge"
   | "generator.output.invalid"

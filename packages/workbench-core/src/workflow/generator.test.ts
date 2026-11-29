@@ -76,6 +76,13 @@ describe("structured model-output adapter", () => {
     if (result.ok) expect(result.value[0]?.title).toBe("明确岗位审核标准");
   });
 
+  it("rejects repeated generated step IDs", () => {
+    expect(parseGeneratedSteps([...validOutput, ...validOutput], draft, graph)).toMatchObject({
+      ok: false,
+      problems: [{ code: "graph.invalidStepId" }],
+    });
+  });
+
   it("rejects output that is not a JSON array of objects without throwing", async () => {
     for (const raw of [null, "steps", {}, [42], [[]]]) {
       const result = parseGeneratedSteps(raw, draft, graph);

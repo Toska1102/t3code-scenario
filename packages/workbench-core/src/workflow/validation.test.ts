@@ -105,6 +105,9 @@ describe("confirm validation", () => {
 
   it("passes a complete workflow with no problems", () => {
     expect(confirmProblems(draft(), graph)).toEqual([]);
+    expect(confirmProblems(draft({}, [step({}), step({})]), graph)).toContainEqual(
+      expect.objectContaining({ code: "graph.invalidStepId" }),
+    );
   });
 
   it("confirms without any runtime condition: offline agents, absent materials or a missing directory never block (D01)", () => {

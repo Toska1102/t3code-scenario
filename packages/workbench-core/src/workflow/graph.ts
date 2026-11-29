@@ -38,8 +38,24 @@ function transitiveDependents(steps: WorkflowStep[], stepId: string): string[] {
   return [...seen];
 }
 
-/** Structural problems only: cycles, dangling and duplicated dependency edges. */
+export function stepIdentityProblem(steps: WorkflowStep[]): WorkflowProblem | undefined {
+  const seen = new Set<string>();
+  for (const { id } of steps) {
+    if (!id.trim() || seen.has(id)) {
+      return {
+        code: "graph.invalidStepId",
+        target: { kind: "step", id },
+        message: "步骤标识不能为空或重复。",
+      };
+    }
+    seen.add(id);
+  }
+  return undefined;
+}
+
 export function findGraphProblems(steps: WorkflowStep[]): WorkflowProblem[] {
+  const invalidId = stepIdentityProblem(steps);
+  if (invalidId) return [invalidId];
   const problems: WorkflowProblem[] = [];
   const byId = new Map(steps.map((step) => [step.id, step]));
   const seenEdges = new Set<string>();

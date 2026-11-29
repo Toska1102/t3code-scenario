@@ -1164,6 +1164,8 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
         });
       case "workflow.steps.empty":
         return t("请添加执行步骤。", "Add an execution step.");
+      case "graph.invalidStepId":
+        return t("步骤标识不能为空或重复。", "Each step needs a unique, nonempty ID.");
       case "graph.duplicateEdge":
         return t("「{step}」存在重复依赖连线。", "{step} has duplicate dependencies.", {
           step: name,
