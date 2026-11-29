@@ -344,6 +344,7 @@ export function createWorkbenchMaterialStore(input: {
           connection
             .prepare("INSERT OR IGNORE INTO material_pins VALUES (?, ?, ?)")
             .run(input.scope.projectId, input.taskId, materialId);
+          this.readForTask({ ...input, materialId });
         }
       });
     },

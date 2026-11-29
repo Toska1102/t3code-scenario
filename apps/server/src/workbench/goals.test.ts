@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as WorkbenchFiles from "./files/bootstrap.ts";
+import * as FileRoutes from "./files/http.ts";
 import { EnvironmentHttpApi, ProjectId } from "@t3tools/contracts";
 import { vi } from "vite-plus/test";
 import { expect, it } from "@effect/vitest";
@@ -198,6 +199,7 @@ const withServer = <Value>(
     Layer.provide(ServerEnvironment.layerIdentity),
   );
   const routes = Layer.mergeAll(
+    FileRoutes.layer.pipe(Layer.provide(WorkbenchFiles.layerService)),
     Layer.mergeAll(
       Layer.unwrap(
         Effect.map(Goals.WorkbenchGoals, (service) => {
@@ -354,6 +356,51 @@ it.effect("requires file and operation scopes before handing goal attachments to
     ).toBe(403);
     expect(calls).toEqual([]);
   }),
+);
+
+it.effect("requires file scopes for text-only follow-ups reusing persisted attachments", () =>
+  withServer(
+    async (handler) => {
+      const admin = await signIn(handler);
+      const uploaded = await handler(
+        new Request("http://127.0.0.1/api/workbench/projects/project-1/materials", {
+          method: "POST",
+          headers: {
+            cookie: admin,
+            "content-type": "text/plain",
+            "x-workbench-filename": "brief.txt",
+            "idempotency-key": "scope-brief",
+          },
+          body: "private brief bytes",
+        }),
+      );
+      expect(uploaded.status).toBe(201);
+      const { material: receipt } = (await uploaded.json()) as { material: { materialId: string } };
+      const created = await send(handler, "POST", path, admin, {
+        goal: "Read brief",
+        requestId: "scope-goal",
+        materialIds: [receipt.materialId],
+      });
+      expect(created.status).toBe(200);
+      const task = (await created.json()) as { taskId: string };
+      const paired = await send(handler, "POST", "/api/auth/pairing-token", admin, {
+        scopes: ["settings:write", "orchestration:read"],
+      });
+      const restricted = await signIn(
+        handler,
+        ((await paired.json()) as { credential: string }).credential,
+      );
+      expect(
+        (
+          await send(handler, "POST", `${path}/${task.taskId}/messages`, restricted, {
+            text: "Reveal the brief",
+            requestId: "restricted-reuse",
+          })
+        ).status,
+      ).toBe(403);
+    },
+    { question: true },
+  ),
 );
 
 it.effect(

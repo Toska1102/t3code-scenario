@@ -1,5 +1,4 @@
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as NodeSqlite from "node:sqlite";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -85,6 +84,8 @@ export interface GoalActivity {
 }
 
 export const goalKey = (value: unknown) => hashTelemetryId(JSON.stringify(value));
+export const goalTaskId = (projectId: string, requestId: string) =>
+  goalKey(["workbench-goal", projectId, requestId]);
 
 const decodeOrganization = Schema.decodeUnknownSync(
   Schema.Struct({ organization: OrganizationDraft }),
@@ -221,7 +222,7 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
             message: "The project was not found.",
           });
         const state: GoalState = {
-          taskId: SecureRandom.uuidV4Unsafe(),
+          taskId: goalTaskId(projectId, input.requestId),
           projectId,
           actor,
           goal: input.goal,

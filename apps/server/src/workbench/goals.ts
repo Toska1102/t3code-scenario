@@ -90,8 +90,10 @@ const message = Effect.gen(function* () {
   const { subject } = yield* WorkbenchActor.WorkbenchActor;
   const { projectId, taskId } = yield* HttpRouter.params;
   const input = yield* body(SendWorkbenchGoalMessage);
-  yield* authorizeMaterials(input.materialIds);
-  return json(yield* (yield* WorkbenchGoals).message(projectId!, taskId!, subject, input));
+  const goals = yield* WorkbenchGoals;
+  const task = yield* goals.get(projectId!, taskId!);
+  yield* authorizeMaterials([...(task.materialIds ?? []), ...(input.materialIds ?? [])]);
+  return json(yield* goals.message(projectId!, taskId!, subject, input));
 }).pipe(Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }));
 
 export const layer = Layer.mergeAll(

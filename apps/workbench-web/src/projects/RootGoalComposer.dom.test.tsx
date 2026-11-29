@@ -141,13 +141,17 @@ it("keeps valid uploads after validation rejection and clears them only after an
 it("does not submit an upload in flight or more than twenty selected receipts", async () => {
   sessionStorage.clear();
   let finishUpload!: (response: Response) => void;
-  const firstUpload = new Promise<Response>((resolve) => { finishUpload = resolve; });
+  const firstUpload = new Promise<Response>((resolve) => {
+    finishUpload = resolve;
+  });
   let uploads = 0;
   const submissions: Record<string, unknown>[] = [];
   using fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     if (String(input).endsWith("/materials")) {
       uploads += 1;
-      return uploads === 1 ? firstUpload : Response.json({ material: { materialId: `wbmat-${uploads}` } });
+      return uploads === 1
+        ? firstUpload
+        : Response.json({ material: { materialId: `wbmat-${uploads}` } });
     }
     submissions.push(JSON.parse(String(init?.body)));
     return Response.json({ taskId: "new-task" });
@@ -155,7 +159,10 @@ it("does not submit an upload in flight or more than twenty selected receipts", 
   await using screen = await renderDom(<RootGoalComposer project={project} />);
   await act(() => {
     const textarea = screen.container.querySelector("textarea")!;
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(textarea, "检查全部附件");
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
+      textarea,
+      "检查全部附件",
+    );
     textarea.dispatchEvent(new Event("input", { bubbles: true }));
   });
   await selectFile(screen.container, "first.txt");
@@ -166,17 +173,28 @@ it("does not submit an upload in flight or more than twenty selected receipts", 
   await act(() => {
     Object.defineProperty(picker, "files", {
       configurable: true,
-      value: Array.from({ length: 20 }, (_, index) => new File(["证据"], `evidence-${index}.txt`, { type: "text/plain" })),
+      value: Array.from(
+        { length: 20 },
+        (_, index) => new File(["证据"], `evidence-${index}.txt`, { type: "text/plain" }),
+      ),
     });
     picker.dispatchEvent(new Event("change", { bubbles: true }));
   });
   await vi.waitFor(() => expect(screen.container.textContent).toContain("每次最多附上 20 个文件"));
   expect(uploads).toBe(20);
-  expect(screen.container.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
-  await act(() => screen.container.querySelector<HTMLButtonElement>('[aria-label="移除 evidence-19.txt"]')!.click());
+  expect(screen.container.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(
+    true,
+  );
+  await act(() =>
+    screen.container
+      .querySelector<HTMLButtonElement>('[aria-label="移除 evidence-19.txt"]')!
+      .click(),
+  );
   await act(() => screen.container.querySelector("form")!.requestSubmit());
   await vi.waitFor(() => expect(submissions).toHaveLength(1));
-  expect(submissions[0]!.materialIds).toEqual(Array.from({ length: 20 }, (_, index) => `wbmat-${index + 1}`));
+  expect(submissions[0]!.materialIds).toEqual(
+    Array.from({ length: 20 }, (_, index) => `wbmat-${index + 1}`),
+  );
   window.history.replaceState({}, "", "/");
   sessionStorage.clear();
 });

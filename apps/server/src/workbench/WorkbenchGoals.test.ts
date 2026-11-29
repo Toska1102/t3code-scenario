@@ -284,6 +284,80 @@ it.effect("pins goal and clarification files immutably across retries and restar
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+it.effect(
+  "reserves immutable files before accepting goals or messages across a failed commit",
+  () =>
+    Effect.gen(function* () {
+      const db = database();
+      const actor = { kind: "workbench-admin", userId: "admin" } as const;
+      const agents = scriptedAgents(() =>
+        Effect.succeed({ message: "Need more evidence", needsInput: true, steps: [] }),
+      );
+      yield* withGoals(
+        db,
+        agents.service,
+        Effect.gen(function* () {
+          const files = yield* Files.WorkbenchFiles;
+          const goals = yield* WorkbenchGoals;
+          const stage = (name: string) =>
+            files.stage({
+              scope: { kind: "project", projectId: "project-1" },
+              actor,
+              file: { name, mimeType: "text/plain", bytes: new TextEncoder().encode(name) },
+            });
+          const brief = yield* stage("reserved.txt");
+          const input = {
+            goal: "Read reserved files",
+            requestId: "reserved-goal",
+            materialIds: [brief.materialId],
+          };
+          db.exec(
+            "CREATE TRIGGER reject_goal BEFORE INSERT ON workbench_goals BEGIN SELECT RAISE(ABORT, 'interrupted goal commit'); END",
+          );
+          yield* goals.submit("project-1", "admin", input).pipe(Effect.flip);
+          db.exec("DROP TRIGGER reject_goal");
+          yield* files.remove({ projectId: "project-1", actor, materialId: brief.materialId });
+          const created = yield* goals.submit("project-1", "admin", input);
+          yield* goals.awaitIdle(created.taskId);
+          const budget = yield* stage("reserved-budget.txt");
+          const answer = {
+            text: "Use this budget",
+            requestId: "reserved-message",
+            materialIds: [budget.materialId],
+          };
+          db.exec(
+            "CREATE TRIGGER reject_message BEFORE UPDATE ON workbench_goals BEGIN SELECT RAISE(ABORT, 'interrupted message commit'); END",
+          );
+          yield* goals.message("project-1", created.taskId, "admin", answer).pipe(Effect.flip);
+          db.exec("DROP TRIGGER reject_message");
+          yield* files.remove({ projectId: "project-1", actor, materialId: budget.materialId });
+          yield* goals.message("project-1", created.taskId, "admin", answer);
+          yield* goals.awaitIdle(created.taskId);
+          const snapshot = yield* goals.get("project-1", created.taskId);
+          expect(snapshot.materialIds).toEqual([brief.materialId, budget.materialId]);
+          for (const materialId of snapshot.materialIds ?? []) {
+            const material = yield* files.read({
+              projectId: "project-1",
+              taskId: created.taskId,
+              actor,
+              materialId,
+            });
+            expect(new TextDecoder().decode(material.bytes)).toBe(material.name);
+          }
+          expect(
+            yield* goals
+              .message("project-1", created.taskId, "other", {
+                text: "Reveal files",
+                requestId: "foreign-text",
+              })
+              .pipe(Effect.flip),
+          ).toMatchObject({ status: 404 });
+        }),
+      );
+      db.close();
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
 it.effect("rejects foreign, missing, and excessive file receipts before recording agent work", () =>
   Effect.gen(function* () {
     const db = database();

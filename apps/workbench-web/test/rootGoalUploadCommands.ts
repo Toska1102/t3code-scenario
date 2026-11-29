@@ -1,12 +1,15 @@
 import type { BrowserCommandContext } from "vite-plus/test/node";
 
-import type { RootGoalHttpRequest } from "./rootGoalUploadProtocol";
+import type { Project } from "../src/projects/productClient";
+import type { RootGoalAgentDelivery, RootGoalHttpRequest } from "./rootGoalUploadProtocol";
 
-type Harness = Awaited<
-  ReturnType<
-    typeof import("../../server/src/workbench/testUtils/rootGoalUploadHarness").createRootGoalUploadHarness
-  >
->;
+interface Harness {
+  project: Project;
+  cookie: string;
+  handler: (request: Request) => Promise<Response>;
+  readAgentBytes: () => Promise<RootGoalAgentDelivery[]>;
+  dispose: () => Promise<void>;
+}
 
 const harnesses = new Map<string, Harness>();
 
@@ -19,9 +22,9 @@ function harnessFor(context: BrowserCommandContext) {
 export const rootGoalUploadCommands = {
   async startRootGoalUploadHarness(context: BrowserCommandContext) {
     if (harnesses.has(context.sessionId)) throw new Error("Root goal harness already started.");
-    const { createRootGoalUploadHarness } = await import(
-      "../../server/src/workbench/testUtils/rootGoalUploadHarness"
-    );
+    const { createRootGoalUploadHarness } = await context.project.import<{
+      createRootGoalUploadHarness: () => Promise<Harness>;
+    }>(`${context.project.config.root}/../server/src/workbench/testUtils/rootGoalUploadHarness.ts`);
     const harness = await createRootGoalUploadHarness();
     harnesses.set(context.sessionId, harness);
     return harness.project;

@@ -79,6 +79,9 @@ export class WorkbenchFiles extends Context.Service<
     readonly capture: (
       input: ScopeRequest & { readonly taskId: string; readonly materialIds: readonly string[] },
     ) => Effect.Effect<void, WorkbenchFilesError>;
+    readonly reserve: (
+      input: ScopeRequest & { readonly taskId: string; readonly materialIds: readonly string[] },
+    ) => Effect.Effect<void, WorkbenchFilesError>;
     readonly handoff: (
       input: ScopeRequest & {
         readonly taskId: string;
@@ -210,6 +213,15 @@ export const layerAt = (config: {
         return { receipt: outcome.receipt, committed };
       });
 
+      const pin = (
+        input: ScopeRequest & { readonly taskId: string; readonly materialIds: readonly string[] },
+      ) =>
+        input.materialIds.length > 20
+          ? Effect.fail(new WorkbenchFilesError({ code: "invalid", message: "材料数量超过上限。" }))
+          : attempt(() =>
+              materials.pin({ ...input, scope: { kind: "project", projectId: input.projectId } }),
+            );
+
       return WorkbenchFiles.of({
         maxUploadBytes: materials.limits.maxMaterialBytes,
         stage: Effect.fn("WorkbenchFiles.stage")(function* (input) {
@@ -240,16 +252,13 @@ export const layerAt = (config: {
             materials.remove({ ...input, scope: { kind: "project", projectId: input.projectId } }),
           );
         }),
+        reserve: Effect.fn("WorkbenchFiles.reserve")(function* (input) {
+          yield* access({ projectId: input.projectId, actor: input.actor });
+          yield* pin(input);
+        }),
         capture: Effect.fn("WorkbenchFiles.capture")(function* (input) {
           yield* access(input);
-          if (input.materialIds.length > 20)
-            return yield* new WorkbenchFilesError({
-              code: "invalid",
-              message: "材料数量超过上限。",
-            });
-          yield* attempt(() =>
-            materials.pin({ ...input, scope: { kind: "project", projectId: input.projectId } }),
-          );
+          yield* pin(input);
         }),
         handoff: Effect.fn("WorkbenchFiles.handoff")(function* (input) {
           yield* access(input);

@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { SqliteWorkbenchStore } from "@t3tools/workbench-adapters";
 import {
   DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
   EnvironmentHttpApi,
   OrchestrationV2Run,
   ProjectId,
@@ -50,47 +51,86 @@ import * as GoalProject from "../goalProjectLocation.ts";
 import * as GoalRoutes from "../goals.ts";
 
 class AuthApi extends HttpApi.make("environment").add(EnvironmentHttpApi.groups.auth) {}
+const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const decodePlan = Schema.decodeEffect(WorkbenchGoalPlan);
+const decodeRun = Schema.decodeEffect(OrchestrationV2Run);
 
 export async function createRootGoalUploadHarness() {
-  const project = { id: "upload-project", teamId: "upload-team", name: "材料项目", workDirectory: null };
+  const project = {
+    id: "upload-project",
+    teamId: "upload-team",
+    name: "材料项目",
+    workDirectory: null,
+  };
   const received: Array<{ stage: string; bytes: string[]; threadId: string }> = [];
   const runs = new Map<string, OrchestrationV2Run>();
   const taskIds = new Set<string>();
   let goals: Goals.WorkbenchGoals["Service"] | undefined;
   const credential = "root-goal-upload-test-credential";
-  const config = Layer.effect(ServerConfig.ServerConfig, Effect.gen(function* () {
-    const current = yield* ServerConfig.ServerConfig;
-    return { ...current, devUrl: new URL("http://127.0.0.1:5173"), devAuthToken: Redacted.make(credential) };
-  })).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "root-goal-upload-" })));
-  const fixtures = Layer.effectDiscard(Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    yield* sql`INSERT INTO workbench_teams VALUES (${project.teamId},'upload-team-request','Team','','','','admin','admin')`;
-    yield* sql`INSERT INTO workbench_projects VALUES (${project.id},'upload-project-request',${project.teamId},${project.name},NULL,'','','admin','admin')`;
-    yield* sql`CREATE TABLE workbench_organization_revisions (team_id TEXT, revision INTEGER, snapshot TEXT)`;
-    const role = (id: string, parentIds: string[]) => ({
-      id, parentIds, name: id, type: "role", responsibility: id,
-      assignee: { kind: "agent", instanceId: "instance-1" }, prompt: "", tools: [],
-      tokenLimit: null, models: ["model-1"], reviewRules: [],
-    });
-    const snapshot = JSON.stringify({ organization: { rootNodeId: "root", nodes: [role("root", []), role("leaf", ["root"])] } });
-    yield* sql`INSERT INTO workbench_organization_revisions VALUES (${project.teamId},1,${snapshot})`;
-  })).pipe(Layer.provide(SqliteWorkbenchStore.layer));
+  const config = Layer.effect(
+    ServerConfig.ServerConfig,
+    Effect.gen(function* () {
+      const current = yield* ServerConfig.ServerConfig;
+      return {
+        ...current,
+        devUrl: new URL("http://127.0.0.1:5173"),
+        devAuthToken: Redacted.make(credential),
+      };
+    }),
+  ).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "root-goal-upload-" })));
+  const fixtures = Layer.effectDiscard(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO workbench_teams VALUES (${project.teamId},'upload-team-request','Team','','','','admin','admin')`;
+      yield* sql`INSERT INTO workbench_projects VALUES (${project.id},'upload-project-request',${project.teamId},${project.name},NULL,'','','admin','admin')`;
+      yield* sql`CREATE TABLE workbench_organization_revisions (team_id TEXT, revision INTEGER, snapshot TEXT)`;
+      const role = (id: string, parentIds: string[]) => ({
+        id,
+        parentIds,
+        name: id,
+        type: "role",
+        responsibility: id,
+        assignee: { kind: "agent", instanceId: "instance-1" },
+        prompt: "",
+        tools: [],
+        tokenLimit: null,
+        models: ["model-1"],
+        reviewRules: [],
+      });
+      const snapshot = encodeJson({
+        organization: { rootNodeId: "root", nodes: [role("root", []), role("leaf", ["root"])] },
+      });
+      yield* sql`INSERT INTO workbench_organization_revisions VALUES (${project.teamId},1,${snapshot})`;
+    }),
+  ).pipe(Layer.provide(SqliteWorkbenchStore.layer));
   const providers = Layer.mock(ProviderRegistry)({
-    getProviders: Effect.succeed([{
-      instanceId: "instance-1", enabled: true, installed: true, auth: { status: "authenticated" },
-      status: "ready", availability: "available", models: [{ slug: "model-1" }],
-    } as never]),
+    getProviders: Effect.succeed([
+      {
+        instanceId: "instance-1",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated" },
+        status: "ready",
+        availability: "available",
+        models: [{ slug: "model-1" }],
+      } as never,
+    ]),
   });
   const projects = Layer.mock(ProjectService)({
     getById: () => Effect.succeedSome({} as never),
     bootstrap: (input) => Effect.succeed({ project: { id: input.projectId } } as never),
   });
-  const threadBoundary = Layer.unwrap(Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const { attachmentsDir } = yield* ServerConfig.ServerConfig;
-    const accept = (threadId: ThreadId, messageId: MessageId | undefined, stage: string,
-      attachments: readonly ChatAttachment[], outputSchema: Readonly<Record<string, Schema.Json>> | undefined) =>
-      Effect.gen(function* () {
+  const threadBoundary = Layer.unwrap(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+      const accept = Effect.fn("RootGoalUploadHarness.accept")(function* (
+        threadId: ThreadId,
+        messageId: MessageId | undefined,
+        stage: string,
+        attachments: readonly ChatAttachment[],
+        outputSchema: Readonly<Record<string, Schema.Json>> | undefined,
+      ) {
         if (!messageId) throw new Error("Agent turn has no message ID");
         const bytes = yield* Effect.forEach(attachments, (attachment) => {
           const path = resolveAttachmentPathById({ attachmentsDir, attachmentId: attachment.id });
@@ -98,76 +138,162 @@ export async function createRootGoalUploadHarness() {
           return fs.readFileString(path);
         });
         received.push({ stage, bytes, threadId });
-        const output = stage === "plan" ? Schema.decodeUnknownSync(WorkbenchGoalPlan)({
-          message: "Delegate research", needsInput: false,
-          steps: [{ id: "leaf", nodeId: "leaf", input: "Research", dependsOn: [], expectedOutput: "Evidence", taskType: "research" }],
-        }) : stage === "leaf" ? "Verified leaf evidence" : stage === "message" ? "Clarification received" : "Verified team conclusion";
+        const output =
+          stage === "plan"
+            ? yield* decodePlan({
+                message: "Delegate research",
+                needsInput: false,
+                steps: [
+                  {
+                    id: "leaf",
+                    nodeId: "leaf",
+                    input: "Research",
+                    dependsOn: [],
+                    expectedOutput: "Evidence",
+                    taskType: "research",
+                  },
+                ],
+              })
+            : stage === "leaf"
+              ? "Verified leaf evidence"
+              : stage === "message"
+                ? "Clarification received"
+                : "Verified team conclusion";
         const now = DateTime.makeUnsafe("2026-11-29T00:00:00.000Z");
-        const run = Schema.decodeUnknownSync(OrchestrationV2Run)({
-          id: messageId, threadId, ordinal: runs.size + 1, providerInstanceId: "instance-1",
-          modelSelection: { instanceId: "instance-1", model: "model-1" }, providerThreadId: null,
-          userMessageId: messageId, rootNodeId: null, activeAttemptId: null, status: "completed",
-          requestedAt: now, startedAt: now, completedAt: now, checkpointId: null, contextHandoffId: null,
+        const run = yield* decodeRun({
+          id: messageId,
+          threadId,
+          ordinal: runs.size + 1,
+          providerInstanceId: "instance-1",
+          modelSelection: { instanceId: "instance-1", model: "model-1" },
+          providerThreadId: null,
+          userMessageId: messageId,
+          rootNodeId: null,
+          activeAttemptId: null,
+          status: "completed",
+          requestedAt: now,
+          startedAt: now,
+          completedAt: now,
+          checkpointId: null,
+          contextHandoffId: null,
           ...(outputSchema === undefined ? {} : { outputSchema }),
           output: { value: output, submittedAt: "2026-11-29T00:00:00.000Z" },
         });
         runs.set(run.id, run);
         return run;
-      });
-    return Layer.mergeAll(
-      Layer.mock(ThreadLaunchService)({
-        launch: (input) => Effect.gen(function* () {
-          if (!input.threadId || !input.initialMessage || !input.workflowRun) throw new Error("Missing workflow launch metadata");
-          const message = input.initialMessage;
-          const run = yield* accept(input.threadId, message.messageId, input.workflowRun.step, message.attachments, message.outputSchema);
-          return { threadId: input.threadId, projection: { runs: [run] } } as never;
+      }, Effect.orDie);
+      return Layer.mergeAll(
+        Layer.mock(ThreadLaunchService)({
+          launch: Effect.fn("RootGoalUploadHarness.launch")(function* (input) {
+            if (!input.threadId || !input.initialMessage || !input.workflowRun)
+              throw new Error("Missing workflow launch metadata");
+            const message = input.initialMessage;
+            const run = yield* accept(
+              input.threadId,
+              message.messageId,
+              input.workflowRun.step,
+              message.attachments,
+              message.outputSchema,
+            );
+            return { threadId: input.threadId, projection: { runs: [run] } } as never;
+          }),
         }),
-      }),
-      Layer.mock(ThreadManagementService)({
-        getThreadShell: () => Effect.succeed({ projectId: ProjectId.make("native-upload-project"), deletedAt: null } as never),
-        sendToThread: (input) => accept(input.threadId, input.messageId,
-          input.text.startsWith("Act as the team's root planner") ? "plan" : input.text.startsWith("Write the team's formal conclusion") ? "synthesis" : "message",
-          input.attachments, input.outputSchema).pipe(Effect.map((run) => ({ run }) as never)),
-        waitForThread: (input) => Effect.sync(() => {
-          const run = input.runId === undefined ? undefined : runs.get(input.runId);
-          if (!run) throw new Error("Unknown external agent turn");
-          return { threadId: input.threadId, run, timedOut: false };
+        Layer.mock(ThreadManagementService)({
+          getThreadShell: () =>
+            Effect.succeed({
+              projectId: ProjectId.make("native-upload-project"),
+              deletedAt: null,
+            } as never),
+          sendToThread: (input) =>
+            accept(
+              input.threadId,
+              input.messageId,
+              input.text.startsWith("Act as the team's root planner")
+                ? "plan"
+                : input.text.startsWith("Write the team's formal conclusion")
+                  ? "synthesis"
+                  : "message",
+              input.attachments,
+              input.outputSchema,
+            ).pipe(Effect.map((run) => ({ run }) as never)),
+          waitForThread: (input) =>
+            Effect.sync(() => {
+              const run = input.runId === undefined ? undefined : runs.get(input.runId);
+              if (!run) throw new Error("Unknown external agent turn");
+              return { threadId: input.threadId, run, timedOut: false };
+            }),
+          getThreadRecords: () =>
+            Effect.succeed({ messages: [], turnItems: [], providerTurns: [] } as never),
         }),
-        getThreadRecords: () => Effect.succeed({ messages: [], turnItems: [], providerTurns: [] } as never),
-      }),
-    );
-  }));
-  const agents = WorkflowAgentThreads.layer.pipe(Layer.provide(Files.layerService),
-    Layer.provide(threadBoundary), Layer.provide(projects), Layer.provide(providers),
-    Layer.provide(Layer.mergeAll(
-      Layer.mock(ThreadIssueService)({}), Layer.mock(PeerLinks)({}), Layer.mock(PeerMcpClient)({}),
-      Layer.succeed(ServerSettingsService, { getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS) } as never),
-      Layer.succeed(WorkflowForge, unavailable),
-    )));
-  const goalLayer = Goals.layer.pipe(
-    Layer.provide(Files.layerService), Layer.provide(GoalStore.layerDatabase), Layer.provide(agents),
-    Layer.provide(providers), Layer.provide(GoalProject.layer.pipe(Layer.provide(projects))),
+      );
+    }),
   );
-  const auth = EnvironmentAuth.layer.pipe(Layer.provide(ManagedPolicy.layerTest()),
-    Layer.provide(ServerSecretStore.layer), Layer.provide(ServerEnvironment.layerIdentity));
+  const agents = WorkflowAgentThreads.layer.pipe(
+    Layer.provide(Files.layerService),
+    Layer.provide(threadBoundary),
+    Layer.provide(projects),
+    Layer.provide(providers),
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.mock(ThreadIssueService)({}),
+        Layer.mock(PeerLinks)({}),
+        Layer.mock(PeerMcpClient)({}),
+        Layer.mock(ServerSettingsService)({
+          getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+        }),
+        Layer.mock(ServerEnvironment.ServerEnvironment)({
+          getEnvironmentId: Effect.succeed(EnvironmentId.make("upload-local")),
+        }),
+        Layer.succeed(WorkflowForge, unavailable),
+      ),
+    ),
+  );
+  const goalLayer = Goals.layer.pipe(
+    Layer.provide(Files.layerService),
+    Layer.provide(GoalStore.layerDatabase),
+    Layer.provide(agents),
+    Layer.provide(providers),
+    Layer.provide(GoalProject.layer.pipe(Layer.provide(projects))),
+  );
+  const auth = EnvironmentAuth.layer.pipe(
+    Layer.provide(ManagedPolicy.layerTest()),
+    Layer.provide(ServerSecretStore.layer),
+    Layer.provide(ServerEnvironment.layerIdentity),
+  );
   const routes = Layer.mergeAll(
-    Layer.unwrap(Effect.map(Goals.WorkbenchGoals, (service) => {
-      goals = service;
-      return GoalRoutes.layer.pipe(HttpRouter.provideRequest(Layer.succeed(Goals.WorkbenchGoals, service)));
-    })).pipe(Layer.provide(goalLayer)),
+    Layer.unwrap(
+      Effect.map(Goals.WorkbenchGoals, (service) => {
+        goals = service;
+        return GoalRoutes.layer.pipe(
+          HttpRouter.provideRequest(Layer.succeed(Goals.WorkbenchGoals, service)),
+        );
+      }),
+    ).pipe(Layer.provide(goalLayer)),
     FileRoutes.layer.pipe(Layer.provide(Files.layerService)),
-    HttpApiBuilder.layer(AuthApi).pipe(Layer.provide(AuthHttp.layer), Layer.provide(AuthHttp.layerAuthenticatedAuth)),
+    HttpApiBuilder.layer(AuthApi).pipe(
+      Layer.provide(AuthHttp.layer),
+      Layer.provide(AuthHttp.layerAuthenticatedAuth),
+    ),
   ).pipe(
-    Layer.provideMerge(auth), Layer.provideMerge(ServerSecretStore.layer), Layer.provideMerge(ServerEnvironment.layerIdentity),
-    Layer.provide(fixtures), Layer.provideMerge(SqlitePersistence.layerConfig), Layer.provide(config),
+    Layer.provideMerge(auth),
+    HttpRouter.provideRequest(ServerSecretStore.layer),
+    Layer.provideMerge(ServerSecretStore.layer),
+    Layer.provide(fixtures),
+    Layer.provideMerge(SqlitePersistence.layerConfig),
+    Layer.provide(config),
     Layer.provide(HttpPlatform.layer.pipe(Layer.provideMerge(Etag.layerWeak))),
-    HttpRouter.provideRequest(NodeCrypto.layer), Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    HttpRouter.provideRequest(NodeCrypto.layer),
+    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
   const server = HttpRouter.toWebHandler(routes, { disableLogger: true });
   const handler = async (request: Request) => {
     const response = await server.handler(request);
-    if (request.method === "POST" && response.ok && /\/goals(?:\/[^/]+\/messages)?$/.test(new URL(request.url).pathname)) {
-      const { taskId } = await response.clone().json() as { taskId: string };
+    if (
+      request.method === "POST" &&
+      response.ok &&
+      /\/goals(?:\/[^/]+\/messages)?$/.test(new URL(request.url).pathname)
+    ) {
+      const { taskId } = (await response.clone().json()) as { taskId: string };
       taskIds.add(taskId);
       if (!goals) throw new Error("Goal service is not initialized");
       await Effect.runPromise(goals.awaitIdle(taskId));
@@ -175,13 +301,20 @@ export async function createRootGoalUploadHarness() {
     return response;
   };
   try {
-    const response = await handler(new Request("http://localhost/api/auth/browser-session", {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ credential }),
-    }));
+    const response = await handler(
+      new Request("http://localhost/api/auth/browser-session", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ credential }),
+      }),
+    );
     const cookie = response.headers.getSetCookie()[0]?.split(";", 1)[0];
-    if (response.status !== 200 || !cookie) throw new Error(`Harness sign-in failed: ${response.status}`);
+    if (response.status !== 200 || !cookie)
+      throw new Error(`Harness sign-in failed: ${response.status}`);
     return {
-      project, cookie, handler,
+      project,
+      cookie,
+      handler,
       readAgentBytes: async () => {
         if (!goals) throw new Error("Goal service is not initialized");
         for (const taskId of taskIds) await Effect.runPromise(goals.awaitIdle(taskId));

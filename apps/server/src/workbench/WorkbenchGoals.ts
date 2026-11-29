@@ -37,6 +37,7 @@ import {
   GoalDatabase,
   GoalError,
   goalKey,
+  goalTaskId,
   openGoalStore,
   recordGoalMessage,
   type GoalState,
@@ -121,21 +122,22 @@ const make = Effect.gen(function* () {
       message: cause.message,
       cause,
     });
-  const validateMaterials = Effect.fn("WorkbenchGoals.validateMaterials")(function* (
+  const reserve = Effect.fn("WorkbenchGoals.reserveMaterials")(function* (
     projectId: string,
+    taskId: string,
     actor: string,
     materialIds: readonly string[],
   ) {
     if (!Schema.is(WorkbenchGoalMaterialIds)(materialIds))
       return yield* invalid("Attach at most 20 valid file receipts to a goal.");
-    yield* Effect.forEach(
-      materialIds,
-      (materialId) =>
-        files
-          .read({ projectId, actor: { kind: "workbench-admin", userId: actor }, materialId })
-          .pipe(Effect.mapError(fileFailure)),
-      { discard: true },
-    );
+    yield* files
+      .reserve({
+        projectId,
+        taskId,
+        actor: { kind: "workbench-admin", userId: actor },
+        materialIds,
+      })
+      .pipe(Effect.mapError(fileFailure));
   });
   const capture = (task: GoalState) =>
     files
@@ -676,7 +678,13 @@ const make = Effect.gen(function* () {
       if (!input.goal.trim() || !input.requestId.trim())
         return yield* invalid("A nonblank goal and requestId are required.");
       const existing = yield* io(() => store.byRequest(projectId, input.requestId));
-      if (!existing) yield* validateMaterials(projectId, actor, input.materialIds ?? []);
+      if (!existing)
+        yield* reserve(
+          projectId,
+          goalTaskId(projectId, input.requestId),
+          actor,
+          input.materialIds ?? [],
+        );
       const task = yield* io(() => store.create(projectId, actor, input));
       yield* capture(task);
       if (task.status !== "completed" && task.status !== "waiting_input") yield* wake(task.taskId);
@@ -702,7 +710,7 @@ const make = Effect.gen(function* () {
       const task = yield* scopedTask(projectId, taskId);
       if (!input.text.trim() || !input.requestId.trim())
         return yield* invalid("A nonblank message and requestId are required.");
-      if (task.actor !== actor && input.materialIds?.length)
+      if (task.actor !== actor && (task.materialIds?.length || input.materialIds?.length))
         return yield* new GoalError({
           status: 404,
           code: "not_found",
@@ -715,11 +723,7 @@ const make = Effect.gen(function* () {
         ];
         if (!Schema.is(WorkbenchGoalMaterialIds)(materialIds))
           return yield* invalid("Attach at most 20 files to a goal conversation.");
-        yield* validateMaterials(
-          projectId,
-          actor,
-          (input.materialIds ?? []).filter((id) => !task.materialIds?.includes(id)),
-        );
+        yield* reserve(projectId, taskId, actor, materialIds);
       }
       const saved = yield* change(taskId, (state) => {
         const existing = state.messages.find((item) => item.requestId === input.requestId);

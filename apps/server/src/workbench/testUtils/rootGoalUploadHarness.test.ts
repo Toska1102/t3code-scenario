@@ -7,38 +7,57 @@ it("hands authenticated HTTP uploads to root, leaf, synthesis and continued root
   try {
     const base = `http://localhost/api/workbench/projects/${harness.project.id}`;
     const request = (path: string, method = "GET", body?: unknown) =>
-      harness.handler(new Request(`${base}${path}`, {
-        method,
-        headers: { cookie: harness.cookie, "content-type": "application/json" },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      }));
+      harness.handler(
+        new Request(`${base}${path}`, {
+          method,
+          headers: { cookie: harness.cookie, "content-type": "application/json" },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        }),
+      );
     const upload = async (bytes: string, key: string) => {
-      const response = await harness.handler(new Request(`${base}/materials`, {
-        method: "POST",
-        headers: {
-          cookie: harness.cookie,
-          "content-type": "text/plain",
-          "x-workbench-filename": encodeURIComponent("预算.txt"),
-          "idempotency-key": key,
-        },
-        body: bytes,
-      }));
+      const response = await harness.handler(
+        new Request(`${base}/materials`, {
+          method: "POST",
+          headers: {
+            cookie: harness.cookie,
+            "content-type": "text/plain",
+            "x-workbench-filename": encodeURIComponent("预算.txt"),
+            "idempotency-key": key,
+          },
+          body: bytes,
+        }),
+      );
       expect(response.status).toBe(201);
-      return (await response.json() as { material: { materialId: string } }).material.materialId;
+      return ((await response.json()) as { material: { materialId: string } }).material.materialId;
     };
-    expect((await harness.handler(new Request(`${base}/goals`))).status).toBe(401);
+    expect(
+      (
+        await harness.handler(
+          new Request(`${base}/goals`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ goal: "Unauthorized", requestId: "unauthorized" }),
+          }),
+        )
+      ).status,
+    ).toBe(401);
     const original = await upload("预算：100000\n", "initial-upload");
     const submission = { goal: "核实预算", requestId: "initial-goal", materialIds: [original] };
     const submitted = await request("/goals", "POST", submission);
     expect(submitted.status).toBe(200);
-    const { taskId } = await submitted.json() as { taskId: string };
+    const { taskId } = (await submitted.json()) as { taskId: string };
     expect(await (await request(`/goals/${taskId}`)).json()).toMatchObject({
-      status: "completed", result: { text: "Verified team conclusion" },
+      status: "completed",
+      result: { text: "Verified team conclusion" },
     });
     expect(await (await request("/goals", "POST", submission)).json()).toEqual({ taskId });
     expect((await request(`/materials/${original}`, "DELETE")).status).toBe(204);
     const clarification = await upload("补充：只计已批准预算\n", "clarification-upload");
-    const message = { text: "请按补充条件说明", requestId: "clarification", materialIds: [clarification] };
+    const message = {
+      text: "请按补充条件说明",
+      requestId: "clarification",
+      materialIds: [clarification],
+    };
     expect((await request(`/goals/${taskId}/messages`, "POST", message)).status).toBe(200);
     expect((await request(`/goals/${taskId}/messages`, "POST", message)).status).toBe(200);
     const received = await harness.readAgentBytes();
