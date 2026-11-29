@@ -1,6 +1,9 @@
 import { ClientSettingsSchema, type ClientSettings } from "@t3tools/contracts";
 
 import { getLocalStorageItem, setLocalStorageItem } from "./hooks/useLocalStorage";
+import * as Schema from "effect/Schema";
+
+const clientSettingsJson = Schema.fromJsonString(ClientSettingsSchema);
 
 const CLIENT_SETTINGS_STORAGE_KEY = "t3code:client-settings:v1";
 
@@ -22,6 +25,15 @@ export function writeBrowserClientSettings(settings: ClientSettings): void {
   }
 
   setLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, settings, ClientSettingsSchema);
+}
+
+export function writeBrowserClientLanguage(language: string): void {
+  const storage = window.localStorage;
+  const existing = storage.getItem(CLIENT_SETTINGS_STORAGE_KEY);
+  if (existing !== null) Schema.decodeSync(clientSettingsJson)(existing);
+  // Keep fields added by newer clients when only the language changes.
+  const settings = existing === null ? {} : JSON.parse(existing);
+  storage.setItem(CLIENT_SETTINGS_STORAGE_KEY, JSON.stringify({ ...settings, language }));
 }
 
 /** Storage events fire only for other tabs' writes; a null key means storage was cleared. */

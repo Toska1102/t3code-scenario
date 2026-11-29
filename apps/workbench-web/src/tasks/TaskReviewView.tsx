@@ -1,5 +1,6 @@
 import type { WorkbenchReviewRecord } from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore";
 import { ReviewBranchDiagram } from "./ReviewBranchDiagram";
+import { useCopy } from "../i18n/LanguageProvider";
 import { ReviewDecisionForm } from "./ReviewDecisionForm";
 import type { ReviewDecision } from "./ReviewDecisionForm";
 import type { ReviewActionError } from "./ReviewDecisionForm";
@@ -27,12 +28,16 @@ export function TaskReviewView(props: {
   onDecide: (input: ReviewDecision) => Promise<void>;
   onSelectQueueEntry?: (entry: ReviewQueueEntry) => void;
 }) {
+  const t = useCopy();
   const { snapshot } = props;
   const done = snapshot.steps.filter(
     (step) => step.status === "succeeded" || step.status === "approved",
   ).length;
   return (
-    <main className="task-review" aria-label={`任务评审 ${snapshot.title}`}>
+    <main
+      className="task-review"
+      aria-label={t("任务评审 {title}", "Task review {title}", { title: snapshot.title })}
+    >
       <header className="task-review-header">
         <h2>{snapshot.title}</h2>
         <span className="task-review-progress">

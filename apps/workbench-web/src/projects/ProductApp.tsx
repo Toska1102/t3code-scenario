@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { ProductShell } from "../product-shell/ProductShell";
+import { useCopy } from "../i18n/LanguageProvider";
 import { useWorkbenchIdentity } from "../WorkbenchSession";
 import { AgentsMount, CreateTeamDialog, OrganizationMount } from "./ProductDialogs";
 import { CapabilityPage } from "./CapabilityPage";
@@ -37,6 +38,7 @@ function subscribeRoute(changed: () => void) {
 }
 
 export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: ProductMounts }) {
+  const t = useCopy();
   const hash = useSyncExternalStore(subscribeRoute, () => window.location.hash);
   const route = parseProductRoute(hash);
   const [location, setLocation] = useState<{
@@ -107,13 +109,13 @@ export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: Pro
     ...overrides,
   };
   const [revision, setRevision] = useState(0);
-  const [agentStatus, setAgentStatus] = useState<string>();
+  const [agentStatus, setAgentStatus] = useState<{ availableCount: number; totalCount: number }>();
   const agentGateway = overrides.agentGateway ?? browserAgentGateway;
-  const loadAgentSummary = useCallback(async () => {
-    const summary = await agentGateway.getSnapshot();
-    return `${summary.availableCount} / ${summary.totalCount} 可用`;
-  }, [agentGateway]);
+  const loadAgentSummary = useCallback(() => agentGateway.getSnapshot(), [agentGateway]);
   const agentSummary = useResource(loadAgentSummary);
+  const summary =
+    agentStatus ??
+    (agentSummary.resource.status === "ready" ? agentSummary.resource.value : undefined);
   function organization(teamId: string) {
     setDialog({ page: "organization", teamId });
   }
@@ -136,11 +138,18 @@ export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: Pro
     <ProductShell
       onAgents={openAgents}
       agentStatus={
-        agentStatus ??
-        (agentSummary.resource.status === "ready" ? agentSummary.resource.value : undefined)
+        summary &&
+        t("{available} / {total} 可用", "{available} / {total} available", {
+          available: summary.availableCount,
+          total: summary.totalCount,
+        })
       }
       back={back}
-      breadcrumb={route.page === "home" ? undefined : "Agent 团队工作台 / 项目"}
+      breadcrumb={
+        route.page === "home"
+          ? undefined
+          : t("Agent 团队工作台 / 项目", "Agent Team Workbench / Projects")
+      }
     >
       <div key={`${contentHash}:${revision}`}>
         {contentRoute.page === "home" ? (
@@ -168,9 +177,9 @@ export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: Pro
           />
         ) : contentRoute.page === "not-found" ? (
           <main className="product-workspace">
-            <h1>页面不存在</h1>
+            <h1>{t("页面不存在", "Page not found")}</h1>
             <a className="product-button" href={routeHref({ page: "home" })}>
-              返回团队首页
+              {t("返回团队首页", "Back to team home")}
             </a>
           </main>
         ) : (

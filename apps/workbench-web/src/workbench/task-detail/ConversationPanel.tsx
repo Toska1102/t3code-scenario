@@ -1,4 +1,5 @@
 import type { ConversationDescriptor, ConversationScope } from "./domain";
+import { useCopy } from "../../i18n/LanguageProvider";
 import { conversationScopeKey, isRootConversation } from "./domain";
 import type { ConversationStore } from "./conversations";
 import { ConversationMessages } from "./ConversationMessages";
@@ -29,6 +30,7 @@ export function ConversationPanel({
   onRetry: (scope: ConversationScope, messageId: string, text: string) => void;
   readOnly?: boolean;
 }) {
+  const t = useCopy();
   const active =
     conversations.find((c) => conversationScopeKey(c.scope) === activeScopeKey) ?? conversations[0];
   if (!active) return null;
@@ -41,9 +43,9 @@ export function ConversationPanel({
     <section className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center justify-between pt-4">
         <div className="flex items-center gap-3">
-          <h3 className="text-sm font-medium text-[#F3F4F7]">会话</h3>
+          <h3 className="text-sm font-medium text-[#F3F4F7]">{t("会话", "Conversations")}</h3>
           <select
-            aria-label="切换会话"
+            aria-label={t("切换会话", "Switch conversation")}
             value={activeScopeKey}
             onChange={(event) => {
               const next = conversations.find(

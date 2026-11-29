@@ -1,4 +1,5 @@
 import { useId, useState } from "react";
+import { useCopy } from "../i18n/LanguageProvider";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import type { WorkbenchReviewRecord } from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore";
@@ -51,6 +52,7 @@ export function ReviewDecisionForm(props: ReviewDecisionFormProps) {
 function ReviewDecisionFields(
   props: ReviewDecisionFormProps & { reviewStep: ReviewDiagramStep | undefined },
 ) {
+  const t = useCopy();
   const { reviewStep } = props;
   const openReview = reviewStep
     ? findOpenReview(props.reviews, reviewStep.stepId, reviewStep.attempt)
@@ -65,8 +67,10 @@ function ReviewDecisionFields(
 
   if (!reviewStep) {
     return (
-      <section className="review-decision" aria-label="评审">
-        <p className="review-empty">本任务没有需要人工评审的步骤。</p>
+      <section className="review-decision" aria-label={t("评审", "Review")}>
+        <p className="review-empty">
+          {t("本任务没有需要人工评审的步骤。", "No steps in this task require human review.")}
+        </p>
       </section>
     );
   }
@@ -76,7 +80,7 @@ function ReviewDecisionFields(
       .filter((candidate) => candidate.stepId === reviewStep.stepId)
       .sort((a, b) => b.attempt - a.attempt)[0];
     return (
-      <section className="review-decision" aria-label="评审">
+      <section className="review-decision" aria-label={t("评审", "Review")}>
         <h3>
           {reviewStep.executor} · {reviewStep.stepId}
         </h3>
@@ -161,7 +165,10 @@ function ReviewDecisionFields(
   };
 
   return (
-    <section className="review-decision" aria-label={`评审 ${reviewStep.stepId}`}>
+    <section
+      className="review-decision"
+      aria-label={t("评审 {step}", "Review {step}", { step: reviewStep.stepId })}
+    >
       <h3>
         {reviewStep.executor} · {reviewStep.stepId}{" "}
         <span className="review-attempt">#{openReview.attempt}</span>
@@ -177,7 +184,7 @@ function ReviewDecisionFields(
           disabled={submitting || submitted || pending?.decision === "return"}
           onClick={() => submit("approve")}
         >
-          通过
+          {t("通过", "Approve")}
         </button>
         <button
           type="button"
@@ -191,11 +198,13 @@ function ReviewDecisionFields(
           }
           onClick={() => submit("return")}
         >
-          退回
+          {t("退回", "Return for rework")}
         </button>
       </div>
       <div className="review-fields">
-        <label htmlFor={`${fieldId}-reason`}>退回原因（必填）</label>
+        <label htmlFor={`${fieldId}-reason`}>
+          {t("退回原因（必填）", "Reason for return (required)")}
+        </label>
         <textarea
           id={`${fieldId}-reason`}
           disabled={submitting || submitted || pending !== null}

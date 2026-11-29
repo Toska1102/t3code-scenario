@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useCopy } from "../i18n/LanguageProvider";
 
 import { ReviewDecisionForm, type ReviewDecision } from "../tasks/ReviewDecisionForm";
 import { decideReview, fetchTaskReviewSnapshot } from "../tasks/workbenchReviewClient";
@@ -11,6 +12,7 @@ export function RootGoalReview({
   snapshot: Pick<RootGoalSnapshot, "taskId" | "status">;
   onChanged: () => void;
 }) {
+  const t = useCopy();
   const [review, setReview] = useState<Awaited<ReturnType<typeof fetchTaskReviewSnapshot>>>();
   const [error, setError] = useState<string>();
   useEffect(() => {
@@ -61,8 +63,8 @@ export function RootGoalReview({
     snapshot.status === "waiting_review" || snapshot.status === "awaiting-review";
   if (!error && !open.length && !history.length && !awaitingReview) return null;
   return (
-    <section className="product-card root-goal-section" aria-label="人工评审">
-      <h2>人工评审</h2>
+    <section className="product-card root-goal-section" aria-label={t("人工评审", "Human review")}>
+      <h2>{t("人工评审", "Human review")}</h2>
       {error ? (
         <div role="alert">
           <p>{error}</p>
@@ -93,8 +95,8 @@ export function RootGoalReview({
         </>
       )}
       {history.length > 0 && (
-        <section aria-label="评审历史">
-          <h3>评审历史</h3>
+        <section aria-label={t("评审历史", "Review history")}>
+          <h3>{t("评审历史", "Review history")}</h3>
           <ol className="root-goal-steps">
             {history.map((record) => (
               <li key={JSON.stringify([record.stepId, record.attempt])}>

@@ -1,4 +1,6 @@
 import { useId, useSyncExternalStore } from "react";
+import { useCopy } from "../i18n/LanguageProvider";
+import type { Translate } from "../i18n/runtime";
 
 import {
   createMaterialsDraftController,
@@ -13,16 +15,16 @@ const STATUS_CLASSES: Record<MaterialsDraftItem["status"], string> = {
   error: "text-destructive",
 };
 
-function statusLabel(status: MaterialsDraftItem["status"]): string {
+function statusLabel(status: MaterialsDraftItem["status"], t: Translate): string {
   switch (status) {
     case "ready":
-      return "待上传";
+      return t("待上传", "Ready to upload");
     case "uploading":
-      return "上传中";
+      return t("上传中", "Uploading");
     case "uploaded":
-      return "已附上";
+      return t("已附上", "Attached");
     case "error":
-      return "失败";
+      return t("失败", "Failed");
   }
 }
 
@@ -38,13 +40,17 @@ export function MaterialsPanel(props: {
     props.controller.subscribe.bind(props.controller),
     props.controller.getState.bind(props.controller),
   );
+  const t = useCopy();
   const inputId = useId();
   const errorId = useId();
-  const label = props.label ?? "添加附件";
-  const emptyText = props.emptyText ?? "尚未选择文件";
+  const label = props.label ?? t("添加附件", "Add attachments");
+  const emptyText = props.emptyText ?? t("尚未选择文件", "No files selected");
 
   return (
-    <section aria-label={`${label}列表`} className="flex flex-col gap-2">
+    <section
+      aria-label={t("{label}列表", "{label} list", { label })}
+      className="flex flex-col gap-2"
+    >
       <div className="relative flex items-center gap-2">
         <label className="sr-only start-0 top-0" htmlFor={inputId}>
           {label}
@@ -69,7 +75,7 @@ export function MaterialsPanel(props: {
           disabled={props.disabled}
           onClick={() => document.getElementById(inputId)?.click()}
         >
-          选择文件
+          {t("选择文件", "Choose files")}
         </button>
       </div>
 
@@ -88,7 +94,7 @@ export function MaterialsPanel(props: {
               aria-describedby={item.error ? errorId : undefined}
             >
               <span className="min-w-0 truncate">{item.name}</span>
-              <span className={STATUS_CLASSES[item.status]}>{statusLabel(item.status)}</span>
+              <span className={STATUS_CLASSES[item.status]}>{statusLabel(item.status, t)}</span>
               {item.status === "error" && props.onUpload ? (
                 <button
                   type="button"
@@ -98,14 +104,14 @@ export function MaterialsPanel(props: {
                     if (props.onUpload) void props.controller.upload(props.onUpload);
                   }}
                 >
-                  重试上传
+                  {t("重试上传", "Retry upload")}
                 </button>
               ) : null}
               <button
                 type="button"
                 className="text-muted-foreground hover:text-foreground"
                 disabled={props.disabled || item.status === "uploading"}
-                aria-label={`移除 ${item.name}`}
+                aria-label={t("移除 {file}", "Remove {file}", { file: item.name })}
                 onClick={() => {
                   if (props.onRemoveUploaded) {
                     void props.controller.removeUploaded(item.localId, props.onRemoveUploaded);
@@ -114,13 +120,13 @@ export function MaterialsPanel(props: {
                   props.controller.remove(item.localId);
                 }}
               >
-                移除
+                {t("移除", "Remove")}
               </button>
               <label
                 className="sr-only start-0 top-0"
                 htmlFor={`${inputId}-replace-${item.localId}`}
               >
-                替换 {item.name}
+                {t("替换 {file}", "Replace {file}", { file: item.name })}
               </label>
               <input
                 id={`${inputId}-replace-${item.localId}`}
@@ -140,12 +146,12 @@ export function MaterialsPanel(props: {
                 type="button"
                 className="text-muted-foreground hover:text-foreground"
                 disabled={props.disabled || item.status === "uploading"}
-                aria-label={`替换 ${item.name}`}
+                aria-label={t("替换 {file}", "Replace {file}", { file: item.name })}
                 onClick={() =>
                   document.getElementById(`${inputId}-replace-${item.localId}`)?.click()
                 }
               >
-                替换
+                {t("替换", "Replace")}
               </button>
             </li>
           ))}

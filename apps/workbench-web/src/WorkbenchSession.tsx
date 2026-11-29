@@ -3,6 +3,10 @@ import { createContext, useContext, useState, type FormEvent, type ReactNode } f
 
 import type { ProductIdentity } from "./projects/productMounts";
 import { workbenchFetch } from "./http";
+import { LanguageSelect, useCopy } from "./i18n/LanguageProvider";
+
+class PairingError extends Error {}
+type SessionProblem = "pairing" | "session" | "connection";
 
 const IdentityContext = createContext<ProductIdentity>({ authenticated: false });
 export function useWorkbenchIdentity() {
@@ -16,10 +20,10 @@ async function pair(credential: string) {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ credential }),
   });
-  if (!response.ok) throw new Error("连接失败，请检查配对凭据后重试。");
+  if (!response.ok) throw new PairingError();
 }
 
-export async function getInitialSession(): Promise<ProductIdentity & { message?: string }> {
+export async function getInitialSession(): Promise<ProductIdentity & { problem?: SessionProblem }> {
   const url = new URL(window.location.href);
   const credential = getPairingTokenFromUrl(url);
   try {
@@ -33,7 +37,7 @@ export async function getInitialSession(): Promise<ProductIdentity & { message?:
       credentials: "same-origin",
       cache: "no-store",
     });
-    if (!response.ok) throw new Error("无法读取登录状态，请重新连接。");
+    if (!response.ok) return { authenticated: false, problem: "session" };
     const session = await response.json();
     return {
       authenticated: session.authenticated === true,
@@ -43,7 +47,7 @@ export async function getInitialSession(): Promise<ProductIdentity & { message?:
   } catch (error) {
     return {
       authenticated: false,
-      message: error instanceof Error && error.message ? error.message : "无法连接工作台。",
+      problem: error instanceof PairingError ? "pairing" : "connection",
     };
   }
 }
@@ -56,7 +60,19 @@ export function WorkbenchSession({
   children: ReactNode;
 }) {
   const [identity, setIdentity] = useState(initial);
-  const [message, setMessage] = useState(initial.message);
+  const [problem, setProblem] = useState(initial.problem);
+  const t = useCopy();
+  const messages = {
+    pairing: t(
+      "连接失败，请检查配对凭据后重试。",
+      "Connection failed. Check your pairing credential and try again.",
+    ),
+    session: t(
+      "无法读取登录状态，请重新连接。",
+      "Could not read the sign-in status. Please reconnect.",
+    ),
+    connection: t("无法连接工作台。", "Could not connect to the workbench."),
+  };
   const [busy, setBusy] = useState(false);
   if (identity.authenticated) return <IdentityContext value={identity}>{children}</IdentityContext>;
   async function connect(event: FormEvent<HTMLFormElement>) {
@@ -67,10 +83,10 @@ export function WorkbenchSession({
     try {
       await pair(credential);
       const session = await getInitialSession();
-      if (!session.authenticated) throw new Error("登录会话未建立。");
-      setIdentity(session);
+      if (session.authenticated) setIdentity(session);
+      else setProblem(session.problem ?? "pairing");
     } catch {
-      setMessage("连接失败，请检查配对凭据后重试。");
+      setProblem("pairing");
     } finally {
       setBusy(false);
     }
@@ -78,15 +94,16 @@ export function WorkbenchSession({
   return (
     <main className="workbench-session">
       <form onSubmit={connect}>
-        <h1>连接工作台</h1>
+        <h1>{t("连接工作台", "Connect to the workbench")}</h1>
         <label>
-          配对凭据
+          {t("配对凭据", "Pairing credential")}
           <input name="credential" type="password" autoComplete="off" required />
         </label>
-        {message && <p role="alert">{message}</p>}
+        {problem && <p role="alert">{messages[problem]}</p>}
         <button type="submit" disabled={busy}>
-          {busy ? "连接中…" : "连接"}
+          {busy ? t("连接中…", "Connecting…") : t("连接", "Connect")}
         </button>
+        <LanguageSelect />
       </form>
     </main>
   );

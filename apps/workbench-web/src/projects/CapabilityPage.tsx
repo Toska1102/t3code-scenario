@@ -1,6 +1,8 @@
 import { Component, useCallback, type ReactNode } from "react";
 
 import { ProjectBreadcrumb, ResourceMessage } from "../product-shell/ProductShell";
+import { useCopy } from "../i18n/LanguageProvider";
+import type { Translate } from "../i18n/runtime";
 import { productClient } from "./productClient";
 import type { ProductIdentity, ProductMountContext, ProductMounts } from "./productMounts";
 import { routeHref, type ProductRoute } from "./productRoutes";
@@ -11,14 +13,14 @@ type CapabilityRoute = Extract<
   { page: "assistant" | "new-workflow" | "workflow" | "dispatch" | "task" | "goal-task" }
 >;
 
-const labels = {
-  assistant: "项目助手",
-  "new-workflow": "新建任务工作流",
-  workflow: "工作流编辑器",
-  dispatch: "派发任务",
-  task: "任务详情",
-  "goal-task": "目标详情",
-};
+const labels = (t: Translate) => ({
+  assistant: t("项目助手", "Project assistant"),
+  "new-workflow": t("新建任务工作流", "New task workflow"),
+  workflow: t("工作流编辑器", "Workflow editor"),
+  dispatch: t("派发任务", "Dispatch task"),
+  task: t("任务详情", "Task details"),
+  "goal-task": t("目标详情", "Goal details"),
+});
 
 export function CapabilityPage({
   route,
@@ -31,6 +33,8 @@ export function CapabilityPage({
   identity: ProductIdentity;
   onClose?: () => void;
 }) {
+  const t = useCopy();
+  const label = labels(t)[route.page];
   const load = useCallback(
     (signal: AbortSignal) => productClient.project(route.projectId, signal),
     [route.projectId],
@@ -70,31 +74,40 @@ export function CapabilityPage({
   if (!mounted)
     return (
       <main className="product-workspace">
-        <h1>{labels[route.page]}</h1>
+        <h1>{label}</h1>
         <div className="product-error" role="alert">
-          <p>{labels[route.page]}尚未挂载。当前项目和链接已保留，接入真实服务后可继续。</p>
+          <p>
+            {t(
+              "{label}尚未挂载。当前项目和链接已保留，接入真实服务后可继续。",
+              "{label} is not available yet. Your project and link are still available.",
+              { label },
+            )}
+          </p>
           {"workflowId" in route && (
             <p>
-              工作流 {route.workflowId} · 版本 {route.version}
+              {t("工作流 {id} · 版本 {version}", "Workflow {id} · Version {version}", {
+                id: route.workflowId,
+                version: route.version,
+              })}
             </p>
           )}
-          {"taskId" in route && <p>任务 {route.taskId}</p>}
+          {"taskId" in route && <p>{t("任务 {id}", "Task {id}", { id: route.taskId })}</p>}
         </div>
         <button className="product-button" onClick={close}>
-          返回项目
+          {t("返回项目", "Back to project")}
         </button>
       </main>
     );
   return (
-    <MountBoundary onClose={close}>
+    <MountBoundary onClose={close} t={t}>
       {route.page !== "dispatch" && (
         <ProjectBreadcrumb>
           {resource.value.name} /{" "}
           {route.page === "workflow" || route.page === "new-workflow"
-            ? "任务工作流"
+            ? t("任务工作流", "Task workflow")
             : route.page === "assistant"
-              ? "项目助手"
-              : "具体任务"}
+              ? t("项目助手", "Project assistant")
+              : t("具体任务", "Task details")}
         </ProjectBreadcrumb>
       )}
       <MountedCapability route={route} mounts={mounts} context={context} />
@@ -136,24 +149,25 @@ function MountedCapability({
 }
 
 class MountBoundary extends Component<
-  { children: ReactNode; onClose: () => void },
-  { error: string | null }
+  { children: ReactNode; onClose: () => void; t: Translate },
+  { error: { message?: string } | null }
 > {
-  override state = { error: null as string | null };
+  override state: { error: { message?: string } | null } = { error: null };
   static getDerivedStateFromError(error: unknown) {
-    return { error: error instanceof Error ? error.message : "功能加载失败。" };
+    return { error: error instanceof Error ? { message: error.message } : {} };
   }
   override render() {
+    const { t } = this.props;
     return this.state.error ? (
       <main className="product-workspace">
         <div role="alert" className="product-error">
-          {this.state.error}
+          {this.state.error.message ?? t("功能加载失败。", "Could not load this view.")}
         </div>
         <button className="product-button" onClick={() => this.setState({ error: null })}>
-          重试
+          {t("重试", "Retry")}
         </button>
         <button className="product-button" onClick={this.props.onClose}>
-          返回项目
+          {t("返回项目", "Back to project")}
         </button>
       </main>
     ) : (

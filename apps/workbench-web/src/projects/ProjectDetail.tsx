@@ -2,6 +2,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import { useCallback, useRef, useState, type FormEvent } from "react";
 
 import { ProjectBreadcrumb, ResourceMessage } from "../product-shell/ProductShell";
+import { useCopy } from "../i18n/LanguageProvider";
 import { productClient } from "./productClient";
 import type { ProductMounts } from "./productMounts";
 import { routeHref } from "./productRoutes";
@@ -21,6 +22,7 @@ export function ProjectDetail({
   onOrganization: (teamId: string) => void;
   onSettings: () => void;
 }) {
+  const t = useCopy();
   const load = useCallback(
     async (signal: AbortSignal) => {
       const [project, teams] = await Promise.all([
@@ -64,9 +66,13 @@ export function ProjectDetail({
             <div>
               <div className="product-project-title">
                 <h1>{resource.value.project.name}</h1>
-                <span className="product-muted">项目</span>
+                <span className="product-muted">{t("项目", "Project")}</span>
               </div>
-              <p className="product-muted">团队 · {resource.value.team?.name ?? "尚未选择团队"}</p>
+              <p className="product-muted">
+                {t("团队 · {team}", "Team · {team}", {
+                  team: resource.value.team?.name ?? t("尚未选择团队", "No team selected"),
+                })}
+              </p>
             </div>
             <div className="product-actions">
               {resource.value.project.teamId && (
@@ -74,11 +80,11 @@ export function ProjectDetail({
                   className="product-button"
                   onClick={() => onOrganization(resource.value.project.teamId!)}
                 >
-                  组织架构
+                  {t("组织架构", "Organization")}
                 </button>
               )}
               <button className="product-button" onClick={onSettings}>
-                项目设置
+                {t("项目设置", "Project settings")}
               </button>
             </div>
           </div>
@@ -94,7 +100,7 @@ export function ProjectDetail({
                     taskSection.current?.focus();
                   }}
                 >
-                  {tasks.length} 个任务
+                  {t("{count} 个任务", "Tasks: {count}", { count: tasks.length })}
                 </button>
                 <button
                   type="button"
@@ -111,13 +117,18 @@ export function ProjectDetail({
           </div>
           <section className="product-detail-grid">
             <RootGoalComposer project={resource.value.project} />
-            <section ref={taskSection} tabIndex={-1} className="product-card" aria-label="项目任务">
+            <section
+              ref={taskSection}
+              tabIndex={-1}
+              className="product-card"
+              aria-label={t("项目任务", "Project tasks")}
+            >
               <div className="product-title-row">
-                <h2>项目任务</h2>
+                <h2>{t("项目任务", "Project tasks")}</h2>
                 {activity.resource.status === "ready" &&
                   (pending.length === 1 ? (
                     <a className="product-pending" href={taskLink(pending[0]!)}>
-                      待我处理 · 1 条
+                      {t("待我处理 · {count} 条", "Needs my attention · {count}", { count: 1 })}
                     </a>
                   ) : (
                     <button
@@ -127,7 +138,11 @@ export function ProjectDetail({
                       aria-pressed={reviewsOnly}
                       onClick={() => setReviewsOnly(!reviewsOnly)}
                     >
-                      {reviewsOnly ? "显示全部任务" : `待我处理 · ${pending.length} 条`}
+                      {reviewsOnly
+                        ? t("显示全部任务", "Show all tasks")
+                        : t("待我处理 · {count} 条", "Needs my attention · {count}", {
+                            count: pending.length,
+                          })}
                     </button>
                   ))}
               </div>
@@ -148,7 +163,10 @@ export function ProjectDetail({
                             </span>
                           </a>
                           <a className="product-task-action" href={taskHref}>
-                            {task.needsReview ? "处理评审" : "查看结果"} →
+                            {task.needsReview
+                              ? t("处理评审", "Open review")
+                              : t("查看结果", "View results")}{" "}
+                            →
                           </a>
                         </div>
                         {task.workflow ? (
@@ -178,7 +196,9 @@ export function ProjectDetail({
               )}
               {activity.resource.status === "ready" &&
                 activity.resource.value.tasks.length === 0 && (
-                  <p className="product-muted product-list-empty">暂无项目任务。</p>
+                  <p className="product-muted product-list-empty">
+                    {t("暂无项目任务。", "No project tasks yet.")}
+                  </p>
                 )}
             </section>
           </section>
@@ -186,17 +206,17 @@ export function ProjectDetail({
             ref={workflowSection}
             tabIndex={-1}
             className="product-workflows"
-            aria-label="任务工作流"
+            aria-label={t("任务工作流", "Task workflows")}
           >
             <div className="product-title-row">
-              <h2>任务工作流</h2>
+              <h2>{t("任务工作流", "Task workflows")}</h2>
               <a className="product-button" href={routeHref({ page: "new-workflow", projectId })}>
-                新建任务工作流
+                {t("新建任务工作流", "New task workflow")}
               </a>
             </div>
             {activity.resource.status === "loading" && (
               <p role="status" className="product-muted">
-                加载中…
+                {t("加载中…", "Loading…")}
               </p>
             )}
             {activity.resource.status === "failed" && (
@@ -236,7 +256,9 @@ export function ProjectDetail({
                             version: workflow.version,
                           })}
                         >
-                          {workflow.state === "confirmed" ? "编辑流程" : "继续编辑"}
+                          {workflow.state === "confirmed"
+                            ? t("编辑流程", "Edit workflow")
+                            : t("继续编辑", "Continue editing")}
                         </a>
                         {workflow.state === "confirmed" && (
                           <a
@@ -248,7 +270,7 @@ export function ProjectDetail({
                               version: workflow.version,
                             })}
                           >
-                            用此流程派发
+                            {t("用此流程派发", "Dispatch using this workflow")}
                           </a>
                         )}
                       </div>
@@ -273,7 +295,10 @@ export function ProjectDetail({
             {activity.resource.status === "ready" &&
               activity.resource.value.workflows.length === 0 && (
                 <p className="product-muted product-list-empty">
-                  暂无任务工作流。描述工作内容，创建第一个草稿。
+                  {t(
+                    "暂无任务工作流。描述工作内容，创建第一个草稿。",
+                    "No task workflows yet. Describe the work to create the first draft.",
+                  )}
                 </p>
               )}
           </section>
@@ -292,6 +317,7 @@ export function WorkflowComposer({
   projectName: string;
   mounts: ProductMounts;
 }) {
+  const t = useCopy();
   type Attachment = { file: File; id: string };
   const submission = useRef<{
     prompt: string;
@@ -344,18 +370,21 @@ export function WorkflowComposer({
   return (
     <form className="product-card product-composer" onSubmit={create}>
       <div className="product-title-row">
-        <h2>新建任务工作流</h2>
+        <h2>{t("新建任务工作流", "New task workflow")}</h2>
         <a className="product-badge" href={routeHref({ page: "assistant", projectId })}>
-          项目助手 · {projectName}
+          {t("项目助手 · {project}", "Project assistant · {project}", { project: projectName })}
         </a>
       </div>
       <label className="product-composer-label">
-        <span className="product-sr-only">工作内容</span>
+        <span className="product-sr-only">{t("工作内容", "Work description")}</span>
         <textarea
           value={prompt}
           onChange={(event) => setPrompt(event.target.value)}
           disabled={busy}
-          placeholder="描述你希望完成的工作，以及需要团队协作的方式。"
+          placeholder={t(
+            "描述你希望完成的工作，以及需要团队协作的方式。",
+            "Describe the work and how the team should collaborate.",
+          )}
         />
       </label>
       {attachments.length > 0 && (
@@ -366,7 +395,7 @@ export function WorkflowComposer({
               <button
                 type="button"
                 disabled={busy}
-                aria-label={`移除附件 ${file.name}`}
+                aria-label={t("移除附件 {file}", "Remove attachment {file}", { file: file.name })}
                 onClick={() =>
                   setAttachments((files) => files.filter((_, candidate) => candidate !== index))
                 }
@@ -384,9 +413,9 @@ export function WorkflowComposer({
       )}
       <footer className="product-title-row">
         <label className="product-attachment-control">
-          ♧ 添加附件
+          {t("♧ 添加附件", "♧ Add attachments")}
           <input
-            aria-label="添加附件"
+            aria-label={t("添加附件", "Add attachments")}
             type="file"
             multiple
             disabled={busy}
@@ -399,7 +428,7 @@ export function WorkflowComposer({
           />
         </label>
         <button type="submit" className="product-button product-primary" disabled={busy}>
-          {busy ? "创建中…" : "创建工作流草稿 →"}
+          {busy ? t("创建中…", "Creating…") : t("创建工作流草稿 →", "Create workflow draft →")}
         </button>
       </footer>
     </form>

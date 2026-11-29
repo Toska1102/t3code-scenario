@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } fro
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import { useWorkbenchIdentity } from "../WorkbenchSession";
+import { useCopy } from "../i18n/LanguageProvider";
 import { createWorkbenchFilesClient } from "../files/filesClient";
 import { MaterialsPanel } from "../files/MaterialsPanel";
 import {
@@ -114,6 +115,7 @@ function ScopedRootComposer({
   onSent: (() => void) | undefined;
   storageKey: string;
 }) {
+  const t = useCopy();
   const [draft, setDraft] = useState(() => readDraft(storageKey));
   const [materialsOpen, setMaterialsOpen] = useState(() =>
     Boolean(draft.materials || draft.selected?.length),
@@ -257,8 +259,11 @@ function ScopedRootComposer({
     <>
       <MaterialsPanel
         controller={materialsController}
-        label="目标附件"
-        emptyText="可上传文件给根节点，也可继续粘贴补充材料。"
+        label={t("目标附件", "Goal attachments")}
+        emptyText={t(
+          "可上传文件给根节点，也可继续粘贴补充材料。",
+          "Upload files for the root agent or paste additional materials.",
+        )}
         onUpload={upload}
         onRemoveUploaded={removeMaterial}
         disabled={filesDisabled}
@@ -274,7 +279,7 @@ function ScopedRootComposer({
             <button
               type="button"
               className="product-button"
-              aria-label={`移除 ${receipt.name}`}
+              aria-label={t("移除 {file}", "Remove {file}", { file: receipt.name })}
               disabled={filesDisabled}
               onClick={() => removeMaterial(receipt.materialId)}
             >
@@ -288,23 +293,32 @@ function ScopedRootComposer({
   return (
     <form
       className="product-card product-composer"
-      aria-label={taskId ? "根节点消息" : "项目目标"}
+      aria-label={taskId ? t("根节点消息", "Root agent message") : t("项目目标", "Project goal")}
       onSubmit={submit}
     >
       <div className="product-title-row">
-        <h2>{taskId ? "补充给根节点" : "项目助手"}</h2>
-        {!taskId && <span className="product-badge">团队根节点</span>}
+        <h2>
+          {taskId
+            ? t("补充给根节点", "Follow up with the root agent")
+            : t("项目助手", "Project assistant")}
+        </h2>
+        {!taskId && <span className="product-badge">{t("团队根节点", "Team root agent")}</span>}
       </div>
       <p className="product-muted root-goal-composer-hint">
-        目标交给团队根节点，自动拆分与派单；子任务只读，正式结论由根节点提交。
+        {t(
+          "目标交给团队根节点，自动拆分与派单；子任务只读，正式结论由根节点提交。",
+          "The root agent splits and assigns the work, then submits the formal result. Subtasks are read-only.",
+        )}
       </p>
       {!taskId && draft.receipt && (
         <a
           className="product-button"
-          aria-label="最近提交的目标任务"
+          aria-label={t("最近提交的目标任务", "Most recently submitted goal task")}
           href={routeHref({ page: "goal-task", projectId: project.id, taskId: draft.receipt })}
         >
-          查看最近提交的任务 · {draft.receipt}
+          {t("查看最近提交的任务 · {task}", "View the most recently submitted task · {task}", {
+            task: draft.receipt,
+          })}
         </a>
       )}
       {taskId && materialControls}
@@ -312,17 +326,23 @@ function ScopedRootComposer({
         <p role="status">请先在项目设置选择团队，再向团队根节点提交目标。</p>
       )}
       <label className="product-composer-label">
-        <span>{taskId ? "发给根节点" : "目标"}</span>
+        <span>{taskId ? t("发给根节点", "Message to the root agent") : t("目标", "Goal")}</span>
         <textarea
-          aria-label={taskId ? "发给根节点" : "目标"}
+          aria-label={taskId ? t("发给根节点", "Message to the root agent") : t("目标", "Goal")}
           required
           value={draft.text}
           disabled={busy || (!taskId && !project.teamId)}
           readOnly={Boolean(draft.pending)}
           placeholder={
             taskId
-              ? "补充材料、答复澄清，或请根节点恢复当前任务…"
-              : "希望团队完成什么？说明目标、约束和预期交付物。"
+              ? t(
+                  "补充材料、答复澄清，或请根节点恢复当前任务…",
+                  "Add materials, answer a question, or ask the root agent to resume…",
+                )
+              : t(
+                  "希望团队完成什么？说明目标、约束和预期交付物。",
+                  "Describe the goal, constraints, and expected deliverables.",
+                )
           }
           onChange={(event) => update({ ...draft, text: event.target.value })}
         />
@@ -333,15 +353,18 @@ function ScopedRootComposer({
           open={materialsOpen}
           onToggle={(event) => setMaterialsOpen(event.currentTarget.open)}
         >
-          <summary>补充材料（可选）</summary>
+          <summary>{t("补充材料（可选）", "Additional materials (optional)")}</summary>
           {materialControls}
           <label className="product-composer-label">
             <textarea
-              aria-label="补充材料（可选）"
+              aria-label={t("补充材料（可选）", "Additional materials (optional)")}
               value={draft.materials}
               disabled={busy || !project.teamId}
               readOnly={Boolean(draft.pending)}
-              placeholder="粘贴背景、材料内容或团队可访问的链接；会与目标一同提交。"
+              placeholder={t(
+                "粘贴背景、材料内容或团队可访问的链接；会与目标一同提交。",
+                "Paste background, materials, or links the team can access. They will be submitted with the goal.",
+              )}
               onChange={(event) => update({ ...draft, materials: event.target.value })}
             />
           </label>
@@ -360,7 +383,7 @@ function ScopedRootComposer({
       )}
       <footer className="product-title-row">
         <a className="product-button" href={routeHref({ page: "settings", projectId: project.id })}>
-          项目设置
+          {t("项目设置", "Project settings")}
         </a>
         <button
           className="product-button product-primary"
@@ -373,7 +396,13 @@ function ScopedRootComposer({
             (!taskId && !project.teamId)
           }
         >
-          {busy ? "发送中…" : draft.pending ? "重试原提交" : taskId ? "发送给根节点" : "交给根节点"}
+          {busy
+            ? t("发送中…", "Sending…")
+            : draft.pending
+              ? t("重试原提交", "Retry original submission")
+              : taskId
+                ? t("发送给根节点", "Send to the root agent")
+                : t("交给根节点", "Submit to the root agent")}
         </button>
       </footer>
     </form>

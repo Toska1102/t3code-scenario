@@ -1,4 +1,8 @@
 import type { ReactNode } from "react";
+import { useCopy } from "../i18n/LanguageProvider";
+import { translator, type Translate } from "../i18n/runtime";
+
+const pencil = translator("zh");
 
 const labels: Record<string, string> = {
   stepId: "子任务编号",
@@ -23,27 +27,29 @@ const labels: Record<string, string> = {
   downloadUrl: "下载链接",
 };
 
-export function rootStatus(status: string): string {
-  const statuses: Record<string, string> = {
-    pending: "等待派发",
-    queued: "排队中",
-    planning: "根节点规划中",
-    dispatching: "派发中",
-    running: "执行中",
-    waiting_input: "等待补充信息",
-    awaiting_input: "等待补充信息",
-    waiting_review: "等待人工评审",
-    awaiting_review: "等待人工评审",
-    blocked: "需要处理",
-    failed: "执行失败",
-    saving_result: "正在保存正式结果",
-    completed: "已完成",
-    succeeded: "已成功",
-    cancelled: "已取消",
-    skipped: "已跳过",
-    approved: "评审通过",
-  };
-  return statuses[status] ?? status;
+const statuses: ReadonlyMap<string, readonly [string, string]> = new Map([
+  ["pending", ["等待派发", "Waiting for dispatch"]],
+  ["queued", ["排队中", "Queued"]],
+  ["planning", ["根节点规划中", "Root agent is planning"]],
+  ["dispatching", ["派发中", "Dispatching"]],
+  ["running", ["执行中", "Running"]],
+  ["waiting_input", ["等待补充信息", "Waiting for input"]],
+  ["awaiting_input", ["等待补充信息", "Waiting for input"]],
+  ["waiting_review", ["等待人工评审", "Waiting for human review"]],
+  ["awaiting_review", ["等待人工评审", "Waiting for human review"]],
+  ["blocked", ["需要处理", "Needs attention"]],
+  ["failed", ["执行失败", "Execution failed"]],
+  ["saving_result", ["正在保存正式结果", "Saving formal results"]],
+  ["completed", ["已完成", "Completed"]],
+  ["succeeded", ["已成功", "Succeeded"]],
+  ["cancelled", ["已取消", "Cancelled"]],
+  ["skipped", ["已跳过", "Skipped"]],
+  ["approved", ["评审通过", "Review approved"]],
+]);
+
+export function rootStatus(status: string, t: Translate = pencil): string {
+  const copy = statuses.get(status);
+  return copy ? t(...copy) : status;
 }
 
 export function hasSavedResult(result: unknown): boolean {
@@ -80,8 +86,9 @@ function contentLink(value: string): string | undefined {
 }
 
 export function RootGoalContent({ value }: { value: unknown }): ReactNode {
+  const t = useCopy();
   if (value === null || value === undefined || value === "")
-    return <span className="product-muted">尚无记录</span>;
+    return <span className="product-muted">{t("尚无记录", "No record yet")}</span>;
   if (typeof value !== "object") return <p className="root-goal-copy">{String(value)}</p>;
   if (Array.isArray(value))
     return value.length ? (
@@ -93,7 +100,7 @@ export function RootGoalContent({ value }: { value: unknown }): ReactNode {
         ))}
       </ul>
     ) : (
-      <span className="product-muted">无</span>
+      <span className="product-muted">{t("无", "None")}</span>
     );
   return (
     <dl className="root-goal-fields">
@@ -108,7 +115,7 @@ export function RootGoalContent({ value }: { value: unknown }): ReactNode {
             <dd>
               {href ? (
                 <a className="product-button" href={href} target="_blank" rel="noopener noreferrer">
-                  打开文件
+                  {t("打开文件", "Open file")}
                 </a>
               ) : field === "status" && typeof content === "string" ? (
                 rootStatus(content)

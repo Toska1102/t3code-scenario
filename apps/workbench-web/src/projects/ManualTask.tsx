@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as Effect from "effect/Effect";
 
 import { createWorkbenchFilesClient } from "../files/filesClient";
+import { useCopy } from "../i18n/LanguageProvider";
 import { ResultPanel } from "../files/ResultPanel.tsx";
 import type { ResultPanelTaskStatus } from "../files/resultPanel.ts";
 import { workbenchFetch } from "../http";
@@ -131,6 +132,7 @@ function TaskOutputs({
     [projectId, snapshot.taskId],
   );
   const client = useMemo(() => createTaskDetailClient(projectId), [projectId]);
+  const t = useCopy();
   const [fileError, setFileError] = useState<string>();
   const [retryingSave, setRetryingSave] = useState(false);
   const saving = useRef(false);
@@ -233,8 +235,8 @@ function TaskOutputs({
     }
   }
   return (
-    <section className="product-card" aria-label="任务结果">
-      <h2>任务结果</h2>
+    <section className="product-card" aria-label={t("任务结果", "Task results")}>
+      <h2>{t("任务结果", "Task results")}</h2>
       {snapshot.status === "done" && <p>执行已完成。结果读取失败不会改变任务状态。</p>}
       {resource.status !== "ready" ? (
         <ResourceMessage resource={resource} retry={retry} />
@@ -249,7 +251,7 @@ function TaskOutputs({
             onDownloadFile={(id) => void openFile(id, true)}
           />
           {resource.value.execution && (
-            <section aria-label="执行结果（只读）">
+            <section aria-label={t("执行结果（只读）", "Execution result (read-only)")}>
               <h3>{resource.value.execution.summary}</h3>
               <p className="whitespace-pre-wrap">{resource.value.execution.text}</p>
               <small>保存于 {resource.value.execution.savedAt}</small>

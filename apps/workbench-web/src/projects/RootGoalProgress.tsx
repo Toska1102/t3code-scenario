@@ -1,4 +1,5 @@
 import { rootStatus } from "./RootGoalContent";
+import { useCopy } from "../i18n/LanguageProvider";
 
 export function RootGoalProgress({
   steps,
@@ -9,6 +10,7 @@ export function RootGoalProgress({
   selectedStepId?: string | undefined;
   onSelectStep?: (stepId: string) => void;
 }) {
+  const t = useCopy();
   const nodes = steps.map((step, index) => ({
     id: String(step.stepId ?? step.id ?? index),
     title: String(step.title ?? step.name ?? `子任务 ${index + 1}`),
@@ -34,7 +36,7 @@ export function RootGoalProgress({
     columns.set(column, [...(columns.get(column) ?? []), node]);
   }
   return (
-    <div className="root-goal-graph" aria-label="子任务依赖图">
+    <div className="root-goal-graph" aria-label={t("子任务依赖图", "Subtask dependency graph")}>
       {[...columns]
         .sort(([left], [right]) => left - right)
         .map(([column, entries]) => (
@@ -46,14 +48,14 @@ export function RootGoalProgress({
               >
                 <button
                   type="button"
-                  aria-label={`查看${node.title}`}
+                  aria-label={t("查看{title}", "View {title}", { title: node.title })}
                   className="grid w-full cursor-pointer gap-2 rounded-[inherit] border-0 bg-transparent p-6 text-left text-inherit outline-offset-4 focus-visible:outline-2 focus-visible:outline-[#35d5eb]"
                   aria-pressed={selectedStepId === node.id}
                   onClick={() => onSelectStep?.(node.id)}
                 >
                   <strong className="text-[23px]">{node.title}</strong>
                   <span className="text-[var(--product-muted)]">
-                    {node.executor} · {rootStatus(node.status)}
+                    {node.executor} · {rootStatus(node.status, t)}
                   </span>
                   {node.dependencies.length > 0 && (
                     <small>

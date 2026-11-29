@@ -3,14 +3,17 @@ import { createRoot } from "react-dom/client";
 import { ProductApp } from "./projects/ProductApp";
 
 import { getInitialSession, WorkbenchSession } from "./WorkbenchSession";
+import { initialLanguage, LanguageProvider } from "./i18n/LanguageProvider";
 import "./session.css";
 import "./workbench.css";
 
 const root = createRoot(document.getElementById("root")!);
-void getInitialSession().then((initial) => {
+void Promise.all([initialLanguage(), getInitialSession()]).then(([language, initial]) => {
   root.render(
-    <WorkbenchSession initial={initial}>
-      <ProductApp />
-    </WorkbenchSession>,
+    <LanguageProvider initial={language}>
+      <WorkbenchSession initial={initial}>
+        <ProductApp />
+      </WorkbenchSession>
+    </LanguageProvider>,
   );
 });

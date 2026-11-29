@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { useCopy } from "../i18n/LanguageProvider";
 
 import type { Project, Team } from "./productClient";
 import { productClient } from "./productClient";
@@ -16,6 +17,7 @@ export function ProjectForm({
   initialTeamId: string | null;
   onSaved: (project: Project) => void;
 }) {
+  const t = useCopy();
   const [name, setName] = useState(project?.name ?? "");
   const [teamId, setTeamId] = useState(project?.teamId ?? initialTeamId ?? "");
   const [directory, setDirectory] = useState(project?.workDirectory ?? "");
@@ -59,11 +61,16 @@ export function ProjectForm({
   return (
     <main className="product-settings">
       <form className="product-card product-project-form" onSubmit={save}>
-        <h1>{project ? "编辑项目" : "新建项目"}</h1>
-        <p className="product-muted">先为这组工作命名。团队和目录可以在需要时再选。</p>
+        <h1>{project ? t("编辑项目", "Edit project") : t("新建项目", "New project")}</h1>
+        <p className="product-muted">
+          {t(
+            "先为这组工作命名。团队和目录可以在需要时再选。",
+            "Name this project. You can choose a team and directory later.",
+          )}
+        </p>
         <fieldset disabled={busy || Boolean(savedId)}>
           <label>
-            项目名称 *
+            {t("项目名称 *", "Project name *")}
             <input
               name="name"
               value={name}
@@ -73,15 +80,17 @@ export function ProjectForm({
             />
           </label>
           <label>
-            团队 · 可稍后选择
+            {t("团队 · 可稍后选择", "Team · optional")}
             <select
               name="teamId"
               value={teamId}
               onChange={(event) => setTeamId(event.target.value)}
             >
-              <option value="">暂不选择团队</option>
+              <option value="">{t("暂不选择团队", "No team")}</option>
               {project?.teamId && !teams.some((team) => team.id === project.teamId) && (
-                <option value={project.teamId}>当前团队（暂不可用）</option>
+                <option value={project.teamId}>
+                  {t("当前团队（暂不可用）", "Current team (unavailable)")}
+                </option>
               )}
               {teams.map((team) => (
                 <option key={team.id} value={team.id}>
@@ -91,14 +100,19 @@ export function ProjectForm({
             </select>
           </label>
           <label>
-            本地工作目录 · 可选
+            {t("本地工作目录 · 可选", "Local working directory · optional")}
             <input
               name="workDirectory"
               value={directory}
-              placeholder="暂未设置，例如 ~/work/recruiting"
+              placeholder={t("暂未设置，例如 ~/work/recruiting", "For example, ~/work/recruiting")}
               onChange={(event) => setDirectory(event.target.value)}
             />
-            <span className="product-field-hint">流程需要读写本地文件时再设置。</span>
+            <span className="product-field-hint">
+              {t(
+                "流程需要读写本地文件时再设置。",
+                "Set a directory when workflows need to read or write local files.",
+              )}
+            </span>
           </label>
         </fieldset>
         {error && (
@@ -118,14 +132,14 @@ export function ProjectForm({
               if (busy) event.preventDefault();
             }}
           >
-            取消
+            {t("取消", "Cancel")}
           </a>
           <button
             className="product-button product-primary"
             type="submit"
             disabled={busy || !name.trim()}
           >
-            {busy ? "保存中…" : savedId ? "重新读取" : "保存"}
+            {busy ? t("保存中…", "Saving…") : savedId ? t("重新读取", "Reload") : t("保存", "Save")}
           </button>
         </footer>
       </form>

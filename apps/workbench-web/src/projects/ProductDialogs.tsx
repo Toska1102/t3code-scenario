@@ -1,4 +1,5 @@
 import { useCallback, useState, type FormEvent } from "react";
+import { useCopy } from "../i18n/LanguageProvider";
 
 import { AgentConnectionsDialog } from "../../features/agents";
 import { OrganizationDialog } from "../../features/teams/organization";
@@ -20,6 +21,7 @@ export function OrganizationMount({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const t = useCopy();
   const { loadOrganizationReferences, agentGateway } = mounts;
   const load = useCallback(
     async (signal: AbortSignal) => {
@@ -58,7 +60,7 @@ export function OrganizationMount({
   const { resource, retry } = useResource(load);
   if (resource.status !== "ready")
     return (
-      <ProductModal title="组织架构" onClose={onClose}>
+      <ProductModal title={t("组织架构", "Organization")} onClose={onClose}>
         <ResourceMessage resource={resource} retry={retry} />
       </ProductModal>
     );
@@ -92,27 +94,33 @@ export function AgentsMount({
 }: {
   mounts: ProductMounts;
   onClose: () => void;
-  onSummary: (label: string) => void;
+  onSummary: (summary: { availableCount: number; totalCount: number }) => void;
 }) {
+  const t = useCopy();
   const gateway = mounts.agentGateway ?? browserAgentGateway;
   const load = useCallback(async () => {
     const summary = await gateway.getSnapshot();
-    onSummary(`${summary.availableCount} / ${summary.totalCount} 可用`);
+    onSummary(summary);
     return summary;
   }, [gateway, onSummary]);
   const { resource, retry } = useResource(load);
   if (resource.status !== "ready")
     return (
-      <ProductModal title="Agent 连接" onClose={onClose}>
+      <ProductModal title={t("Agent 连接", "Agent connections")} onClose={onClose}>
         <ResourceMessage resource={resource} retry={retry} />
       </ProductModal>
     );
   if (resource.value.totalCount === 0)
     return (
-      <ProductModal title="Agent 连接" onClose={onClose}>
-        <p>服务器尚未提供 Agent 实例。请在 T3 服务器配置 Provider 后重试。</p>
+      <ProductModal title={t("Agent 连接", "Agent connections")} onClose={onClose}>
+        <p>
+          {t(
+            "服务器尚未提供 Agent 实例。请在 T3 服务器配置 Provider 后重试。",
+            "The server has no agent instances. Configure a provider on the T3 server and try again.",
+          )}
+        </p>
         <button className="product-button" onClick={retry}>
-          重新检测
+          {t("重新检测", "Check again")}
         </button>
       </ProductModal>
     );
@@ -133,6 +141,7 @@ export function CreateTeamDialog({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const t = useCopy();
   // @effect-diagnostics-next-line cryptoRandomUUID:off -- The browser creates one idempotency key per form submission.
   const [requestId] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
@@ -159,7 +168,7 @@ export function CreateTeamDialog({
   }
   return (
     <ProductModal
-      title="新建团队"
+      title={t("新建团队", "New team")}
       onClose={() => {
         if (!busy) onClose();
       }}
@@ -167,10 +176,11 @@ export function CreateTeamDialog({
       <form onSubmit={save}>
         <fieldset disabled={busy}>
           <label>
-            团队名称 *<input name="name" required autoFocus />
+            {t("团队名称 *", "Team name *")}
+            <input name="name" required autoFocus />
           </label>
           <label>
-            团队说明
+            {t("团队说明", "Team description")}
             <textarea name="description" />
           </label>
         </fieldset>
@@ -181,7 +191,7 @@ export function CreateTeamDialog({
         )}
         <footer className="product-actions">
           <button type="submit" className="product-button product-primary" disabled={busy}>
-            {busy ? "保存中…" : "保存"}
+            {busy ? t("保存中…", "Saving…") : t("保存", "Save")}
           </button>
         </footer>
       </form>

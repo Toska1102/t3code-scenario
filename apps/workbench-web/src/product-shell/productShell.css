@@ -51,9 +51,10 @@ body {
   outline: 2px solid var(--product-accent);
 }
 .product-nav {
-  height: 80px;
-  padding: 0 40px;
+  min-height: 80px;
+  padding: 10px clamp(16px, 4vw, 40px);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 24px;

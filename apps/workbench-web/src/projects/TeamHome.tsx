@@ -1,4 +1,5 @@
 import { useCallback } from "react";
+import { useCopy } from "../i18n/LanguageProvider";
 
 import { ResourceMessage } from "../product-shell/ProductShell";
 import { productClient, type Project } from "./productClient";
@@ -12,6 +13,7 @@ export function TeamHome({
   onOrganization: (teamId: string) => void;
   onCreateTeam: () => void;
 }) {
+  const t = useCopy();
   const load = useCallback(async (signal: AbortSignal) => {
     const [teams, projects, summary] = await Promise.all([
       productClient.teams(signal),
@@ -24,9 +26,9 @@ export function TeamHome({
   return (
     <main className="product-home">
       <div className="product-title-row">
-        <h1>团队总览</h1>
+        <h1>{t("团队总览", "Team overview")}</h1>
         <button className="product-button" onClick={onCreateTeam}>
-          新建团队
+          {t("新建团队", "New team")}
         </button>
       </div>
       <ResourceMessage resource={resource} retry={retry} />
@@ -35,7 +37,7 @@ export function TeamHome({
           <dl className="product-stats">
             <div>
               <dd>{resource.value.summary.teams}</dd>
-              <dt>团队</dt>
+              <dt>{t("团队", "Teams")}</dt>
             </div>
             <div>
               <dd>
@@ -43,14 +45,14 @@ export function TeamHome({
                   {resource.value.summary.projects}
                 </a>
               </dd>
-              <dt>项目</dt>
+              <dt>{t("项目", "Projects")}</dt>
             </div>
             <div>
               <dd>{resource.value.summary.tasks}</dd>
-              <dt>项目任务</dt>
+              <dt>{t("项目任务", "Project tasks")}</dt>
             </div>
           </dl>
-          <section className="product-team-grid" aria-label="团队列表">
+          <section className="product-team-grid" aria-label={t("团队列表", "Teams")}>
             {resource.value.teams.map((team) => {
               const projects = resource.value.projects.filter(
                 (project) => project.teamId === team.id,
@@ -72,19 +74,23 @@ export function TeamHome({
                       </svg>
                       {team.name}
                     </h2>
-                    <small>{projects.length} 个项目</small>
+                    <small>
+                      {t("{count} 个项目", "Projects: {count}", { count: projects.length })}
+                    </small>
                   </div>
-                  <p className="product-muted">{team.description || "暂无团队说明。"}</p>
+                  <p className="product-muted">
+                    {team.description || t("暂无团队说明。", "No team description.")}
+                  </p>
                   <ProjectLinks projects={projects} />
                   <footer className="product-actions">
                     <a
                       className="product-button product-primary"
                       href={routeHref({ page: "projects", teamId: team.id })}
                     >
-                      查看项目 →
+                      {t("查看项目 →", "View projects →")}
                     </a>
                     <button className="product-button" onClick={() => onOrganization(team.id)}>
-                      组织架构
+                      {t("组织架构", "Organization")}
                     </button>
                   </footer>
                 </article>
@@ -93,26 +99,31 @@ export function TeamHome({
           </section>
           {resource.value.teams.length === 0 && (
             <section className="product-card product-empty">
-              <h2>还没有团队</h2>
-              <p>创建团队来组织项目，也可以先创建项目，稍后再选择团队。</p>
+              <h2>{t("还没有团队", "No teams yet")}</h2>
+              <p>
+                {t(
+                  "创建团队来组织项目，也可以先创建项目，稍后再选择团队。",
+                  "Create a team to organize projects, or create a project and choose a team later.",
+                )}
+              </p>
               <a
                 className="product-button product-primary"
                 href={routeHref({ page: "create", teamId: null })}
               >
-                新建项目
+                {t("新建项目", "New project")}
               </a>
             </section>
           )}
           {resource.value.projects.some((project) => project.teamId === null) && (
             <section className="product-card product-unassigned">
-              <h2>未分配团队的项目</h2>
+              <h2>{t("未分配团队的项目", "Projects without a team")}</h2>
               <ProjectLinks
                 projects={resource.value.projects.filter((project) => project.teamId === null)}
               />
             </section>
           )}
           <a className="product-all-projects" href={routeHref({ page: "projects", teamId: null })}>
-            查看全部项目 →
+            {t("查看全部项目 →", "View all projects →")}
           </a>
         </>
       )}
@@ -121,6 +132,7 @@ export function TeamHome({
 }
 
 function ProjectLinks({ projects }: { projects: Project[] }) {
+  const t = useCopy();
   return projects.length ? (
     <ul className="product-project-links">
       {projects.map((project) => (
@@ -133,6 +145,6 @@ function ProjectLinks({ projects }: { projects: Project[] }) {
       ))}
     </ul>
   ) : (
-    <p className="product-project-empty product-muted">暂无项目。</p>
+    <p className="product-project-empty product-muted">{t("暂无项目。", "No projects yet.")}</p>
   );
 }

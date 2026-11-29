@@ -1,8 +1,10 @@
 import { useState } from "react";
+import { useCopy } from "../i18n/LanguageProvider";
 import { productClient } from "./productClient";
 import { useResource } from "./useResource";
 
 export function WorkflowRuntimeSetup() {
+  const t = useCopy();
   const { resource, retry } = useResource(productClient.workflowRuntime);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -14,7 +16,7 @@ export function WorkflowRuntimeSetup() {
   if (resource.status === "failed")
     return (
       <button className="product-button" onClick={retry}>
-        重新读取工作流设置
+        {t("重新读取工作流设置", "Reload workflow settings")}
       </button>
     );
   async function enable() {
@@ -30,10 +32,18 @@ export function WorkflowRuntimeSetup() {
     }
   }
   return (
-    <section className="product-card" aria-label="工作流执行设置">
-      <p>此设备尚未启用工作流执行。启用后可提交目标和手动派发任务。</p>
+    <section
+      className="product-card"
+      aria-label={t("工作流执行设置", "Workflow execution settings")}
+    >
+      <p>
+        {t(
+          "此设备尚未启用工作流执行。启用后可提交目标和手动派发任务。",
+          "Enable workflow execution on this device to submit goals and manually dispatch tasks.",
+        )}
+      </p>
       <button type="button" className="product-button" disabled={saving} onClick={enable}>
-        {saving ? "正在启用…" : "启用工作流执行"}
+        {saving ? t("正在启用…", "Enabling…") : t("启用工作流执行", "Enable workflow execution")}
       </button>
       {error && <p role="alert">{error}</p>}
     </section>

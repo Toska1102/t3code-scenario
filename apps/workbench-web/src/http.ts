@@ -4,7 +4,10 @@ declare global {
   interface Window {
     desktopBridge?: Pick<
       DesktopBridge,
-      "getLocalEnvironmentBootstraps" | "getLocalEnvironmentBearerToken"
+      | "getLocalEnvironmentBootstraps"
+      | "getLocalEnvironmentBearerToken"
+      | "getClientSettings"
+      | "setClientSettings"
     >;
   }
 }

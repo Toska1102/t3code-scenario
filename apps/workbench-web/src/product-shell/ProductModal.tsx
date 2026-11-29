@@ -1,4 +1,5 @@
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useCopy } from "../i18n/LanguageProvider";
 
 export function keepFocusInDialog(event: KeyboardEvent<HTMLDialogElement>) {
   if (event.key !== "Tab") return;
@@ -28,6 +29,7 @@ export function ProductModal({
   children: ReactNode;
   className?: string;
 }) {
+  const t = useCopy();
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const element = dialog.current!;
@@ -47,7 +49,7 @@ export function ProductModal({
     >
       <header className="product-title-row">
         <h2>{title}</h2>
-        <button className="product-button" onClick={onClose} aria-label="关闭">
+        <button className="product-button" onClick={onClose} aria-label={t("关闭", "Close")}>
           ×
         </button>
       </header>

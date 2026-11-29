@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { TaskDetailHistoryCursor } from "@t3tools/contracts";
+import { useCopy } from "../../i18n/LanguageProvider";
 
 import type { ConversationScope } from "./domain";
 import { conversationScopeKey, TASK_STATUS_LABEL } from "./domain";
@@ -72,6 +73,7 @@ export function TaskDetailPage({
   workflowHref,
   redispatchHref,
 }: TaskDetailPageProps) {
+  const t = useCopy();
   const [runtimes, setRuntimes] = useState<ReadonlyMap<string, TaskRuntimeState>>(
     () => new Map([[selectedTaskId, initialTaskRuntime(selectedTaskId)]]),
   );
@@ -288,7 +290,11 @@ export function TaskDetailPage({
     <div
       className="workbench-task-detail flex h-full min-h-0 flex-col bg-[#0A0F1A] text-[#F3F4F7]"
       role="region"
-      aria-label={readOnly ? "任务详情（内部会话只读）" : "任务详情"}
+      aria-label={
+        readOnly
+          ? t("任务详情（内部会话只读）", "Task details (internal conversation is read-only)")
+          : t("任务详情", "Task details")
+      }
     >
       {showNavigation && (
         <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#2A384B] bg-[#101927] px-4 py-4 sm:px-6">
@@ -303,7 +309,7 @@ export function TaskDetailPage({
           <div className="flex items-center gap-3">
             {onOpenProjectSettings && (
               <button type="button" onClick={onOpenProjectSettings}>
-                项目设置
+                {t("项目设置", "Project settings")}
               </button>
             )}
             <button
@@ -367,7 +373,7 @@ export function TaskDetailPage({
                 className="task-project-settings"
                 onClick={onOpenProjectSettings}
               >
-                项目设置
+                {t("项目设置", "Project settings")}
               </button>
             )}
           </section>
@@ -425,7 +431,7 @@ export function TaskDetailPage({
           <label className="flex items-center gap-2 py-2 text-sm lg:hidden">
             项目任务
             <select
-              aria-label="项目任务"
+              aria-label={t("项目任务", "Project tasks")}
               value={selectedTaskId}
               onChange={(event) => selectTask(event.target.value)}
             >
@@ -451,7 +457,7 @@ export function TaskDetailPage({
                   href={workflowHref}
                   className="rounded-lg border border-[#2A384B] px-4 py-2 text-sm hover:bg-[#16233A]"
                 >
-                  查看流程
+                  {t("查看流程", "View workflow")}
                 </a>
               ) : (
                 <button
@@ -460,7 +466,7 @@ export function TaskDetailPage({
                   disabled={!onViewWorkflow}
                   className="rounded-lg border border-[#2A384B] px-4 py-2 text-sm hover:bg-[#16233A]"
                 >
-                  查看流程
+                  {t("查看流程", "View workflow")}
                 </button>
               )}
               {redispatchHref ? (
@@ -574,7 +580,10 @@ export function TaskDetailPage({
                     </div>
                   )}
                   {ports.conversations.readHistoryPage && (
-                    <nav aria-label="会话分页" className="flex items-center gap-3 py-2">
+                    <nav
+                      aria-label={t("会话分页", "Conversation pages")}
+                      className="flex items-center gap-3 py-2"
+                    >
                       <button
                         type="button"
                         className="rounded-lg border border-[#2A384B] px-3 py-1 text-xs hover:bg-[#16233A] disabled:opacity-50"

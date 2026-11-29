@@ -1,6 +1,7 @@
 // 组织架构弹窗（画板 01.02）。仅依赖 React；团队、人员、Agent 实例与保存
 // 行为全部经 props 注入，保存权威校验在服务端。挂载入口见 ./index.ts。
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import { useCopy } from "../../../src/i18n/LanguageProvider";
 import type { ConfigurationImpact } from "@t3tools/contracts/workbenchOrganization";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { parseImportedOrganization, serializeOrganizationForExport } from "./organizationImport.ts";
@@ -96,6 +97,7 @@ function assigneeLabel(
 }
 
 export function OrganizationDialog(props: OrganizationDialogProps) {
+  const t = useCopy();
   const {
     team,
     revision,
@@ -356,7 +358,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
     <dialog
       ref={dialogRef}
       className="organization-dialog"
-      aria-label="组织架构"
+      aria-label={t("组织架构", "Organization")}
       onCancel={(event) => {
         event.preventDefault();
         requestClose();
@@ -423,7 +425,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
           <li aria-hidden="true" style={{ color: COLORS.muted }}>
             /
           </li>
-          <li style={{ color: COLORS.muted }}>组织架构</li>
+          <li style={{ color: COLORS.muted }}>{t("组织架构", "Organization")}</li>
         </ol>
         <span style={{ flex: 1 }} />
         <button
@@ -473,12 +475,12 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
         }}
       >
         <h1 style={{ fontSize: 44, lineHeight: "58px", fontWeight: 600, margin: "0 0 28px" }}>
-          组织架构
+          {t("组织架构", "Organization")}
         </h1>
 
         {/* 团队配置 */}
         <section
-          aria-label="团队配置"
+          aria-label={t("团队配置", "Team settings")}
           style={{
             background: COLORS.card,
             borderRadius: 14,
@@ -630,7 +632,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
           {/* 组织汇报关系图 */}
           <div
             data-role="canvas"
-            aria-label="组织汇报关系图"
+            aria-label={t("组织汇报关系图", "Organization reporting graph")}
             onPointerDown={(e) => {
               if (e.target === e.currentTarget) setSelectedId(null);
             }}

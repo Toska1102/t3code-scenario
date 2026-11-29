@@ -8,6 +8,8 @@ import {
 } from "../../../../packages/workbench-core/src/redispatch/redispatch";
 
 import { MaterialsPanel } from "../files/MaterialsPanel";
+import { useCopy } from "../i18n/LanguageProvider";
+import type { Translate } from "../i18n/runtime";
 import { createMaterialsDraftController } from "../files/materialsDraftController";
 import { createWorkbenchFilesClient } from "../files/filesClient";
 import { ResourceMessage } from "../product-shell/ProductShell";
@@ -43,14 +45,22 @@ type DispatchDraft = {
 const drafts = new Map<string, DispatchDraft>();
 const decodeSubmission = Schema.decodeUnknownSync(ManualDispatchRequest);
 
-function canLeave(key: string) {
+function canLeave(key: string, t: Translate) {
   const draft = drafts.get(key);
   const dirty =
     draft &&
     (draft.reusedIds.length ||
       Object.values(draft.values).some(Boolean) ||
       [...draft.materials.values()].some((controller) => controller.getState().items.length));
-  return !dirty || window.confirm("保留本次输入和材料并离开？取消则继续填写。");
+  return (
+    !dirty ||
+    window.confirm(
+      t(
+        "保留本次输入和材料并离开？取消则继续填写。",
+        "Leave and keep these inputs and attachments? Cancel to continue editing.",
+      ),
+    )
+  );
 }
 
 function readSubmission(key: string): ManualDispatchInput | undefined {
@@ -79,6 +89,7 @@ export function ManualDispatch({
   workflow: WorkflowLink;
   dispatchOrigin?: DispatchOrigin;
 }) {
+  const t = useCopy();
   const sending = useRef(false);
   const originVersion = dispatchOrigin?.version ?? workflow.version;
   const taskId = dispatchOrigin?.taskId;
@@ -154,10 +165,14 @@ export function ManualDispatch({
     taskId || originVersion !== workflow.version ? `${draftKey}:${workflow.version}` : draftKey;
   return (
     <ProductModal
-      title={resource.status === "ready" ? `派发${resource.value.title}` : "派发任务"}
+      title={
+        resource.status === "ready"
+          ? t("派发{title}", "Dispatch {title}", { title: resource.value.title })
+          : t("派发任务", "Dispatch task")
+      }
       className="product-dispatch-modal"
       onClose={() => {
-        if (!sending.current && canLeave(draftKey)) onClose();
+        if (!sending.current && canLeave(draftKey, t)) onClose();
       }}
     >
       {resource.status === "ready" ? (
@@ -180,7 +195,7 @@ export function ManualDispatch({
           form={resource.value}
           navigate={navigate}
           onClose={onClose}
-          mayLeave={() => !sending.current && canLeave(draftKey)}
+          mayLeave={() => !sending.current && canLeave(draftKey, t)}
           beginSubmit={() => {
             if (sending.current) return false;
             sending.current = true;
@@ -234,6 +249,7 @@ function DispatchForm({
   beginSubmit: () => boolean;
   endSubmit: () => void;
 }) {
+  const t = useCopy();
   const files = useMemo(() => createWorkbenchFilesClient(projectId), [projectId]);
   const [restored] = useState(() => readSubmission(storageKey));
   const [draft] = useState<DispatchDraft>(() => {
@@ -474,12 +490,17 @@ function DispatchForm({
   return (
     <>
       <p className="product-muted">
-        使用{form.title} v{workflow.version}。每次填写本次输入，提交后创建独立任务。
-        {emptyHistory && "此版本没有可复用的历史材料。"}
+        {t(
+          "使用{title} v{version}。每次填写本次输入，提交后创建独立任务。",
+          "Use {title} v{version}. Each submission creates a separate task.",
+          { title: form.title, version: workflow.version },
+        )}
+        {emptyHistory &&
+          t("此版本没有可复用的历史材料。", "This version has no reusable materials.")}
       </p>
       <form aria-label={form.title} onSubmit={(event) => void submit(event)}>
         <fieldset disabled={busy || locked}>
-          <legend>本次输入</legend>
+          <legend>{t("本次输入", "Dispatch inputs")}</legend>
           {history.resource.status === "failed" ? (
             <ResourceMessage resource={history.resource} retry={history.retry} />
           ) : versions.length > (hasCurrentVersion ? 1 : 0) ? (
@@ -610,8 +631,15 @@ function DispatchForm({
             ),
           )}
         </fieldset>
-        <section className="product-dispatch-tasks" aria-label="同一版本的已有任务">
-          <h3>同一版本的已有任务 · v{workflow.version}</h3>
+        <section
+          className="product-dispatch-tasks"
+          aria-label={t("同一版本的已有任务", "Existing tasks for this version")}
+        >
+          <h3>
+            {t("同一版本的已有任务 · v{version}", "Existing tasks · v{version}", {
+              version: workflow.version,
+            })}
+          </h3>
           {activity.resource.status !== "ready" ? (
             <ResourceMessage resource={activity.resource} retry={activity.retry} />
           ) : sameVersion.length ? (
@@ -692,10 +720,14 @@ function DispatchForm({
                 if (mayLeave()) onClose();
               }}
             >
-              取消
+              {t("取消", "Cancel")}
             </button>
             <button type="submit" className="product-button product-primary" disabled={busy}>
-              {busy ? "派发中…" : locked ? "重试本次派发" : "派发并运行"}
+              {busy
+                ? t("派发中…", "Dispatching…")
+                : locked
+                  ? t("重试本次派发", "Retry dispatch")
+                  : t("派发并运行", "Dispatch and run")}
             </button>
           </div>
         </footer>

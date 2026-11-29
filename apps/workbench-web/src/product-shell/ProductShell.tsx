@@ -1,5 +1,6 @@
 import { createPortal } from "react-dom";
 import { createContext, useContext, useState, type ReactNode } from "react";
+import { LanguageSelect, useCopy } from "../i18n/LanguageProvider";
 
 import { routeHref, type ProductRoute } from "../projects/productRoutes";
 import type { Resource } from "../projects/useResource";
@@ -21,24 +22,33 @@ export function ProductShell({
   agentStatus?: string | undefined;
 }) {
   const [breadcrumbTarget, setBreadcrumbTarget] = useState<HTMLElement | null>(null);
+  const t = useCopy();
   return (
     <div className="product-shell">
       <header className="product-nav">
-        <a className="product-brand" href={routeHref({ page: "home" })} aria-label="团队首页">
+        <a
+          className="product-brand"
+          href={routeHref({ page: "home" })}
+          aria-label={t("团队首页", "Team home")}
+        >
           <span>A</span>
           <strong data-project-breadcrumb ref={setBreadcrumbTarget}>
-            <span>{breadcrumb ?? "团队首页"}</span>
+            <span>{breadcrumb ?? t("团队首页", "Team home")}</span>
           </strong>
         </a>
         <div className="product-actions">
           {back && (
             <a className="product-button" href={routeHref(back)}>
-              {back.page === "project" ? "返回项目详情" : "返回项目列表"}
+              {back.page === "project"
+                ? t("返回项目详情", "Back to project details")
+                : t("返回项目列表", "Back to projects")}
             </a>
           )}
           <button className="product-button" onClick={onAgents}>
-            Agent 连接 <small>{agentStatus ?? "未检测"}</small>
+            {t("Agent 连接", "Agent connections")}{" "}
+            <small>{agentStatus ?? t("未检测", "Unchecked")}</small>
           </button>
+          <LanguageSelect />
         </div>
       </header>
       <BreadcrumbTarget.Provider value={breadcrumbTarget}>
@@ -62,18 +72,19 @@ export function ResourceMessage({
   resource: Resource<unknown>;
   retry: () => void;
 }) {
+  const t = useCopy();
   if (resource.status === "ready") return null;
   if (resource.status === "loading")
     return (
       <p className="product-muted" role="status">
-        加载中…
+        {t("加载中…", "Loading…")}
       </p>
     );
   return (
     <div className="product-error" role="alert">
       <p>{resource.message}</p>
       <button className="product-button" onClick={retry}>
-        重试
+        {t("重试", "Retry")}
       </button>
     </div>
   );

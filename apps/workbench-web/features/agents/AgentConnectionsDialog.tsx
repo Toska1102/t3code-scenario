@@ -1,4 +1,5 @@
 import { keepFocusInDialog } from "../../src/product-shell/ProductModal";
+import { useCopy } from "../../src/i18n/LanguageProvider";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { ProductModal } from "../../src/product-shell/ProductModal";
 import type { ConfigurationImpact } from "@t3tools/contracts/workbenchOrganization";
@@ -39,6 +40,7 @@ export function AgentConnectionsDialog({
   open,
   onClose,
 }: AgentConnectionsDialogProps) {
+  const t = useCopy();
   const [vm] = useState(() => createAgentConnectionsViewModel({ gateway }));
   const [, render] = useState(0);
   const [checking, setChecking] = useState(false);
@@ -131,7 +133,7 @@ export function AgentConnectionsDialog({
   if (!open) return null;
   if (vm.summary.totalCount === 0)
     return (
-      <ProductModal title="Agent 连接" onClose={onClose}>
+      <ProductModal title={t("Agent 连接", "Agent connections")} onClose={onClose}>
         <p role={operationError ? "alert" : "status"}>
           {operationError ??
             (loading
@@ -143,7 +145,7 @@ export function AgentConnectionsDialog({
           disabled={working}
           onClick={() => void run(loadSnapshot)}
         >
-          重试
+          {t("重试", "Retry")}
         </button>
       </ProductModal>
     );
@@ -159,7 +161,7 @@ export function AgentConnectionsDialog({
         ref={dialog}
         className="agent-connections-dialog"
         aria-modal="true"
-        aria-label="Agent 连接"
+        aria-label={t("Agent 连接", "Agent connections")}
         aria-busy={working}
         onKeyDown={keepFocusInDialog}
         onCancel={(event) => {
@@ -341,6 +343,7 @@ function modelErrorMessage(error: unknown): string {
 }
 
 function DialogTitle({ onClose }: { onClose: () => void }) {
+  const t = useCopy();
   return (
     <div
       style={{
@@ -353,8 +356,10 @@ function DialogTitle({ onClose }: { onClose: () => void }) {
         borderBottom: `1px solid ${P.border}`,
       }}
     >
-      <h2 style={{ margin: 0, fontSize: 17.5, fontWeight: 600 }}>Agent 连接</h2>
-      <button aria-label="关闭" onClick={onClose} className="agent-dialog-close">
+      <h2 style={{ margin: 0, fontSize: 17.5, fontWeight: 600 }}>
+        {t("Agent 连接", "Agent connections")}
+      </h2>
+      <button aria-label={t("关闭", "Close")} onClick={onClose} className="agent-dialog-close">
         ✕
       </button>
     </div>

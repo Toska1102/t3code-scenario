@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { workbenchFetch } from "../http";
+import { useCopy } from "../i18n/LanguageProvider";
 import { createWorkbenchFilesClient } from "../files/filesClient";
 import { createWorkflowHttpClient } from "../workflows/workflowHttpClient";
 import { mountWorkflowEditor } from "../workflows/mountWorkflowEditor";
@@ -65,6 +66,13 @@ function WorkflowEditorSession({
   onRetry: () => void;
 }) {
   const container = useRef<HTMLDivElement>(null);
+  const editorRef = useRef<ReturnType<typeof mountWorkflowEditor> | undefined>(undefined);
+  const t = useCopy();
+  const translateRef = useRef(t);
+  useEffect(() => {
+    translateRef.current = t;
+    editorRef.current?.setTranslate(t);
+  }, [t]);
   const [error, setError] = useState("");
   const originVersion = dispatchOrigin?.version;
   const originTaskId = dispatchOrigin?.taskId;
@@ -118,6 +126,7 @@ function WorkflowEditorSession({
       editor = mountWorkflowEditor({
         container: container.current,
         showNavigation: false,
+        translate: translateRef.current,
         draft,
         versions: pinned
           ? [pinned, ...snapshot.versions.filter((v) => v.versionNumber !== pinned.versionNumber)]
@@ -170,6 +179,7 @@ function WorkflowEditorSession({
             });
         },
       });
+      editorRef.current = editor;
     }
     void open().catch((cause) => {
       if (active) setError(cause instanceof Error ? cause.message : "无法读取工作流");
@@ -177,6 +187,7 @@ function WorkflowEditorSession({
     return () => {
       active = false;
       editor?.destroy();
+      editorRef.current = undefined;
     };
   }, [projectId, workflow.id, workflow.version, originVersion, originTaskId, openAgents]);
   return (
@@ -184,7 +195,7 @@ function WorkflowEditorSession({
       <div ref={container} />
       {error && (
         <section role="alert">
-          {error} <button onClick={onRetry}>重试</button>
+          {error} <button onClick={onRetry}>{t("重试", "Retry")}</button>
         </section>
       )}
     </>

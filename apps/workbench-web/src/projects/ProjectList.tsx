@@ -1,4 +1,5 @@
 import { useCallback } from "react";
+import { useCopy } from "../i18n/LanguageProvider";
 
 import { ResourceMessage } from "../product-shell/ProductShell";
 import { productClient } from "./productClient";
@@ -12,6 +13,7 @@ export function ProjectList({
   teamId: string | null;
   onOrganization: (teamId: string) => void;
 }) {
+  const t = useCopy();
   const load = useCallback(
     async (signal: AbortSignal) => {
       const [teams, projects] = await Promise.all([
@@ -30,45 +32,56 @@ export function ProjectList({
       <div className="product-title-row">
         <h1>
           {resource.status === "ready" && resource.value.team
-            ? `${resource.value.team.name}的项目`
-            : "项目列表"}
+            ? t("{team}的项目", "Projects for {team}", { team: resource.value.team.name })
+            : t("项目列表", "Projects")}
         </h1>
         <div className="product-actions">
           {teamId && (
             <button className="product-button" onClick={() => onOrganization(teamId)}>
-              组织架构
+              {t("组织架构", "Organization")}
             </button>
           )}
           <a
             className="product-button product-primary"
             href={routeHref({ page: "create", teamId })}
           >
-            新建项目
+            {t("新建项目", "New project")}
           </a>
         </div>
       </div>
       <ResourceMessage resource={resource} retry={retry} />
       {resource.status === "ready" && (
-        <section className="product-project-grid" aria-label="项目列表">
+        <section className="product-project-grid" aria-label={t("项目列表", "Projects")}>
           {resource.value.projects.map((project) => (
             <article key={project.id} className="product-card">
               <h2>
                 <a href={routeHref({ page: "project", projectId: project.id })}>{project.name}</a>
               </h2>
-              <p className="product-muted">{project.workDirectory ?? "本地工作目录未设置"}</p>
+              <p className="product-muted">
+                {project.workDirectory ?? t("本地工作目录未设置", "No local working directory")}
+              </p>
               <p>
-                {project.taskCount} 个任务 · {project.workflowCount} 个任务工作流
+                {t(
+                  "{tasks} 个任务 · {workflows} 个任务工作流",
+                  "Tasks: {tasks} · Workflows: {workflows}",
+                  { tasks: project.taskCount, workflows: project.workflowCount },
+                )}
               </p>
               <a
                 className="product-button"
                 href={routeHref({ page: "settings", projectId: project.id })}
               >
-                编辑项目
+                {t("编辑项目", "Edit project")}
               </a>
             </article>
           ))}
           {resource.value.projects.length === 0 && (
-            <p className="product-muted">暂无项目。点击「新建项目」开始。</p>
+            <p className="product-muted">
+              {t(
+                "暂无项目。点击「新建项目」开始。",
+                "No projects yet. Select New project to get started.",
+              )}
+            </p>
           )}
         </section>
       )}

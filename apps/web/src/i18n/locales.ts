@@ -1,4 +1,5 @@
 import { resolveLocale } from "@t3tools/client-runtime/locales";
+export { nativeLanguageName, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
 
 import gtConfig from "../../gt.config.json";
 

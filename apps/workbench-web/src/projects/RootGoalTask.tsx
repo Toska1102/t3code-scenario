@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import * as Effect from "effect/Effect";
 
 import { workbenchFetch } from "../http";
+import { useCopy } from "../i18n/LanguageProvider";
 import { ProductModal } from "../product-shell/ProductModal";
 import { createWorkbenchFilesClient } from "../files/filesClient";
 import type { Project } from "./productClient";
@@ -29,6 +30,7 @@ function GoalMaterialLinks({
   taskId: string;
   materialIds: readonly string[] | undefined;
 }) {
+  const t = useCopy();
   const [downloadError, setDownloadError] = useState("");
   if (!materialIds?.length) return null;
   const files = createWorkbenchFilesClient(projectId, taskId);
@@ -52,7 +54,7 @@ function GoalMaterialLinks({
     }
   }
   return (
-    <ul aria-label="已提交附件">
+    <ul aria-label={t("已提交附件", "Submitted attachments")}>
       {materialIds.map((materialId) => (
         <li key={materialId}>
           <button type="button" onClick={() => void download(materialId)}>
@@ -66,6 +68,7 @@ function GoalMaterialLinks({
 }
 
 export function RootGoalTask({ project, taskId }: { project: Project; taskId: string }) {
+  const t = useCopy();
   const [snapshot, setSnapshot] = useState<RootGoalSnapshot>();
   const [error, setError] = useState<string>();
   const [revision, setRevision] = useState(0);
@@ -129,20 +132,20 @@ export function RootGoalTask({ project, taskId }: { project: Project; taskId: st
   return (
     <main className="product-workspace root-goal-page">
       <div className="product-title-row">
-        <h1>任务详情 · {project.name}</h1>
+        <h1>{t("任务详情 · {project}", "Task details · {project}", { project: project.name })}</h1>
         <div className="product-actions">
           <a
             className="product-button"
             href={routeHref({ page: "project", projectId: project.id })}
           >
-            返回项目
+            {t("返回项目", "Back to project")}
           </a>
           <button
             className="product-button"
             onClick={refresh}
             disabled={settledRevision !== revision}
           >
-            刷新任务
+            {t("刷新任务", "Refresh task")}
           </button>
         </div>
       </div>
@@ -159,23 +162,29 @@ export function RootGoalTask({ project, taskId }: { project: Project; taskId: st
       {snapshot && (
         <>
           <section className="product-card root-goal-section root-goal-summary">
-            <h2>原始目标</h2>
+            <h2>{t("原始目标", "Original goal")}</h2>
             <p className="root-goal-copy">{snapshot.goal}</p>
-            <p className="product-badge" role="status" aria-label="任务状态">
+            <p className="product-badge" role="status" aria-label={t("任务状态", "Task status")}>
               {isRootSuccess(snapshot.status)
                 ? hasSavedResult(snapshot.result)
-                  ? "已完成"
-                  : "待保存正式结果"
-                : rootStatus(snapshot.status)}
+                  ? t("已完成", "Completed")
+                  : t("待保存正式结果", "Waiting to save formal results")
+                : rootStatus(snapshot.status, t)}
             </p>
             <p className="product-muted">进度从服务端自动更新；子任务完成不等于团队正式交付。</p>
           </section>
           <div className="product-detail-grid">
             <div className="root-goal-section">
-              <section className="product-card root-goal-section" aria-label="根节点会话">
-                <h2>根节点会话</h2>
+              <section
+                className="product-card root-goal-section"
+                aria-label={t("根节点会话", "Root agent conversation")}
+              >
+                <h2>{t("根节点会话", "Root agent conversation")}</h2>
                 {snapshot.conversation?.length ? (
-                  <ol className="root-goal-steps" aria-label="根节点与用户对话历史">
+                  <ol
+                    className="root-goal-steps"
+                    aria-label={t("根节点与用户对话历史", "Root agent conversation history")}
+                  >
                     {snapshot.conversation.map((entry) => (
                       <li key={entry.id}>
                         <p className="product-muted">
@@ -222,9 +231,9 @@ export function RootGoalTask({ project, taskId }: { project: Project; taskId: st
             </div>
             <section
               className="product-card root-goal-section root-goal-progress"
-              aria-label="子任务进度（只读）"
+              aria-label={t("子任务进度（只读）", "Subtask progress (read-only)")}
             >
-              <h2>子任务进度（只读）</h2>
+              <h2>{t("子任务进度（只读）", "Subtask progress (read-only)")}</h2>
               <p className="product-muted">
                 执行岗位、输入、依赖、尝试和产出由根节点安排。这里不提供对岗位或内部线程的续聊入口。
               </p>
@@ -274,9 +283,9 @@ export function RootGoalTask({ project, taskId }: { project: Project; taskId: st
           </div>
           <section
             className="product-card root-goal-section root-goal-result"
-            aria-label="任务结果"
+            aria-label={t("任务结果", "Task results")}
           >
-            <h2>任务结果</h2>
+            <h2>{t("任务结果", "Task results")}</h2>
             {hasSavedResult(snapshot.result) ? (
               <>
                 <RootGoalContent value={snapshot.result} />
@@ -288,7 +297,7 @@ export function RootGoalTask({ project, taskId }: { project: Project; taskId: st
                     setOpenedResult({ value: snapshot.result });
                   }}
                 >
-                  打开正式交付物
+                  {t("打开正式交付物", "Open formal deliverable")}
                 </a>
               </>
             ) : (
@@ -300,7 +309,10 @@ export function RootGoalTask({ project, taskId }: { project: Project; taskId: st
         </>
       )}
       {openedResult && (
-        <ProductModal title="正式交付物" onClose={() => setOpenedResult(undefined)}>
+        <ProductModal
+          title={t("正式交付物", "Formal deliverable")}
+          onClose={() => setOpenedResult(undefined)}
+        >
           <RootGoalContent value={openedResult.value} />
         </ProductModal>
       )}
