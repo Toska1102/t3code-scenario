@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import type { WorkflowDispatchDefinition } from "../../../../../packages/workbench-contracts/src/workflow/dispatch";
 import { workbenchFetch } from "../../http";
 import { readResponse } from "../../projects/productClient";
+import type { ChatMessage } from "./conversations";
 import type { ConversationScope, TaskDetailSnapshot } from "./domain";
 import type { TaskDetailEventPort, TaskDetailPorts, TaskSummary } from "./ports";
 

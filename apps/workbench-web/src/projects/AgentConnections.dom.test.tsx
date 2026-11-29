@@ -20,7 +20,7 @@ describe("native Agent dialog controls", () => {
     const probe = fakeProbe();
     const gateway = new AgentConnections({ store, probe });
     await using screen = await renderDom(
-      <AgentConnectionsDialog gateway={gateway} open onClose={vi.fn()} />,
+      <AgentConnectionsDialog gateway={gateway} loadImpact={async () => ({ nodes: [], workflows: [] })} open onClose={vi.fn()} />,
     );
     const container = screen.container;
     const button = (name: string) => {
