@@ -16,11 +16,25 @@ export async function verifyManualDispatch({
   const historical = process.env.WORKBENCH_TEST_VERSION_REUSE === "1";
   const expectedBytes = "Historical input evidence.\n原始凭据\n";
   const createWorkflow = async (policy = {}, attach = false, first = false) => {
+    const materials = [];
+    if (attach && first) {
+      const fileName = "draft-evidence.txt";
+      const staged = await request.post(`${base}/projects/${projectId}/materials`, {
+        headers: {
+          "content-type": "text/plain",
+          "x-workbench-filename": fileName,
+          "idempotency-key": NodeCrypto.randomUUID(),
+        },
+        data: Buffer.from("Evidence attached to the workflow draft."),
+      });
+      NodeAssert.ok(staged.ok());
+      materials.push({ id: (await staged.json()).material.materialId, fileName });
+    }
     const created = await request.post(workflows, {
       data: {
         submissionKey: NodeCrypto.randomUUID(),
         description: "Prepare a receipt for a reference number.",
-        materials: [],
+        materials,
       },
     });
     NodeAssert.ok(created.ok(), `Create draft returned ${created.status()}`);
@@ -150,6 +164,21 @@ export async function verifyManualDispatch({
       await page.waitForURL((url) => url.hash.endsWith("/versions/draft"));
       NodeAssert.equal((await request.get(detail)).status(), 404);
       await continueFirst.click();
+      const preview = await (await request.get(firstDispatch)).json();
+      const refused = await request.post(firstDispatch, {
+        data: {
+          draftRevision: preview.draftRevision,
+          requestId: NodeCrypto.randomUUID(),
+          input: {},
+        },
+      });
+      NodeAssert.equal(refused.status(), 422);
+      NodeAssert.equal((await request.get(detail)).status(), 404);
+      if (historical)
+        NodeAssert.equal(
+          await page.getByRole("checkbox", { name: "draft-evidence.txt" }).isChecked(),
+          true,
+        );
     } else {
       await page.goto(route);
     }
@@ -180,9 +209,24 @@ export async function verifyManualDispatch({
       `Dispatch returned ${response.status()} (${receipt.error?.code ?? "unknown"})`,
     );
     NodeAssert.ok(receipt.taskId && receipt.runId);
-    if (historical && index === 0) {
-      sourceMaterial = response.request().postDataJSON().materialIds?.[0];
-      NodeAssert.ok(sourceMaterial);
+    if (index === 0) {
+      const payload = response.request().postDataJSON();
+      const replay = await request.post(firstDispatch, { data: payload });
+      NodeAssert.ok(replay.ok());
+      NodeAssert.deepEqual(await replay.json(), receipt);
+      const versions = await (await request.get(`${workflows}/${workflowId}/versions`)).json();
+      NodeAssert.deepEqual(
+        versions.map((entry) => entry.versionNumber),
+        [1],
+      );
+      if (historical) {
+        sourceMaterial = payload.input.evidence;
+        NodeAssert.ok(sourceMaterial && payload.materialIds.includes(sourceMaterial));
+        NodeAssert.equal(new Set(payload.materialIds).size, 2);
+      }
+      console.log(
+        "PASS opening, cancelling and refusing a draft left it unconfirmed; replay recovered one task and version",
+      );
     }
     taskIds.add(receipt.taskId);
     runIds.add(receipt.runId);
