@@ -1,6 +1,7 @@
 import * as NodeAssert from "node:assert/strict";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeFS from "node:fs";
+import * as NodeEvents from "node:events";
 import * as NodeCrypto from "node:crypto";
 import * as NodeModule from "node:module";
 import * as NodeTimersPromises from "node:timers/promises";
@@ -10,7 +11,10 @@ const { chromium } = require(process.env.WORKBENCH_PLAYWRIGHT ?? "playwright");
 const origin = process.env.WORKBENCH_TEST_ORIGIN;
 const credential = process.env.WORKBENCH_TEST_CREDENTIAL;
 NodeAssert.ok(origin && credential);
+const clarify = process.env.WORKBENCH_TEST_CLARIFICATION === "1";
+const failDelivery = process.env.WORKBENCH_TEST_DELIVERY_RECOVERY === "1";
 const recoveryPath = process.env.WORKBENCH_TEST_RECOVERY_DB;
+NodeAssert.ok(!failDelivery || recoveryPath, "Delivery recovery requires --branch-recovery");
 let recoveryDatabase;
 const browser = await chromium.launch();
 try {
@@ -91,7 +95,10 @@ try {
     tokenLimit: null,
     prompt:
       id === "root"
-        ? "Delegate exactly one independent step to each leaf. Synthesize both replies, preserving each evidence identifier. Use no tools."
+        ? (clarify
+            ? "The planned hire count is essential. If the user has not specified a hire count, set needsInput=true and ask exactly 'How many hires?' with no steps. Once the user provides a number, set needsInput=false and plan both branches. "
+            : "") +
+          "Delegate exactly one independent step to each leaf. Synthesize both replies, preserving each evidence identifier. Use no tools."
         : `Give one short recommendation and include this evidence identifier verbatim: ${marker[id]}. Use no tools.`,
   }));
   const goalUrl = `${base}/projects/${project.id}/goals`;
@@ -148,6 +155,10 @@ try {
   if (recoveryPath) {
     NodeAssert.ok(NodeFS.existsSync(recoveryPath), "Expected the isolated acceptance database");
     recoveryDatabase = new NodeSqlite.DatabaseSync(recoveryPath);
+    if (failDelivery)
+      recoveryDatabase.exec(
+        `CREATE TRIGGER acceptance_goal_delivery BEFORE INSERT ON workbench_goal_results BEGIN SELECT RAISE(FAIL, 'acceptance delivery unavailable'); END`,
+      );
     recoveryDatabase.exec(`PRAGMA busy_timeout=5000;
       CREATE TRIGGER acceptance_payroll_output BEFORE INSERT ON workbench_goal_activities
       WHEN json_type(NEW.snapshot, '$.output') IS NOT NULL AND EXISTS (
@@ -186,6 +197,8 @@ try {
     data: { text: "继续", requestId: NodeCrypto.randomUUID(), nodeId: "payroll" },
   });
   NodeAssert.equal(override.status(), 400);
+  let completedSteps;
+  let clarificationSent = false;
   let task;
   let retained;
   let failedAttempt;
@@ -193,6 +206,37 @@ try {
   do {
     task = await (await api.get(taskUrl)).json();
     if (task.status === "completed") break;
+    if (clarify && !clarificationSent && task.status === "waiting_input") {
+      NodeAssert.equal(task.steps.length, 0);
+      NodeAssert.equal(task.result, null);
+      await page
+        .getByText(/How many hires/i)
+        .first()
+        .waitFor();
+      await page.getByRole("textbox", { name: "发给根节点" }).fill("Plan for 12 hires.");
+      await page.getByRole("button", { name: "发送给根节点" }).click();
+      clarificationSent = true;
+    }
+    if (clarify && clarificationSent && task.status === "waiting_input") {
+      await NodeTimersPromises.setTimeout(500);
+      continue;
+    }
+    if (
+      failDelivery &&
+      task.status === "failed" &&
+      task.steps.length &&
+      task.steps.every((step) => step.status === "succeeded")
+    ) {
+      NodeAssert.equal(task.result, null);
+      if (!completedSteps) {
+        completedSteps = task.steps;
+        recoveryDatabase.exec("DROP TRIGGER acceptance_goal_delivery");
+        await page.getByRole("textbox", { name: "发给根节点" }).fill("请重试保存正式交付物。");
+        await page.getByRole("button", { name: "发送给根节点" }).click();
+      }
+      await NodeTimersPromises.setTimeout(500);
+      continue;
+    }
     if (recoveryDatabase && task.status === "failed" && !retained) {
       NodeAssert.equal(task.result, null);
       retained = task.steps.find((step) => step.nodeId === "recruiting");
@@ -228,6 +272,14 @@ try {
     await NodeTimersPromises.setTimeout(1500);
   } while (Date.now() < deadline);
   NodeAssert.equal(task.status, "completed");
+  if (failDelivery) {
+    NodeAssert.deepEqual(task.steps, completedSteps);
+    console.log("PASS result-save recovery preserved all completed steps");
+  }
+  if (clarify) {
+    NodeAssert.equal(clarificationSent, true);
+    console.log("PASS root clarification precedes both leaf runs and resumes the same task");
+  }
   if (recoveryDatabase) {
     NodeAssert.deepEqual(
       task.steps.find((step) => step.nodeId === "recruiting"),
@@ -245,6 +297,15 @@ try {
     NodeAssert.equal(step.status, "succeeded");
     NodeAssert.ok(step.output.includes(marker[step.nodeId]));
     NodeAssert.ok(task.result.text.includes(marker[step.nodeId]));
+  }
+  if (process.env.WORKBENCH_TEST_RESTART === "1") {
+    const restarted = NodeEvents.once(process, "message", { signal: AbortSignal.timeout(150_000) });
+    process.send("restart");
+    NodeAssert.equal((await restarted)[0], "ready");
+    const reopened = await (await api.get(taskUrl)).json();
+    NodeAssert.deepEqual(reopened.result, task.result);
+    NodeAssert.deepEqual(reopened.steps, task.steps);
+    console.log("PASS isolated server restart preserved formal delivery and steps");
   }
   await page.reload();
   await page.getByRole("link", { name: "打开正式交付物" }).click();

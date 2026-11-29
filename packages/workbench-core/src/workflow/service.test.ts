@@ -214,6 +214,15 @@ describe("workflow service", () => {
     expect(first.ok && versions[0]!.versionNumber === 1).toBe(true);
   });
 
+  it("recovers an identical save after its response is lost and refuses different content", async () => {
+    const service = createWorkflowService(ports());
+    const draft = validDraft("replayed-save");
+    const committed = await service.saveDraft(draft);
+    expect(committed.ok).toBe(true);
+    expect(await service.saveDraft(structuredClone(draft))).toEqual(committed);
+    expect((await service.saveDraft({ ...draft, description: "different" })).ok).toBe(false);
+  });
+
   it("rejects concurrent saves on a stale revision (optimistic concurrency)", async () => {
     const service = createWorkflowService(ports());
     const saved = await service.saveDraft(validDraft("wf-1"));

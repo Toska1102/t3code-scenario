@@ -61,7 +61,10 @@ export function createProductClient(transport: typeof fetch = workbenchFetch) {
           : scope.unassigned
             ? "?unassigned=true"
             : "";
-      return request<{ projects: Project[] }>(`/projects${query}`, { signal: signal ?? null });
+      return request<{ projects: (Project & { taskCount: number; workflowCount: number })[] }>(
+        `/projects${query}`,
+        { signal: signal ?? null },
+      );
     },
     project: (id: string, signal?: AbortSignal) =>
       request<Project>(`/projects/${encodeURIComponent(id)}`, { signal: signal ?? null }),

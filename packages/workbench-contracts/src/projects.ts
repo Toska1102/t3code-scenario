@@ -10,7 +10,9 @@ export const Project = Schema.Struct({
 export type Project = typeof Project.Type;
 
 export const ProjectList = Schema.Struct({
-  projects: Schema.Array(Project),
+  projects: Schema.Array(
+    Schema.Struct({ ...Project.fields, taskCount: Schema.Number, workflowCount: Schema.Number }),
+  ),
 });
 export type ProjectList = typeof ProjectList.Type;
 

@@ -37,6 +37,18 @@ export function ProjectDetail({
     [projectId, mounts.loadProjectActivity],
   );
   const activity = useResource(loadActivity);
+  const [reviewsOnly, setReviewsOnly] = useState(false);
+  const taskSection = useRef<HTMLElement>(null);
+  const workflowSection = useRef<HTMLElement>(null);
+  const tasks = activity.resource.status === "ready" ? activity.resource.value.tasks : [];
+  const pending = tasks.filter((task) => task.needsReview);
+  function taskLink(task: (typeof tasks)[number]) {
+    return routeHref({
+      page: task.kind === "goal" ? "goal-task" : "task",
+      projectId,
+      taskId: task.id,
+    });
+  }
   return (
     <main className="product-workspace product-project-detail">
       <ResourceMessage resource={resource} retry={retry} />
@@ -67,11 +79,24 @@ export function ProjectDetail({
           <div className="product-counts">
             {activity.resource.status === "ready" ? (
               <>
-                <span className="product-badge">{activity.resource.value.tasks.length} 个任务</span>
-                <span className="product-badge">
+                <button
+                  type="button"
+                  className="product-badge"
+                  onClick={() => {
+                    setReviewsOnly(false);
+                    taskSection.current?.focus();
+                  }}
+                >
+                  {tasks.length} 个任务
+                </button>
+                <button
+                  type="button"
+                  className="product-badge"
+                  onClick={() => workflowSection.current?.focus()}
+                >
                   {new Set(activity.resource.value.workflows.map((workflow) => workflow.id)).size}{" "}
                   个任务工作流
-                </span>
+                </button>
               </>
             ) : (
               <span className="product-muted">任务与工作流数量暂不可用</span>
@@ -79,25 +104,31 @@ export function ProjectDetail({
           </div>
           <section className="product-detail-grid">
             <RootGoalComposer project={resource.value.project} />
-            <section className="product-card" aria-label="项目任务">
+            <section ref={taskSection} tabIndex={-1} className="product-card" aria-label="项目任务">
               <div className="product-title-row">
                 <h2>项目任务</h2>
-                {activity.resource.status === "ready" && (
-                  <small className="product-pending">
-                    待我处理 ·{" "}
-                    {activity.resource.value.tasks.filter((task) => task.needsReview).length} 条
-                  </small>
-                )}
+                {activity.resource.status === "ready" &&
+                  (pending.length === 1 ? (
+                    <a className="product-pending" href={taskLink(pending[0]!)}>
+                      待我处理 · 1 条
+                    </a>
+                  ) : (
+                    <button
+                      type="button"
+                      className="product-pending"
+                      disabled={!pending.length && !reviewsOnly}
+                      aria-pressed={reviewsOnly}
+                      onClick={() => setReviewsOnly(!reviewsOnly)}
+                    >
+                      {reviewsOnly ? "显示全部任务" : `待我处理 · ${pending.length} 条`}
+                    </button>
+                  ))}
               </div>
               <ResourceMessage resource={activity.resource} retry={activity.retry} />
               {activity.resource.status === "ready" && (
                 <ul className="product-task-list">
-                  {activity.resource.value.tasks.map((task) => {
-                    const taskHref = routeHref({
-                      page: task.kind === "goal" ? "goal-task" : "task",
-                      projectId,
-                      taskId: task.id,
-                    });
+                  {(reviewsOnly ? pending : tasks).map((task) => {
+                    const taskHref = taskLink(task);
                     return (
                       <li key={`${task.kind}:${task.id}`}>
                         <div className="product-title-row">
@@ -144,7 +175,12 @@ export function ProjectDetail({
                 )}
             </section>
           </section>
-          <section className="product-workflows" aria-label="任务工作流">
+          <section
+            ref={workflowSection}
+            tabIndex={-1}
+            className="product-workflows"
+            aria-label="任务工作流"
+          >
             <div className="product-title-row">
               <h2>任务工作流</h2>
               <a className="product-button" href={routeHref({ page: "new-workflow", projectId })}>

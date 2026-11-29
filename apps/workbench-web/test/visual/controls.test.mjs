@@ -34,7 +34,7 @@ NodeTest.test(
     NodeAssert.deepEqual(await service.loadDraft(draft.id), draft);
     const generated = await service.generateSteps(draft.id);
     NodeAssert.equal(generated.ok, false);
-    NodeAssert.equal(generated.problems[0].code, "generator.output.invalid");
+    NodeAssert.equal(generated.problems[0].code, "generator.unavailable");
     NodeAssert.deepEqual(await service.loadDraft(draft.id), draft);
     NodeAssert.deepEqual(await service.listHistory(draft.id), []);
   },

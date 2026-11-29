@@ -1,3 +1,4 @@
+import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import type {
   WorkflowDraft,
@@ -66,8 +67,7 @@ export function createWorkflowService(ports: WorkflowServicePorts) {
   /** Always saveable, even incomplete (story 26). Rejects stale revisions. */
   async function saveDraft(draft: WorkflowDraft): Promise<WorkflowResult<WorkflowDraft>> {
     const stored = await store.getDraft(draft.id);
-    if ((!stored && draft.revision !== 1) || (stored && draft.revision !== stored.revision))
-      return revisionConflict();
+    if (!stored && draft.revision !== 1) return revisionConflict();
     const next: WorkflowDraft = {
       ...draft,
       revision: draft.revision + 1,
@@ -76,8 +76,15 @@ export function createWorkflowService(ports: WorkflowServicePorts) {
       lastConfirmedVersionNumber: stored?.lastConfirmedVersionNumber ?? null,
       lastConfirmedRevision: stored?.lastConfirmedRevision ?? null,
     };
-    if (!(await store.compareAndSetDraft(next, stored?.revision ?? null)))
-      return revisionConflict();
+    if (stored && draft.revision !== stored.revision) {
+      return Equal.equals(stored, next) ? { ok: true, value: stored } : revisionConflict();
+    }
+    if (!(await store.compareAndSetDraft(next, stored?.revision ?? null))) {
+      const current = await store.getDraft(draft.id);
+      return current && Equal.equals(current, next)
+        ? { ok: true, value: current }
+        : revisionConflict();
+    }
     return { ok: true, value: next };
   }
 

@@ -36,6 +36,39 @@ const installedTables = Effect.fn("SqliteProjectActivity.installedTables")(funct
   return new Set(tables.map((table) => table.name));
 });
 
+export const listWithCounts = Effect.fn("SqliteProjectActivity.listWithCounts")(function* <
+  P extends { id: string },
+>(sql: SqlClient.SqlClient, projects: readonly P[]) {
+  if (!projects.length) return [];
+  const tables = yield* installedTables(sql);
+  const ids = projects.map((project) => project.id);
+  const counts = new Map(
+    projects.map((project) => [project.id, { taskCount: 0, workflowCount: 0 }]),
+  );
+  if (tables.has("workbench_goals")) {
+    const rows = yield* sql<{
+      id: string;
+      count: number;
+    }>`SELECT project_id AS id, count(*) AS count FROM workbench_goals WHERE ${sql.in("project_id", ids)} GROUP BY project_id`;
+    for (const row of rows) counts.get(row.id)!.taskCount = row.count;
+  }
+  if (tables.has("workflow_store")) {
+    const rows = yield* sql<{
+      id: string;
+      count: number;
+    }>`SELECT id, count(*) AS count FROM (SELECT json_extract(value_json, '$.projectId') AS id FROM workflow_store WHERE key GLOB 'workbench/task/*' AND key = 'workbench/task/' || json_extract(value_json, '$.taskId')) WHERE ${sql.in("id", ids)} GROUP BY id`;
+    for (const row of rows) counts.get(row.id)!.taskCount += row.count;
+  }
+  if (tables.has("workbench_workflow_drafts")) {
+    const rows = yield* sql<{
+      id: string;
+      count: number;
+    }>`SELECT project_id AS id, count(*) AS count FROM workbench_workflow_drafts WHERE ${sql.in("project_id", ids)} GROUP BY project_id`;
+    for (const row of rows) counts.get(row.id)!.workflowCount = row.count;
+  }
+  return projects.map((project) => ({ ...project, ...counts.get(project.id)! }));
+});
+
 export const taskCount = Effect.fn("SqliteProjectActivity.taskCount")(function* (
   sql: SqlClient.SqlClient,
 ) {

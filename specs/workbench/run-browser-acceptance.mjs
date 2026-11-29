@@ -31,14 +31,7 @@ const apiPort = await freePort();
 const apiOrigin = `http://${ip}:${apiPort}`;
 let backend;
 let frontend;
-try {
-  frontend = await createServer({
-    root: web,
-    logLevel: "error",
-    server: { host: ip, port: 0, proxy: { "/api": apiOrigin } },
-  });
-  await frontend.listen();
-  const origin = `http://${ip}:${frontend.httpServer.address().port}`;
+async function startBackend(origin) {
   backend = NodeChildProcess.spawn(
     process.execPath,
     [
@@ -71,6 +64,28 @@ try {
     if (Date.now() >= deadline) throw new Error("Timed out waiting for the isolated T3 auth route");
     await NodeTimersPromises.setTimeout(250);
   }
+}
+async function stopBackend() {
+  if (backend && backend.exitCode === null && backend.signalCode === null) {
+    const closed = NodeEvents.once(backend, "exit");
+    backend.kill("SIGTERM");
+    const timeout = setTimeout(() => backend.kill("SIGKILL"), 10_000);
+    try {
+      await closed;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+}
+try {
+  frontend = await createServer({
+    root: web,
+    logLevel: "error",
+    server: { host: ip, port: 0, proxy: { "/api": apiOrigin } },
+  });
+  await frontend.listen();
+  const origin = `http://${ip}:${frontend.httpServer.address().port}`;
+  await startBackend(origin);
   const probe = NodeChildProcess.spawn(
     process.execPath,
     [
@@ -80,7 +95,7 @@ try {
       ),
     ],
     {
-      stdio: "inherit",
+      stdio: ["inherit", "inherit", "inherit", "ipc"],
       env: {
         ...process.env,
         WORKBENCH_PLAYWRIGHT: requireWeb.resolve("playwright"),
@@ -92,19 +107,21 @@ try {
       },
     },
   );
+  if (process.env.WORKBENCH_TEST_RESTART === "1") {
+    probe.once("message", (message) => {
+      if (message !== "restart") return;
+      void stopBackend()
+        .then(() => startBackend(origin))
+        .then(
+          () => probe.send("ready"),
+          () => probe.send("restart-failed"),
+        );
+    });
+  }
   const [code] = await NodeEvents.once(probe, "exit");
   if (code !== 0) process.exitCode = 1;
 } finally {
-  if (backend && backend.exitCode === null && backend.signalCode === null) {
-    const closed = NodeEvents.once(backend, "exit");
-    backend.kill("SIGTERM");
-    const timeout = setTimeout(() => backend.kill("SIGKILL"), 10_000);
-    try {
-      await closed;
-    } finally {
-      clearTimeout(timeout);
-    }
-  }
+  await stopBackend();
   await frontend?.close();
   await NodeFSP.rm(state, { recursive: true, force: true });
 }

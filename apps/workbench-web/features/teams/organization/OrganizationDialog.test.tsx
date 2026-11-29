@@ -34,11 +34,13 @@ async function renderDialog(overrides: Partial<OrganizationDialogProps> = {}) {
 }
 
 beforeEach(() => {
-  vi.spyOn(HTMLDialogElement.prototype, "showModal").mockImplementation(function () {
-    this.setAttribute("open", "");
-  });
-  vi.spyOn(HTMLDialogElement.prototype, "close").mockImplementation(function () {
-    this.removeAttribute("open");
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) {
+      this.open = true;
+    },
+    close(this: HTMLDialogElement) {
+      this.open = false;
+    },
   });
   container = document.createElement("div");
   document.body.appendChild(container);

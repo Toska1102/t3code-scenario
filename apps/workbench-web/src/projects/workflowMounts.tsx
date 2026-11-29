@@ -76,6 +76,15 @@ function WorkflowEditor({
           return client.confirmDraft(draft);
         },
         startRevision: async (id: string, version: number) => {
+          const current = await client.loadDraft(id);
+          if (
+            current.status === "draft" &&
+            !window.confirm(
+              `从 v${version} 开始修订会替换已保存的草稿「${current.name}」。确定继续吗？`,
+            )
+          ) {
+            throw new Error("已保留当前草稿。");
+          }
           const draft = await client.startRevision(id, version);
           editable = true;
           return draft;

@@ -1,5 +1,6 @@
 // 组织架构弹窗（画板 01.02）。仅依赖 React；团队、人员、Agent 实例与保存
 // 行为全部经 props 注入，保存权威校验在服务端。挂载入口见 ./index.ts。
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { parseImportedOrganization, serializeOrganizationForExport } from "./organizationImport.ts";
 import {
@@ -75,12 +76,6 @@ const ROW_HEIGHT = 230;
 
 const DEFAULT_TOOLS = ["读取文件", "写入文件", "执行命令", "网络检索"];
 const DEFAULT_MODELS = ["GPT-5.4", "Claude Sonnet 5.5", "Luna"];
-
-let idCounter = 0;
-function freshNodeId(): string {
-  idCounter += 1;
-  return `node-${idCounter}`;
-}
 
 /** 画布布局：按层级分行，层内按父节点聚簇水平排布（对应画板三层结构）。 */
 function computeLayout(org: OrganizationDraft) {
@@ -240,7 +235,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
     }
     setLayerHint(false);
     const node: OrgNode = {
-      id: freshNodeId(),
+      id: `node-${SecureRandom.uuidV4Unsafe()}`,
       name: "新岗位",
       type: "role",
       responsibility: "",

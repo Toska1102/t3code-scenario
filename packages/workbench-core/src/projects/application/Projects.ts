@@ -69,12 +69,15 @@ export class Projects extends Context.Service<
       ProjectRepository.ProjectRepositoryError
     >;
     readonly list: () => Effect.Effect<
-      ReadonlyArray<Project>,
+      ReadonlyArray<ProjectRepository.ListedProject>,
       ProjectRepository.ProjectRepositoryError
     >;
     readonly listByTeam: (
       teamId: string | null,
-    ) => Effect.Effect<ReadonlyArray<Project>, ProjectRepository.ProjectRepositoryError>;
+    ) => Effect.Effect<
+      ReadonlyArray<ProjectRepository.ListedProject>,
+      ProjectRepository.ProjectRepositoryError
+    >;
     readonly findById: (
       id: string,
     ) => Effect.Effect<Project | null, ProjectRepository.ProjectRepositoryError>;

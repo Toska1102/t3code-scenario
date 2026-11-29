@@ -56,6 +56,9 @@ export function ProjectList({
                 <a href={routeHref({ page: "project", projectId: project.id })}>{project.name}</a>
               </h2>
               <p className="product-muted">{project.workDirectory ?? "本地工作目录未设置"}</p>
+              <p>
+                {project.taskCount} 个任务 · {project.workflowCount} 个任务工作流
+              </p>
               <a
                 className="product-button"
                 href={routeHref({ page: "settings", projectId: project.id })}

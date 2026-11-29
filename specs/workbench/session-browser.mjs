@@ -89,6 +89,9 @@ try {
   await page.getByRole("heading", { name: "浏览器更新的项目" }).waitFor();
   await page.reload();
   await page.getByRole("heading", { name: "浏览器更新的项目" }).waitFor();
+  await page.getByRole("link", { name: "返回项目列表" }).click();
+  await page.getByRole("heading", { name: "验收团队的项目" }).waitFor();
+  await page.getByRole("link", { name: "浏览器更新的项目" }).click();
   await page.getByRole("link", { name: "新建任务工作流", exact: true }).click();
   await page.getByRole("textbox", { name: "工作内容" }).fill("为本周招聘活动制作简报");
   await page.locator('input[type="file"]').setInputFiles({

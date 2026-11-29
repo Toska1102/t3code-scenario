@@ -16,8 +16,21 @@ import { rootGoalMounts } from "./rootGoalMounts";
 const defaultMounts: ProductMounts = {};
 
 function subscribeRoute(changed: () => void) {
-  window.addEventListener("hashchange", changed);
-  return () => window.removeEventListener("hashchange", changed);
+  let teamId: string | null = window.history.state?.workbenchTeamRange ?? null;
+  function onHashChange(event: HashChangeEvent) {
+    const from = parseProductRoute(new URL(event.oldURL).hash);
+    const to = parseProductRoute(new URL(event.newURL).hash);
+    if (window.history.state && "workbenchTeamRange" in window.history.state) {
+      teamId = window.history.state.workbenchTeamRange;
+    } else {
+      if (from.page === "projects" || from.page === "create") teamId = from.teamId;
+      else if (from.page === "home" || to.page === "home") teamId = null;
+      window.history.replaceState({ ...window.history.state, workbenchTeamRange: teamId }, "");
+    }
+    changed();
+  }
+  window.addEventListener("hashchange", onHashChange);
+  return () => window.removeEventListener("hashchange", onHashChange);
 }
 
 export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: ProductMounts }) {
@@ -56,7 +69,13 @@ export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: Pro
   const back =
     route.page === "home" || route.page === "projects"
       ? undefined
-      : { page: "projects" as const, teamId: null };
+      : {
+          page: "projects" as const,
+          teamId:
+            route.page === "create"
+              ? route.teamId
+              : (window.history.state?.workbenchTeamRange ?? null),
+        };
   return (
     <ProductShell
       onAgents={openAgents}

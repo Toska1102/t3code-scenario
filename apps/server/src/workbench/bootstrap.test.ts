@@ -58,7 +58,8 @@ const layerRoutes = Layer.mergeAll(
   Layer.provideMerge(layerEnvironmentAuth),
   Layer.provide(SqlitePersistence.layerMemory),
   HttpRouter.provideRequest(
-    Layer.mergeAll(NodeCrypto.layer, ServerSecretStore.layer).pipe(
+    ServerSecretStore.layer.pipe(
+      Layer.provideMerge(NodeCrypto.layer),
       Layer.provide(layerConfig),
       Layer.provide(NodeServices.layer),
     ),
@@ -293,6 +294,13 @@ it.effect(
         "manual-new",
         "manual-old",
       ]);
+      const listing = yield* callers.admin({ method: "GET", path: "/api/workbench/projects" });
+      expect(listing.body).toMatchObject({
+        projects: [
+          { id: "activity-a", taskCount: 4, workflowCount: 1 },
+          { id: "activity-b", taskCount: 2, workflowCount: 1 },
+        ],
+      });
       expect(body.tasks[0]).toMatchObject({
         kind: "goal",
         title: "制定招聘计划",
@@ -428,7 +436,9 @@ it.effect("an admin creates projects with a trimmed name and edits them in place
       method: "GET",
       path: `/api/workbench/projects?teamId=${teamId}`,
     });
-    expect(teamProjects.body).toEqual({ projects: [project] });
+    expect(teamProjects.body).toEqual({
+      projects: [{ ...project, taskCount: 0, workflowCount: 0 }],
+    });
     const unassigned = yield* callers.admin({
       method: "GET",
       path: "/api/workbench/projects?unassigned=true",

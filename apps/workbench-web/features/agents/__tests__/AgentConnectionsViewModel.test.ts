@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { createAgentConnectionsViewModel } from "../AgentConnectionsViewModel.ts";
 import { AgentConnections } from "../../../../../packages/workbench-core/src/agents/application/AgentConnections.ts";
 import {

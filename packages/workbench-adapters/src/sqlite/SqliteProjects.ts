@@ -7,7 +7,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
 
 import { ProjectRepository, type Project } from "@t3tools/workbench-core";
-import { taskCount } from "./SqliteProjectActivity.ts";
+import { listWithCounts, taskCount } from "./SqliteProjectActivity.ts";
 
 const ProjectRow = Schema.Struct({
   id: Schema.String,
@@ -127,13 +127,21 @@ const make = Effect.gen(function* () {
       .pipe(readOnly, Effect.mapError(toRepositoryError("totals"))),
     list: Effect.fn("SqliteProjects.list")(
       function* () {
-        return yield* listRows(undefined).pipe(readOnly);
+        return yield* listRows(undefined).pipe(
+          Effect.flatMap((rows) => listWithCounts(sql, rows)),
+          sql.withTransaction,
+          readOnly,
+        );
       },
       Effect.mapError(toRepositoryError("SqliteProjects.list")),
     ),
     listByTeam: Effect.fn("SqliteProjects.listByTeam")(
       function* (teamId) {
-        return yield* listByTeamRows({ teamId }).pipe(readOnly);
+        return yield* listByTeamRows({ teamId }).pipe(
+          Effect.flatMap((rows) => listWithCounts(sql, rows)),
+          sql.withTransaction,
+          readOnly,
+        );
       },
       Effect.mapError(toRepositoryError("SqliteProjects.listByTeam")),
     ),

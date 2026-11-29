@@ -13,6 +13,11 @@ export class ProjectRepositoryError extends Schema.TaggedError<ProjectRepository
   }
 }
 
+export interface ListedProject extends Project {
+  readonly taskCount: number;
+  readonly workflowCount: number;
+}
+
 export interface WorkbenchTotals {
   readonly teams: number;
   readonly projects: number;
@@ -23,10 +28,10 @@ export class ProjectRepository extends Context.Service<
   ProjectRepository,
   {
     readonly totals: Effect.Effect<WorkbenchTotals, ProjectRepositoryError>;
-    readonly list: () => Effect.Effect<ReadonlyArray<Project>, ProjectRepositoryError>;
+    readonly list: () => Effect.Effect<ReadonlyArray<ListedProject>, ProjectRepositoryError>;
     readonly listByTeam: (
       teamId: string | null,
-    ) => Effect.Effect<ReadonlyArray<Project>, ProjectRepositoryError>;
+    ) => Effect.Effect<ReadonlyArray<ListedProject>, ProjectRepositoryError>;
     readonly findById: (id: string) => Effect.Effect<Project | null, ProjectRepositoryError>;
     /**
      * Stores `project` unless a project was already stored under `requestId`, and

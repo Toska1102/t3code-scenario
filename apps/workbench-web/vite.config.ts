@@ -10,7 +10,7 @@ const unitTestProject = {
   extends: true,
   test: {
     name: "unit",
-    include: ["src/**/*.test.{ts,tsx}"],
+    include: ["src/**/*.test.{ts,tsx}", "features/**/*.test.ts"],
     exclude: ["src/**/*.browser.test.{ts,tsx}", "src/**/*.dom.test.{ts,tsx}"],
     hookTimeout: 15_000,
     testTimeout: 15_000,
@@ -22,7 +22,7 @@ const domTestProject = {
   test: {
     name: "dom",
     environment: "jsdom",
-    include: ["src/**/*.dom.test.{ts,tsx}"],
+    include: ["src/**/*.dom.test.{ts,tsx}", "features/**/*.test.tsx"],
     hookTimeout: 15_000,
     testTimeout: 15_000,
   },
