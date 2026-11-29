@@ -814,3 +814,7 @@ body {
     padding: 40px 16px;
   }
 }
+
+[data-project-breadcrumb]:has(.product-route-breadcrumb) > span:first-child {
+  display: none;
+}

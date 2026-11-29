@@ -1,6 +1,6 @@
 import { Component, useCallback, type ReactNode } from "react";
 
-import { ResourceMessage } from "../product-shell/ProductShell";
+import { ProjectBreadcrumb, ResourceMessage } from "../product-shell/ProductShell";
 import { productClient } from "./productClient";
 import type { ProductIdentity, ProductMountContext, ProductMounts } from "./productMounts";
 import { routeHref, type ProductRoute } from "./productRoutes";
@@ -87,6 +87,16 @@ export function CapabilityPage({
     );
   return (
     <MountBoundary onClose={close}>
+      {route.page !== "dispatch" && (
+        <ProjectBreadcrumb>
+          {resource.value.name} /{" "}
+          {route.page === "workflow" || route.page === "new-workflow"
+            ? "任务工作流"
+            : route.page === "assistant"
+              ? "项目助手"
+              : "具体任务"}
+        </ProjectBreadcrumb>
+      )}
       <MountedCapability route={route} mounts={mounts} context={context} />
     </MountBoundary>
   );

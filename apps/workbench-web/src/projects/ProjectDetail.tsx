@@ -1,7 +1,7 @@
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { useCallback, useRef, useState, type FormEvent } from "react";
 
-import { ResourceMessage } from "../product-shell/ProductShell";
+import { ProjectBreadcrumb, ResourceMessage } from "../product-shell/ProductShell";
 import { productClient } from "./productClient";
 import type { ProductMounts } from "./productMounts";
 import { routeHref } from "./productRoutes";
@@ -56,6 +56,10 @@ export function ProjectDetail({
       <ResourceMessage resource={resource} retry={retry} />
       {resource.status === "ready" && (
         <>
+          <ProjectBreadcrumb>
+            {resource.value.team ? `${resource.value.team.name} / ` : ""}
+            {resource.value.project.name}
+          </ProjectBreadcrumb>
           <div className="product-title-row">
             <div>
               <div className="product-project-title">

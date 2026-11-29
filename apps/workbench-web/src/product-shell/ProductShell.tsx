@@ -1,8 +1,11 @@
-import type { ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { createContext, useContext, useState, type ReactNode } from "react";
 
 import { routeHref, type ProductRoute } from "../projects/productRoutes";
 import type { Resource } from "../projects/useResource";
 import "./productShell.css";
+
+const BreadcrumbTarget = createContext<HTMLElement | null>(null);
 
 export function ProductShell({
   children,
@@ -17,12 +20,15 @@ export function ProductShell({
   onAgents: () => void;
   agentStatus?: string | undefined;
 }) {
+  const [breadcrumbTarget, setBreadcrumbTarget] = useState<HTMLElement | null>(null);
   return (
     <div className="product-shell">
       <header className="product-nav">
         <a className="product-brand" href={routeHref({ page: "home" })} aria-label="团队首页">
           <span>A</span>
-          <strong>{breadcrumb ?? "团队首页"}</strong>
+          <strong data-project-breadcrumb ref={setBreadcrumbTarget}>
+            <span>{breadcrumb ?? "团队首页"}</span>
+          </strong>
         </a>
         <div className="product-actions">
           {back && (
@@ -35,9 +41,18 @@ export function ProductShell({
           </button>
         </div>
       </header>
-      {children}
+      <BreadcrumbTarget.Provider value={breadcrumbTarget}>
+        {children}
+      </BreadcrumbTarget.Provider>{" "}
     </div>
   );
+}
+
+export function ProjectBreadcrumb({ children }: { children: ReactNode }) {
+  const target = useContext(BreadcrumbTarget);
+  return target
+    ? createPortal(<span className="product-route-breadcrumb">{children}</span>, target)
+    : null;
 }
 
 export function ResourceMessage({

@@ -37,12 +37,13 @@ it("the normal project route loads durable activity, counts workflows once and r
   window.history.replaceState({}, "", "/workbench#/projects/project-a");
   using transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
     const path = String(input);
-    if (path === "/api/workbench/teams") return Response.json({ teams: [] });
+    if (path === "/api/workbench/teams")
+      return Response.json({ teams: [{ id: "team-a", name: "招聘团队" }] });
     if (path === "/api/workbench/projects/project-a")
       return Response.json({
         id: "project-a",
         name: "招聘项目",
-        teamId: null,
+        teamId: "team-a",
         workDirectory: null,
       });
     if (path === "/api/workbench/projects/project-a/activity") return Response.json(activity);
@@ -64,6 +65,9 @@ it("the normal project route loads durable activity, counts workflows once and r
   };
   await using screen = await render(<ProductApp mounts={mounts} />);
   await expect.element(screen.getByRole("link", { name: /完成招聘目标/ })).toBeVisible();
+  expect(screen.container.querySelector(".product-route-breadcrumb")?.textContent).toBe(
+    "招聘团队 / 招聘项目",
+  );
   expect(screen.container.querySelector(".product-counts")?.textContent).toBe(
     "2 个任务1 个任务工作流",
   );
@@ -92,6 +96,9 @@ it("the normal project route loads durable activity, counts workflows once and r
   await expect.element(screen.getByRole("link", { name: /完成招聘目标/ })).toBeVisible();
   await userEvent.click(screen.getByRole("link", { name: /#manual-a 招聘流程 执行中/ }));
   await expect.element(screen.getByRole("heading", { name: "Manual detail" })).toBeVisible();
+  expect(screen.container.querySelector(".product-route-breadcrumb")?.textContent).toBe(
+    "招聘项目 / 具体任务",
+  );
   await userEvent.click(screen.getByRole("button", { name: "返回项目" }));
   await expect.element(screen.getByRole("link", { name: /完成招聘目标/ })).toBeVisible();
   expect(

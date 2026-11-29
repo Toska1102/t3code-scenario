@@ -860,7 +860,11 @@ if (values["audit-only"]) {
           await trigger.click();
           const modal = page.locator(".product-dispatch-modal");
           await modal.waitFor();
-          NodeAssert.equal(await original.evaluate((node) => node.isConnected), true);
+          NodeAssert.equal(
+            await original.evaluate((node) => node.isConnected),
+            true,
+            "The invoking view was unmounted",
+          );
           NodeAssert.equal(
             new URL(page.url()).hash,
             "#/projects/recruiting/workflows/resume/versions/1/dispatch",
@@ -870,13 +874,22 @@ if (values["audit-only"]) {
             NodeAssert.equal(
               await modal.evaluate((node) => node.contains(document.activeElement)),
               true,
+              `Tab ${index + 1} left the dispatch dialog`,
             );
           }
           await page.keyboard.press("Escape");
           await modal.waitFor({ state: "detached" });
           NodeAssert.equal(new URL(page.url()).hash, source);
-          NodeAssert.equal(await original.evaluate((node) => node.isConnected), true);
-          NodeAssert.equal(await opener.evaluate((node) => node === document.activeElement), true);
+          NodeAssert.equal(
+            await original.evaluate((node) => node.isConnected),
+            true,
+            "The invoking view was unmounted",
+          );
+          NodeAssert.equal(
+            await opener.evaluate((node) => node === document.activeElement),
+            true,
+            "Focus was not restored to the invoking control",
+          );
         },
       );
     }
