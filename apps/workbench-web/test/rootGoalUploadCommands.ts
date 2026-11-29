@@ -1,4 +1,3 @@
-import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import type { BrowserCommandContext } from "vite-plus/test/node";
 
@@ -26,10 +25,7 @@ export const rootGoalUploadCommands = {
     if (harnesses.has(context.sessionId)) throw new Error("Root goal harness already started.");
     // Run the server harness in Node so the browser suite does not transform its backend graph.
     const moduleUrl = NodeURL.pathToFileURL(
-      NodePath.resolve(
-        context.project.config.root,
-        "../server/src/workbench/testUtils/rootGoalUploadHarness.ts",
-      ),
+      `${context.project.config.root}/../server/src/workbench/testUtils/rootGoalUploadHarness.ts`,
     );
     const { createRootGoalUploadHarness }: { createRootGoalUploadHarness: () => Promise<Harness> } =
       await import(moduleUrl.href);
