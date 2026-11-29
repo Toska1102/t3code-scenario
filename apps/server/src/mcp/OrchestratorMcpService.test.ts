@@ -5399,7 +5399,7 @@ describe("OrchestratorMcpService thread lookup", () => {
     }),
   );
 
-  it.effect.each(["t3-workbench/task-executor", "workbench-goal"])(
+  it.effect.each(["t3-workbench/task-executor", "workbench-goal", "workbench-root-goal"])(
     "refuses external HTTP and linked-peer sends to internal %s threads before delivery",
     (workflow) =>
       Effect.gen(function* () {

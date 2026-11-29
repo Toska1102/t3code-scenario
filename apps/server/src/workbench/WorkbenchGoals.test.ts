@@ -2179,3 +2179,55 @@ it.effect(
       }),
     ),
 );
+
+it.effect("retries an invalid root clarification route without completing the waiting leaf", () =>
+  Effect.gen(function* () {
+    const db = database();
+    let routes = 0;
+    const agents = scriptedAgents((input) =>
+      Effect.sync(() => {
+        if (input.origin.step === "plan")
+          return { message: "Draft", needsInput: false, steps: [plannedStep("draft")] };
+        if (input.origin.step === "draft")
+          return input.prompt.includes("Budget 42")
+            ? { needsInput: false, text: "Report with budget 42" }
+            : { needsInput: true, text: "What is the budget?" };
+        if (input.origin.step === "clarification-answer")
+          return {
+            message: "Resume draft",
+            answers: [{ stepId: ++routes === 1 ? "unknown" : "draft", input: "Budget 42" }],
+          };
+        return "Root response";
+      }),
+    );
+    yield* withGoals(
+      db,
+      agents.service,
+      Effect.gen(function* () {
+        const goals = yield* WorkbenchGoals;
+        const { taskId } = yield* goals.submit("project-1", "admin", {
+          goal: "Report",
+          requestId: "invalid-route",
+        });
+        yield* goals.awaitIdle(taskId);
+        yield* goals.message("project-1", taskId, "admin", {
+          text: "Budget 42",
+          requestId: "answer",
+        });
+        yield* goals.awaitIdle(taskId);
+        expect(yield* goals.get("project-1", taskId)).toMatchObject({
+          result: null,
+          steps: [{ status: "waiting_input", attempt: 1 }],
+        });
+        yield* goals.message("project-1", taskId, "admin", {
+          text: "Please retry",
+          requestId: "retry-answer",
+        });
+        yield* goals.awaitIdle(taskId);
+        expect((yield* goals.get("project-1", taskId)).status).toBe("completed");
+        expect(routes).toBe(2);
+      }),
+    ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+  }),
+);
+

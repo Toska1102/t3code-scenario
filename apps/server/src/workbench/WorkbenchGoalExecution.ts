@@ -452,18 +452,20 @@ const make = Effect.gen(function* () {
           "clarification-answer",
           root,
           goalAnswerPrompt(task.goal, waiting, message.text),
-          WorkbenchGoalExecutionAnswers,
+          WorkbenchGoalExecutionAnswers.check(
+            Schema.makeFilter(
+              (response) =>
+                new Set(response.answers.map((answer) => answer.stepId)).size ===
+                  response.answers.length &&
+                response.answers.every((answer) =>
+                  waiting.some((item) => item.id === answer.stepId),
+                ),
+              { expected: "unique answers for waiting subtasks" },
+            ),
+          ),
           true,
           [message],
         );
-        if (
-          new Set(response.answers.map((answer) => answer.stepId)).size !==
-            response.answers.length ||
-          response.answers.some((answer) => !waiting.some((item) => item.id === answer.stepId))
-        )
-          return yield* invalid(
-            "The root routed an answer to a subtask that is not waiting for input.",
-          );
         task = yield* change(taskId, (state) => {
           for (const answer of response.answers) {
             const target = state.steps.find((item) => item.id === answer.stepId)!;

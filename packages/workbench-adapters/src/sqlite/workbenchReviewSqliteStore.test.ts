@@ -76,6 +76,7 @@ NodeTest.test(
             attempt: 1,
             status: "approved",
             assignedReviewerId: "reviewer",
+            outputAttempts: { draft: 1 },
             decidedByActorId: "deputy",
             decidedAt: "2026-11-27T08:00:00.000Z",
           },

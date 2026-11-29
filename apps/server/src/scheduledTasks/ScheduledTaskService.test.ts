@@ -44,7 +44,7 @@ const threadShell = (
   state: { archivedAt?: string | null; deletedAt?: string | null } = {},
 ) => ({ projectId, archivedAt: null, deletedAt: null, ...state }) as never;
 
-it.effect.each(["t3-workbench/task-executor", "workbench-goal"])(
+it.effect.each(["t3-workbench/task-executor", "workbench-goal", "workbench-root-goal"])(
   "refuses new and previously bound native schedules for %s threads before side effects",
   (protectedWorkflow) =>
     Effect.gen(function* () {

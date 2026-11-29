@@ -557,6 +557,8 @@ it.effect.each([
   { workflow: "t3-workbench/task-executor", step: "reviewer" },
   { workflow: "workbench-goal", step: "root" },
   { workflow: "workbench-goal", step: "worker" },
+  { workflow: "workbench-root-goal", step: "root" },
+  { workflow: "workbench-root-goal", step: "worker" },
 ])(
   "rejects native messages to a guessed internal $workflow/$step thread without recording a command",
   ({ workflow, step }) => {
@@ -601,7 +603,7 @@ it.effect.each([
   },
 );
 
-it.effect.each(["t3-workbench/task-executor", "workbench-goal"])(
+it.effect.each(["t3-workbench/task-executor", "workbench-goal", "workbench-root-goal"])(
   "denies native continuations of internal %s threads without changing their state",
   (workflow) => {
     const harness = makeHarness();
@@ -735,7 +737,7 @@ it.effect.each(["t3-workbench/task-executor", "workbench-goal"])(
   },
 );
 
-it.effect.each(["t3-workbench/task-executor", "workbench-goal"])(
+it.effect.each(["t3-workbench/task-executor", "workbench-goal", "workbench-root-goal"])(
   "keeps system workflow sends and internal continuations working for %s",
   (workflow) => {
     const harness = makeHarness();

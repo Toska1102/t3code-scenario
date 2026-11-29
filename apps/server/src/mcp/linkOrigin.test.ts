@@ -296,7 +296,7 @@ const usersOwnThread = Effect.gen(function* () {
 });
 
 it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts", (it) => {
-  it.effect.each(["t3-workbench/task-executor", "workbench-goal"])(
+  it.effect.each(["t3-workbench/task-executor", "workbench-goal", "workbench-root-goal"])(
     "protects internal %s threads at external and linked-peer MCP tool entry points",
     (workflow) =>
       Effect.gen(function* () {
