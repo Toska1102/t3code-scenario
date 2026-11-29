@@ -1739,6 +1739,7 @@ it.live(
           ...command,
           input: { ...input, resume: attachment.materialId },
           materialIds: [attachment.materialId],
+          fieldMaterialIds: { resume: [attachment.materialId] },
         };
         const [response, repeated] = yield* Effect.all(
           [
@@ -1753,7 +1754,7 @@ it.live(
           workflowVersionId: "workflow/v1",
           input: accepted.input,
           materialIds: accepted.materialIds,
-          snapshot: { organizationRevision: 8 },
+          snapshot: { organizationRevision: 8, fieldMaterialIds: accepted.fieldMaterialIds },
         });
         const confirmed = yield* server.readWorkflow("/versions/1");
         expect(yield* Effect.promise(() => confirmed.json())).toMatchObject({
@@ -2076,6 +2077,154 @@ it.live(
     ),
 );
 
+it.live("keeps completed multi-file dispatch bindings when redispatch drops a field", () =>
+  live(
+    Effect.gen(function* () {
+      const fixture = yield* harness({ firstDispatch: true });
+      const draft = fixture.confirmedDraft;
+      const saved = yield* Effect.promise(() =>
+        fixture.author.saveDraft({
+          ...draft,
+          inputFields: [
+            ...draft.inputFields,
+            {
+              key: "evidence",
+              label: "Evidence",
+              kind: "file",
+              required: false,
+              description: "",
+            },
+          ],
+        }),
+      );
+      if (!saved.ok) throw new Error(JSON.stringify(saved.problems));
+      const confirmed = yield* Effect.promise(() => fixture.author.confirmDraft("workflow"));
+      expect(confirmed).toMatchObject({ ok: true, value: { versionNumber: 1 } });
+      const server = yield* fixture.boot();
+      const stage = (name: string) =>
+        server.files
+          .stage({
+            scope: { kind: "project", projectId: "project" },
+            actor: { kind: "workbench-admin", userId: "actual-admin" },
+            file: { name, mimeType: "text/plain", bytes: new TextEncoder().encode(name) },
+          })
+          .pipe(Effect.map(({ materialId }) => materialId));
+      const [resume, secondResume, evidence, secondEvidence] = yield* Effect.all([
+        stage("resume-one.txt"),
+        stage("resume-two.txt"),
+        stage("evidence-one.txt"),
+        stage("evidence-two.txt"),
+      ]);
+      const materialIds = [resume, secondResume, evidence, secondEvidence];
+      const original = {
+        requestId: "multi-file-original",
+        input: { ...input, resume, evidence },
+        materialIds,
+        fieldMaterialIds: { resume: [resume, secondResume], evidence: [evidence, secondEvidence] },
+      };
+      const response = yield* server.request(original);
+      const body: unknown = yield* Effect.promise(() => response.json());
+      expect(response.status, JSON.stringify(body)).toBe(200);
+      const first = receipt(body);
+      const ended = yield* server.workflows.waitFor(
+        first.runId,
+        (run) => run.status !== "running" && run.status !== "waiting",
+      );
+      expect(ended.status).toBe("completed");
+      yield* server.dispatch.recover();
+      const pinned = yield* server.store.get(first.taskId);
+      expect(pinned).toMatchObject({
+        status: "completed",
+        snapshot: { fieldMaterialIds: original.fieldMaterialIds },
+      });
+
+      const legacy = yield* server.request({
+        requestId: "legacy-file-input",
+        input: original.input,
+        materialIds,
+      });
+      expect(legacy.status).toBe(200);
+      const oldTask = receipt(yield* Effect.promise(() => legacy.json()));
+      expect((yield* server.store.get(oldTask.taskId)).snapshot.fieldMaterialIds).toBeUndefined();
+      const oldSource = yield* server.source(oldTask.taskId);
+      expect(yield* Effect.promise(() => oldSource.json())).toMatchObject({
+        fieldMaterialIds: { resume: [resume], evidence: [evidence] },
+      });
+
+      const revised = yield* Effect.promise(() => fixture.author.startRevision("workflow", 1));
+      const version = yield* Effect.promise(() =>
+        fixture.author.confirmDraft("workflow", revised.revision, {
+          ...revised,
+          inputFields: revised.inputFields.filter(({ key }) => key !== "evidence"),
+        }),
+      );
+      expect(version).toMatchObject({ ok: true, value: { versionNumber: 2 } });
+      const history = yield* server.source(first.taskId);
+      expect(yield* Effect.promise(() => history.json())).toMatchObject({
+        fields: { resume, evidence },
+        fieldMaterialIds: original.fieldMaterialIds,
+      });
+      const foreign = yield* server.source(first.taskId, fixture.otherActor.token);
+      expect(yield* Effect.promise(() => foreign.json())).toEqual({
+        fields: {},
+        fieldMaterialIds: {},
+        materials: [],
+      });
+      const foreignProject = fixture.base.replace("/projects/project/", "/projects/other/");
+      expect(
+        (yield* server.source(first.taskId, fixture.session.token, foreignProject)).status,
+      ).toBe(404);
+
+      const secondVersion = fixture.base.replace("/versions/1/", "/versions/2/");
+      const reuse = { taskId: first.taskId, materialIds: original.fieldMaterialIds.resume };
+      const additionalResume = yield* stage("additional-resume.txt");
+      const command = {
+        requestId: "keep-only",
+        input: { ...input, resume: additionalResume },
+        materialIds: [additionalResume],
+        reuse,
+        fieldMaterialIds: { resume: [additionalResume, ...reuse.materialIds] },
+      };
+      for (const refused of [
+        { ...command, reuse: { ...reuse, materialIds: [...reuse.materialIds, secondEvidence] } },
+        {
+          ...command,
+          reuse: { ...reuse, taskId: oldTask.taskId },
+        },
+        { ...command, fieldMaterialIds: { position: [additionalResume, ...reuse.materialIds] } },
+        { ...command, fieldMaterialIds: { resume: [additionalResume, secondResume] } },
+      ]) {
+        expect((yield* server.request(refused, fixture.session.token, secondVersion)).status).toBe(
+          422,
+        );
+      }
+      expect((yield* server.request(command, fixture.otherActor.token, secondVersion)).status).toBe(
+        422,
+      );
+      const accepted = yield* server.request(command, fixture.session.token, secondVersion);
+      expect(accepted.status).toBe(200);
+      const result = receipt(yield* Effect.promise(() => accepted.json()));
+      expect(yield* server.store.get(result.taskId)).toMatchObject({
+        workflowVersionId: "workflow/v2",
+        materialIds: command.fieldMaterialIds.resume,
+        snapshot: { fieldMaterialIds: command.fieldMaterialIds },
+      });
+      const retry = yield* server.request(command, fixture.session.token, secondVersion);
+      expect(retry.status).toBe(200);
+      expect(yield* Effect.promise(() => retry.json())).toEqual(result);
+      expect(
+        (yield* server.request(
+          { ...command, fieldMaterialIds: { resume: [additionalResume, secondResume, resume] } },
+          fixture.session.token,
+          secondVersion,
+        )).status,
+      ).toBe(409);
+      expect(yield* server.store.get(first.taskId)).toEqual(pinned);
+      expect(yield* server.workflows.list()).toHaveLength(3);
+    }),
+  ),
+);
+
 it.live("checks real attachment project and subject ownership before recording dispatch", () =>
   live(
     Effect.gen(function* () {
@@ -2131,12 +2280,14 @@ it.live("checks real attachment project and subject ownership before recording d
       expect(source.status).toBe(200);
       expect(yield* Effect.promise(() => source.json())).toEqual({
         fields: {},
+        fieldMaterialIds: {},
         materials: [{ materialId: own.materialId, name: "resume.txt" }],
       });
       expect((yield* server.source(result.taskId, fixture.settingsOnly.token)).status).toBe(403);
       const otherSource = yield* server.source(result.taskId, fixture.otherActor.token);
       expect(yield* Effect.promise(() => otherSource.json())).toEqual({
         fields: {},
+        fieldMaterialIds: {},
         materials: [],
       });
       expect(

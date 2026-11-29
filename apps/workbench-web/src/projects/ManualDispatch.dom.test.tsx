@@ -411,6 +411,7 @@ it("uploads required file bytes once and dispatches durable material IDs instead
   expect(submissions[0]).toMatchObject({
     input: { resume: "wbmat-1" },
     materialIds: ["wbmat-1", "wbmat-2"],
+    fieldMaterialIds: { resume: ["wbmat-1", "wbmat-2"] },
   });
 });
 
@@ -494,7 +495,7 @@ it("switches confirmed versions, revises after refusal, and dispatches retained 
     versionNumber,
   });
   const position = { id: "position", label: "岗位", kind: "shortText", required: true };
-  const resume = { id: "resume", label: "简历", kind: "file", required: false };
+  const resume = { id: "resume", label: "简历", kind: "file", required: true };
   let editorDraft = native.draft;
   const revised: WorkflowDraft = { ...editorDraft, status: "draft", baseVersionNumber: 2 };
   const posts: { version: number; payload: Record<string, unknown> }[] = [];
@@ -530,12 +531,23 @@ it("switches confirmed versions, revises after refusal, and dispatches retained 
       ]);
     if (path.endsWith("/dispatch/source?taskId=historical"))
       return Response.json({
-        fields: { resume: "old-file" },
-        materials: [{ materialId: "old-file", name: "previous.txt" }],
+        fields: { resume: "old-file", evidence: "drop-one" },
+        fieldMaterialIds: { resume: ["old-file", "old-extra"], evidence: ["drop-one", "drop-two"] },
+        materials: [
+          { materialId: "old-file", name: "previous.txt" },
+          { materialId: "old-extra", name: "previous-extra.txt" },
+          { materialId: "drop-one", name: "drop-one.txt" },
+          { materialId: "drop-two", name: "drop-two.txt" },
+          { materialId: "unknown", name: "unassigned-legacy.txt" },
+        ],
       });
     if (path.endsWith("/form")) {
       const fields = [position, resume];
-      if (path.includes("/1/")) fields.push({ ...position, id: "removed", label: "已移除" });
+      if (path.includes("/1/"))
+        fields.push(
+          { ...position, id: "removed", label: "已移除" },
+          { ...resume, id: "evidence", label: "证明材料" },
+        );
       if (path.includes("/3/")) fields.push({ ...position, id: "priority", label: "优先级" });
       return Response.json({ title: "简历审核", fields });
     }
@@ -589,9 +601,10 @@ it("switches confirmed versions, revises after refusal, and dispatches retained 
   const modal = () => screen.container.querySelector("dialog.product-dispatch-modal")!;
   const field = (name: string) => modal()?.querySelector<HTMLInputElement>(`input[name="${name}"]`);
   const submit = () => act(() => modal().querySelector("form")!.requestSubmit());
-  const previous = () =>
-    modal()?.querySelector<HTMLInputElement>('section[aria-label="历史材料"] input');
-  await vi.waitFor(() => expect(previous()).toBeTruthy());
+  const historical = () =>
+    [...modal().querySelectorAll<HTMLLabelElement>('section[aria-label="历史材料"] label')];
+  const previous = () => historical()[0]?.querySelector("input");
+  await vi.waitFor(() => expect(historical()).toHaveLength(5));
   await vi.waitFor(() => expect(modal().textContent).toContain("版本 1 的任务"));
   expect(previous()?.checked).toBe(false);
   expect(field("position")?.value).toBe("");
@@ -601,7 +614,9 @@ it("switches confirmed versions, revises after refusal, and dispatches retained 
   expect([...select.options].map((option) => option.value)).toEqual(["2", "1"]);
   await fillInput(field("position")!, "工程师");
   await fillInput(field("removed")!, "旧字段");
-  await act(() => previous()!.click());
+  for (const label of historical()) {
+    await act(() => label.querySelector("input")!.click());
+  }
   await act(() => {
     select.value = "2";
     select.dispatchEvent(new Event("change", { bubbles: true }));
@@ -610,10 +625,17 @@ it("switches confirmed versions, revises after refusal, and dispatches retained 
   expect(modal().textContent).not.toContain("版本 1 的任务");
   expect(field("position")?.value).toBe("工程师");
   expect(field("removed")).toBeNull();
+  expect(historical().map((label) => label.textContent)).toEqual([
+    "previous.txt",
+    "previous-extra.txt",
+  ]);
   expect(previous()?.checked).toBe(true);
+  expect(historical()[1]?.querySelector("input")?.checked).toBe(true);
+  await act(() => previous()!.click());
   await submit();
   await vi.waitFor(() => expect(modal().textContent).toContain("缺少当前组织要求的必审"));
   expect(field("position")?.value).toBe("工程师");
+  await act(() => previous()!.click());
   const revision = [...modal().querySelectorAll("button")].find((button) =>
     button.textContent?.includes("修订 v2"),
   );
@@ -635,10 +657,16 @@ it("switches confirmed versions, revises after refusal, and dispatches retained 
   await submit();
   await vi.waitFor(() => expect(window.location.hash).toContain("/tasks/redispatched"));
   expect(posts.map((post) => post.version)).toEqual([2, 3, 3]);
+  expect(posts[0]?.payload).toMatchObject({
+    input: { position: "工程师", resume: "old-extra" },
+    reuse: { taskId: "historical", materialIds: ["old-extra"] },
+  });
+  expect(posts[0]?.payload.fieldMaterialIds).toEqual({ resume: ["old-extra"] });
   expect(posts[1]).toEqual(posts[2]);
   expect(posts[1]?.payload).toMatchObject({
     input: { position: "工程师", resume: "old-file", priority: "当天处理" },
-    reuse: { taskId: "historical", materialIds: ["old-file"] },
+    reuse: { taskId: "historical", materialIds: ["old-extra", "old-file"] },
+    fieldMaterialIds: { resume: ["old-file", "old-extra"] },
   });
   expect(posts[1]?.payload.requestId).not.toBe(posts[0]?.payload.requestId);
 });

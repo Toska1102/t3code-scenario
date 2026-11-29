@@ -29,7 +29,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { KeyValues } from "../workflows/stepServices.ts";
 import * as WorkbenchDispatch from "./WorkbenchDispatch.ts";
 import * as DispatchStore from "./WorkbenchDispatchStore.ts";
-import { ExecutionSnapshot } from "./WorkbenchSchema.ts";
+import { ExecutionSnapshot, type WorkbenchTask } from "./WorkbenchSchema.ts";
 import { WorkflowDatabase } from "./WorkbenchWorkflows.ts";
 import * as Files from "./files/WorkbenchFiles.ts";
 import * as ProviderAvailability from "./workbenchProviderAvailability.ts";
@@ -101,6 +101,11 @@ const fingerprint = (command: Submission) =>
       : { draftRevision: command.draftRevision }),
     input: Object.entries(command.input).sort(([left], [right]) => left.localeCompare(right)),
     materialIds: [...new Set(command.materialIds ?? [])].sort(),
+    ...(command.fieldMaterialIds !== undefined && {
+      fieldMaterialIds: Object.entries(command.fieldMaterialIds).sort(([left], [right]) =>
+        left.localeCompare(right),
+      ),
+    }),
     ...(command.reuse && {
       reuse: {
         taskId: command.reuse.taskId,
@@ -199,7 +204,7 @@ const make = Effect.gen(function* () {
       (scope.version !== undefined && Number(pinned[2]) !== scope.version)
     )
       return yield* notFound;
-    return task;
+    return { task, version: Number(pinned[2]) };
   });
   const loadVersion = Effect.fn("ManualDispatch.loadVersion")(function* (
     scope: { workflowId: string; version: number },
@@ -223,6 +228,23 @@ const make = Effect.gen(function* () {
       });
     return version;
   });
+  const historicalFieldMaterialIds = Effect.fn("ManualDispatch.historicalFieldMaterialIds")(
+    function* (
+      task: WorkbenchTask,
+      scope: { workflowId: string; version: number },
+      workflowStore: ReturnType<typeof openSqliteWorkflowStore>,
+    ) {
+      if (task.snapshot.fieldMaterialIds !== undefined) return task.snapshot.fieldMaterialIds;
+      const version = yield* loadVersion(scope, workflowStore);
+      const attached = new Set(task.materialIds);
+      return Object.fromEntries(
+        version.inputFields.flatMap(({ key, kind }) => {
+          const id = task.input[key];
+          return kind === "file" && id && attached.has(id) ? [[key, [id]] as const] : [];
+        }),
+      );
+    },
+  );
   const materialUnavailable = (cause?: unknown) =>
     new ManualDispatchError({
       status: 422,
@@ -362,15 +384,6 @@ const make = Effect.gen(function* () {
             const materialIds = [...new Set([...newIds, ...reusedIds])];
             if (materialIds.length > 20 || [...reusedIds].some((id) => newIds.has(id)))
               return yield* invalid("Invalid material selection.");
-            if (reuse) {
-              const source = yield* sourceTask({
-                projectId: command.projectId,
-                workflowId: command.workflowId,
-                taskId: reuse.taskId,
-              });
-              if ([...reusedIds].some((id) => !source.materialIds?.includes(id)))
-                return yield* materialUnavailable();
-            }
             const definition = yield* io(() =>
               workflowDispatchDefinition(version, context.teamGraph),
             ).pipe(
@@ -380,20 +393,80 @@ const make = Effect.gen(function* () {
                   : error,
               ),
             );
-            const snapshot = new ExecutionSnapshot(definition.snapshot);
             const allowedFields = new Set(definition.form.fields.map((field) => field.id));
             if (Object.keys(command.input).some((key) => !allowedFields.has(key)))
               return yield* invalid("Input must use the stored workflow's dispatch fields only.");
-            for (const field of definition.form.fields) {
+            const fileFields = definition.form.fields.filter(({ kind }) => kind === "file");
+            const fileFieldIds = new Set(fileFields.map(({ id }) => id));
+            const fieldMaterialIds = new Map<string, string[]>();
+            const bindings =
+              command.fieldMaterialIds && new Map(Object.entries(command.fieldMaterialIds));
+            if (bindings && [...bindings.keys()].some((id) => !fileFieldIds.has(id)))
+              return yield* invalid("Materials must use the stored workflow's file fields only.");
+            for (const field of fileFields) {
+              const primary = Object.hasOwn(command.input, field.id) ? command.input[field.id] : "";
+              const ids = bindings ? (bindings.get(field.id) ?? []) : primary ? [primary] : [];
               if (
-                field.kind === "file" &&
-                command.input[field.id] &&
-                !materialIds.includes(command.input[field.id]!)
+                (primary && !ids.includes(primary)) ||
+                (ids.length > 0 && !primary) ||
+                ids.some((id) => !materialIds.includes(id))
               )
                 return yield* invalid(
                   `Field "${field.label}" must reference a selected uploaded material.`,
                 );
+              if (ids.length) fieldMaterialIds.set(field.id, [...new Set(ids)]);
             }
+            if (bindings) {
+              const boundIds = new Set([...fieldMaterialIds.values()].flat());
+              if ([...newIds].some((id) => !boundIds.has(id)))
+                return yield* invalid("Every uploaded material must be assigned to a file field.");
+            }
+            if (reuse) {
+              const source = yield* sourceTask({
+                projectId: command.projectId,
+                workflowId: command.workflowId,
+                taskId: reuse.taskId,
+              });
+              if ([...reusedIds].some((id) => !source.task.materialIds?.includes(id)))
+                return yield* materialUnavailable();
+              const historical = yield* historicalFieldMaterialIds(
+                source.task,
+                { workflowId: command.workflowId, version: source.version },
+                workflowStore,
+              );
+              const historicalEntries = Object.entries(historical);
+              for (const id of reusedIds) {
+                const originalFields = historicalEntries.flatMap(([field, ids]) =>
+                  ids.includes(id) ? [field] : [],
+                );
+                const survivingFields = originalFields.filter((key) => fileFieldIds.has(key));
+                // An older task can prove only its scalar file bindings.
+                const compatible = originalFields.length
+                  ? survivingFields.length > 0
+                  : source.task.workflowVersionId === version.versionId;
+                if (!compatible)
+                  return yield* invalid("A historical material has no matching file field.");
+                if (
+                  [...fieldMaterialIds].some(
+                    ([field, ids]) => ids.includes(id) && !survivingFields.includes(field),
+                  )
+                )
+                  return yield* invalid("A historical material belongs to a different file field.");
+                for (const field of survivingFields) {
+                  const ids = fieldMaterialIds.get(field) ?? [];
+                  if (ids.includes(id)) continue;
+                  if (bindings)
+                    return yield* invalid("A historical material is missing its file field.");
+                  fieldMaterialIds.set(field, [...ids, id]);
+                }
+              }
+            }
+            const snapshot = new ExecutionSnapshot({
+              ...definition.snapshot,
+              ...((bindings || reuse) && {
+                fieldMaterialIds: Object.fromEntries(fieldMaterialIds),
+              }),
+            });
             const stepIds = first
               ? new Map(
                   [...workflowDispatchStepIds(version)].map(
@@ -565,13 +638,10 @@ const make = Effect.gen(function* () {
       scope: WorkflowScope & { version: number; taskId: string },
       actor: string,
     ) {
-      const task = yield* sourceTask(scope);
+      const { task } = yield* sourceTask(scope);
       if (!task.materialIds?.length || Option.isNone(files)) return { fields: {}, materials: [] };
       const workflowStore = yield* io(() => openSqliteWorkflowStore(db, scope.projectId));
-      const version = yield* loadVersion(scope, workflowStore);
-      const fileFields = new Set(
-        version.inputFields.filter((field) => field.kind === "file").map((field) => field.key),
-      );
+      const historical = yield* historicalFieldMaterialIds(task, scope, workflowStore);
       const available = yield* files.value
         .list({ projectId: scope.projectId, actor: { kind: "workbench-admin", userId: actor } })
         .pipe(Effect.mapError(materialUnavailable));
@@ -580,12 +650,20 @@ const make = Effect.gen(function* () {
         .filter((material) => attached.has(material.materialId))
         .map(({ materialId, name }) => ({ materialId, name }));
       const ids = new Set(materials.map((material) => material.materialId));
+      const fieldMaterialIds = Object.fromEntries(
+        Object.entries(historical).flatMap(([field, entries]) => {
+          const visible = entries.filter((id) => ids.has(id));
+          return visible.length ? [[field, visible] as const] : [];
+        }),
+      );
       return {
         fields: Object.fromEntries(
-          Object.entries(task.input).filter(
-            ([field, value]) => fileFields.has(field) && ids.has(value),
-          ),
+          Object.entries(fieldMaterialIds).flatMap(([field, entries]) => {
+            const primary = task.input[field];
+            return primary && entries.includes(primary) ? [[field, primary] as const] : [];
+          }),
         ),
+        fieldMaterialIds,
         materials,
       };
     }),

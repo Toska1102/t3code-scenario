@@ -38,6 +38,12 @@ const ManualDispatchMaterialIds = Schema.Array(Schema.String.check(Schema.isMinL
   Schema.isMaxLength(20),
 );
 
+const DispatchFieldMaterialIds = Schema.Record(
+  Schema.String.check(Schema.isPattern(/^[A-Za-z][A-Za-z0-9_-]*$/)),
+  ManualDispatchMaterialIds,
+);
+type DispatchFieldMaterialIds = typeof DispatchFieldMaterialIds.Type;
+
 const dispatchSubmissionFields = {
   requestId: Schema.String.check(
     Schema.isMinLength(1),
@@ -46,6 +52,7 @@ const dispatchSubmissionFields = {
   ),
   input: DispatchInput,
   materialIds: Schema.optional(ManualDispatchMaterialIds),
+  fieldMaterialIds: Schema.optional(DispatchFieldMaterialIds),
   reuse: Schema.optional(
     Schema.Struct({
       taskId: Schema.String.check(Schema.isMinLength(1)),
@@ -65,7 +72,9 @@ export const FirstDispatchRequest = Schema.Struct({
 export const ManualDispatchRequest = Schema.Struct(dispatchSubmissionFields);
 
 export interface ManualDispatchSourceMaterials {
+  /** The original scalar file inputs that are still available. */
   readonly fields: Readonly<Record<string, string>>;
+  readonly fieldMaterialIds?: DispatchFieldMaterialIds;
   readonly materials: ReadonlyArray<{ readonly materialId: string; readonly name: string }>;
 }
 
@@ -113,6 +122,7 @@ export class ExecutionSnapshot extends Schema.Class<ExecutionSnapshot>("Executio
   organizationRevision: Schema.optional(
     Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0)),
   ),
+  fieldMaterialIds: Schema.optional(DispatchFieldMaterialIds),
   runtimeProjectId: Schema.optional(Schema.String),
   steps: Schema.Array(SnapshotStep),
   review: Schema.optional(SnapshotReview),

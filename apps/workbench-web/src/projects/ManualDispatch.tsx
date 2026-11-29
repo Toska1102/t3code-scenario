@@ -61,6 +61,29 @@ type DispatchDraft = {
   rejected?: { version: string; submission: DispatchSubmission } | undefined;
 };
 
+function historicalBindings(source: ManualDispatchSourceMaterials) {
+  return new Map(
+    source.fieldMaterialIds
+      ? Object.entries(source.fieldMaterialIds)
+      : Object.entries(source.fields).map(([field, id]) => [field, [id]] as const),
+  );
+}
+
+function compatibleHistory(
+  source: ManualDispatchSourceMaterials,
+  fields: DispatchFormDefinition["fields"],
+  originalVersion: boolean,
+) {
+  const fieldMaterialIds = historicalBindings(source);
+  const bound = new Set([...fieldMaterialIds.values()].flat());
+  const matching = new Set(
+    fields.flatMap(({ id, kind }) => (kind === "file" ? (fieldMaterialIds.get(id) ?? []) : [])),
+  );
+  return source.materials.filter(
+    ({ materialId }) => matching.has(materialId) || (originalVersion && !bound.has(materialId)),
+  );
+}
+
 const drafts = new Map<string, DispatchDraft>();
 
 function canLeave(key: string, t: Translate) {
@@ -339,6 +362,13 @@ function DispatchForm({
       (legacyKey ? pendingDispatches.read(legacyKey) : undefined),
   );
   const replayed = restored?.submission;
+  const previousMaterials = source.resource.status === "ready" ? source.resource.value : undefined;
+  const compatiblePreviousMaterials = previousMaterials
+    ? compatibleHistory(previousMaterials, form.fields, workflow.version === originVersion)
+    : [];
+  const historicalIds = new Set(previousMaterials?.materials.map(({ materialId }) => materialId));
+  const compatibleIds = new Set(compatiblePreviousMaterials.map(({ materialId }) => materialId));
+  const incompatibleIds = new Set([...historicalIds].filter((id) => !compatibleIds.has(id)));
   const [draft] = useState<DispatchDraft>(() => {
     const previous = drafts.get(draftKey);
     const { matching, newRequired } = matchDispatchFields(
@@ -392,7 +422,9 @@ function DispatchForm({
       fields: form.fields,
       values: Object.fromEntries(Object.entries(values).filter(([id]) => matchingIds.has(id))),
       materials,
-      reusedIds: pending ? (pending.reuse?.materialIds ?? []) : (previous?.reusedIds ?? []),
+      reusedIds: pending
+        ? (pending.reuse?.materialIds ?? [])
+        : (previous?.reusedIds ?? []).filter((id) => !incompatibleIds.has(id)),
       droppedMaterials: [
         ...(previous?.droppedMaterials ?? []),
         ...[...(previous?.materials ?? [])]
@@ -447,20 +479,10 @@ function DispatchForm({
   const [values, setValues] = useState(draft.values);
   const [reusedIds, setReusedIds] = useState(draft.reusedIds);
   const [configured, setConfigured] = useState(draft.configured ?? {});
-  const previousMaterials = source.resource.status === "ready" ? source.resource.value : undefined;
-  const fileFieldIds = new Set(materials.keys());
-  const compatiblePreviousMaterials = previousMaterials?.materials.filter(({ materialId }) => {
-    const boundFields = Object.entries(previousMaterials.fields).filter(
-      ([, value]) => value === materialId,
-    );
-    return boundFields.length === 0 || boundFields.some(([id]) => fileFieldIds.has(id));
-  });
   const hasCurrentVersion = versions.some(
     (version) => String(version.versionNumber) === workflow.version,
   );
-  const unavailableSelections = reusedIds.filter(
-    (id) => !previousMaterials?.materials.some((material) => material.materialId === id),
-  );
+  const unavailableSelections = reusedIds.filter((id) => !historicalIds.has(id));
   function saveDraft(update: Partial<DispatchDraft>) {
     drafts.set(draftKey, { ...(drafts.get(draftKey) ?? draft), ...update });
   }
@@ -469,8 +491,9 @@ function DispatchForm({
     setValues(next);
   }
   function updateReusedIds(next: readonly string[]) {
-    saveDraft({ reusedIds: next });
-    setReusedIds(next);
+    const compatible = next.filter((id) => !incompatibleIds.has(id));
+    saveDraft({ reusedIds: compatible });
+    setReusedIds(compatible);
   }
   function toggleMaterial(id: string, checked: boolean) {
     updateReusedIds(checked ? [...reusedIds, id] : reusedIds.filter((value) => value !== id));
@@ -493,6 +516,7 @@ function DispatchForm({
   function switchVersion(version: string) {
     if (busy || locked || !versions.some((entry) => String(entry.versionNumber) === version))
       return;
+    updateReusedIds(reusedIds);
     navigate({ page: "dispatch", projectId, workflowId: workflow.id, version, dispatchOrigin });
   }
   async function reviseWorkflow() {
@@ -550,14 +574,11 @@ function DispatchForm({
         if (controller.signal.aborted) return;
         const input = { ...values };
         const materialIds = new Set<string>();
+        const fieldMaterialIds = new Map<string, readonly string[]>();
         const uploads = new Map<string, StagedMaterial[]>();
         if (reusedIds.length && !previousMaterials) throw new Error("请重新读取历史材料后重试。");
-        const incompatibleIds = new Set(
-          previousMaterials?.materials
-            .filter((material) => !compatiblePreviousMaterials?.includes(material))
-            .map((material) => material.materialId),
-        );
         const selected = reusedIds.filter((id) => !incompatibleIds.has(id));
+        const historical = previousMaterials && historicalBindings(previousMaterials);
         if (unavailableSelections.length)
           throw new Error("已选择的历史材料不可用，请取消复用后重试。");
         for (const field of form.fields) {
@@ -568,11 +589,18 @@ function DispatchForm({
             const staged = items.flatMap(({ materialId, name }) =>
               materialId ? [{ materialId, name }] : [],
             );
-            const historicalId = previousMaterials?.fields[field.id];
+            const newIds = [
+              ...staged.map(({ materialId }) => materialId),
+              ...(configured[field.id] ?? []),
+            ];
+            const reused = historical?.get(field.id)?.filter((id) => selected.includes(id)) ?? [];
+            const ids = [...new Set([...newIds, ...reused])];
+            const historicalPrimary = previousMaterials?.fields[field.id];
             input[field.id] =
-              staged[0]?.materialId ??
-              configured[field.id]?.[0] ??
-              (historicalId && selected.includes(historicalId) ? historicalId : "");
+              newIds[0] ??
+              (historicalPrimary && reused.includes(historicalPrimary) ? historicalPrimary : ids[0]) ??
+              "";
+            if (ids.length) fieldMaterialIds.set(field.id, ids);
             uploads.set(field.id, staged);
             for (const id of configured[field.id] ?? []) materialIds.add(id);
             for (const { materialId } of staged) materialIds.add(materialId);
@@ -584,6 +612,7 @@ function DispatchForm({
           input,
           ...(preview ? { draftRevision: preview.draftRevision } : {}),
           ...(materialIds.size ? { materialIds: [...materialIds] } : {}),
+          ...(fieldMaterialIds.size ? { fieldMaterialIds: Object.fromEntries(fieldMaterialIds) } : {}),
           ...(taskId && selected.length ? { reuse: { taskId, materialIds: selected } } : {}),
         };
         const rejected = drafts.get(draftKey)?.rejected;
@@ -595,6 +624,7 @@ function DispatchForm({
               input: previous.input,
               ...("draftRevision" in previous ? { draftRevision: previous.draftRevision } : {}),
               ...(previous.materialIds && { materialIds: previous.materialIds }),
+              ...(previous.fieldMaterialIds && { fieldMaterialIds: previous.fieldMaterialIds }),
               ...(previous.reuse && { reuse: previous.reuse }),
             })
             ? previous.requestId
