@@ -171,6 +171,25 @@ it.effect("offers the authenticated actor as a review assignee for an existing t
     try {
       const session = db.prepare("SELECT subject FROM auth_sessions LIMIT 1").get();
       expect(await reply.json()).toEqual({ people: [{ id: session?.subject, name: "我" }] });
+      const pairing = await send(handler, "POST", "/api/auth/pairing-token", admin, {
+        scopes: ["settings:write", "orchestration:read", "orchestration:operate"],
+      });
+      const paired = await signIn(
+        handler,
+        ((await pairing.json()) as { credential: string }).credential,
+      );
+      const directory = (await (await send(handler, "GET", url, paired)).json()) as {
+        people: { id: string; name: string }[];
+      };
+      expect(directory.people).toHaveLength(1);
+      const pairedSubject = directory.people[0]!.id;
+      expect(pairedSubject).not.toBe(session?.subject);
+      expect(await (await send(handler, "GET", url, admin)).json()).toEqual({
+        people: [
+          { id: session?.subject, name: "我" },
+          { id: pairedSubject, name: pairedSubject },
+        ],
+      });
     } finally {
       db.close();
     }

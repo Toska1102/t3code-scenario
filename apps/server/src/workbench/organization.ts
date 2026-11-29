@@ -1,3 +1,10 @@
+import {
+  AuthAccessReadScope,
+  AuthSettingsWriteScope,
+  AuthOrchestrationReadScope,
+  AuthOrchestrationOperateScope,
+} from "@t3tools/contracts";
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { WorkbenchActor } from "@t3tools/workbench-adapters";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -10,7 +17,7 @@ import {
   ORGANIZATION_ROUTE,
   SaveOrganizationRequest,
 } from "@t3tools/contracts/workbenchOrganization";
-import { layerAuthenticatedAdmin } from "./auth.ts";
+import { layerAuthenticatedAdmin, WorkbenchAdminScopes } from "./auth.ts";
 import * as ServerHttp from "../http.ts";
 import * as OrganizationService from "./OrganizationService.ts";
 
@@ -39,6 +46,33 @@ const people = Effect.gen(function* () {
   const service = yield* OrganizationService.OrganizationService;
   const stored = yield* service.load(teamId!, subject);
   const ids = new Set([subject]);
+  const scopes = yield* WorkbenchAdminScopes;
+  if (scopes.includes(AuthAccessReadScope)) {
+    const auth = yield* EnvironmentAuth.EnvironmentAuth;
+    const sessions = yield* auth
+      .listSessions()
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new OrganizationService.OrganizationRequestError({
+              status: 503,
+              error: {
+                code: "internal_error",
+                message: "The reviewer directory could not be loaded.",
+              },
+              cause,
+            }),
+        ),
+      );
+    for (const session of sessions) {
+      if (
+        [AuthSettingsWriteScope, AuthOrchestrationReadScope, AuthOrchestrationOperateScope].every(
+          (scope) => session.scopes.includes(scope),
+        )
+      )
+        ids.add(session.subject);
+    }
+  }
   for (const { assignee } of stored.organization.nodes) {
     if (assignee?.kind === "person") ids.add(assignee.personId);
   }
