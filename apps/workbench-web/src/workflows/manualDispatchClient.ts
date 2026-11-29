@@ -12,6 +12,7 @@ export async function dispatchWorkflow(
   workflowId: string,
   version: string,
   input: ManualDispatchInput,
+  signal?: AbortSignal,
 ) {
   if (!/^[1-9]\d*$/.test(version) || !Number.isSafeInteger(Number(version)))
     throw new Error("请先确认工作流，再派发此版本。");
@@ -24,6 +25,7 @@ export async function dispatchWorkflow(
         cache: "no-store",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(input),
+        ...(signal ? { signal } : {}),
       },
     ),
   );

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import { MaterialsPanel } from "../files/MaterialsPanel";
@@ -13,11 +13,47 @@ import type { ProductMountContext, WorkflowLink } from "./productMounts";
 import { routeHref } from "./productRoutes";
 import { useResource } from "./useResource";
 
+function readSubmission(key: string): ManualDispatchInput | undefined {
+  try {
+    const value: unknown = JSON.parse(sessionStorage.getItem(key) ?? "null");
+    if (
+      !value ||
+      typeof value !== "object" ||
+      !("requestId" in value) ||
+      typeof value.requestId !== "string" ||
+      !value.requestId ||
+      !("input" in value) ||
+      !value.input ||
+      typeof value.input !== "object" ||
+      Array.isArray(value.input) ||
+      Object.values(value.input).some((field) => typeof field !== "string")
+    )
+      return;
+    if (
+      "materialIds" in value &&
+      (!Array.isArray(value.materialIds) ||
+        value.materialIds.some((id) => typeof id !== "string" || !id))
+    )
+      return;
+    return value as ManualDispatchInput;
+  } catch {
+    return;
+  }
+}
+
+function storeSubmission(key: string, value?: ManualDispatchInput) {
+  try {
+    if (value) sessionStorage.setItem(key, JSON.stringify(value));
+    else sessionStorage.removeItem(key);
+  } catch {}
+}
+
 export function ManualDispatch({
   project,
   workflow,
   navigate,
   onClose,
+  identity,
 }: ProductMountContext & {
   workflow: WorkflowLink;
 }) {
@@ -34,6 +70,7 @@ export function ManualDispatch({
     [project.id, workflow.id, workflow.version],
   );
   const { resource, retry } = useResource(load);
+  const storageKey = `workbench:manual-dispatch:${JSON.stringify([identity.sessionId ?? "browser", project.id, workflow.id, workflow.version])}`;
   return (
     <main className="product-workspace">
       <div className="product-title-row">
@@ -44,7 +81,8 @@ export function ManualDispatch({
       </div>
       {resource.status === "ready" ? (
         <DispatchForm
-          key={JSON.stringify([project.id, workflow])}
+          key={storageKey}
+          storageKey={storageKey}
           projectId={project.id}
           workflow={workflow}
           form={resource.value}
@@ -64,12 +102,14 @@ function DispatchForm({
   form,
   navigate,
   onClose,
+  storageKey,
 }: {
   projectId: string;
   workflow: WorkflowLink;
   form: Awaited<ReturnType<ReturnType<typeof createWorkflowHttpClient>["getDispatchForm"]>>;
   navigate: ProductMountContext["navigate"];
   onClose: () => void;
+  storageKey: string;
 }) {
   const files = useMemo(() => createWorkbenchFilesClient(projectId), [projectId]);
   const materials = useMemo(
@@ -86,23 +126,29 @@ function DispatchForm({
     [projectId],
   );
   const activity = useResource(loadActivity);
-  const [values, setValues] = useState<Record<string, string>>({});
+  const [restored] = useState(() => readSubmission(storageKey));
+  const [values, setValues] = useState<Record<string, string>>(() => ({ ...restored?.input }));
   const [busy, setBusy] = useState(false);
-  const [locked, setLocked] = useState(false);
+  const [locked, setLocked] = useState(Boolean(restored));
   const [error, setError] = useState<string>();
   const sending = useRef(false);
-  const submission = useRef<ManualDispatchInput>(undefined);
+  const submission = useRef<ManualDispatchInput>(restored);
+  const request = useRef<AbortController>(undefined);
+  useEffect(() => () => request.current?.abort(), []);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (sending.current) return;
     sending.current = true;
     setBusy(true);
     setError(undefined);
+    const controller = new AbortController();
+    request.current = controller;
     try {
       if (!submission.current) {
         await Promise.all(
           [...materials.values()].map((controller) => controller.upload(files.upload)),
         );
+        if (controller.signal.aborted) return;
         const input = { ...values };
         const materialIds: string[] = [];
         for (const field of form.fields) {
@@ -122,6 +168,7 @@ function DispatchForm({
           input,
           ...(materialIds.length ? { materialIds } : {}),
         };
+        storeSubmission(storageKey, submission.current);
       }
       setLocked(true);
       const receipt = await dispatchWorkflow(
@@ -129,9 +176,13 @@ function DispatchForm({
         workflow.id,
         workflow.version,
         submission.current,
+        controller.signal,
       );
+      if (controller.signal.aborted) return;
+      storeSubmission(storageKey);
       navigate({ page: "task", projectId, taskId: receipt.taskId });
     } catch (cause) {
+      if (controller.signal.aborted) return;
       if (
         cause &&
         typeof cause === "object" &&
@@ -139,12 +190,13 @@ function DispatchForm({
         [400, 403, 404, 422].includes(Number(cause.status))
       ) {
         submission.current = undefined;
+        storeSubmission(storageKey);
         setLocked(false);
       }
       setError(cause instanceof Error ? cause.message : "派发失败，请重试。");
     } finally {
       sending.current = false;
-      setBusy(false);
+      if (!controller.signal.aborted) setBusy(false);
     }
   }
   const sameVersion =
@@ -189,12 +241,16 @@ function DispatchForm({
                   {field.required ? " *" : ""}
                 </h3>
                 <p className="product-muted">{field.help}</p>
-                <MaterialsPanel
-                  controller={materials.get(field.id)!}
-                  label={field.label}
-                  onUpload={files.upload}
-                  disabled={busy || locked}
-                />
+                {locked && !materials.get(field.id)!.getState().items.length && values[field.id] ? (
+                  <p>已上传材料已保留。重试将使用原材料，无需再次上传。</p>
+                ) : (
+                  <MaterialsPanel
+                    controller={materials.get(field.id)!}
+                    label={field.label}
+                    onUpload={files.upload}
+                    disabled={busy || locked}
+                  />
+                )}
               </section>
             ) : (
               <label key={field.id} className="product-composer-label">
@@ -227,7 +283,7 @@ function DispatchForm({
             {error}
           </p>
         )}
-        {locked && error && (
+        {locked && (
           <p role="status">提交结果尚未确认。重试会使用同一提交标识找回任务，不会再建一单。</p>
         )}
         <footer className="product-actions">

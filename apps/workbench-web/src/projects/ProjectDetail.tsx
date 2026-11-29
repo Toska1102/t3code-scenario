@@ -251,11 +251,7 @@ export function ProjectDetail({
                           {tasks.map((task) => (
                             <a
                               key={task.id}
-                              href={routeHref({
-                                page: task.kind === "goal" ? "goal-task" : "task",
-                                projectId,
-                                taskId: task.id,
-                              })}
+                              href={routeHref({ page: "task", projectId, taskId: task.id })}
                             >
                               #{task.id} {task.title}
                             </a>
