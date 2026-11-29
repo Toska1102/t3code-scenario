@@ -665,11 +665,18 @@ const make = Effect.gen(function* () {
         state.status = "planning";
       });
       const incoming = task.messages.filter((item) => !item.handled);
+      const parentIds = new Set(context.organization.nodes.flatMap((node) => node.parentIds));
+      const leafIds = context.organization.nodes
+        .filter(
+          (node) =>
+            node.id !== root.id && !parentIds.has(node.id) && node.assignee?.kind === "agent",
+        )
+        .map((node) => node.id);
       const plan = yield* call(
         `plan/${task.round}`,
         "plan",
         root,
-        `Act as the team's root planner. Use the original goal and role responsibilities to delegate only to leaf roles whose assignee kind is agent. Human reviewers are scheduled by the runtime from mandatory rules. Return steps with id, nodeId, input, dependsOn, expectedOutput, taskType. If essential information is missing, set needsInput=true, steps=[] and ask a specific question in message. Never request internal thread ids.\nRoot instructions: ${root.prompt}\nOriginal goal: ${task.goal}\nOrganization: ${jsonText(context.organization)}\nUser answers: ${jsonText(incoming.map((item) => item.text))}`,
+        `Act as the team's root planner. Use the original goal and role responsibilities to delegate only to leaf roles whose assignee kind is agent. Every step.nodeId must be one of these exact Agent leaf IDs: ${jsonText(leafIds)}. The runtime handles root synthesis and human reviews separately; omit them from steps. Return steps with id, nodeId, input, dependsOn, expectedOutput, taskType. If essential information is missing, set needsInput=true, steps=[] and ask a specific question in message. Never request internal thread ids.\nRoot instructions: ${root.prompt}\nOriginal goal: ${task.goal}\nOrganization: ${jsonText(context.organization)}\nUser answers: ${jsonText(incoming.map((item) => item.text))}`,
         WorkbenchGoalPlan,
         true,
         incoming,

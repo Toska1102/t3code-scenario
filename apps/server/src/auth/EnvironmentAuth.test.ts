@@ -83,30 +83,43 @@ const requestMetadata = {
 it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
   "EnvironmentAuth.layer",
   (it) => {
-    it.effect("keeps reviewer identities private and scoped to actual sessions for shared issuance labels", () =>
-      Effect.gen(function* () {
-        const auth = yield* EnvironmentAuth.EnvironmentAuth;
-        const first = AuthSessionId.make("private-session-one");
-        const second = AuthSessionId.make("private-session-two");
-        for (const subject of [
-          "browser", "cli", "cli-issued-session", "desktop-bootstrap",
-          "administrative-bootstrap", "one-time-token", "cloud-connect",
-          "reusable-dev-token", "reusable-dev-token-child", "mcp-client", "", "  ",
-          "mcp-approval:private-client",
-        ]) {
-          const identity = yield* auth.workbenchReviewerId({ subject, sessionId: first });
-          expect(identity).not.toBe(subject);
-          expect(identity).not.toContain(first);
-          expect(identity).not.toContain("private-client");
-          expect(yield* auth.workbenchReviewerId({ subject, sessionId: first })).toBe(identity);
-          expect(yield* auth.workbenchReviewerId({ subject, sessionId: second })).not.toBe(identity);
-        }
-        for (const sessionId of [first, second]) {
-          expect(yield* auth.workbenchReviewerId({ subject: "assigned-operator", sessionId })).toBe(
-            "assigned-operator",
-          );
-        }
-      }).pipe(Effect.provide(layerEnvironmentAuth())),
+    it.effect(
+      "keeps reviewer identities private and scoped to actual sessions for shared issuance labels",
+      () =>
+        Effect.gen(function* () {
+          const auth = yield* EnvironmentAuth.EnvironmentAuth;
+          const first = AuthSessionId.make("private-session-one");
+          const second = AuthSessionId.make("private-session-two");
+          for (const subject of [
+            "browser",
+            "cli",
+            "cli-issued-session",
+            "desktop-bootstrap",
+            "administrative-bootstrap",
+            "one-time-token",
+            "cloud-connect",
+            "reusable-dev-token",
+            "reusable-dev-token-child",
+            "mcp-client",
+            "",
+            "  ",
+            "mcp-approval:private-client",
+          ]) {
+            const identity = yield* auth.workbenchReviewerId({ subject, sessionId: first });
+            expect(identity).not.toBe(subject);
+            expect(identity).not.toContain(first);
+            expect(identity).not.toContain("private-client");
+            expect(yield* auth.workbenchReviewerId({ subject, sessionId: first })).toBe(identity);
+            expect(yield* auth.workbenchReviewerId({ subject, sessionId: second })).not.toBe(
+              identity,
+            );
+          }
+          for (const sessionId of [first, second]) {
+            expect(
+              yield* auth.workbenchReviewerId({ subject: "assigned-operator", sessionId }),
+            ).toBe("assigned-operator");
+          }
+        }).pipe(Effect.provide(layerEnvironmentAuth())),
     );
 
     it.effect("uses the reusable dev cookie without overriding a normal scoped cookie", () =>

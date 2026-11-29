@@ -112,7 +112,7 @@ export async function answerExecutionClarification({
   NodeAssert.equal(rootQuestion.role, "assistant");
   NodeAssert.equal(rootQuestion.actorId, "root");
   NodeAssert.equal(rootQuestion.text, relay.activity.output);
-  NodeAssert.match(rootQuestion.text, /payroll budget approval identifier/i);
+  NodeAssert.match(rootQuestion.text, /payroll budget approval identifier|薪酬预算审批编号/i);
   const recruitingHistory = await readHistory(api, taskUrl, recruiting);
   const payrollHistory = await readHistory(api, taskUrl, payroll);
   const pinnedPlan = await readJson(api, `${taskUrl}/plan`);

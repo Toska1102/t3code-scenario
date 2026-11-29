@@ -862,13 +862,16 @@ export const make = Effect.gen(function* () {
   );
   const requestReplayScope: EnvironmentAuth["Service"]["requestReplayScope"] = (session) =>
     replaySigner.sign(JSON.stringify(requestReplayIdentity(session)));
-  const workbenchReviewerId: EnvironmentAuth["Service"]["workbenchReviewerId"] =
-    Effect.fnUntraced(function* (session) {
+  const workbenchReviewerId: EnvironmentAuth["Service"]["workbenchReviewerId"] = Effect.fnUntraced(
+    function* (session) {
       const identity = requestReplayIdentity(session);
       if (identity[0] === "subject") return identity[1];
-      const signature = yield* replaySigner.sign(JSON.stringify(["workbench-reviewer", ...identity]));
+      const signature = yield* replaySigner.sign(
+        JSON.stringify(["workbench-reviewer", ...identity]),
+      );
       return `reviewer-session:${signature}`;
-    });
+    },
+  );
 
   const authenticateToken = (
     token: string,

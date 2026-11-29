@@ -35,6 +35,7 @@ import * as T3AgentDeltaFile from "./t3AgentDeltaFile.ts";
 import { GoalProject } from "./goalProjectLocation.ts";
 import { followupKey, openGoalStore, GoalDatabase, type GoalState } from "./WorkbenchGoalStore.ts";
 import * as Files from "./files/WorkbenchFiles.ts";
+import * as WorkflowStore from "../workflows/WorkflowStore.ts";
 import { layerTasks } from "./files/bootstrap.ts";
 import { WorkbenchDispatchStore } from "./WorkbenchDispatchStore.ts";
 import { WorkbenchTaskNotFound } from "./WorkbenchSchema.ts";
@@ -166,6 +167,7 @@ const withGoals = <Value, Error>(
         typeof storageRoot === "string" ? storageRoot : yield* fs.makeTempDirectoryScoped();
       const fileLayer = Files.layerAt({ storageRoot: root }).pipe(
         Layer.provide(layerTasks),
+        Layer.provide(WorkflowStore.layer),
         Layer.provide(Layer.succeed(GoalDatabase, { database: db })),
         Layer.provide(
           Layer.mock(WorkbenchDispatchStore)({
@@ -2594,6 +2596,7 @@ it.effect.each([
           requestId: label,
         });
         yield* goals.awaitIdle(taskId);
+        expect(agents.calls[0]?.prompt).toContain(`exact Agent leaf IDs: ["research","draft"]`);
         expect(yield* goals.get("project-1", taskId)).toMatchObject({
           status: "failed",
           result: null,
