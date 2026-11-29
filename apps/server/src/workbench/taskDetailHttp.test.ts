@@ -326,7 +326,9 @@ it.effect(
             ],
           },
         });
-        expect(snapshot.activities).toHaveLength(2);
+        expect(snapshot.activities.map((activity) => activity.stepId)).toEqual([
+          "draft", "publish", null, null,
+        ]);
         expect(
           snapshot.conversations.map(
             (conversation: { scope: { kind: string } }) => conversation.scope.kind,

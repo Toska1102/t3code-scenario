@@ -94,7 +94,9 @@ export const checkDispatch = (options: {
       const step = options.snapshot.steps.find((candidate) => candidate.id === limit.stepId);
       return new DispatchRefused({
         reason: "limit",
-        problem: `Step "${step?.name ?? limit.stepId}" needs ${limit.kind} enforcement of "${limit.value}", which no available instance can guarantee.`,
+        problem: step
+          ? `Step "${step.name}": agent instance "${step.agentInstanceId}" cannot guarantee ${limit.kind} hard-limit enforcement for "${limit.value}".`
+          : `Step "${limit.stepId}" has no bound instance to enforce the ${limit.kind} hard limit "${limit.value}".`,
         stepId: limit.stepId,
       });
     }

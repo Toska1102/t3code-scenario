@@ -164,27 +164,39 @@ export function modelsForInstance(
   deltas: WorkbenchAgentDeltas,
 ): AgentInstanceModel[] {
   const prefs = deltas.models[snapshot.instanceId] ?? {};
-  const discovered = snapshot.models.map((model) => {
-    const pref = prefs[model.slug];
+  const customIds = new Set(
+    Object.hasOwn(deltas.customModels, snapshot.instanceId)
+      ? deltas.customModels[snapshot.instanceId]
+      : undefined,
+  );
+  const models: AgentInstanceModel[] = snapshot.models.map((model) => {
+    const pref = Object.hasOwn(prefs, model.slug) ? prefs[model.slug] : undefined;
+    const custom = customIds.delete(model.slug) || model.isCustom;
     return {
       id: model.slug,
       label: model.name,
-      source: "discovered" as const,
-      verified: true,
-      enabled: pref?.enabled ?? Boolean(model.isDefault),
+      source: custom ? "custom" : "discovered",
+      verified:
+        !custom ||
+        (model.reportedByProvider === true &&
+          snapshot.modelDiscoveryCompleted === true &&
+          !snapshot.modelsRetained),
+      enabled: pref?.enabled ?? (!custom && Boolean(model.isDefault)),
       favorite: pref?.favorite ?? false,
     };
   });
-  const seen = new Set(discovered.map((model) => model.id));
-  const custom = (deltas.customModels[snapshot.instanceId] ?? []).map((id) => ({
-    id,
-    label: id,
-    source: "custom" as const,
-    verified: false,
-    enabled: prefs[id]?.enabled ?? false,
-    favorite: prefs[id]?.favorite ?? false,
-  }));
-  return [...discovered, ...custom.filter((model) => !seen.has(model.id))];
+  for (const id of customIds) {
+    const pref = Object.hasOwn(prefs, id) ? prefs[id] : undefined;
+    models.push({
+      id,
+      label: id,
+      source: "custom",
+      verified: false,
+      enabled: pref?.enabled ?? false,
+      favorite: pref?.favorite ?? false,
+    });
+  }
+  return models;
 }
 
 /**
@@ -219,12 +231,17 @@ export function createT3AgentInstanceStore(deps: T3AgentInstanceStoreDeps): Agen
         );
         const enabled = config?.enabled ?? snapshot.enabled;
         const lastCheck = deltas.lastCheck[snapshot.instanceId];
+        const authState =
+          snapshot.auth.status === "authenticated" &&
+          (!snapshot.installed || snapshot.status === "error" || snapshot.availability === "unavailable")
+            ? "unknown"
+            : snapshot.auth.status;
         instances.push({
           instanceId: snapshot.instanceId,
           provider: DRIVER_TO_PROVIDER[driver],
           displayName: snapshot.displayName ?? snapshot.auth.label ?? driver,
           enabled,
-          authState: snapshot.auth.status,
+          authState,
           isDefault: false,
           sourceLabel:
             [snapshot.installedVersion ?? snapshot.version, snapshot.auth.label]
@@ -235,6 +252,9 @@ export function createT3AgentInstanceStore(deps: T3AgentInstanceStoreDeps): Agen
           launch: launchFromConfig(driver, config?.config),
           envVars,
           models: modelsForInstance(snapshot, deltas),
+          ...(driver === "pi" && snapshot.piAgentTrail !== undefined && enabled
+            ? { agentTrail: snapshot.piAgentTrail }
+            : {}),
           ...(lastCheck ? { lastCheck } : {}),
         });
       }
@@ -284,6 +304,18 @@ export function createT3AgentInstanceStore(deps: T3AgentInstanceStoreDeps): Agen
         const environment: StoredEnvVariable[] = [];
         for (const envVar of instance.envVars) {
           const stored = storedByName.get(envVar.name);
+          if (envVar.previousName !== undefined) {
+            const source = storedByName.get(envVar.previousName);
+            if (!source || stored) throw new AgentConnectionError("invalid_env_var", envVar.name);
+            const reference = asReference(source.value);
+            if (reference) {
+              environment.push({ name: envVar.name, value: reference, sensitive: true });
+              continue;
+            }
+            if (source.valueRedacted && envVar.value.length === 0) {
+              throw new AgentConnectionError("invalid_env_var", envVar.name);
+            }
+          }
           const previous = before.envVars.find((candidate) => candidate.name === envVar.name);
           const unchanged = previous?.value === envVar.value && previous.secret === envVar.secret;
           if (unchanged && stored) {

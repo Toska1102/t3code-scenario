@@ -11,6 +11,7 @@ import type {
 
 export interface AgentConnectionsViewModelOptions {
   gateway: AgentConnectionsGateway;
+  initialSummary?: AgentDeviceSummary;
 }
 
 /**
@@ -21,9 +22,10 @@ export interface AgentConnectionsViewModelOptions {
  */
 export function createAgentConnectionsViewModel({
   gateway: service,
+  initialSummary,
 }: AgentConnectionsViewModelOptions) {
-  let summary: AgentDeviceSummary = { totalCount: 0, availableCount: 0, instances: [] };
-  let selectedInstanceId = "";
+  let summary: AgentDeviceSummary = initialSummary ?? { totalCount: 0, availableCount: 0, instances: [] };
+  let selectedInstanceId = summary.instances[0]?.instanceId ?? "";
   const drafts = new Map<string, AgentInstanceDraft>();
   const lastChecks = new Map<string, ConnectionCheckOutcome>();
   let dirtyInstanceIds = new Set<string>();
@@ -46,6 +48,7 @@ export function createAgentConnectionsViewModel({
       return dirtyInstanceIds.size > 0;
     },
     draftFor: draftForInstance,
+    isDirty: (instanceId: string) => dirtyInstanceIds.has(instanceId),
     lastCheckFor: (instanceId: string) => lastChecks.get(instanceId),
 
     async open() {
@@ -75,6 +78,7 @@ export function createAgentConnectionsViewModel({
       summary = await service.saveInstance(instanceId, draftForInstance(instanceId));
       drafts.delete(instanceId);
       dirtyInstanceIds.delete(instanceId);
+      lastChecks.delete(instanceId);
     },
 
     discardSelected() {
@@ -93,8 +97,7 @@ export function createAgentConnectionsViewModel({
 
     async checkSelected() {
       const instanceId = selectedInstanceId;
-      const draft = dirtyInstanceIds.has(instanceId) ? draftForInstance(instanceId) : undefined;
-      const outcome = await service.checkConnection(instanceId, draft ? { draft } : {});
+      const outcome = await service.checkConnection(instanceId);
       lastChecks.set(instanceId, outcome);
       summary = await service.getSnapshot();
       return outcome;

@@ -1,5 +1,12 @@
 {
   "de": {
+    "Checks saved settings only. Save first to check these edits.": "Nur gespeicherte Einstellungen werden geprüft. Speichere zuerst, um diese Änderungen zu prüfen.",
+    "Checks saved settings without saving edits or dispatching work.": "Prüft gespeicherte Einstellungen, ohne Änderungen zu speichern oder Aufgaben zu starten.",
+    "No model catalog was returned.": "Es wurde kein Modellkatalog zurückgegeben.",
+    "The provider reported {count} models.": "Der Anbieter hat {count} Modelle gemeldet.",
+    "Verify model": "Modell prüfen",
+    "Retry AgentTrail": "AgentTrail erneut versuchen",
+    "Activity is not linked to a step": "Aktivität ist keinem Schritt zugeordnet",
     "Task workflow": "Aufgabenablauf",
     "This version has no reusable materials.": "Für diese Version gibt es keine wiederverwendbaren Materialien.",
     "Confirmed version": "Bestätigte Version",
@@ -266,6 +273,13 @@
     "Agent Team Workbench": "Agent-Team-Workbench"
   },
   "es": {
+    "Checks saved settings only. Save first to check these edits.": "Solo comprueba la configuración guardada. Guarda los cambios para comprobarlos.",
+    "Checks saved settings without saving edits or dispatching work.": "Comprueba la configuración guardada sin guardar cambios ni iniciar tareas.",
+    "No model catalog was returned.": "No se recibió ningún catálogo de modelos.",
+    "The provider reported {count} models.": "El proveedor informó de {count} modelos.",
+    "Verify model": "Verificar modelo",
+    "Retry AgentTrail": "Reintentar AgentTrail",
+    "Activity is not linked to a step": "La actividad no está vinculada a ningún paso",
     "Task workflow": "Flujo de trabajo de tareas",
     "This version has no reusable materials.": "Esta versión no tiene materiales reutilizables.",
     "Confirmed version": "Versión confirmada",
@@ -532,6 +546,13 @@
     "Agent Team Workbench": "Espacio de trabajo de agentes"
   },
   "fr": {
+    "Checks saved settings only. Save first to check these edits.": "Seuls les réglages enregistrés sont vérifiés. Enregistrez les modifications pour les vérifier.",
+    "Checks saved settings without saving edits or dispatching work.": "Vérifie les réglages enregistrés sans enregistrer de modifications ni lancer de tâche.",
+    "No model catalog was returned.": "Aucun catalogue de modèles n’a été reçu.",
+    "The provider reported {count} models.": "Le fournisseur a signalé {count} modèles.",
+    "Verify model": "Vérifier le modèle",
+    "Retry AgentTrail": "Réessayer AgentTrail",
+    "Activity is not linked to a step": "L’activité n’est liée à aucune étape",
     "Task workflow": "Flux de travail des tâches",
     "This version has no reusable materials.": "Cette version ne contient aucun élément réutilisable.",
     "Confirmed version": "Version confirmée",
@@ -798,6 +819,13 @@
     "Agent Team Workbench": "Espace de travail des agents"
   },
   "ja": {
+    "Checks saved settings only. Save first to check these edits.": "保存済みの設定のみを確認します。変更を確認するには、先に保存してください。",
+    "Checks saved settings without saving edits or dispatching work.": "変更を保存したりタスクを開始したりせず、保存済みの設定を確認します。",
+    "No model catalog was returned.": "モデルカタログは返されませんでした。",
+    "The provider reported {count} models.": "プロバイダーから {count} 件のモデルが報告されました。",
+    "Verify model": "モデルを検証",
+    "Retry AgentTrail": "AgentTrail を再試行",
+    "Activity is not linked to a step": "アクティビティはステップに関連付けられていません",
     "Task workflow": "タスクのワークフロー",
     "This version has no reusable materials.": "このバージョンには再利用できる資料がありません。",
     "Confirmed version": "確認済みのバージョン",
@@ -1064,6 +1092,13 @@
     "Agent Team Workbench": "エージェントチームのワークベンチ"
   },
   "ko": {
+    "Checks saved settings only. Save first to check these edits.": "저장된 설정만 확인합니다. 변경 사항을 확인하려면 먼저 저장하세요.",
+    "Checks saved settings without saving edits or dispatching work.": "변경 사항을 저장하거나 작업을 시작하지 않고 저장된 설정을 확인합니다.",
+    "No model catalog was returned.": "모델 목록을 받지 못했습니다.",
+    "The provider reported {count} models.": "공급자가 모델 {count}개를 보고했습니다.",
+    "Verify model": "모델 확인",
+    "Retry AgentTrail": "AgentTrail 재시도",
+    "Activity is not linked to a step": "활동이 단계에 연결되어 있지 않습니다",
     "Task workflow": "작업 흐름",
     "This version has no reusable materials.": "이 버전에는 재사용할 수 있는 자료가 없습니다.",
     "Confirmed version": "확인된 버전",
@@ -1330,6 +1365,13 @@
     "Agent Team Workbench": "에이전트 팀 워크벤치"
   },
   "pt-BR": {
+    "Checks saved settings only. Save first to check these edits.": "Verifica apenas as configurações salvas. Salve primeiro para verificar estas alterações.",
+    "Checks saved settings without saving edits or dispatching work.": "Verifica as configurações salvas sem salvar alterações nem iniciar tarefas.",
+    "No model catalog was returned.": "Nenhum catálogo de modelos foi retornado.",
+    "The provider reported {count} models.": "O provedor informou {count} modelos.",
+    "Verify model": "Verificar modelo",
+    "Retry AgentTrail": "Tentar AgentTrail novamente",
+    "Activity is not linked to a step": "A atividade não está vinculada a uma etapa",
     "Task workflow": "Fluxo de trabalho das tarefas",
     "This version has no reusable materials.": "Esta versão não tem materiais reutilizáveis.",
     "Confirmed version": "Versão confirmada",
@@ -1596,6 +1638,13 @@
     "Agent Team Workbench": "Área de trabalho da equipe de agentes"
   },
   "ru": {
+    "Checks saved settings only. Save first to check these edits.": "Проверяются только сохранённые настройки. Сначала сохраните изменения, чтобы проверить их.",
+    "Checks saved settings without saving edits or dispatching work.": "Проверяет сохранённые настройки, не сохраняя изменения и не запуская задачи.",
+    "No model catalog was returned.": "Каталог моделей не получен.",
+    "The provider reported {count} models.": "Число моделей, о которых сообщил поставщик: {count}.",
+    "Verify model": "Проверить модель",
+    "Retry AgentTrail": "Повторить запрос AgentTrail",
+    "Activity is not linked to a step": "Действие не связано с шагом",
     "Task workflow": "Рабочий процесс задач",
     "This version has no reusable materials.": "Для этой версии нет материалов, которые можно использовать повторно.",
     "Confirmed version": "Подтверждённая версия",
@@ -1862,6 +1911,13 @@
     "Agent Team Workbench": "Рабочая среда команды агентов"
   },
   "sv": {
+    "Checks saved settings only. Save first to check these edits.": "Kontrollerar bara sparade inställningar. Spara ändringarna först för att kontrollera dem.",
+    "Checks saved settings without saving edits or dispatching work.": "Kontrollerar sparade inställningar utan att spara ändringar eller starta uppgifter.",
+    "No model catalog was returned.": "Ingen modellkatalog returnerades.",
+    "The provider reported {count} models.": "Leverantören rapporterade {count} modeller.",
+    "Verify model": "Verifiera modell",
+    "Retry AgentTrail": "Försök med AgentTrail igen",
+    "Activity is not linked to a step": "Aktiviteten är inte kopplad till något steg",
     "Task workflow": "Arbetsflöde för uppgifter",
     "This version has no reusable materials.": "Det finns inget material att återanvända i den här versionen.",
     "Confirmed version": "Bekräftad version",

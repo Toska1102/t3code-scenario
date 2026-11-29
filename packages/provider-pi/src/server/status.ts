@@ -79,6 +79,7 @@ const PI_DEFAULT_MODEL: ServerProviderModel = {
 };
 
 interface PiDiscovery extends PiDiscoveredCommands {
+  readonly agentTrail: ServerProvider["piAgentTrail"];
   readonly models: ReadonlyArray<ServerProviderModel>;
   readonly authenticated: boolean;
   /** Pi's active model when Pi lists no model of its provider, so it cannot start a turn. */
@@ -129,6 +130,7 @@ function parseDiscoveredModels(
       name: recordString(model, "name") ?? slug,
       subProvider: provider,
       isCustom: false,
+      reportedByProvider: true,
       capabilities: piModelCapabilities(
         model,
         provider === activeProvider && id === activeModelId
@@ -272,6 +274,15 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
   );
   const discoveredModels = yield* Effect.fromResult(parseDiscoveredModels(modelsData, stateData));
   const { slashCommands, skills } = parsePiDiscoveredCommands(commandsData);
+  const commands = recordField(commandsData, "commands");
+  const agentTrail = launchArgs.some((arg) => arg === "--no-extensions" || arg === "-ne")
+    ? "extensions_disabled" as const
+    : Array.isArray(commands)
+      ? commands.some((command) =>
+          recordString(command, "source") === "extension" &&
+          /^agent-?trail$/i.test(recordString(command, "name") ?? ""),
+        ) ? "reported" as const : "not_reported" as const
+      : undefined;
   const textGenerationModelSlugs = yield* Fiber.join(textGenerationModelSlugsFiber);
   // Pi lists only models of providers it holds credentials for, including extension, virtual and
   // --api-key ones. Turns need only the provider's credentials, so uncatalogued model ids still run.
@@ -289,6 +300,7 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
           ),
     slashCommands: withPiBuiltinSlashCommands(slashCommands),
     skills,
+    agentTrail,
     authenticated: discoveredModels.length > 0,
     unavailableActiveModel:
       activeProvider !== undefined &&
@@ -644,6 +656,7 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
       enabled: piSettings.enabled,
       checkedAt,
       models,
+      modelDiscoveryCompleted: true,
       slashCommands: discovery.slashCommands,
       skills: discovery.skills,
       probe: {
@@ -655,6 +668,7 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
         ...(message === undefined ? {} : { message }),
       },
     }),
+    ...(discovery.agentTrail === undefined ? {} : { piAgentTrail: discovery.agentTrail }),
     ...(discovery.textGenerationUnavailable ? { supportsTextGeneration: false } : {}),
   };
 });

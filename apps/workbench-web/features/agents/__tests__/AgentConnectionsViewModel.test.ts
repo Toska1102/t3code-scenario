@@ -93,15 +93,17 @@ describe("Agent connections view model", () => {
     expect(vm.summary.availableCount).toBe(2);
   });
 
-  it("checkConnection flags the pending draft as the evaluated origin (检查待保存状态)", async () => {
-    const { vm } = viewModel();
+  it("checks only saved configuration without discarding a pending draft", async () => {
+    const { store, vm } = viewModel();
     await vm.open();
     vm.editLaunch("pi-local", { executable: "pi-draft" });
 
     const outcome = await vm.checkSelected();
 
-    expect(outcome).toMatchObject({ evaluatedOrigin: "draft" });
-    expect(vm.lastCheckFor("pi-local")).toMatchObject({ status: "available" });
+    expect(outcome).toMatchObject({ evaluatedOrigin: "saved" });
+    expect(vm.draftFor("pi-local").launch.executable).toBe("pi-draft");
+    expect(store.current().find((instance) => instance.instanceId === "pi-local")?.launch)
+      .toEqual({});
   });
 
   it("refuses to promote an unavailable instance as default", async () => {

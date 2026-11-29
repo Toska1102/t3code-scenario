@@ -77,9 +77,10 @@ export const layerWorkbenchAgentConnections = Layer.unwrap(
       deltas,
     });
     const probe = createT3AgentHealthProbe({
-      refresh: async (instanceId) => {
+      refresh: async (instanceId, signal) => {
         const snapshots = await runPromise(
           registry.refreshInstance(ProviderInstanceId.make(instanceId)),
+          { signal },
         );
         const snapshot = snapshots.find((candidate) => candidate.instanceId === instanceId);
         if (!snapshot) throw new Error("Provider instance is unavailable.");

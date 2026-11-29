@@ -1275,6 +1275,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           attempts: Number(step.attempts),
           detail: step.detail,
           threadId: step.thread_id,
+          ...(step.turn_id === null ? {} : { turnId: step.turn_id }),
           environmentId: step.environment_id,
           result: step.result_json === null ? null : WorkflowStore.jsonValue(step.result_json),
           said: step.said,

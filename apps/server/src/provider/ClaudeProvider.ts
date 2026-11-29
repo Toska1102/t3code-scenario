@@ -890,7 +890,12 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     presentation: CLAUDE_PRESENTATION,
     enabled: claudeSettings.enabled,
     checkedAt,
-    models,
+    models: models.map((model) =>
+      capabilities.models?.some((reported) => reported.value === model.slug || reported.resolvedModel === model.slug)
+        ? { ...model, reportedByProvider: true }
+        : model,
+    ),
+    modelDiscoveryCompleted: capabilities.models !== undefined,
     updateRequiredModels,
     slashCommands: dedupedSlashCommands,
     skills,

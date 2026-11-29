@@ -7,7 +7,9 @@ import "./agentConnections.css";
 import type { AgentConnectionsGateway } from "../../../../packages/workbench-core/src/agents/application/AgentConnectionsGateway.ts";
 import {
   SECRET_MASK,
+  type AgentDeviceSummary,
   type AgentEnvVar,
+  type ConnectionCheckResult,
   type AgentInstanceView,
 } from "../../../../packages/workbench-core/src/agents/domain/AgentAvailability.ts";
 import {
@@ -27,6 +29,8 @@ export interface AgentConnectionsDialogProps {
   loadImpact: (target: { instanceId: string; modelId?: string }) => Promise<ConfigurationImpact>;
   open: boolean;
   onClose: () => void;
+  onSummary?: (summary: AgentDeviceSummary) => void;
+  initialSummary?: AgentDeviceSummary;
 }
 
 /**
@@ -39,13 +43,23 @@ export function AgentConnectionsDialog({
   loadImpact,
   open,
   onClose,
+  onSummary,
+  initialSummary,
 }: AgentConnectionsDialogProps) {
   const t = useCopy();
-  const [vm] = useState(() => createAgentConnectionsViewModel({ gateway }));
+  const [vm] = useState(() => createAgentConnectionsViewModel({
+    gateway,
+    ...(initialSummary === undefined ? {} : { initialSummary }),
+  }));
   const [, render] = useState(0);
   const [checking, setChecking] = useState(false);
   const [modelInput, setModelInput] = useState("");
   const [modelError, setModelError] = useState("");
+  const [modelVerification, setModelVerification] = useState<{
+    instanceId: string;
+    modelId: string;
+    status: "verified" | "not_listed" | "unavailable";
+  }>();
   const [secretVisible, setSecretVisible] = useState<Record<string, boolean>>({});
   const [operationError, setOperationError] = useState<string>();
   const [working, setWorking] = useState(false);
@@ -55,7 +69,7 @@ export function AgentConnectionsDialog({
     label: string;
     impact: ConfigurationImpact;
   }>();
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(initialSummary === undefined);
   const pending = useRef(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const visible = open && vm.summary.totalCount > 0;
@@ -65,7 +79,7 @@ export function AgentConnectionsDialog({
 
   useEffect(() => {
     let active = true;
-    if (open)
+    if (open && initialSummary === undefined)
       void loadSnapshot().then(
         () => {
           if (active) {
@@ -83,7 +97,7 @@ export function AgentConnectionsDialog({
     return () => {
       active = false;
     };
-  }, [open, loadSnapshot, rerender]);
+  }, [open, initialSummary, loadSnapshot, rerender]);
 
   async function run(operation: () => Promise<unknown>) {
     if (pending.current) return;
@@ -91,7 +105,9 @@ export function AgentConnectionsDialog({
     setWorking(true);
     setOperationError(undefined);
     try {
+      const previous = vm.summary;
       await operation();
+      if (vm.summary !== previous) onSummary?.(vm.summary);
       rerender();
     } catch {
       setOperationError("操作未完成。请检查连接或配置后重试，未保存的修改已保留。");
@@ -203,6 +219,7 @@ export function AgentConnectionsDialog({
                   instance={selected}
                   lastCheck={vm.lastCheckFor(selected.instanceId) ?? selected.lastCheck}
                   checking={checking}
+                  hasDraft={vm.isDirty(selected.instanceId)}
                   onToggleEnabled={() => setEnabled(selected, !selected.enabled)}
                   onSetDefault={() => run(() => vm.setDefault(selected.instanceId))}
                   onCheck={async () => {
@@ -248,6 +265,23 @@ export function AgentConnectionsDialog({
                       }
                       rerender();
                     }}
+                    onVerifyModel={(modelId) =>
+                      run(async () => {
+                        const outcome = await vm.checkSelected();
+                        const status =
+                          outcome.status !== "available" || outcome.modelsDiscovered === undefined
+                            ? "unavailable"
+                            : outcome.modelsDiscovered.includes(modelId)
+                              ? "verified"
+                              : "not_listed";
+                        setModelVerification({ instanceId: selected.instanceId, modelId, status });
+                      })
+                    }
+                    verification={
+                      modelVerification?.instanceId === selected.instanceId
+                        ? modelVerification
+                        : undefined
+                    }
                     onToggleModel={(modelId, enabled) => setEnabled(selected, enabled, modelId)}
                     onToggleFavorite={(modelId, favorite) =>
                       run(() => vm.setModelFavorite(selected.instanceId, modelId, favorite))
@@ -261,11 +295,15 @@ export function AgentConnectionsDialog({
                 )}
                 <DialogFooter
                   hasUnsavedChanges={vm.hasUnsavedChanges}
+                  selectedDirty={vm.isDirty(selected.instanceId)}
                   onDiscard={() => {
                     vm.discardSelected();
                     rerender();
                   }}
-                  onSave={() => run(() => vm.saveSelected())}
+                  onSave={() => run(async () => {
+                    await vm.saveSelected();
+                    setModelVerification(undefined);
+                  })}
                 />
               </div>
             )}
@@ -495,18 +533,23 @@ function AgentDetailHeader({
   instance,
   lastCheck,
   checking,
+  hasDraft,
   onToggleEnabled,
   onSetDefault,
   onCheck,
 }: {
   instance: AgentInstanceView;
-  lastCheck: { checkedAt: string; message: string } | undefined;
+  lastCheck: ConnectionCheckResult | undefined;
   checking: boolean;
+  hasDraft: boolean;
   onToggleEnabled: () => Promise<void>;
   onSetDefault: () => Promise<void>;
   onCheck: () => Promise<void>;
 }) {
-  const checkedAt = lastCheck ? `上次检查 ${formatTime(lastCheck.checkedAt)}` : "尚未检测";
+  const t = useCopy();
+  const checkedAt = lastCheck
+    ? t("上次检查 {time}", "Last checked {time}", { time: formatTime(lastCheck.checkedAt) })
+    : t("尚未检测", "Not checked yet");
   return (
     <div
       className="agent-detail-header"
@@ -529,7 +572,22 @@ function AgentDetailHeader({
         </div>
         <p style={{ margin: "3px 0 0", fontSize: 13, lineHeight: "20px", color: P.muted }}>
           {checkedAt}
-          {lastCheck ? ` · ${lastCheck.message}` : ""}
+          {lastCheck?.version && ` · ${lastCheck.version}`}
+          {lastCheck && ` · ${lastCheck.message}`}
+        </p>
+        {lastCheck && (
+          <p style={hintStyle} role="status">
+            {lastCheck.modelsDiscovered === undefined
+              ? t("未获得模型目录。", "No model catalog was returned.")
+              : t("提供方发现 {count} 个模型。", "The provider reported {count} models.", {
+                  count: lastCheck.modelsDiscovered.length,
+                })}
+          </p>
+        )}
+        <p style={hintStyle}>
+          {hasDraft
+            ? t("仅检查已保存的配置；请先保存再检查当前编辑。", "Checks saved settings only. Save first to check these edits.")
+            : t("检查已保存的配置，不会保存编辑或派发任务。", "Checks saved settings without saving edits or dispatching work.")}
         </p>
       </div>
       <div
@@ -546,7 +604,7 @@ function AgentDetailHeader({
           {instance.isDefault ? "当前默认" : "设为默认"}
         </button>
         <button onClick={onCheck} disabled={checking} style={ghostButtonStyle}>
-          {checking ? "检测中…" : "⟳ 检查连接"}
+          {checking ? t("检测中…", "Checking…") : t("⟳ 检查连接", "⟳ Check connection")}
         </button>
       </div>
     </div>
@@ -562,6 +620,7 @@ function LaunchConfigCard({
   instance: AgentInstanceView;
   rerender: () => void;
 }) {
+  const t = useCopy();
   const defaults = PROVIDER_LAUNCH_DEFAULTS[instance.provider];
   const launch = vm.draftFor(instance.instanceId).launch;
   const field = (
@@ -604,7 +663,19 @@ function LaunchConfigCard({
         {instance.provider === "claude-code" &&
           field("空闲压缩", "idleCompression", "继承环境设置")}
       </div>
-      {instance.provider === "pi" && <p style={hintStyle}>Pi AgentTrail 扩展 · 尚未检测</p>}
+      {instance.provider === "pi" && (
+        <p style={hintStyle}>
+          {!instance.enabled
+            ? t("Pi 实例已停用；启用后可检查扩展。", "Pi is disabled. Enable it to check the extension.")
+            : instance.agentTrail === "reported"
+              ? t("已保存的 Pi 连接报告了 AgentTrail 扩展。", "The saved Pi connection reports the AgentTrail extension.")
+              : instance.agentTrail === "extensions_disabled"
+              ? t("已保存的 Pi 启动参数禁用了扩展。", "Extensions are disabled in the saved Pi launch options.")
+              : instance.agentTrail === "not_reported"
+                ? t("Pi 未报告 AgentTrail 扩展；不代表未安装。", "Pi did not report the AgentTrail extension; it may still be installed.")
+                : t("尚无法确认 Pi AgentTrail 扩展状态；请检查连接。", "Pi AgentTrail extension status is unknown. Check the connection.")}
+        </p>
+      )}
     </section>
   );
 }
@@ -650,8 +721,10 @@ function EnvVarsCard({
           }}
         >
           {envVars.map((envVar, index) => {
-            const key = `${index}`;
-            const shown = envVar.secret && !secretVisible[key] ? SECRET_MASK : envVar.value;
+            const key = `${instance.instanceId}/${index}`;
+            const masked = envVar.secret && envVar.value === SECRET_MASK;
+            const visibleKey = `${key}/${envVar.previousName ?? envVar.name}`;
+            const showTypedValue = !masked && secretVisible[visibleKey];
             return (
               <li key={key} className="agent-env-row">
                 <input
@@ -659,15 +732,19 @@ function EnvVarsCard({
                   value={envVar.name}
                   onChange={(event) => {
                     const next = [...envVars];
-                    next[index] = { ...envVar, name: event.target.value };
+                    next[index] = {
+                      ...envVar,
+                      name: event.target.value,
+                      ...(masked ? { previousName: envVar.previousName ?? envVar.name } : {}),
+                    };
                     setEnvVars(next);
                   }}
                   style={inputStyle}
                 />
                 <input
                   aria-label="变量值"
-                  value={shown}
-                  type={envVar.secret && !secretVisible[key] ? "password" : "text"}
+                  value={envVar.value}
+                  type={envVar.secret && !showTypedValue ? "password" : "text"}
                   onChange={(event) => {
                     const next = [...envVars];
                     next[index] = { ...envVar, value: event.target.value };
@@ -678,6 +755,7 @@ function EnvVarsCard({
                 <Switch
                   checked={envVar.secret}
                   label="密钥"
+                  disabled={masked}
                   onChange={(next) => {
                     const copy = [...envVars];
                     copy[index] = { ...envVar, secret: next };
@@ -686,10 +764,11 @@ function EnvVarsCard({
                 />
                 <button
                   aria-label="显示或隐藏值"
-                  onClick={() => setSecretVisible({ ...secretVisible, [key]: !secretVisible[key] })}
+                  disabled={!envVar.secret || masked}
+                  onClick={() => setSecretVisible({ ...secretVisible, [visibleKey]: !showTypedValue })}
                   style={ghostButtonStyle}
                 >
-                  {secretVisible[key] ? "🙈" : "👁"}
+                  {showTypedValue ? "🙈" : "👁"}
                 </button>
                 <button
                   aria-label="删除变量"
@@ -714,6 +793,8 @@ function ModelsCard({
   setModelInput,
   modelError,
   onAddModel,
+  onVerifyModel,
+  verification,
   onToggleModel,
   onToggleFavorite,
 }: {
@@ -722,9 +803,12 @@ function ModelsCard({
   setModelInput: (value: string) => void;
   modelError: string;
   onAddModel: () => Promise<void>;
+  onVerifyModel: (modelId: string) => Promise<void>;
+  verification: { modelId: string; status: "verified" | "not_listed" | "unavailable" } | undefined;
   onToggleModel: (modelId: string, enabled: boolean) => Promise<void>;
   onToggleFavorite: (modelId: string, favorite: boolean) => Promise<void>;
 }) {
+  const t = useCopy();
   return (
     <section aria-label="模型" className="agent-model-card" style={cardStyle}>
       <h4 style={cardTitleStyle}>模型</h4>
@@ -756,11 +840,19 @@ function ModelsCard({
                 <td style={{ color: P.muted }}>
                   {model.source === "discovered" ? "自动发现" : "自定义"}
                 </td>
-                <td style={{ color: modelStatusColor(model) }}>{modelStatus(model)}</td>
+                <td style={{ color: modelStatusColor(model) }}>
+                  {modelStatus(model)}
+                  {model.source === "custom" && !model.verified && (
+                    <button type="button" className="product-button" onClick={() => onVerifyModel(model.id)}>
+                      {t("验证模型", "Verify model")}
+                    </button>
+                  )}
+                </td>
                 <td>
                   <Switch
                     checked={model.enabled}
                     label={`启用 ${model.label}`}
+                    disabled={!model.verified && !model.enabled}
                     onChange={(enabled) => onToggleModel(model.id, enabled)}
                   />
                 </td>
@@ -781,6 +873,15 @@ function ModelsCard({
           添加模型
         </button>
       </div>
+      {verification && (
+        <p style={hintStyle} role="status">
+          {verification.status === "verified"
+            ? t("提供方已报告模型 {model}。", "The provider reported model {model}.", { model: verification.modelId })
+            : verification.status === "not_listed"
+              ? t("提供方未报告模型 {model}；无法验证。", "The provider did not report model {model}; it could not be verified.", { model: verification.modelId })
+              : t("无法读取此连接的模型目录，暂不能验证。", "This connection did not return a model catalog, so verification is unavailable.")}
+        </p>
+      )}
       {modelError && (
         <p style={{ ...hintStyle, color: P.red }} role="alert">
           {modelError}
@@ -797,10 +898,12 @@ function modelStatusColor(model: { enabled: boolean; verified: boolean }): strin
 
 function DialogFooter({
   hasUnsavedChanges,
+  selectedDirty,
   onDiscard,
   onSave,
 }: {
   hasUnsavedChanges: boolean;
+  selectedDirty: boolean;
   onDiscard: () => void;
   onSave: () => Promise<void>;
 }) {
@@ -819,10 +922,10 @@ function DialogFooter({
         {hasUnsavedChanges ? "有未保存的修改" : "所有修改已保存"}
       </span>
       <div style={{ display: "flex", gap: 8 }}>
-        <button onClick={onDiscard} style={ghostButtonStyle}>
+        <button onClick={onDiscard} disabled={!selectedDirty} style={ghostButtonStyle}>
           放弃修改
         </button>
-        <button onClick={onSave} style={primaryButtonStyle}>
+        <button onClick={onSave} disabled={!selectedDirty} style={primaryButtonStyle}>
           保存
         </button>
       </div>
@@ -833,10 +936,12 @@ function DialogFooter({
 function Switch({
   checked,
   label,
+  disabled,
   onChange,
 }: {
   checked: boolean;
   label: string;
+  disabled?: boolean;
   onChange: (next: boolean) => void | Promise<void>;
 }) {
   return (
@@ -845,6 +950,7 @@ function Switch({
       aria-checked={checked}
       aria-label={label}
       data-checked={checked}
+      disabled={disabled}
       onClick={() => onChange(!checked)}
       style={{
         width: 55,

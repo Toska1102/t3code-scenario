@@ -128,6 +128,8 @@ export function AgentsMount({
     <AgentConnectionsDialog
       gateway={gateway}
       loadImpact={productClient.agentImpact}
+      onSummary={onSummary}
+      initialSummary={resource.value}
       open
       onClose={onClose}
     />

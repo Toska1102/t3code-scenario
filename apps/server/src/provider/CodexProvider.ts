@@ -351,6 +351,7 @@ function parseCodexModelListResponse(
     slug: model.model,
     name: formatCodexModelName(model.displayName),
     isCustom: false,
+    reportedByProvider: true,
     ...(model.isDefault ? { isDefault: true } : {}),
     capabilities: mapCodexModelCapabilities(model),
   }));
@@ -1158,6 +1159,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
       (models) => applyConfiguredCodexServiceTier(models, snapshot.serviceTier),
       (models) => applyConfiguredCodexCyberAccess(models, snapshot),
     ),
+    modelDiscoveryCompleted: snapshot.models !== undefined,
     skills: snapshot.skills,
     slashCommands: [
       COMPACT_SLASH_COMMAND,

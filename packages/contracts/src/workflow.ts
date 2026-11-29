@@ -61,6 +61,8 @@ export const WorkflowStep = Schema.Struct({
   detail: Schema.NullOr(Schema.String),
   /** The thread an agent step ran in. */
   threadId: Schema.NullOr(Schema.String),
+  /** The T3 run in that thread, not a provider-native ID. */
+  turnId: Schema.optionalKey(Schema.String),
   /** The linked environment that thread is in; null when it is this one. */
   environmentId: Schema.NullOr(Schema.String),
   /** What it produced: a step's value, an agent's data or reply, the answer to a question. */

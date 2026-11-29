@@ -68,22 +68,16 @@ export class AgentConnections {
     return summarizeInstances(await this.#store.load());
   }
 
-  /**
-   * Persists the editable draft of one instance. The mask is a sentinel the
-   * client holds in place of plaintext: a masked value keeps the stored
-   * secret under the same name, starts empty under a new name, and may not
-   * be demoted to non-secret (that would store the mask as plaintext).
-   */
   async saveInstance(instanceId: string, draft: AgentInstanceDraft): Promise<AgentDeviceSummary> {
     validateEnvVars(draft.envVars);
     await this.#mutate(instanceId, (instance) => {
+      const envVars = resolveMaskedEnvVars(instance.envVars, draft.envVars);
+      if (
+        JSON.stringify(instance.envVars) !== JSON.stringify(envVars) ||
+        JSON.stringify(instance.launch) !== JSON.stringify(draft.launch)
+      ) delete instance.lastCheck;
+      instance.envVars = envVars;
       instance.launch = draft.launch;
-      instance.envVars = draft.envVars.map((envVar) => {
-        if (envVar.value !== SECRET_MASK) return { ...envVar };
-        if (!envVar.secret) throw new AgentConnectionError("invalid_env_var", envVar.name);
-        const stored = instance.envVars.find((candidate) => candidate.name === envVar.name);
-        return { ...envVar, value: stored?.value ?? "" };
-      });
     });
     return this.getSnapshot();
   }
@@ -136,11 +130,7 @@ export class AgentConnections {
     // The draft carries masked secrets; probe with the stored values instead
     // so a draft check can actually authenticate.
     const envVars = draft
-      ? draft.envVars.map((envVar) => {
-          if (envVar.value !== SECRET_MASK) return envVar;
-          const stored = instance.envVars.find((candidate) => candidate.name === envVar.name);
-          return { ...envVar, value: stored?.value ?? "" };
-        })
+      ? resolveMaskedEnvVars(instance.envVars, draft.envVars)
       : instance.envVars;
     const fromDraft = draft !== undefined;
 
@@ -156,14 +146,11 @@ export class AgentConnections {
       evaluatedOrigin: fromDraft ? "draft" : "saved",
     };
 
-    await this.#mutate(instanceId, (target) => {
-      target.lastCheck = {
-        checkedAt: outcome.checkedAt,
-        status: outcome.status,
-        message: outcome.message,
-        ...(outcome.modelsDiscovered ? { modelsDiscovered: outcome.modelsDiscovered } : {}),
-      };
-    });
+    if (!fromDraft) {
+      await this.#mutate(instanceId, (target) => {
+        target.lastCheck = result;
+      });
+    }
     return outcome;
   }
 
@@ -238,6 +225,28 @@ function requireInstance(instances: AgentInstance[], instanceId: string): AgentI
   const instance = instances.find((candidate) => candidate.instanceId === instanceId);
   if (!instance) throw new AgentConnectionError("instance_not_found");
   return instance;
+}
+
+function resolveMaskedEnvVars(saved: AgentEnvVar[], draft: AgentEnvVar[]): AgentEnvVar[] {
+  const original = new Map(saved.map((variable) => [variable.name, variable]));
+  const destinations = new Set(draft.map((variable) => variable.name.trim()));
+  const moved = new Set<string>();
+  return draft.map(({ name: rawName, value, secret, previousName }) => {
+    const name = rawName.trim();
+    if (value !== SECRET_MASK) return { name, value, secret };
+    const stored = original.get(previousName ?? name);
+    if (!secret || (stored && !stored.secret)) {
+      throw new AgentConnectionError("invalid_env_var", name);
+    }
+    if (previousName !== undefined && previousName !== name) {
+      if (!stored || moved.has(previousName) || destinations.has(previousName) || original.has(name)) {
+        throw new AgentConnectionError("invalid_env_var", name);
+      }
+      moved.add(previousName);
+      return { name, value: stored.value, secret, previousName };
+    }
+    return { name, value: stored?.value ?? "", secret };
+  });
 }
 
 function validateEnvVars(envVars: AgentEnvVar[]): void {

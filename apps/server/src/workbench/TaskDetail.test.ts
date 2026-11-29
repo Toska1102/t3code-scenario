@@ -150,8 +150,11 @@ it.effect("projects the current review and retains every valid step and review a
       { kind: "review", stepId: "draft", title: "Returned for revision" },
       { kind: "step", stepId: "draft", title: "Revised draft" },
       { kind: "review", stepId: "draft", title: "review/draft/attempt/2 · running" },
+      { kind: "review", stepId: null, title: "未关联的 T3 运行记录" },
+      { kind: "step", stepId: null, title: "未关联的 T3 运行记录" },
+      { kind: "step", stepId: null, title: "未关联的 T3 运行记录" },
     ]);
-    expect(new Set(snapshot.activities.map((activity) => activity.id)).size).toBe(4);
+    expect(new Set(snapshot.activities.map((activity) => activity.id)).size).toBe(7);
 
     yield* store.stepEnded("run-task", "review/draft/attempt/2", "completed", "Accepted");
     yield* store.stepStarted("run-task", "review/draft", "ask");
@@ -196,11 +199,14 @@ it.effect("projects DAG review-node attempts without inferring execution-step id
       { kind: "review", stepId: "editorial", title: "review/editorial/attempt/2 · running" },
       { kind: "review", stepId: "approval", title: "review/approval · running" },
       { kind: "review", stepId: "approval", title: "Approved" },
+      { kind: "review", stepId: null },
+      { kind: "review", stepId: null },
+      { kind: "step", stepId: null },
     ]);
     yield* store.stepEnded("run-task", "review/editorial/attempt/2", "completed", "Accepted");
     const accepted = yield* detail.snapshot("project", "task");
     expect(accepted.status).toBe("running");
-    expect(accepted.activities).toHaveLength(4);
+    expect(accepted.activities).toHaveLength(7);
   }).pipe(Effect.provide(testLayer)),
 );
 
@@ -284,7 +290,8 @@ it.effect("orders valid attempts numerically and blocks only on current upstream
       { id: "draft", status: "failed" },
       { id: "publish", status: "blocked" },
     ]);
-    expect(failed.activities).toHaveLength(3);
+    expect(failed.activities.filter((activity) => activity.stepId !== null)).toHaveLength(3);
+    expect(failed.activities).toContainEqual(expect.objectContaining({ stepId: null }));
 
     yield* store.stepStarted("run-task", "step/draft/attempt/11", "agent");
     yield* store.stepEnded("run-task", "step/draft/attempt/11", "completed", null);
@@ -294,7 +301,7 @@ it.effect("orders valid attempts numerically and blocks only on current upstream
       { id: "publish", status: "pending" },
     ]);
     expect(recovered.completedSteps).toBe(1);
-    expect(recovered.activities).toHaveLength(4);
+    expect(recovered.activities.filter((activity) => activity.stepId !== null)).toHaveLength(4);
   }).pipe(Effect.provide(testLayer)),
 );
 

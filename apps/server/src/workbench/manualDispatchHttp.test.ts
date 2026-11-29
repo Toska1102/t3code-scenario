@@ -931,6 +931,21 @@ it.live("rejects a catalog model disabled in persisted provider preferences", ()
   ),
 );
 
+it.live("does not treat an enabled configured-only custom model as verified", () =>
+  live(
+    Effect.gen(function* () {
+      const fixture = yield* harness();
+      const server = yield* fixture.boot({
+        modelEnabled: true,
+        providers: [{ ...provider, models: provider.models.map((model) => ({ ...model, isCustom: true })) }],
+      });
+      const response = yield* server.request({ requestId: "configured-only-model", input });
+      expect(response.status).toBe(422);
+      expect(yield* server.store.intents).toEqual([]);
+    }),
+  ),
+);
+
 it.live("allows an explicitly enabled catalog model that is not a provider default", () =>
   live(
     Effect.gen(function* () {
@@ -1528,7 +1543,7 @@ it.live("blocks confirmed hard limits the real host cannot enforce before task r
       expect(yield* Effect.promise(() => response.json())).toMatchObject({
         error: {
           stepId: "review",
-          message: expect.stringMatching(/enforce|token|tool/i),
+          message: expect.stringMatching(/Step .*fixture-agent.*(?:token|tool).*enforcement/i),
         },
       });
       expect(yield* server.store.intents).toEqual([]);

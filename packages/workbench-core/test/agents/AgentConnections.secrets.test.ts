@@ -29,6 +29,32 @@ describe("AgentConnections secret handling", () => {
     ).rejects.toMatchObject({ code: "invalid_env_var", field: "ANTHROPIC_API_KEY" });
   });
 
+  it("moves a masked secret to a new name without returning its value", async () => {
+    const store = inMemoryStore();
+    const service = serviceWith(store);
+    const snapshot = await service.saveInstance("claude-local", {
+      launch: {},
+      envVars: [{ name: "RENAMED_TOKEN", previousName: "ANTHROPIC_API_KEY", value: SECRET_MASK, secret: true }],
+    });
+    expect(snapshot.instances.find((instance) => instance.instanceId === "claude-local")?.envVars)
+      .toEqual([{ name: "RENAMED_TOKEN", value: SECRET_MASK, secret: true }]);
+    expect(store.current().find((instance) => instance.instanceId === "claude-local")?.envVars)
+      .toMatchObject([{ name: "RENAMED_TOKEN", value: "sk-placeholder", secret: true }]);
+  });
+
+  it("rejects masked copies and unknown or non-secret rename sources", async () => {
+    const service = serviceWith();
+    const retained = { name: "ANTHROPIC_API_KEY", value: SECRET_MASK, secret: true };
+    for (const envVars of [
+      [retained, { ...retained, name: "NEW_KEY", previousName: retained.name }],
+      [{ ...retained, name: "NEW_KEY", previousName: "MISSING_KEY" }],
+      [{ ...retained, name: "NEW_KEY", previousName: "ANTHROPIC_BASE_URL" }],
+    ]) {
+      await expect(service.saveInstance("claude-local", { launch: {}, envVars }))
+        .rejects.toMatchObject({ code: "invalid_env_var", field: "NEW_KEY" });
+    }
+  });
+
   it("treats a masked value under an unknown name as an empty new secret, never the mask", async () => {
     const store = inMemoryStore();
     const service = serviceWith(store);

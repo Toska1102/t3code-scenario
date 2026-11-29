@@ -185,6 +185,26 @@ describe("T3 agent instance store", () => {
     },
   );
 
+  it("moves a masked external-secret reference without converting it into a literal", async () => {
+    const reference = { provider: SecretProviderId.make("vault"), reference: "key" };
+    const settings = settingsFixture({
+      codex: {
+        driver: ProviderDriverKind.make("codex"),
+        environment: [{ name: "BEFORE", value: reference, sensitive: true }],
+      },
+    });
+    const service = createT3AgentConnections({ store: createT3AgentInstanceStore(createDeps({ settings })) });
+    const before = (await service.getSnapshot()).instances.find((instance) => instance.instanceId === "codex")!;
+    const after = await service.saveInstance("codex", {
+      launch: before.launch,
+      envVars: [{ ...before.envVars[0]!, name: "AFTER", previousName: "BEFORE" }],
+    });
+    expect(settings.configs().codex?.environment).toEqual([{ name: "AFTER", value: reference, sensitive: true }]);
+    expect(after.instances.find((instance) => instance.instanceId === "codex")?.envVars).toEqual([
+      { name: "AFTER", value: "••••••••", secret: true },
+    ]);
+  });
+
   it("keeps redacted and reference credentials secret even with an inconsistent sensitive flag", async () => {
     const store = createT3AgentInstanceStore(
       createDeps({
@@ -207,6 +227,24 @@ describe("T3 agent instance store", () => {
     const instance = (await store.load()).find((entry) => entry.instanceId === "codex")!;
     expect(instance.envVars.map((variable) => variable.secret)).toEqual([true, true]);
   });
+  it("verifies a custom ID only when the provider inventory explicitly reports it", async () => {
+    const id = "extension/model";
+    const model = { slug: id, name: id, isCustom: false, capabilities: null };
+    let provider = snapshot({ instanceId: "pi", driver: "pi" });
+    const service = createT3AgentConnections({
+      store: createT3AgentInstanceStore(createDeps({ snapshots: async () => [provider] })),
+    });
+    await service.addCustomModel("pi", id);
+    provider = { ...provider, models: [model] };
+    const readModel = async () => (await service.getSnapshot()).instances[0]?.models[0];
+    expect(await readModel()).toMatchObject({ source: "custom", verified: false, enabled: false });
+    provider = { ...provider, modelDiscoveryCompleted: true, models: [{ ...model, reportedByProvider: true }] };
+    expect(await readModel()).toMatchObject({ source: "custom", verified: true, enabled: false });
+    await service.setModelEnabled("pi", id, true);
+    provider = { ...provider, modelsRetained: true };
+    expect(await readModel()).toMatchObject({ source: "custom", verified: false, enabled: true });
+  });
+
   it("derives instances from registry snapshots with true auth and install state", async () => {
     const store = createT3AgentInstanceStore(createDeps());
 

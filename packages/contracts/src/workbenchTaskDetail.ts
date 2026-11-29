@@ -92,7 +92,11 @@ export interface TaskDetailSnapshot {
   readonly workflowVersion: string;
   readonly completedSteps: number;
   readonly totalSteps: number;
-  readonly agentTrail: { readonly available: boolean; readonly reason?: string };
+  readonly agentTrail: {
+    readonly available: boolean;
+    readonly reason?: string;
+    readonly reasonCode?: "unlinked" | "remote" | "not_connected";
+  };
   readonly graph: {
     readonly steps: ReadonlyArray<{
       readonly id: string;

@@ -50,10 +50,7 @@ export interface ConversationDescriptor {
 
 export type TaskStatus = "running" | "awaiting-review" | "done" | "failed";
 
-export interface AgentTrailStatus {
-  readonly available: boolean;
-  readonly reason?: string;
-}
+export type AgentTrailStatus = import("@t3tools/contracts").TaskDetailSnapshot["agentTrail"];
 
 export interface TaskDetailSnapshot {
   readonly taskId: string;

@@ -16,6 +16,7 @@ import * as Stream from "effect/Stream";
 import * as Workflows from "../workflows/Workflows.ts";
 import * as WorkflowStore from "../workflows/WorkflowStore.ts";
 import * as TaskDetailThreads from "./TaskDetailThreads.ts";
+import { agentTrailAvailability } from "./agentTrailAvailability.ts";
 
 export class TaskDetailError extends Schema.TaggedError<TaskDetailError>()("TaskDetailError", {
   status: Schema.Number,
@@ -145,6 +146,7 @@ const make = Effect.gen(function* () {
   const snapshot = Effect.fn("TaskDetail.snapshot")(function* (
     projectId: string,
     taskId: string,
+    includeNativeActivity = true,
   ): Effect.fn.Return<TaskDetailSnapshot, TaskDetailError> {
     const record = yield* task(projectId, taskId);
     const detail = yield* runtime(record);
@@ -203,6 +205,50 @@ const make = Effect.gen(function* () {
           label: `${step.name} · 步骤线程`,
         });
     }
+    const attempts = (detail?.steps ?? []).flatMap((step) => {
+      if (step.kind !== "agent" && step.kind !== "ask") return [];
+      const stepId = step.kind === "ask"
+        ? reviewIds.find((id) => attemptNumber(step.name, `review/${id}`) !== undefined)
+        : record.snapshot.steps.find((candidate) =>
+            attemptNumber(step.name, `step/${candidate.id}`) !== undefined,
+          )?.id;
+      return [{ step, stepId: stepId ?? null }];
+    });
+    const linked = attempts.flatMap(({ step, stepId }) =>
+      stepId !== null && step.kind === "agent" && step.threadId && step.turnId
+        ? [{
+            projectId: record.snapshot.runtimeProjectId ?? projectId,
+            threadId: step.threadId,
+            environmentId: step.environmentId,
+            turnId: step.turnId,
+            stepId,
+          }]
+        : [],
+    );
+    const nativeActivity = threads.nativeActivity;
+    const native = includeNativeActivity && nativeActivity
+      ? yield* Effect.forEach(
+          linked.filter((target) => target.environmentId === null).slice(-25),
+          (target) => nativeActivity(target).pipe(Effect.orElseSucceed(() => [])),
+          { concurrency: 4 },
+        )
+      : [];
+    const activities: TaskDetailSnapshot["activities"][number][] = attempts.map(({ step, stepId }) => ({
+      id: `${record.runId}/${step.name}/${step.attempts}/${step.status}`,
+      kind: step.kind === "ask" ? "review" : "step",
+      title: stepId === null ? "未关联的 T3 运行记录" : step.detail ?? `${step.name} · ${step.status}`,
+      time: step.endedAt ?? step.startedAt,
+      actor: "T3",
+      stepId,
+    }));
+    const nativeIds = new Set<string>();
+    for (const group of native) {
+      for (const activity of group) {
+        if (nativeIds.has(activity.id)) continue;
+        nativeIds.add(activity.id);
+        activities.push(activity);
+      }
+    }
     return {
       taskId,
       title: record.input.title ?? taskId,
@@ -216,32 +262,11 @@ const make = Effect.gen(function* () {
           (step.dependsOn ?? []).map((from) => ({ from, to: step.id })),
         ),
       },
-      agentTrail: {
-        available: false,
-        reason: "AgentTrail 未连接；任务、T3 运行记录和评审仍可使用。",
-      },
-      activities: (detail?.steps ?? []).flatMap((step) => {
-        const stepId =
-          step.kind === "ask"
-            ? reviewIds.find((id) => attemptNumber(step.name, `review/${id}`) !== undefined)
-            : step.kind === "agent"
-              ? record.snapshot.steps.find(
-                  (candidate) => attemptNumber(step.name, `step/${candidate.id}`) !== undefined,
-                )?.id
-              : undefined;
-        return stepId === undefined
-          ? []
-          : [
-              {
-                id: `${record.runId}/${step.name}/${step.attempts}/${step.status}`,
-                kind: step.kind === "ask" ? ("review" as const) : ("step" as const),
-                title: step.detail ?? `${step.name} · ${step.status}`,
-                time: step.endedAt ?? step.startedAt,
-                actor: "T3",
-                stepId,
-              },
-            ];
-      }),
+      agentTrail: agentTrailAvailability(
+        linked.length === 0 ? "unlinked"
+          : linked.every((target) => target.environmentId !== null) ? "remote" : "not_connected",
+      ),
+      activities,
       conversations,
     };
   });
@@ -293,7 +318,7 @@ const make = Effect.gen(function* () {
       return yield* Effect.forEach(
         records.filter((record) => record.projectId === projectId),
         (record) =>
-          Effect.map(snapshot(projectId, record.taskId), ({ taskId, title, status }) => ({
+          Effect.map(snapshot(projectId, record.taskId, false), ({ taskId, title, status }) => ({
             taskId,
             title,
             status,

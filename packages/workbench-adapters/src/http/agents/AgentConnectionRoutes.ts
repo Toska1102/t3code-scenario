@@ -60,7 +60,8 @@ function draftFromBody(body: unknown): { draft?: AgentInstanceDraft } | undefine
         typeof entry === "object" &&
         typeof entry.name === "string" &&
         typeof entry.value === "string" &&
-        typeof entry.secret === "boolean",
+        typeof entry.secret === "boolean" &&
+        (entry.previousName === undefined || typeof entry.previousName === "string"),
     )
   )
     return undefined;

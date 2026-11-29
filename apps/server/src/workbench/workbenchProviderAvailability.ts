@@ -4,6 +4,8 @@ import type { SnapshotStep } from "@t3tools/contracts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { WorkflowAgentError } from "../workflows/WorkflowAgents.ts";
 import * as DeltaFile from "./t3AgentDeltaFile.ts";
+import { emptyWorkbenchAgentDeltas, modelsForInstance } from "./t3AgentInstanceStore.ts";
+import { isModelDispatchable } from "../../../../packages/workbench-core/src/agents/domain/AgentAvailability.ts";
 
 export const make = Effect.gen(function* () {
   const registry = yield* ProviderRegistry;
@@ -18,7 +20,6 @@ export const make = Effect.gen(function* () {
       });
     const providers = yield* registry.getProviders.pipe(Effect.mapError(unavailable));
     const provider = providers.find((candidate) => candidate.instanceId === step.agentInstanceId);
-    const model = provider?.models.find((candidate) => candidate.slug === step.model);
     if (
       !provider ||
       !provider.enabled ||
@@ -26,16 +27,15 @@ export const make = Effect.gen(function* () {
       provider.auth.status !== "authenticated" ||
       provider.status === "error" ||
       provider.status === "disabled" ||
-      provider.availability === "unavailable" ||
-      !model
+      provider.availability === "unavailable"
     )
       return yield* unavailable();
-    const preference = Option.isSome(deltas)
-      ? (yield* deltas.value.read.pipe(Effect.mapError(unavailable))).models[
-          step.agentInstanceId
-        ]?.[step.model]
-      : undefined;
-    if (!(preference?.enabled ?? Boolean(model.isDefault))) return yield* unavailable();
+    const preferences = Option.isSome(deltas)
+      ? yield* deltas.value.read.pipe(Effect.mapError(unavailable))
+      : emptyWorkbenchAgentDeltas();
+    if (!modelsForInstance(provider, preferences).some(
+      (model) => model.id === step.model && isModelDispatchable(model),
+    )) return yield* unavailable();
   });
   return { checkStep };
 });

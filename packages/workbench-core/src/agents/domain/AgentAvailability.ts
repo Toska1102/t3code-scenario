@@ -15,6 +15,8 @@ export interface AgentEnvVar {
   name: string;
   value: string;
   secret: boolean;
+  /** Saved name of a masked secret being moved, never a value or a cross-instance reference. */
+  previousName?: string;
 }
 
 export interface AgentLaunchConfig {
@@ -29,10 +31,13 @@ export interface AgentLaunchConfig {
 
 export interface ConnectionCheckResult {
   checkedAt: string;
-  status: "available" | "unauthenticated" | "not_found" | "timeout";
+  status: "available" | "unauthenticated" | "not_found" | "timeout" | "unavailable";
   message: string;
+  version?: string;
   modelsDiscovered?: string[];
 }
+
+export type PiAgentTrailStatus = "reported" | "not_reported" | "extensions_disabled";
 
 export interface AgentInstance {
   instanceId: string;
@@ -46,6 +51,7 @@ export interface AgentInstance {
   envVars: AgentEnvVar[];
   models: AgentInstanceModel[];
   lastCheck?: ConnectionCheckResult;
+  agentTrail?: PiAgentTrailStatus;
 }
 
 /** A client-visible instance: availability derived, secrets masked. */
@@ -63,6 +69,7 @@ export interface AgentInstanceView {
   envVars: MaskedAgentEnvVar[];
   models: AgentInstanceModel[];
   lastCheck?: ConnectionCheckResult;
+  agentTrail?: PiAgentTrailStatus;
 }
 
 export interface MaskedAgentEnvVar extends Omit<AgentEnvVar, "value"> {
@@ -131,11 +138,13 @@ export function redactInstance(instance: AgentInstance): AgentInstanceView {
     statusBadge: instanceStatusBadge(instance),
     sourceLabel: instance.sourceLabel,
     launch: instance.launch,
-    envVars: instance.envVars.map((envVar) => ({
-      ...envVar,
-      value: envVar.secret ? SECRET_MASK : envVar.value,
+    envVars: instance.envVars.map(({ name, value, secret }) => ({
+      name,
+      secret,
+      value: secret ? SECRET_MASK : value,
     })),
     models: instance.models,
     ...(instance.lastCheck ? { lastCheck: instance.lastCheck } : {}),
+    ...(instance.agentTrail === undefined ? {} : { agentTrail: instance.agentTrail }),
   };
 }

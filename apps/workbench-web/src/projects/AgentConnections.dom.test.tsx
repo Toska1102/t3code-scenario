@@ -63,10 +63,13 @@ describe("native Agent dialog controls", () => {
     expect(
       store.current().find((instance) => instance.provider === "codex")!.launch.executable,
     ).toBe("codex-custom");
-    await act(() => button("⟳ 检查连接").click());
-    expect(probe.calls).toHaveLength(1);
     await fillInput(
       container.querySelector<HTMLInputElement>('[aria-label="可执行文件"]')!,
+      "discard-me",
+    );
+    await act(() => button("⟳ 检查连接").click());
+    expect(probe.calls).toMatchObject([{ origin: "saved", launch: { executable: "codex-custom" } }]);
+    expect(container.querySelector<HTMLInputElement>('[aria-label="可执行文件"]')!.value).toBe(
       "discard-me",
     );
     await act(() => button("放弃修改").click());
@@ -86,6 +89,11 @@ describe("native Agent dialog controls", () => {
       environment.querySelectorAll<HTMLButtonElement>('[aria-label="删除变量"]')[2]!.click(),
     );
     expect(environment.querySelectorAll("li")).toHaveLength(2);
+    await fillInput(environment.querySelectorAll<HTMLInputElement>('[aria-label="变量名"]')[1]!, "RENAMED_TOKEN");
+    await act(() => button("保存").click());
+    expect(store.current().find((instance) => instance.provider === "claude-code")?.envVars[1])
+      .toMatchObject({ name: "RENAMED_TOKEN", value: secret.value, secret: true });
+    expect(container.querySelector<HTMLInputElement>('input[type="password"]')!.value).toBe("••••••••");
     await fillInput(
       container.querySelector<HTMLInputElement>('[aria-label="添加自定义模型 ID"]')!,
       "review-custom",
@@ -111,12 +119,32 @@ describe("native Agent dialog controls", () => {
     );
   });
 
-  it("loads the navigation availability count before opening the dialog", async () => {
+  it("keeps the navigation availability count current after saving and closing Agents", async () => {
+    using _dialogMethods = installDialogMethods();
     using _fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ teams: [] }));
-    const gateway = new AgentConnections({ store: inMemoryStore() });
+    const store = inMemoryStore();
+    const gateway = new AgentConnections({ store });
+    using _save = vi.spyOn(gateway, "saveInstance").mockImplementation(async (id, draft) => {
+      const instances = await store.load();
+      const edited = instances.find((instance) => instance.instanceId === id)!;
+      edited.authState = "authenticated";
+      await store.save(instances);
+      return AgentConnections.prototype.saveInstance.call(gateway, id, draft);
+    });
     await using screen = await renderDom(<ProductApp mounts={{ agentGateway: gateway }} />);
-    expect(screen.container.querySelector(".product-nav")!.textContent).toContain("2 / 3 可用");
+    const nav = screen.container.querySelector(".product-nav")!;
+    expect(nav.textContent).toContain("2 / 3 可用");
     expect(screen.container.querySelector(".agent-connections-dialog")).toBeNull();
+    const button = (name: string) => [...screen.container.querySelectorAll("button")].find(
+      (entry) => entry.getAttribute("aria-label") === name || entry.textContent?.trim() === name,
+    )!;
+    await act(() => [...nav.querySelectorAll("button")].find(
+      (entry) => entry.textContent?.includes("Agent 连接"),
+    )!.click());
+    await fillInput(screen.container.querySelector<HTMLInputElement>('[aria-label="可执行文件"]')!, "pi-saved");
+    await act(() => button("保存").click());
+    await act(() => button("关闭").click());
+    expect(nav.textContent).toContain("3 / 3 可用");
   });
 });
 

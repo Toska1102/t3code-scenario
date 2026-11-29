@@ -12,6 +12,7 @@ import * as Schema from "effect/Schema";
 import { GoalProject } from "./goalProjectLocation.ts";
 import { GoalDatabase, GoalError, openGoalStore } from "./WorkbenchGoalStore.ts";
 import * as TaskDetailThreads from "./TaskDetailThreads.ts";
+import { agentTrailAvailability } from "./agentTrailAvailability.ts";
 
 export class GoalStepDetails extends Context.Service<
   GoalStepDetails,
@@ -81,17 +82,39 @@ const make = Effect.gen(function* () {
   return GoalStepDetails.of({
     activity: Effect.fn("GoalStepDetails.activity")(
       function* (projectId, taskId, stepId, expectedAttempt) {
-        const { step, saved } = yield* readStep(projectId, taskId, stepId, expectedAttempt);
-        const startedAt = saved?.activity.turn?.startedAt;
+        const { goal, step, saved } = yield* readStep(projectId, taskId, stepId, expectedAttempt);
+        const turn = saved?.activity.turn;
+        const startedAt = turn?.startedAt;
+        const nativeActivity = threads.nativeActivity;
+        const native =
+          turn?.threadId && turn.turnId && turn.environment === undefined &&
+          goal.executionContext && nativeActivity
+            ? yield* projects.find(goal.projectId, goal.executionContext.project).pipe(
+                Effect.flatMap((nativeProjectId) => nativeProjectId
+                  ? nativeActivity({
+                      projectId: nativeProjectId,
+                      threadId: turn.threadId,
+                      turnId: turn.turnId,
+                      environmentId: null,
+                      stepId,
+                    })
+                  : Effect.succeed([])),
+                Effect.orElseSucceed(() => []),
+              )
+            : [];
         return {
           stepId,
           attempt: step.attempt,
-          agentTrail: {
-            available: false,
-            reason: "AgentTrail 未连接；任务、内部线程记录、产出与评审仍可查看。",
-          },
-          activities: saved?.activity.turn?.threadId
-            ? [
+          agentTrail: agentTrailAvailability(
+            !turn?.threadId || !turn.turnId
+              ? "unlinked"
+              : turn.environment !== undefined
+                ? "remote"
+                : "not_connected",
+          ),
+          activities: [
+            ...(saved && turn?.threadId
+              ? [
                 {
                   id: `${saved.key}/${saved.activity.attempt}/${step.status}`,
                   kind: "step" as const,
@@ -103,8 +126,10 @@ const make = Effect.gen(function* () {
                   actor: "T3",
                   stepId,
                 },
-              ]
-            : [],
+                ]
+              : []),
+            ...native,
+          ],
         };
       },
     ),

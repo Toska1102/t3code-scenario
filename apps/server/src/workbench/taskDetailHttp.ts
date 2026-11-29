@@ -41,7 +41,7 @@ const route = Effect.fn("TaskDetailHttp.route")(
 const events = Effect.fn("TaskDetailHttp.events")(
   function* (service: TaskDetail.TaskDetail["Service"]) {
     const { projectId, taskId } = yield* HttpRouter.params;
-    yield* service.snapshot(projectId!, taskId!);
+    yield* service.version(projectId!, taskId!);
     return HttpServerResponse.stream(
       service.watch(projectId!, taskId!).pipe(
         Stream.map((event) => new TextEncoder().encode(`event: ${event}\ndata: {}\n\n`)),

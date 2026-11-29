@@ -76,9 +76,13 @@ describe("T3 agent health probe", () => {
       nowIso: fixedNow,
       refresh: async () =>
         snapshot({
+          checkedAt: fixedNow(),
+          modelDiscoveryCompleted: true,
+          version: "1.2.3",
           models: [
-            { slug: "gpt-5.2", name: "GPT-5.2", isCustom: false, capabilities: null },
-            { slug: "gpt-5.2-mini", name: "GPT-5.2 mini", isCustom: false, capabilities: null },
+            { slug: "gpt-5.2", name: "GPT-5.2", isCustom: false, reportedByProvider: true, capabilities: null },
+            { slug: "local-only", name: "Configured only", isCustom: true, capabilities: null },
+            { slug: "bundled-only", name: "Bundled only", isCustom: false, capabilities: null },
           ],
         }),
     });
@@ -93,8 +97,9 @@ describe("T3 agent health probe", () => {
     expect(result).toEqual({
       checkedAt: "2026-11-27T10:00:00.000Z",
       status: "available",
-      message: "已就绪，可以用于新任务。",
-      modelsDiscovered: ["gpt-5.2", "gpt-5.2-mini"],
+      message: "CLI 和认证已就绪。",
+      version: "1.2.3",
+      modelsDiscovered: ["gpt-5.2"],
     });
   });
 
@@ -149,7 +154,7 @@ describe("T3 agent health probe", () => {
     expect(result).toMatchObject({ status: "timeout", message: "连接检查超时，请稍后重试。" });
   });
 
-  it("maps a registry failure onto the timeout status instead of throwing", async () => {
+  it("distinguishes a registry failure from a timeout without returning its diagnostic", async () => {
     const probe = createT3AgentHealthProbe({
       nowIso: fixedNow,
       refresh: async () => {
@@ -163,6 +168,7 @@ describe("T3 agent health probe", () => {
       launch: {},
       envVars: [],
     });
-    expect(result.status).toBe("timeout");
+    expect(result.status).toBe("unavailable");
+    expect(result.message).not.toContain("registry crashed");
   });
 });

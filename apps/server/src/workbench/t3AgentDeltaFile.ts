@@ -27,8 +27,9 @@ const DeltaSchema = Schema.Struct({
     Schema.String,
     Schema.Struct({
       checkedAt: Schema.String,
-      status: Schema.Literals(["available", "unauthenticated", "not_found", "timeout"]),
+      status: Schema.Literals(["available", "unauthenticated", "not_found", "timeout", "unavailable"]),
       message: Schema.String,
+      version: Schema.optionalKey(Schema.String),
       modelsDiscovered: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
     }),
   ),
@@ -72,22 +73,7 @@ const make = Effect.fn("T3AgentDeltaFile.make")(function* (stateDir: string) {
     write: Effect.fn("T3AgentDeltaFile.write")((deltas) =>
       writes.withPermits(1)(
         Effect.gen(function* () {
-          const contents = yield* encodeDelta({
-            ...deltas,
-            lastCheck: Object.fromEntries(
-              Object.entries(deltas.lastCheck).map(([instanceId, result]) => [
-                instanceId,
-                {
-                  checkedAt: result.checkedAt,
-                  status: result.status,
-                  message: result.message,
-                  ...(result.modelsDiscovered === undefined
-                    ? {}
-                    : { modelsDiscovered: result.modelsDiscovered }),
-                },
-              ]),
-            ),
-          });
+          const contents = yield* encodeDelta(deltas);
           yield* fs.chmod(path, 0o600).pipe(
             Effect.catchIf(
               (error) => error.reason._tag === "NotFound",
