@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as ServerConfig from "../../config.ts";
+import { workbenchFileOwnerId } from "./fileOwner.ts";
 import {
   createWorkbenchMaterialStore,
   WorkbenchMaterialAccessError,
@@ -176,7 +177,8 @@ export const layerAt = (config: {
         const task = yield* tasks.get(input.taskId);
         if (
           task.projectId !== input.projectId ||
-          (task.ownerId !== undefined && task.ownerId !== input.actor.userId)
+          (task.ownerId !== undefined &&
+            workbenchFileOwnerId(task.ownerId) !== workbenchFileOwnerId(input.actor.userId))
         )
           return yield* new WorkbenchFilesError({
             code: "not_found",

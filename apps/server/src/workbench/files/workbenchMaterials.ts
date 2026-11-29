@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { createFileDatabase, writeImmutable } from "./fileDatabase.ts";
+import { workbenchFileOwnerId } from "./fileOwner.ts";
 
 import { ChatAttachmentId, type ChatFileAttachment } from "@t3tools/contracts";
 
@@ -103,7 +104,7 @@ export function createWorkbenchMaterialStore(input: {
     return database
       .open()
       .prepare("SELECT payload FROM materials WHERE active = 1 AND ready = 1 AND owner_id = ?")
-      .all(actor.kind === "workbench-admin" ? actor.userId : "")
+      .all(actor.kind === "workbench-admin" ? workbenchFileOwnerId(actor.userId) : "")
       .map((row) => JSON.parse(String(row.payload)) as WorkbenchMaterial);
   }
 
@@ -147,7 +148,7 @@ export function createWorkbenchMaterialStore(input: {
       AND (active = 1 OR EXISTS (SELECT 1 FROM material_pins WHERE material_id = materials.id AND task_id = ? AND project_id = ?))`)
       .get(
         materialId,
-        actor.kind === "workbench-admin" ? actor.userId : "",
+        actor.kind === "workbench-admin" ? workbenchFileOwnerId(actor.userId) : "",
         taskId ?? "",
         scope.projectId,
       );
@@ -166,6 +167,11 @@ export function createWorkbenchMaterialStore(input: {
       input: StageWorkbenchMaterialInput,
     ): WorkbenchMaterial & { readonly absolutePath: string } {
       requireAdmin(input.actor);
+      if (input.actor.kind === "workbench-admin")
+        input = {
+          ...input,
+          actor: { ...input.actor, userId: workbenchFileOwnerId(input.actor.userId) },
+        };
       const name = requireValidMaterialName(input.file.name, limits);
       if (materialExtension(name, limits) === null) {
         throw new WorkbenchMaterialValidationError("不支持的文件类型。");
@@ -206,7 +212,8 @@ export function createWorkbenchMaterialStore(input: {
         stagedAt: now().toISOString(),
       };
       const absolutePath = materialPath(candidate);
-      const material = database.transaction((connection) => {
+      return database.transaction((connection) => {
+        let material = candidate;
         const existing = connection
           .prepare("SELECT * FROM materials WHERE id = ?")
           .get(candidate.materialId);
@@ -222,33 +229,31 @@ export function createWorkbenchMaterialStore(input: {
             known.mimeType !== candidate.mimeType
           )
             throw new WorkbenchMaterialAccessError("上传标识冲突。");
-          return known;
-        }
-        if (input.previousMaterialId) {
-          lookupAuthorized(input.scope, input.previousMaterialId, input.actor);
+          material = known;
+        } else {
+          if (input.previousMaterialId) {
+            lookupAuthorized(input.scope, input.previousMaterialId, input.actor);
+            connection
+              .prepare("INSERT INTO material_replacements VALUES (?, ?)")
+              .run(input.previousMaterialId, candidate.materialId);
+          }
+          const count = connection
+            .prepare(
+              `SELECT count(*) AS count FROM materials WHERE project_id = ? AND active = 1 AND id NOT IN (SELECT previous_id FROM material_replacements)`,
+            )
+            .get(input.scope.projectId);
+          if (Number(count?.count) >= limits.maxMaterialsPerScope)
+            throw new WorkbenchMaterialValidationError("材料数量已达上限。");
           connection
-            .prepare("INSERT INTO material_replacements VALUES (?, ?)")
-            .run(input.previousMaterialId, candidate.materialId);
+            .prepare("INSERT INTO materials VALUES (?, ?, ?, 1, 0, ?)")
+            .run(
+              candidate.materialId,
+              input.scope.projectId,
+              input.actor.kind === "workbench-admin" ? input.actor.userId : "",
+              JSON.stringify(candidate),
+            );
         }
-        const count = connection
-          .prepare(
-            `SELECT count(*) AS count FROM materials WHERE project_id = ? AND active = 1 AND id NOT IN (SELECT previous_id FROM material_replacements)`,
-          )
-          .get(input.scope.projectId);
-        if (Number(count?.count) >= limits.maxMaterialsPerScope)
-          throw new WorkbenchMaterialValidationError("材料数量已达上限。");
-        connection
-          .prepare("INSERT INTO materials VALUES (?, ?, ?, 1, 0, ?)")
-          .run(
-            candidate.materialId,
-            input.scope.projectId,
-            input.actor.kind === "workbench-admin" ? input.actor.userId : "",
-            JSON.stringify(candidate),
-          );
-        return candidate;
-      });
-      writeImmutable(absolutePath, input.file.bytes);
-      database.transaction((connection) => {
+        writeImmutable(absolutePath, input.file.bytes);
         connection.prepare("UPDATE materials SET ready = 1 WHERE id = ?").run(material.materialId);
         connection
           .prepare(
@@ -258,8 +263,8 @@ export function createWorkbenchMaterialStore(input: {
         connection
           .prepare("DELETE FROM material_replacements WHERE material_id = ?")
           .run(material.materialId);
+        return { ...material, absolutePath };
       });
-      return { ...material, absolutePath };
     },
 
     list(

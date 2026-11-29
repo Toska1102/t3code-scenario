@@ -14,6 +14,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";
 import * as WorkbenchFiles from "./WorkbenchFiles.ts";
+import { workbenchFileOwnerId } from "./fileOwner.ts";
 
 const BASE = "/api/workbench/projects/:projectId";
 const HEADERS = { "cache-control": "private, no-store", "x-content-type-options": "nosniff" };
@@ -45,7 +46,10 @@ const handle = Effect.fn("WorkbenchFilesHttp.handle")(
     const params = yield* HttpRouter.params;
     const projectId = params.projectId ?? "";
     const taskId = params.taskId;
-    const actor = { kind: "workbench-admin", userId: session.subject } as const;
+    const actor = {
+      kind: "workbench-admin",
+      userId: workbenchFileOwnerId(session.subject),
+    } as const;
     const scope = { projectId, actor, ...(taskId === undefined ? {} : { taskId }) };
     const json = (body: unknown, status = 200) =>
       HttpServerResponse.jsonUnsafe(body, { status, headers: HEADERS });

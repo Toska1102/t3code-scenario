@@ -2,8 +2,11 @@
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import NodeFileSystem from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import * as NodeSqlite from "node:sqlite";
 
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
 import { ChatFileAttachment } from "@t3tools/contracts";
@@ -37,6 +40,111 @@ function stageResume(store: ReturnType<typeof createWorkbenchMaterialStore>, nam
 }
 
 describe("WorkbenchMaterialStore.stage", () => {
+  it.each([
+    { replacement: false, uploadId: "fresh-upload" },
+    { replacement: true, uploadId: "fresh-upload" },
+    { replacement: false, uploadId: "failed-upload" },
+    { replacement: true, uploadId: "failed-upload" },
+  ])(
+    "releases a failed publication across restart (replacement: $replacement, retry: $uploadId)",
+    ({ replacement, uploadId }) => {
+      const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "wb-failed-upload-"));
+      const options = { storageRoot: root, limits: { maxMaterialsPerScope: 1 } };
+      const first = createWorkbenchMaterialStore(options);
+      const original = replacement ? stageResume(first) : undefined;
+      const upload = {
+        scope: PROJECT,
+        actor: ADMIN,
+        file: { name: "replacement.pdf", mimeType: "application/pdf", bytes: RESUME_BYTES },
+        ...(original === undefined ? {} : { previousMaterialId: original.materialId }),
+      };
+      try {
+        {
+          using failure = vi.spyOn(NodeFileSystem, "writeFileSync").mockImplementationOnce(() => {
+            throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
+          });
+          syncBuiltinESMExports();
+          expect(() => first.stage({ ...upload, uploadId: "failed-upload" })).toThrow("disk full");
+        }
+        syncBuiltinESMExports();
+        first.close();
+        const reopened = createWorkbenchMaterialStore(options);
+        try {
+          expect(reopened.list(PROJECT, ADMIN).map((material) => material.materialId)).toEqual(
+            original === undefined ? [] : [original.materialId],
+          );
+          if (original)
+            expect(
+              reopened.read({ scope: PROJECT, actor: ADMIN, materialId: original.materialId })
+                .bytes,
+            ).toEqual(RESUME_BYTES);
+          const retried = reopened.stage({ ...upload, uploadId });
+          expect(reopened.list(PROJECT, ADMIN).map((material) => material.materialId)).toEqual([
+            retried.materialId,
+          ]);
+          expect(reopened.stage({ ...upload, uploadId })).toEqual(retried);
+        } finally {
+          reopened.close();
+        }
+      } finally {
+        syncBuiltinESMExports();
+        first.close();
+        NodeFS.rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.each([false, true])(
+    "reclaims a legacy pending upload on reopen (replacement: %s)",
+    (replacement) => {
+      const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "wb-legacy-upload-"));
+      const options = { storageRoot: root, limits: { maxMaterialsPerScope: 1 } };
+      const first = createWorkbenchMaterialStore(options);
+      const original = stageResume(first);
+      first.close();
+      const pendingId = "wbmat-00000000-0000-4000-8000-000000000002";
+      const legacy = new NodeSqlite.DatabaseSync(NodePath.join(root, "files.sqlite"));
+      try {
+        if (replacement) {
+          legacy
+            .prepare("INSERT INTO materials VALUES (?, ?, ?, 1, 0, ?)")
+            .run(
+              pendingId,
+              PROJECT.projectId,
+              ADMIN.userId,
+              JSON.stringify({ ...original, materialId: pendingId }),
+            );
+          legacy
+            .prepare("INSERT INTO material_replacements VALUES (?, ?)")
+            .run(original.materialId, pendingId);
+        } else {
+          legacy.prepare("UPDATE materials SET ready = 0 WHERE id = ?").run(original.materialId);
+        }
+      } finally {
+        legacy.close();
+      }
+      const reopened = createWorkbenchMaterialStore(options);
+      try {
+        const uploaded = reopened.stage({
+          scope: PROJECT,
+          actor: ADMIN,
+          uploadId: "recovered-upload",
+          ...(replacement ? { previousMaterialId: original.materialId } : {}),
+          file: { name: "recovered.pdf", mimeType: "application/pdf", bytes: RESUME_BYTES },
+        });
+        expect(reopened.list(PROJECT, ADMIN).map((material) => material.materialId)).toEqual([
+          uploaded.materialId,
+        ]);
+        expect(
+          reopened.read({ scope: PROJECT, actor: ADMIN, materialId: uploaded.materialId }).bytes,
+        ).toEqual(RESUME_BYTES);
+      } finally {
+        reopened.close();
+        NodeFS.rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   it("rejects MIME mismatch and disguised binary content", () => {
     const { store } = openStore();
     expect(() =>

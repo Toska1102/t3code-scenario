@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeCrypto from "node:crypto";
+import { WORKBENCH_ADMIN_SESSION_SUBJECTS, WORKBENCH_ENVIRONMENT_ADMIN } from "./fileOwner.ts";
 
 export function writeImmutable(filePath: string, bytes: Uint8Array): void {
   NodeFS.mkdirSync(NodePath.dirname(filePath), { recursive: true });
@@ -60,7 +61,25 @@ export function createFileDatabase(storageRoot: string) {
         task_id TEXT NOT NULL, attempt_id TEXT NOT NULL, payload TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS deliveries_task ON deliveries(project_id, task_id);
+      BEGIN IMMEDIATE;
+      DELETE FROM material_replacements WHERE material_id IN (SELECT id FROM materials WHERE ready = 0);
+      DELETE FROM materials WHERE ready = 0;
     `);
+    try {
+      for (const subject of WORKBENCH_ADMIN_SESSION_SUBJECTS) {
+        connection
+          .prepare("UPDATE materials SET owner_id = ? WHERE owner_id = ?")
+          .run(WORKBENCH_ENVIRONMENT_ADMIN, subject);
+        connection
+          .prepare("UPDATE deliveries SET owner_id = ? WHERE owner_id = ?")
+          .run(WORKBENCH_ENVIRONMENT_ADMIN, subject);
+      }
+      connection.exec("COMMIT");
+    } catch (error) {
+      connection.exec("ROLLBACK");
+      connection.close();
+      throw error;
+    }
     database = connection;
     return connection;
   }

@@ -137,6 +137,71 @@ describe("workspace page preview responses", () => {
 });
 
 describe("browser API CORS", () => {
+  it.each([
+    { dev: false, method: "POST" },
+    { dev: false, method: "DELETE" },
+    { dev: true, method: "POST" },
+    { dev: true, method: "DELETE" },
+  ] as const)(
+    "allows desktop material preflights (dev: $dev, method: $method)",
+    async ({ dev, method }) => {
+      const layerConfig = Layer.effect(
+        ServerConfig.ServerConfig,
+        Effect.map(ServerConfig.ServerConfig, (config) => ({
+          ...config,
+          ...(dev ? { devUrl: new URL("http://127.0.0.1:5733") } : {}),
+        })),
+      ).pipe(
+        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "material-cors-test-" })),
+      );
+      const { handler, dispose } = HttpRouter.toWebHandler(
+        ServerHttp.layerBrowserApiCors.pipe(
+          Layer.provide(layerConfig),
+          Layer.provide(NodeServices.layer),
+        ),
+        { disableLogger: true },
+      );
+      const requestedHeaders = [
+        "authorization",
+        "content-type",
+        "x-workbench-filename",
+        "idempotency-key",
+        "x-workbench-replaces",
+      ];
+      try {
+        const response = await handler(
+          new Request("http://127.0.0.1/api/workbench/projects/project/materials", {
+            method: "OPTIONS",
+            headers: {
+              origin: "t3code://app",
+              "access-control-request-method": method,
+              "access-control-request-headers": requestedHeaders.join(", "),
+            },
+          }),
+        );
+        expect(response.status).toBe(204);
+        expect(response.headers.get("access-control-allow-origin")).toBe(
+          dev ? "t3code://app" : "*",
+        );
+        expect(
+          response.headers
+            .get("access-control-allow-methods")
+            ?.split(",")
+            .map((value) => value.trim()),
+        ).toContain(method);
+        const allowedHeaders =
+          response.headers
+            .get("access-control-allow-headers")
+            ?.toLowerCase()
+            .split(",")
+            .map((value) => value.trim()) ?? [];
+        for (const header of requestedHeaders) expect(allowedHeaders).toContain(header);
+      } finally {
+        await dispose();
+      }
+    },
+  );
+
   it.each(["GET", "PUT", "PATCH"] as const)(
     "accepts %s with authenticated browser headers",
     async (method) => {

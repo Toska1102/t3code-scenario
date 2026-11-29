@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { createFileDatabase, writeImmutable } from "./fileDatabase.ts";
+import { workbenchFileOwnerId } from "./fileOwner.ts";
 import type { WorkbenchOutputReference, WorkbenchSavedReceipt } from "@t3tools/contracts";
 import { createWorkbenchMaterialStore } from "./workbenchMaterials.ts";
 
@@ -125,7 +126,7 @@ export function createWorkbenchDeliveryService(input: {
       .run(
         receipt.deliveryId,
         receipt.projectId,
-        actor.kind === "workbench-admin" ? actor.userId : "",
+        actor.kind === "workbench-admin" ? workbenchFileOwnerId(actor.userId) : "",
         receipt.taskId,
         receipt.attemptId,
         JSON.stringify(receipt),
@@ -233,7 +234,10 @@ export function createWorkbenchDeliveryService(input: {
         .get(deliveryId);
       if (
         owner &&
-        (owner.owner_id !== (input.actor.kind === "workbench-admin" ? input.actor.userId : "") ||
+        (owner.owner_id !==
+          (input.actor.kind === "workbench-admin"
+            ? workbenchFileOwnerId(input.actor.userId)
+            : "") ||
           owner.project_id !== input.projectId)
       )
         throw new WorkbenchDeliveryAccessError("交付标识冲突。");
@@ -282,7 +286,10 @@ export function createWorkbenchDeliveryService(input: {
         const known = getById(deliveryId);
         if (
           known &&
-          (row?.owner_id !== (input.actor.kind === "workbench-admin" ? input.actor.userId : "") ||
+          (row?.owner_id !==
+            (input.actor.kind === "workbench-admin"
+              ? workbenchFileOwnerId(input.actor.userId)
+              : "") ||
             known.projectId !== input.projectId ||
             artifactJson(known) !== artifactJson({ ...base, state: "pending-delivery" }))
         )
@@ -370,7 +377,11 @@ export function createWorkbenchDeliveryService(input: {
         .prepare(
           "SELECT payload FROM deliveries WHERE task_id = ? AND project_id = ? AND owner_id = ? ORDER BY rowid DESC LIMIT 1",
         )
-        .get(taskId, projectId, actor.kind === "workbench-admin" ? actor.userId : "");
+        .get(
+          taskId,
+          projectId,
+          actor.kind === "workbench-admin" ? workbenchFileOwnerId(actor.userId) : "",
+        );
       return row ? (JSON.parse(String(row.payload)) as WorkbenchDeliveryReceipt) : undefined;
     },
 
@@ -428,7 +439,11 @@ export function createWorkbenchDeliveryService(input: {
         .prepare(
           "SELECT payload FROM deliveries WHERE task_id = ? AND project_id = ? AND owner_id = ?",
         )
-        .all(taskId, projectId, actor.kind === "workbench-admin" ? actor.userId : "")) {
+        .all(
+          taskId,
+          projectId,
+          actor.kind === "workbench-admin" ? workbenchFileOwnerId(actor.userId) : "",
+        )) {
         const receipt = JSON.parse(String(row.payload)) as WorkbenchDeliveryReceipt;
         if (receipt.taskId === taskId && DELIVERY_ID_PATTERN.test(receipt.deliveryId)) {
           ids.push(receipt.deliveryId);

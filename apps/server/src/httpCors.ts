@@ -1,12 +1,22 @@
 import { ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts";
 
-export const browserApiCorsAllowedMethods = ["GET", "POST", "PUT", "PATCH", "OPTIONS"] as const;
+export const browserApiCorsAllowedMethods = [
+  "GET",
+  "POST",
+  "PUT",
+  "PATCH",
+  "DELETE",
+  "OPTIONS",
+] as const;
 export const browserApiCorsAllowedHeaders = [
   "authorization",
   "b3",
   "traceparent",
   "content-type",
   "dpop",
+  "x-workbench-filename",
+  "idempotency-key",
+  "x-workbench-replaces",
   ORCHESTRATION_PROTOCOL_HEADER,
 ] as const;
 
