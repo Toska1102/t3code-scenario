@@ -152,6 +152,8 @@ export class EngineLink extends Context.Service<
       | undefined;
     /** The steps of each run that are running in this process right now. */
     readonly inFlight: InFlight;
+    /** Starts that may be creating a native turn before its step record has the turn ID. */
+    readonly startingTurns: InFlight;
   }
 >()("t3/workflows/stepServices/EngineLink") {}
 export interface InFlight {
@@ -197,6 +199,7 @@ const makeInFlight = (): InFlight => {
 export const layerEngineLink = Layer.sync(EngineLink, () => ({
   current: undefined,
   inFlight: makeInFlight(),
+  startingTurns: makeInFlight(),
 }));
 
 const engineOf = (link: EngineLink["Service"]) =>

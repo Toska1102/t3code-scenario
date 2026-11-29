@@ -8,6 +8,7 @@ import {
   OrchestrationV2ProjectedTurnItem,
   ProjectId,
   ProviderDriverKind,
+  ProviderInstanceId,
   ThreadId,
   WorkbenchGoalSnapshot,
   type TaskDetailHistoryPage,
@@ -388,7 +389,9 @@ const withServer = <Value>(
   ).pipe(
     Layer.provide(
       ServerSettings.layerTest({
-        providerInstances: { "instance-1": { driver: ProviderDriverKind.make("codex") } },
+        providerInstances: {
+          [ProviderInstanceId.make("instance-1")]: { driver: ProviderDriverKind.make("codex") },
+        },
       }),
     ),
     Layer.provideMerge(auth),

@@ -30,7 +30,7 @@ import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as T3AgentDeltaFile from "./t3AgentDeltaFile.ts";
 import { modelsForInstance } from "./t3AgentInstanceStore.ts";
-import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
+import { WorkflowAgents, type AgentTurn } from "../workflows/WorkflowAgents.ts";
 import * as WorkflowProviderChecks from "../workflows/WorkflowProviderChecks.ts";
 import { jsonSchemaOf, RunContext, step, type InRun } from "../workflows/workflow.ts";
 import { layersOf } from "../workflows/workbenchExecutor.ts";
@@ -94,6 +94,7 @@ export class GoalExecution extends Context.Service<
       runId?: string,
     ) => Effect.Effect<void, GoalError>;
     readonly fail: (taskId: string, message: string) => Effect.Effect<void, GoalError>;
+    readonly cancel: (taskId: string, key: string, runId: string) => Effect.Effect<void, GoalError>;
     readonly changed: (taskId: string, reviewVersion: number) => Effect.Effect<boolean, GoalError>;
     readonly advance: (
       taskId: string,
@@ -121,6 +122,11 @@ const storageFailure = (cause: unknown) =>
       });
 const invalid = (message: string) =>
   new GoalError({ status: 422, code: "not_executable", message });
+const cancelled = () =>
+  new GoalError({ status: 409, code: "goal_cancelled", message: "The goal was cancelled." });
+const requireOpen = (state: GoalState) => {
+  if (state.status === "cancelled") throw cancelled();
+};
 const authorizeMaterials = (materialIds: readonly string[], allowMaterials: boolean) => {
   if (materialIds.length && !allowMaterials)
     throw new GoalError({
@@ -157,6 +163,7 @@ const rejectMessage = (state: GoalState, requestId: string) => {
     text: "这条消息提交后任务新增了附件，原权限不足，未交给根节点。请由任务发起者重新发送。",
   });
 };
+const goalStepName = (cycle: number, key: string) => `${cycle}/${key}`;
 const jsonText = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const readText = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200_000));
 
@@ -181,7 +188,12 @@ const make = Effect.gen(function* () {
       }),
     );
   const change = (taskId: string, action: (state: GoalState) => void) =>
-    io(() => store.mutate(taskId, action));
+    io(() =>
+      store.mutate(taskId, (state) => {
+        requireOpen(state);
+        action(state);
+      }),
+    );
   const fileFailure = (cause: WorkbenchFilesError) =>
     new GoalError({
       status:
@@ -278,6 +290,7 @@ const make = Effect.gen(function* () {
   });
 
   const agentActivity = Effect.fn("WorkbenchGoals.agentActivity")(function* <Value, Encoded>(
+    cycle: number,
     taskId: string,
     key: string,
     stage: string,
@@ -309,8 +322,26 @@ const make = Effect.gen(function* () {
       );
     }
     if (activity.failed) activity = { attempt: activity.attempt + 1 };
-    let turn = activity.turn;
-    if (!turn) {
+    const savedTurn = activity.turn;
+    // Cancellation waits for the launch and its exact turn ID before reading the step records.
+    const register = (start: Effect.Effect<AgentTurn, GoalError>) =>
+      run.startingTurns.track(
+        run.runId,
+        Effect.gen(function* () {
+          if ((yield* run.store.run(run.runId))?.status === "cancelled") return yield* cancelled();
+          const turn = yield* start;
+          yield* run.store.stepThread(
+            run.runId,
+            goalStepName(cycle, key),
+            turn.threadId,
+            turn.environment ?? null,
+            turn.turnId,
+          );
+          return turn;
+        }),
+      );
+    let turn: AgentTurn;
+    if (!savedTurn) {
       const thread = root ? task.rootThread : undefined;
       const project =
         thread === undefined
@@ -333,7 +364,7 @@ const make = Effect.gen(function* () {
         activity = { ...activity, materialIds: task.materialIds ?? [] };
         yield* io(() => store.saveActivity(taskId, activityKey, activity));
       }
-      turn = yield* agents
+      const start = agents
         .start({
           key: `workbench-goal/${taskId}/${activityKey}/${activity.attempt}`,
           origin: { runId: run.runId, workflow: GOAL_EXECUTOR_NAME, step: stage },
@@ -362,9 +393,12 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
+      turn = yield* register(start);
       activity = { ...activity, turn };
       const rootThread = root ? turn.threadId : undefined;
       yield* io(() => store.started(taskId, activityKey, activity, rootThread));
+    } else {
+      turn = yield* register(Effect.succeed(savedTurn));
     }
     const ended = yield* agents.result(turn).pipe(
       Effect.mapError(
@@ -377,6 +411,7 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+    if ((yield* run.store.run(run.runId))?.status === "cancelled") return yield* cancelled();
     if (ended.ending !== "completed") {
       yield* io(() => store.saveActivity(taskId, activityKey, { ...activity, failed: true }));
       return yield* invalid(
@@ -422,12 +457,18 @@ const make = Effect.gen(function* () {
   const execute = Effect.fn("WorkbenchGoals.execute")(function* (taskId: string, cycle: number) {
     const run = yield* RunContext;
     const call = Effect.fnUntraced(function* <Value, Encoded>(
-      ...args: Parameters<typeof agentActivity<Value, Encoded>>
+      key: string,
+      stage: string,
+      node: OrgNode,
+      prompt: string,
+      returns: Schema.Codec<Value, Encoded>,
+      root: boolean,
+      messages: ReadonlyArray<GoalState["messages"][number]> = [],
     ) {
-      if (args[7]?.length) {
+      if (messages.length) {
         const current = yield* io(() => store.get(taskId));
         yield* io(() => {
-          for (const message of args[7]!)
+          for (const message of messages)
             authorizeMessageMaterials(
               current,
               message.actorId ?? current.actor,
@@ -437,9 +478,11 @@ const make = Effect.gen(function* () {
         });
       }
       const result = yield* step.try(
-        `${cycle}/${args[1]}`,
-        { returns: args[5], retry: { times: 0 } },
-        agentActivity(...args).pipe(Effect.provideService(RunContext, run)),
+        goalStepName(cycle, key),
+        { returns, retry: { times: 0 } },
+        agentActivity(cycle, taskId, key, stage, node, prompt, returns, root, messages).pipe(
+          Effect.provideService(RunContext, run),
+        ),
       );
       if (result.outcome === "failed") return yield* invalid(result.reason);
       return result.value;
@@ -484,7 +527,6 @@ const make = Effect.gen(function* () {
       const waiting = task.steps.filter((item) => item.status === "waiting_input");
       if (task.planSaved && waiting.length > 0) {
         const response = yield* call(
-          taskId,
           `clarification-answer/${message.requestId}`,
           "clarification-answer",
           root,
@@ -541,7 +583,6 @@ const make = Effect.gen(function* () {
         break;
       }
       const response = yield* call(
-        taskId,
         `message/${message.requestId}`,
         "message",
         root,
@@ -583,7 +624,6 @@ const make = Effect.gen(function* () {
       });
       const incoming = task.messages.filter((item) => !item.handled);
       const plan = yield* call(
-        taskId,
         `plan/${task.round}`,
         "plan",
         root,
@@ -799,7 +839,6 @@ const make = Effect.gen(function* () {
               output: current.steps.find((candidate) => candidate.id === id)?.output,
             }));
             const output = yield* call(
-              taskId,
               `leaf/${item.id}/${attempt}/${item.clarifications?.length ?? 0}`,
               item.id,
               role,
@@ -824,22 +863,25 @@ const make = Effect.gen(function* () {
             });
           }).pipe(
             Effect.catch((error) =>
-              change(taskId, (state) => {
-                const item = state.steps.find((candidate) => candidate.id === entry.id)!;
-                item.status = "failed";
-                item.message = error.message;
+              Effect.gen(function* () {
+                if ((yield* run.store.run(run.runId))?.status === "cancelled") return;
+                yield* change(taskId, (state) => {
+                  const item = state.steps.find((candidate) => candidate.id === entry.id)!;
+                  item.status = "failed";
+                  item.message = error.message;
+                });
               }),
             ),
           ),
         { concurrency: 8, discard: true },
       );
     }
+    if ((yield* run.store.run(run.runId))?.status === "cancelled") return;
     task = yield* io(() => store.get(taskId));
     const waiting = task.steps.filter((item) => item.status === "waiting_input");
     if (waiting.length > 0) {
       const key = `clarification/${goalKey(waiting.map((item) => [item.id, item.attempt, item.clarifications, item.message]))}`;
       const question = yield* call(
-        taskId,
         key,
         "clarification",
         root,
@@ -874,7 +916,6 @@ const make = Effect.gen(function* () {
     if (task.steps.some((item) => item.status !== "succeeded" || !item.output))
       return yield* invalid("Required subtask outputs are missing. Reply here to retry.");
     const result = yield* call(
-      taskId,
       `synthesis/${goalKey(task.steps.map((item) => [item.id, item.attempt, item.output]))}`,
       "synthesis",
       root,
@@ -889,6 +930,29 @@ const make = Effect.gen(function* () {
       state.message = "Saving the formal result.";
     });
     yield* saveResult(taskId, pendingResult);
+  });
+
+  const cancelGoal = Effect.fn("GoalExecution.cancel")(function* (
+    taskId: string,
+    key: string,
+    runId: string,
+  ) {
+    yield* io(() =>
+      store.mutate(taskId, (state) => {
+        if (state.status === "cancelled") return;
+        if (!state.runIntents?.[key] || (state.runIds?.[key] && state.runIds[key] !== runId))
+          throw invalid("The registered goal run identity changed.");
+        (state.runIds ??= {})[key] = runId;
+        if (state.execution) state.execution = { ...state.execution, runId };
+        state.status = "cancelled";
+        state.message = cancelled().message;
+        delete state.retryDelivery;
+        for (const message of state.messages) message.handled = true;
+        for (const step of state.steps) {
+          if (step.status !== "succeeded" && step.status !== "failed") step.status = "cancelled";
+        }
+      }),
+    );
   });
 
   const scopedTask = (projectId: string, taskId: string) =>
@@ -970,6 +1034,7 @@ const make = Effect.gen(function* () {
     message: Effect.fn("WorkbenchGoals.message")(
       function* (projectId, taskId, actor, input, access) {
         const task = yield* scopedTask(projectId, taskId);
+        if (task.status === "cancelled") return yield* cancelled();
         if (!input.text.trim() || !input.requestId.trim())
           return yield* invalid("A nonblank message and requestId are required.");
         yield* io(() =>
@@ -1089,6 +1154,7 @@ const make = Effect.gen(function* () {
     }),
     authorize: Effect.fn("GoalExecution.authorize")(function* (payload, runId) {
       const task = yield* io(() => store.get(payload.taskId));
+      if (task.status === "cancelled") return yield* cancelled();
       const intent = task.runIntents?.[payload.key];
       if (
         !intent ||
@@ -1110,6 +1176,7 @@ const make = Effect.gen(function* () {
         if (state.execution) state.execution = { ...state.execution, runId };
       }).pipe(Effect.asVoid),
     ),
+    cancel: cancelGoal,
     fail: Effect.fn("GoalExecution.fail")((taskId: string, message: string) =>
       change(taskId, (state) => {
         state.status = state.result
@@ -1121,9 +1188,11 @@ const make = Effect.gen(function* () {
       }).pipe(Effect.asVoid),
     ),
     advance: Effect.fn("GoalExecution.advance")(function* (taskId, cycle) {
+      const run = yield* RunContext;
       yield* execute(taskId, cycle).pipe(
         Effect.catch((error) =>
           Effect.gen(function* () {
+            if ((yield* run.store.run(run.runId))?.status === "cancelled") return;
             const needsPlan = yield* io(() => !review.getTask(taskId));
             yield* change(taskId, (state) => {
               state.status = state.result
@@ -1140,10 +1209,11 @@ const make = Effect.gen(function* () {
           }),
         ),
       );
+      const runCancelled = (yield* run.store.run(run.runId))?.status === "cancelled";
       return yield* io(() => {
         const task = store.get(taskId);
         return {
-          status: task.status,
+          status: runCancelled ? "cancelled" : task.status,
           message: task.message,
           messages: task.messages.length,
           reviewVersion: review.getTask(taskId)?.version ?? 0,

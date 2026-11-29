@@ -186,7 +186,8 @@ export function RootGoalTask({
         setSnapshot(value);
         setError(undefined);
         complete =
-          isRootSuccess(value.status) && hasSavedResult(value.result) && !value.replyPending;
+          value.status === "cancelled" ||
+          (isRootSuccess(value.status) && hasSavedResult(value.result) && !value.replyPending);
       } catch (cause) {
         if (!controller.signal.aborted)
           setError(cause instanceof Error ? cause.message : "无法读取任务，请重试。");
@@ -374,14 +375,18 @@ export function RootGoalTask({
                     <RootGoalContent value={snapshot.message} />
                   </div>
                 ) : null}
-                <p className="product-muted">
-                  {t(
-                    "缺材料、岗位不可执行、分支失败或保存失败时，请在下方向根节点补充信息或请求恢复当前任务，复用仍有效的产出。人工评审须由指定评审人在评审面板处理，对话消息不能代替评审记录。",
-                    "If materials are missing, a role is unavailable, or a branch or save fails, add information below or ask the root agent to resume and reuse valid outputs. The assigned reviewer must record their decision in the review panel; chat messages do not count as reviews.",
-                  )}
-                </p>
+                {snapshot.status !== "cancelled" && (
+                  <p className="product-muted">
+                    {t(
+                      "缺材料、岗位不可执行、分支失败或保存失败时，请在下方向根节点补充信息或请求恢复当前任务，复用仍有效的产出。人工评审须由指定评审人在评审面板处理，对话消息不能代替评审记录。",
+                      "If materials are missing, a role is unavailable, or a branch or save fails, add information below or ask the root agent to resume and reuse valid outputs. The assigned reviewer must record their decision in the review panel; chat messages do not count as reviews.",
+                    )}
+                  </p>
+                )}
               </section>
-              {!error && <RootGoalComposer project={project} taskId={taskId} onSent={refresh} />}
+              {!error && snapshot.status !== "cancelled" && (
+                <RootGoalComposer project={project} taskId={taskId} onSent={refresh} />
+              )}
               <RootGoalReview
                 projectId={project.id}
                 snapshot={snapshot}
@@ -446,10 +451,15 @@ export function RootGoalTask({
                 </>
               ) : (
                 <p>
-                  {t(
-                    "根节点尚未派发子任务。目标已归当前任务，可在原会话补充信息，无需重新提交目标。",
-                    "The root agent has not assigned any subtasks yet. Your goal is already linked to this task. Add information in the existing conversation without resubmitting the goal.",
-                  )}
+                  {snapshot.status === "cancelled"
+                    ? t(
+                        "任务取消前未派发子任务。",
+                        "No subtasks were dispatched before cancellation.",
+                      )
+                    : t(
+                        "根节点尚未派发子任务。目标已归当前任务，可在原会话补充信息，无需重新提交目标。",
+                        "The root agent has not assigned any subtasks yet. Your goal is already linked to this task. Add information in the existing conversation without resubmitting the goal.",
+                      )}
                 </p>
               )}
             </section>
@@ -494,6 +504,13 @@ export function RootGoalTask({
                 </button>
                 {saveError && <p role="alert">{saveError}</p>}
               </>
+            ) : snapshot.status === "cancelled" ? (
+              <p>
+                {t(
+                  "任务已取消，未保存正式交付物。",
+                  "The task was cancelled before a deliverable was saved.",
+                )}
+              </p>
             ) : (
               <p>
                 {t(

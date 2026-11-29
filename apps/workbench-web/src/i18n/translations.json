@@ -570,7 +570,17 @@
     "The AgentTrail extension file could not be verified for this Pi configuration.": "Die AgentTrail-Erweiterungsdatei konnte für diese Pi-Konfiguration nicht verifiziert werden.",
     "Verified the official AgentTrail extension file for this Pi configuration.": "Die offizielle AgentTrail-Erweiterungsdatei dieser Pi-Konfiguration wurde verifiziert.",
     "Confirmed · v{version}": "Bestätigt · v{version}",
-    "Workflow · {name} v{version}": "Verwendeter Workflow · {name} v{version}"
+    "Workflow · {name} v{version}": "Verwendeter Workflow · {name} v{version}",
+    "Direct": "Direkt",
+    "Double press": "Doppelt drücken",
+    "Hold": "Gedrückt halten",
+    "Hold mode also quits on two quick presses.": "Bei „Gedrückt halten“ beendet auch zweimaliges schnelles Drücken die App.",
+    "Hold {shortcut} or press twice to quit": "Halte {shortcut} gedrückt oder drücke zweimal zum Beenden",
+    "Preferences": "Präferenzen",
+    "Press {shortcut} again to quit": "Drücke {shortcut} erneut zum Beenden",
+    "Quit shortcut behavior": "Beenden per Tastenkürzel",
+    "No subtasks were dispatched before cancellation.": "Vor dem Abbruch wurden keine Teilaufgaben gestartet.",
+    "The task was cancelled before a deliverable was saved.": "Die Aufgabe wurde abgebrochen, bevor ein Ergebnis gespeichert wurde."
   },
   "es": {
     ", ": ", ",
@@ -1143,7 +1153,17 @@
     "The AgentTrail extension file could not be verified for this Pi configuration.": "No se pudo verificar el archivo de la extensión AgentTrail para esta configuración de Pi.",
     "Verified the official AgentTrail extension file for this Pi configuration.": "Se verificó el archivo oficial de la extensión AgentTrail de esta configuración de Pi.",
     "Confirmed · v{version}": "Confirmado · v{version}",
-    "Workflow · {name} v{version}": "Flujo de trabajo utilizado · {name} v{version}"
+    "Workflow · {name} v{version}": "Flujo de trabajo utilizado · {name} v{version}",
+    "Direct": "Directo",
+    "Double press": "Doble pulsación",
+    "Hold": "Mantener pulsado",
+    "Hold mode also quits on two quick presses.": "El modo mantener también sale con dos pulsaciones rápidas.",
+    "Hold {shortcut} or press twice to quit": "Mantén pulsado {shortcut} o púlsalo dos veces para salir",
+    "Preferences": "Preferencias",
+    "Press {shortcut} again to quit": "Pulsa {shortcut} otra vez para salir",
+    "Quit shortcut behavior": "Comportamiento del atajo para salir",
+    "No subtasks were dispatched before cancellation.": "No se enviaron subtareas antes de la cancelación.",
+    "The task was cancelled before a deliverable was saved.": "La tarea se canceló antes de guardar el resultado."
   },
   "fr": {
     ", ": ", ",
@@ -1716,7 +1736,17 @@
     "The AgentTrail extension file could not be verified for this Pi configuration.": "Impossible de vérifier le fichier d’extension AgentTrail pour cette configuration Pi.",
     "Verified the official AgentTrail extension file for this Pi configuration.": "Le fichier officiel de l’extension AgentTrail a été vérifié pour cette configuration Pi.",
     "Confirmed · v{version}": "Confirmé · v{version}",
-    "Workflow · {name} v{version}": "Flux de travail utilisé · {name} v{version}"
+    "Workflow · {name} v{version}": "Flux de travail utilisé · {name} v{version}",
+    "Direct": "Directe",
+    "Double press": "Double appui",
+    "Hold": "Appui long",
+    "Hold mode also quits on two quick presses.": "En mode Appui long, un double appui rapide quitte aussi l’app.",
+    "Hold {shortcut} or press twice to quit": "Maintenez {shortcut} ou appuyez deux fois pour quitter",
+    "Preferences": "Préférences",
+    "Press {shortcut} again to quit": "Appuyez à nouveau sur {shortcut} pour quitter",
+    "Quit shortcut behavior": "Comportement du raccourci Quitter",
+    "No subtasks were dispatched before cancellation.": "Aucune sous-tâche n’a été lancée avant l’annulation.",
+    "The task was cancelled before a deliverable was saved.": "La tâche a été annulée avant l’enregistrement du livrable."
   },
   "ja": {
     ", ": "、",
@@ -2289,7 +2319,17 @@
     "The AgentTrail extension file could not be verified for this Pi configuration.": "この Pi 設定の AgentTrail 拡張ファイルを検証できませんでした。",
     "Verified the official AgentTrail extension file for this Pi configuration.": "この Pi 設定の公式 AgentTrail 拡張ファイルを検証しました。",
     "Confirmed · v{version}": "確定済み · v{version}",
-    "Workflow · {name} v{version}": "使用するワークフロー · {name} v{version}"
+    "Workflow · {name} v{version}": "使用するワークフロー · {name} v{version}",
+    "Direct": "直接",
+    "Double press": "2 回押し",
+    "Hold": "長押し",
+    "Hold mode also quits on two quick presses.": "長押しモードでも、すばやく 2 回押すと終了します。",
+    "Hold {shortcut} or press twice to quit": "終了するには {shortcut} を長押しするか 2 回押します",
+    "Preferences": "環境設定",
+    "Press {shortcut} again to quit": "終了するにはもう一度 {shortcut} を押します",
+    "Quit shortcut behavior": "終了ショートカットの動作",
+    "No subtasks were dispatched before cancellation.": "キャンセル前にサブタスクは割り当てられませんでした。",
+    "The task was cancelled before a deliverable was saved.": "成果物を保存する前にタスクがキャンセルされました。"
   },
   "ko": {
     ", ": ", ",
@@ -2862,7 +2902,17 @@
     "The AgentTrail extension file could not be verified for this Pi configuration.": "이 Pi 설정의 AgentTrail 확장 파일을 확인할 수 없습니다.",
     "Verified the official AgentTrail extension file for this Pi configuration.": "이 Pi 설정의 공식 AgentTrail 확장 파일을 확인했습니다.",
     "Confirmed · v{version}": "확정됨 · v{version}",
-    "Workflow · {name} v{version}": "사용한 워크플로 · {name} v{version}"
+    "Workflow · {name} v{version}": "사용한 워크플로 · {name} v{version}",
+    "Direct": "직접",
+    "Double press": "두 번 누르기",
+    "Hold": "길게 누르기",
+    "Hold mode also quits on two quick presses.": "길게 누르기 모드에서도 빠르게 두 번 누르면 종료됩니다.",
+    "Hold {shortcut} or press twice to quit": "종료하려면 {shortcut}을(를) 길게 누르거나 두 번 누르세요",
+    "Preferences": "환경설정",
+    "Press {shortcut} again to quit": "종료하려면 {shortcut}을(를) 한 번 더 누르세요",
+    "Quit shortcut behavior": "종료 단축키 동작",
+    "No subtasks were dispatched before cancellation.": "취소 전에 할당된 하위 작업이 없습니다.",
+    "The task was cancelled before a deliverable was saved.": "결과물이 저장되기 전에 작업이 취소되었습니다."
   },
   "pt-BR": {
     ", ": ", ",
@@ -3435,7 +3485,17 @@
     "The AgentTrail extension file could not be verified for this Pi configuration.": "Não foi possível verificar o arquivo da extensão AgentTrail nesta configuração do Pi.",
     "Verified the official AgentTrail extension file for this Pi configuration.": "O arquivo oficial da extensão AgentTrail foi verificado nesta configuração do Pi.",
     "Confirmed · v{version}": "Confirmado · v{version}",
-    "Workflow · {name} v{version}": "Fluxo de trabalho usado · {name} v{version}"
+    "Workflow · {name} v{version}": "Fluxo de trabalho usado · {name} v{version}",
+    "Direct": "Direta",
+    "Double press": "Pressionar duas vezes",
+    "Hold": "Manter pressionado",
+    "Hold mode also quits on two quick presses.": "O modo \"Manter pressionado\" também sai ao pressionar duas vezes rapidamente.",
+    "Hold {shortcut} or press twice to quit": "Mantenha {shortcut} pressionado ou pressione duas vezes para sair",
+    "Preferences": "Preferências",
+    "Press {shortcut} again to quit": "Pressione {shortcut} de novo para sair",
+    "Quit shortcut behavior": "Comportamento do atalho de saída",
+    "No subtasks were dispatched before cancellation.": "Nenhuma subtarefa foi enviada antes do cancelamento.",
+    "The task was cancelled before a deliverable was saved.": "A tarefa foi cancelada antes de salvar o resultado."
   },
   "ru": {
     ", ": ", ",
@@ -4008,7 +4068,17 @@
     "The AgentTrail extension file could not be verified for this Pi configuration.": "Не удалось проверить файл расширения AgentTrail для этой конфигурации Pi.",
     "Verified the official AgentTrail extension file for this Pi configuration.": "Официальный файл расширения AgentTrail проверен для этой конфигурации Pi.",
     "Confirmed · v{version}": "Подтверждено · v{version}",
-    "Workflow · {name} v{version}": "Процесс · {name} v{version}"
+    "Workflow · {name} v{version}": "Процесс · {name} v{version}",
+    "Direct": "Напрямую",
+    "Double press": "Двойное нажатие",
+    "Hold": "Удержание",
+    "Hold mode also quits on two quick presses.": "В режиме удержания выход также срабатывает по двойному нажатию.",
+    "Hold {shortcut} or press twice to quit": "Удерживайте {shortcut} или нажмите дважды для выхода",
+    "Preferences": "Параметры",
+    "Press {shortcut} again to quit": "Нажмите {shortcut} ещё раз для выхода",
+    "Quit shortcut behavior": "Выход по сочетанию клавиш",
+    "No subtasks were dispatched before cancellation.": "До отмены подзадачи не назначались.",
+    "The task was cancelled before a deliverable was saved.": "Задача отменена до сохранения результата."
   },
   "sv": {
     ", ": ", ",
@@ -4581,6 +4651,16 @@
     "The AgentTrail extension file could not be verified for this Pi configuration.": "AgentTrail-tilläggsfilen kunde inte verifieras för den här Pi-konfigurationen.",
     "Verified the official AgentTrail extension file for this Pi configuration.": "Den officiella AgentTrail-tilläggsfilen har verifierats för den här Pi-konfigurationen.",
     "Confirmed · v{version}": "Bekräftad · v{version}",
-    "Workflow · {name} v{version}": "Använder arbetsflödet · {name} v{version}"
+    "Workflow · {name} v{version}": "Använder arbetsflödet · {name} v{version}",
+    "Direct": "Direkt",
+    "Double press": "Dubbeltryck",
+    "Hold": "Håll ned",
+    "Hold mode also quits on two quick presses.": "Läget Håll ned avslutar också vid två snabba tryck.",
+    "Hold {shortcut} or press twice to quit": "Håll ned {shortcut} eller tryck två gånger för att avsluta",
+    "Preferences": "Inställningar",
+    "Press {shortcut} again to quit": "Tryck på {shortcut} igen för att avsluta",
+    "Quit shortcut behavior": "Beteende för kortkommandot för att avsluta",
+    "No subtasks were dispatched before cancellation.": "Inga deluppgifter skickades före avbrottet.",
+    "The task was cancelled before a deliverable was saved.": "Uppgiften avbröts innan resultatet sparades."
   }
 }

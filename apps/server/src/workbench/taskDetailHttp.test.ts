@@ -38,6 +38,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as TaskDetail from "./TaskDetail.ts";
 import * as TaskDetailThreads from "./TaskDetailThreads.ts";
+import * as DispatchStore from "./WorkbenchDispatchStore.ts";
 import { layer } from "./taskDetailHttp.ts";
 
 const credential = "internal-task-adapter-test-credential";
@@ -154,34 +155,29 @@ it.effect(
           },
         });
         const readTargets: TaskDetailThreads.TaskThreadTarget[] = [];
-        const currentRun = (yield* workflows.get("run-025")).run;
+        const dispatch = yield* DispatchStore.WorkbenchDispatchStore.pipe(
+          Effect.provide(DispatchStore.layer.pipe(Layer.provide(layerKeyValues))),
+        );
         for (const mode of [
-          "step-update",
-          "mixed-update",
-          "question",
+          "own-run",
+          "other-run",
           "late-thread",
           "known-thread",
           "hidden-thread",
         ] as const) {
-          let storedReads = 0;
-          const update = {
-            _tag: "changed" as const,
-            runs: mode === "mixed-update" ? [{ ...currentRun, runId: "another-run" }] : [],
-            removed: [],
-            closed: [],
-            questions:
-              mode === "question"
-                ? [
-                    {
-                      runId: "run-025",
-                      name: "review",
-                      request: {},
-                      askedAt: "2026-11-29T00:00:00Z",
-                      thread: null,
-                    },
-                  ]
-                : [],
-          };
+          let detailReads = 0;
+          const runChanges =
+            mode === "late-thread"
+              ? Stream.fromEffect(
+                  store
+                    .stepThread("run-025", "step/draft", "late-thread", null, "turn-2")
+                    .pipe(Effect.as("run-025")),
+                )
+              : mode === "own-run"
+                ? Stream.make("run-025")
+                : mode === "other-run"
+                  ? Stream.make("another-run")
+                  : Stream.empty;
           const events = yield* Effect.flatMap(TaskDetail.TaskDetail, (service) =>
             Stream.runCollect(service.watch("project-a", "task-025")),
           ).pipe(
@@ -192,24 +188,19 @@ it.effect(
                     Layer.succeed(WorkflowStore.WorkflowStore, store),
                     Layer.succeed(Workflows.Workflows, {
                       ...workflows,
-                      stored: (prefix) =>
-                        workflows.stored(prefix).pipe(
+                      get: (runId) =>
+                        workflows.get(runId).pipe(
                           Effect.tap(() =>
                             Effect.sync(() => {
-                              storedReads += 1;
+                              detailReads += 1;
                             }),
                           ),
                         ),
-                      watch:
-                        mode === "late-thread"
-                          ? Stream.fromEffect(
-                              store
-                                .stepThread("run-025", "step/draft", "late-thread", null, "turn-2")
-                                .pipe(Effect.as(update)),
-                            )
-                          : mode === "step-update" || mode === "mixed-update" || mode === "question"
-                            ? Stream.make(update)
-                            : Stream.empty,
+                      runChanges: Stream.concat(Stream.make(null), runChanges),
+                    }),
+                    Layer.succeed(DispatchStore.WorkbenchDispatchStore, {
+                      ...dispatch,
+                      subscribe: Effect.succeed(Stream.empty),
                     }),
                     Layer.succeed(TaskDetailThreads.TaskDetailThreads, {
                       history: () => Effect.die("watch must not read messages"),
@@ -227,8 +218,10 @@ it.effect(
               ),
             ),
           );
-          expect(events).toEqual(mode === "hidden-thread" ? ["resync"] : ["resync", "resync"]);
-          expect(storedReads).toBe(mode === "hidden-thread" || mode === "known-thread" ? 1 : 2);
+          expect(events).toEqual(
+            mode === "hidden-thread" || mode === "other-run" ? ["resync"] : ["resync", "resync"],
+          );
+          expect(detailReads).toBe(mode === "own-run" || mode === "late-thread" ? 3 : 2);
           yield* store.stepThread("run-025", "step/draft", "thread-draft", null, "turn-1");
         }
         const web = yield* Effect.acquireRelease(
@@ -242,6 +235,7 @@ it.effect(
                 layer.pipe(
                   Layer.provide(TaskDetail.layer),
                   Layer.provide(Layer.succeed(Workflows.Workflows, workflows)),
+                  Layer.provide(Layer.succeed(DispatchStore.WorkbenchDispatchStore, dispatch)),
                   Layer.provide(Layer.succeed(WorkflowStore.WorkflowStore, store)),
                   Layer.provide(
                     Layer.succeed(TaskDetailThreads.TaskDetailThreads, {

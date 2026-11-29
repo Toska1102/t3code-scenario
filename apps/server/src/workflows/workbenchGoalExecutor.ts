@@ -18,6 +18,10 @@ export const makeWorkbenchGoalExecutor = (execution: GoalExecution["Service"]) =
       version: GOAL_EXECUTOR_VERSION,
       payload: WorkbenchGoalRunPayload,
       returns: Schema.Void,
+      onEnd: (payload, end) =>
+        end.outcome === "cancelled"
+          ? execution.cancel(payload.taskId, payload.key, end.id)
+          : Effect.void,
     },
     (payload, run) =>
       Effect.gen(function* () {
@@ -33,7 +37,7 @@ export const makeWorkbenchGoalExecutor = (execution: GoalExecution["Service"]) =
                 Effect.provideContext(context),
               ),
           );
-          if (outcome.status === "completed") return;
+          if (outcome.status === "completed" || outcome.status === "cancelled") return;
           yield* ask(`goal-control/${cycle}`, {
             title: outcome.message,
             choices: ["continue"],

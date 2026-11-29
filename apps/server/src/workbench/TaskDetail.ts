@@ -21,6 +21,7 @@ import * as TaskDetailThreads from "./TaskDetailThreads.ts";
 import { agentTrailAvailability } from "./agentTrailAvailability.ts";
 
 import { ManualRootConversation } from "./ManualRootConversation.ts";
+import { WorkbenchDispatchStore } from "./WorkbenchDispatchStore.ts";
 
 export class TaskDetailError extends Schema.TaggedError<TaskDetailError>()("TaskDetailError", {
   status: Schema.Number,
@@ -122,6 +123,7 @@ const make = Effect.gen(function* () {
   const workflows = yield* Workflows.Workflows;
   const store = yield* WorkflowStore.WorkflowStore;
   const threads = yield* TaskDetailThreads.TaskDetailThreads;
+  const dispatch = yield* WorkbenchDispatchStore;
   const root = yield* Effect.serviceOption(ManualRootConversation);
   const rootChanges: Stream.Stream<string> = root.pipe(
     Option.match({ onNone: () => Stream.empty, onSome: (value) => value.changes }),
@@ -356,14 +358,20 @@ const make = Effect.gen(function* () {
         !record.snapshot.steps.some((step) => step.id === scope.stepId))
     )
       return yield* missing();
+    return yield* linkedTargets(record, scope.stepId);
+  });
+  const linkedTargets = Effect.fn("TaskDetail.linkedTargets")(function* (
+    record: WorkbenchTask,
+    stepId: string | null,
+  ) {
     const detail = yield* runtime(record);
     return record.snapshot.steps.flatMap((step) => {
-      if (scope.kind !== "observer" && step.id !== scope.stepId) return [];
+      if (stepId !== null && step.id !== stepId) return [];
       const actual = latestAttempt(detail?.steps, `step/${step.id}`, "agent");
       if (!actual || actual.threadId === null) return [];
       return [
         {
-          projectId: record.snapshot.runtimeProjectId ?? projectId,
+          projectId: record.snapshot.runtimeProjectId ?? record.projectId,
           threadId: actual.threadId,
           environmentId: actual.environmentId,
         },
@@ -457,15 +465,25 @@ const make = Effect.gen(function* () {
     watch: (projectId, taskId) =>
       Stream.unwrap(
         Effect.gen(function* () {
-          const scope = { projectId, taskId, kind: "observer" as const, stepId: null };
-          let linked = yield* targets(projectId, scope);
-          const runs = workflows.watch.pipe(
-            Stream.tap(() =>
-              targets(projectId, scope).pipe(
-                Effect.map((current) => {
-                  linked = current;
-                }),
-              ),
+          const taskChanges = yield* dispatch.subscribe;
+          let record = yield* task(projectId, taskId);
+          let linked = yield* linkedTargets(record, null);
+          const events = Stream.merge(
+            workflows.runChanges.pipe(
+              Stream.filter((runId) => runId === null || runId === record.runId),
+            ),
+            taskChanges.pipe(
+              Stream.filter((changedTaskId) => changedTaskId === taskId),
+              Stream.map(() => null),
+            ),
+          );
+          const execution = events.pipe(
+            Stream.mapEffect(
+              Effect.fnUntraced(function* (runId) {
+                if (runId === null) record = yield* task(projectId, taskId);
+                linked = yield* linkedTargets(record, null);
+                return "resync";
+              }),
             ),
           );
           const chat = threads.changes.pipe(
@@ -473,17 +491,13 @@ const make = Effect.gen(function* () {
               linked.some((target) => target.environmentId === null && target.threadId === id),
             ),
             Stream.mapError(unavailable),
+            Stream.map(() => "resync"),
           );
-          return Stream.concat(
-            Stream.make("resync"),
-            Stream.merge(
-              Stream.merge(runs, chat).pipe(Stream.map(() => "resync")),
-              rootChanges.pipe(
-                Stream.filter((changedTaskId) => changedTaskId === taskId),
-                Stream.map(() => "resync"),
-              ),
-            ),
+          const root = rootChanges.pipe(
+            Stream.filter((changedTaskId) => changedTaskId === taskId),
+            Stream.map(() => "resync"),
           );
+          return Stream.merge(execution, Stream.merge(chat, root));
         }),
       ),
   });

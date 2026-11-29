@@ -41,7 +41,7 @@ export const layerTasks = Layer.effect(
                   status:
                     goal.status === "completed"
                       ? ("completed" as const)
-                      : goal.status === "failed"
+                      : goal.status === "failed" || goal.status === "cancelled"
                         ? ("failed" as const)
                         : ("launched" as const),
                 })),

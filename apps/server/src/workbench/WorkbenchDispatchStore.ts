@@ -6,7 +6,10 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import { KeyValues } from "../workflows/stepServices.ts";
@@ -65,6 +68,7 @@ export class WorkbenchDispatchStore extends Context.Service<
     readonly intent: (dispatchKey: string) => Effect.Effect<LaunchIntent | undefined>;
     /** Tasks launched but not settled, for recovery after a restart. */
     readonly unsettled: Effect.Effect<ReadonlyArray<WorkbenchTask>>;
+    readonly subscribe: Effect.Effect<Stream.Stream<string>, never, Scope.Scope>;
     /**
      * Settle a launched task from how its run ended. Completing saves the formal result and
      * completes the task as one transaction; a task already settled is left as it is.
@@ -94,6 +98,7 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const keyValues = yield* KeyValues;
     const random = yield* SecureRandom.SecureRandom;
+    const changes = yield* PubSub.unbounded<string>();
     const now = Effect.map(DateTime.now, DateTime.formatIso);
 
     const readTask = (taskId: string): Effect.Effect<WorkbenchTask | undefined> =>
@@ -175,23 +180,30 @@ export const layer = Layer.effect(
           text === undefined ? undefined : decodeResult(text),
         ),
       ),
+      subscribe: Effect.map(PubSub.subscribe(changes), Stream.fromSubscription),
       markLaunched: Effect.fn("WorkbenchDispatchStore.markLaunched")((dispatchKey, runId) =>
-        keyValues.transaction(
-          Effect.gen(function* () {
-            const id = yield* taskIdOf(dispatchKey);
-            if (id === undefined) {
-              return yield* new WorkbenchTaskNotFound({ taskId: dispatchKey });
-            }
-            const task = yield* readTask(id);
-            if (task === undefined) return yield* new WorkbenchTaskNotFound({ taskId: id });
-            if (task.runId !== undefined) return;
-            const at = yield* now;
-            yield* writeTask(
-              new WorkbenchTask({ ...task, status: "launched", runId, updatedAt: at }),
-            );
-            yield* keyValues.delete(`${INTENT_PREFIX}${dispatchKey}`);
-          }),
-        ),
+        keyValues
+          .transaction(
+            Effect.gen(function* () {
+              const id = yield* taskIdOf(dispatchKey);
+              if (id === undefined) {
+                return yield* new WorkbenchTaskNotFound({ taskId: dispatchKey });
+              }
+              const task = yield* readTask(id);
+              if (task === undefined) return yield* new WorkbenchTaskNotFound({ taskId: id });
+              if (task.runId !== undefined) return;
+              const at = yield* now;
+              yield* writeTask(
+                new WorkbenchTask({ ...task, status: "launched", runId, updatedAt: at }),
+              );
+              yield* keyValues.delete(`${INTENT_PREFIX}${dispatchKey}`);
+              return id;
+            }),
+          )
+          .pipe(
+            Effect.tap((id) => (id === undefined ? Effect.void : PubSub.publish(changes, id))),
+            Effect.asVoid,
+          ),
       ),
       intents: Effect.map(keyValues.list(INTENT_PREFIX), (rows) =>
         rows.map((row) => decodeIntent(row.valueJson)),
@@ -205,40 +217,48 @@ export const layer = Layer.effect(
         rows.map((row) => decodeTask(row.valueJson)).filter((task) => task.status === "launched"),
       ),
       settle: Effect.fn("WorkbenchDispatchStore.settle")((taskId, settlement) =>
-        keyValues.transaction(
-          Effect.gen(function* () {
-            const task = yield* readTask(taskId);
-            if (task === undefined) {
-              return yield* new WorkbenchTaskNotFound({ taskId });
-            }
-            if (task.status === "completed" || task.status === "failed") return;
-            const at = yield* now;
-            if (settlement.kind === "completed") {
-              yield* keyValues.set(
-                `workbench/result/${taskId}`,
-                encodeResult(
-                  new FormalResult({
-                    resultId: resultIdOf(taskId),
-                    taskId,
-                    summary: settlement.result.summary,
-                    text: settlement.result.text,
-                    savedAt: at,
-                  }),
-                ),
+        keyValues
+          .transaction(
+            Effect.gen(function* () {
+              const task = yield* readTask(taskId);
+              if (task === undefined) {
+                return yield* new WorkbenchTaskNotFound({ taskId });
+              }
+              if (task.status === "completed" || task.status === "failed") return;
+              const at = yield* now;
+              if (settlement.kind === "completed") {
+                yield* keyValues.set(
+                  `workbench/result/${taskId}`,
+                  encodeResult(
+                    new FormalResult({
+                      resultId: resultIdOf(taskId),
+                      taskId,
+                      summary: settlement.result.summary,
+                      text: settlement.result.text,
+                      savedAt: at,
+                    }),
+                  ),
+                );
+                yield* writeTask(
+                  new WorkbenchTask({ ...task, status: "completed", updatedAt: at }),
+                );
+                return true;
+              }
+              yield* writeTask(
+                new WorkbenchTask({
+                  ...task,
+                  status: "failed",
+                  failureReason: settlement.reason,
+                  updatedAt: at,
+                }),
               );
-              yield* writeTask(new WorkbenchTask({ ...task, status: "completed", updatedAt: at }));
-              return;
-            }
-            yield* writeTask(
-              new WorkbenchTask({
-                ...task,
-                status: "failed",
-                failureReason: settlement.reason,
-                updatedAt: at,
-              }),
-            );
-          }),
-        ),
+              return true;
+            }),
+          )
+          .pipe(
+            Effect.tap((changed) => (changed ? PubSub.publish(changes, taskId) : Effect.void)),
+            Effect.asVoid,
+          ),
       ),
     });
   }),

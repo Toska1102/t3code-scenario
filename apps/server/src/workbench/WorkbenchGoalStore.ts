@@ -343,7 +343,11 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
       return (
         database
           .prepare(
-            "SELECT task_id FROM workbench_goals WHERE json_extract(snapshot, '$.status') NOT IN ('completed', 'failed', 'waiting_input') OR EXISTS (SELECT 1 FROM json_each(json_extract(snapshot, '$.messages')) WHERE json_extract(value, '$.handled') = 0)",
+            `SELECT task_id FROM workbench_goals
+             WHERE json_extract(snapshot, '$.status') != 'cancelled'
+               AND (json_extract(snapshot, '$.status') NOT IN ('completed', 'failed', 'waiting_input')
+                 OR EXISTS (SELECT 1 FROM json_each(json_extract(snapshot, '$.messages'))
+                            WHERE json_extract(value, '$.handled') = 0))`,
           )
           .all() as Array<{ task_id: string }>
       ).map((row) => row.task_id);
@@ -391,6 +395,7 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
     complete(taskId: string, text: string, actorId: string) {
       return transaction(() => {
         const state = get(taskId);
+        if (state.status === "cancelled") return state;
         const proposed = { id: `goal-result-${taskId}`, text };
         database
           .prepare(

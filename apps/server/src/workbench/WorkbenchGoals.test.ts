@@ -1520,6 +1520,144 @@ it.effect("pins an immutable business plan and a real versioned T3 executor run"
   }),
 );
 
+it.effect.each(["starting", "plan", "leaves"] as const)(
+  "cancels native turns during %s and keeps the task terminal after restart",
+  (stage) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped();
+      const filename = path.join(directory, "workbench.sqlite");
+      const ready = yield* Deferred.make<string>();
+      const releaseStart = yield* Deferred.make<void>();
+      const stoppedAtStart = yield* Deferred.make<void>();
+      const blocked = new Map<string, Deferred.Deferred<void>>();
+      const interrupted: Array<Parameters<WorkflowAgents["Service"]["interrupt"]>[0]> = [];
+      const agents = scriptedAgents(() =>
+        Effect.succeed({
+          message: "Plan",
+          needsInput: false,
+          steps: [plannedStep("draft"), plannedStep("research")],
+        }),
+      );
+      const service = WorkflowAgents.of({
+        ...agents.service,
+        start: (input) =>
+          stage === "starting"
+            ? Deferred.succeed(ready, input.origin.runId).pipe(
+                Effect.andThen(Deferred.await(releaseStart)),
+                Effect.andThen(agents.service.start(input)),
+              )
+            : agents.service.start(input),
+        result: (turn) => {
+          if (stage === "starting")
+            return Deferred.await(stoppedAtStart).pipe(
+              Effect.as({ ending: "stopped", detail: "Cancelled", reply: "" } as const),
+            );
+          if (stage === "leaves" && turn.threadId === "thread-plan")
+            return agents.service.result(turn);
+          return Effect.gen(function* () {
+            const stopped = yield* Deferred.make<void>();
+            blocked.set(turn.turnId, stopped);
+            if (blocked.size === (stage === "plan" ? 1 : 2)) {
+              yield* Deferred.succeed(ready, agents.calls[0]!.origin.runId);
+            }
+            yield* Deferred.await(stopped);
+            return { ending: "stopped", detail: "Cancelled", reply: "" } as const;
+          });
+        },
+        interrupt: (target) =>
+          Effect.gen(function* () {
+            interrupted.push(target);
+            if (stage === "starting") yield* Deferred.succeed(stoppedAtStart, undefined);
+            const stopped = blocked.get(target.turnId!);
+            if (stopped) yield* Deferred.succeed(stopped, undefined);
+            return "stopped" as const;
+          }),
+      });
+      const submit = { goal: "Report", requestId: `cancel-${stage}` };
+      const db = database(filename);
+      const cancelled = yield* withGoals(
+        db,
+        service,
+        Effect.gen(function* () {
+          const goals = yield* WorkbenchGoals;
+          const workflows = yield* Workflows.Workflows;
+          const { taskId } = yield* goals.submit("project-1", "admin", submit);
+          const runId = yield* Deferred.await(ready);
+          if (stage === "starting") {
+            const cancelling = yield* Effect.forkChild(workflows.cancel(runId));
+            yield* workflows.waitFor(runId, (run) => run.status === "cancelled");
+            yield* Deferred.succeed(releaseStart, undefined);
+            yield* Fiber.join(cancelling);
+          } else {
+            yield* workflows.cancel(runId);
+          }
+          expect(interrupted.map(({ threadId }) => threadId).sort()).toEqual(
+            stage === "leaves" ? ["thread-draft", "thread-research"] : ["thread-plan"],
+          );
+          expect(new Set(interrupted.map(({ turnId }) => turnId))).toEqual(
+            stage === "starting" ? new Set([agents.calls[0]?.key]) : new Set(blocked.keys()),
+          );
+          yield* goals.awaitIdle(taskId);
+          expect(yield* workflows.get(runId)).toMatchObject({ run: { status: "cancelled" } });
+          expect(yield* goals.get("project-1", taskId)).toMatchObject({
+            status: "cancelled",
+            result: null,
+            execution: { runId },
+            steps:
+              stage === "leaves"
+                ? [
+                    expect.objectContaining({ id: "draft", status: "cancelled" }),
+                    expect.objectContaining({ id: "research", status: "cancelled" }),
+                  ]
+                : [],
+          });
+          return { taskId, runId, calls: agents.calls.length };
+        }).pipe(
+          Effect.ensuring(
+            Effect.gen(function* () {
+              yield* Deferred.succeed(releaseStart, undefined);
+              yield* Deferred.succeed(stoppedAtStart, undefined);
+              yield* Effect.forEach(blocked.values(), (stop) => Deferred.succeed(stop, undefined), {
+                discard: true,
+              });
+            }),
+          ),
+        ),
+      ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+      const reopened = new NodeSqlite.DatabaseSync(filename);
+      yield* withGoals(
+        reopened,
+        service,
+        Effect.gen(function* () {
+          const goals = yield* WorkbenchGoals;
+          const workflows = yield* Workflows.Workflows;
+          yield* goals.awaitIdle(cancelled.taskId);
+          expect(yield* goals.submit("project-1", "admin", submit)).toEqual({
+            taskId: cancelled.taskId,
+          });
+          yield* goals.awaitIdle(cancelled.taskId);
+          expect(yield* goals.get("project-1", cancelled.taskId)).toMatchObject({
+            status: "cancelled",
+            execution: { runId: cancelled.runId },
+            result: null,
+          });
+          expect(
+            yield* goals
+              .message("project-1", cancelled.taskId, "admin", {
+                text: "Continue",
+                requestId: "after-cancellation",
+              })
+              .pipe(Effect.flip),
+          ).toMatchObject({ status: 409, code: "goal_cancelled" });
+          expect(agents.calls).toHaveLength(cancelled.calls);
+          expect((yield* workflows.list()).map(({ runId }) => runId)).toEqual([cancelled.runId]);
+        }),
+      ).pipe(Effect.ensuring(Effect.sync(() => reopened.close())));
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("rejects unpinned, forged and mismatched executor starts", () =>
   Effect.gen(function* () {
     const db = database();

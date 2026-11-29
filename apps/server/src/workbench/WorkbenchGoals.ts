@@ -64,6 +64,7 @@ const make = Effect.gen(function* () {
       do {
         dirty.delete(taskId);
         const state = yield* execution.state(taskId);
+        if (state.status === "cancelled") return;
         if (state.result && !state.messages.some((message) => !message.handled)) return;
         const intent = yield* execution.prepareRun(taskId);
         const { runId } = yield* workflows.start(intent.name, intent.payload, {
@@ -71,28 +72,16 @@ const make = Effect.gen(function* () {
           version: intent.version,
         });
         yield* execution.attachRun(taskId, intent.payload.key, runId);
-        const current = (yield* workflows.get(runId)).run;
-        if (current.retired)
-          return yield* execution.fail(
-            taskId,
-            "The exact pinned executor is no longer registered. Restore that version before resuming.",
-          );
-        const settled = yield* workflows.waitFor(
+        const wait = workflows.waitFor(
           runId,
           (run) => run.status === "waiting" || run.status === "paused" || run.endedAt !== null,
         );
-        if (settled.retired)
-          return yield* execution.fail(
-            taskId,
-            "The exact pinned executor is no longer registered. Restore that version before resuming.",
-          );
-        if (settled.status === "paused") {
+        let settled = (yield* workflows.get(runId)).run;
+        if (!settled.retired) settled = yield* wait;
+        if (settled.status === "paused" && !settled.retired) {
           yield* workflows.resume(runId);
-          yield* workflows.waitFor(
-            runId,
-            (run) => run.status === "waiting" || run.status === "paused" || run.endedAt !== null,
-          );
-        } else if (settled.endedAt === null) {
+          settled = yield* wait;
+        } else if (settled.endedAt === null && !settled.retired) {
           const question = (yield* workflows.questions).find(
             (entry) => entry.runId === runId && entry.name.startsWith("goal-control/"),
           );
@@ -105,7 +94,7 @@ const make = Effect.gen(function* () {
                 { choice: "continue" },
                 { label: state.actor },
               );
-              yield* workflows.waitFor(
+              settled = yield* workflows.waitFor(
                 runId,
                 (run) =>
                   (run.status === "waiting" && run.detail !== question.name) ||
@@ -115,6 +104,13 @@ const make = Effect.gen(function* () {
             }
           }
         }
+        if (settled.status === "cancelled")
+          return yield* execution.cancel(taskId, intent.payload.key, runId);
+        if (settled.retired)
+          return yield* execution.fail(
+            taskId,
+            "The exact pinned executor is no longer registered. Restore that version before resuming.",
+          );
       } while (dirty.has(taskId));
     }).pipe(
       Effect.catch((error) => execution.fail(taskId, error.message).pipe(Effect.ignore)),
@@ -137,7 +133,11 @@ const make = Effect.gen(function* () {
     submit: Effect.fn("WorkbenchGoals.submit")(function* (projectId, actor, input, access) {
       const task = yield* execution.submit(projectId, actor, input, access);
       const state = yield* execution.state(task.taskId);
-      if (state.status !== "completed" && state.status !== "waiting_input")
+      if (
+        state.status !== "completed" &&
+        state.status !== "waiting_input" &&
+        state.status !== "cancelled"
+      )
         yield* wake(task.taskId);
       return task;
     }),

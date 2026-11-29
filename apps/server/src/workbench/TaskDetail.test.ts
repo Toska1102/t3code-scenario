@@ -6,6 +6,7 @@ import type { WorkbenchTask } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
 import Migration from "../persistence/Migrations/110_Workflows.ts";
@@ -19,13 +20,15 @@ import * as WorkflowStore from "../workflows/WorkflowStore.ts";
 import { KeyValues, layerKeyValues } from "../workflows/stepServices.ts";
 import * as TaskDetail from "./TaskDetail.ts";
 import * as TaskDetailThreads from "./TaskDetailThreads.ts";
+import * as DispatchStore from "./WorkbenchDispatchStore.ts";
+import { ExecutorOutcome } from "./WorkbenchSchema.ts";
 
 const testLayer = Layer.mergeAll(
   NodeSqliteClient.layer({ filename: ":memory:" }),
   NodeCrypto.layer,
 ).pipe(Layer.provideMerge(NodeServices.layer));
 
-const setup = (snapshot: Partial<WorkbenchTask["snapshot"]> = {}) =>
+const setup = (snapshot: Partial<WorkbenchTask["snapshot"]> = {}, launched = true) =>
   Effect.gen(function* () {
     yield* Migration;
     yield* SkippedMigration;
@@ -59,8 +62,8 @@ const setup = (snapshot: Partial<WorkbenchTask["snapshot"]> = {}) =>
         executorName: "workbench-executor",
         executorVersion: 1,
         input: { title: "Revised task" },
-        status: "launched",
-        runId: "run-task",
+        status: launched ? "launched" : "registered",
+        ...(launched ? { runId: "run-task" } : {}),
         createdAt: "2026-11-29T00:00:00Z",
         updatedAt: "2026-11-29T00:00:00Z",
         snapshot: {
@@ -83,8 +86,13 @@ const setup = (snapshot: Partial<WorkbenchTask["snapshot"]> = {}) =>
         },
       }),
     );
+    yield* keys.set("workbench/by-key/dispatch-task", "task");
+    const dispatch = yield* DispatchStore.WorkbenchDispatchStore.pipe(
+      Effect.provide(DispatchStore.layer.pipe(Layer.provide(layerKeyValues))),
+    );
     const detail = yield* TaskDetail.TaskDetail.pipe(
       Effect.provide(TaskDetail.layer),
+      Effect.provideService(DispatchStore.WorkbenchDispatchStore, dispatch),
       Effect.provide(engine),
       Effect.provideService(
         TaskDetailThreads.TaskDetailThreads,
@@ -108,8 +116,36 @@ const setup = (snapshot: Partial<WorkbenchTask["snapshot"]> = {}) =>
         }),
       ),
     );
-    return { detail, store };
+    return { detail, store, dispatch };
   });
+
+it.effect("observes a task's launch binding and final result on an already-open stream", () =>
+  Effect.gen(function* () {
+    const { detail, store, dispatch } = yield* setup({}, false);
+    const updates = yield* Queue.unbounded<string>();
+    yield* detail.watch("project", "task").pipe(
+      Stream.runForEach((event) => Queue.offer(updates, event)),
+      Effect.forkScoped,
+    );
+    expect(yield* Queue.take(updates)).toBe("resync");
+    yield* dispatch.markLaunched("dispatch-task", "run-task");
+    expect(yield* Queue.take(updates)).toBe("resync");
+    yield* store.stepStarted("run-task", "step/draft", "agent");
+    expect(yield* Queue.take(updates)).toBe("resync");
+    expect(yield* detail.snapshot("project", "task")).toMatchObject({
+      graph: { steps: [expect.objectContaining({ status: "running" }), expect.anything()] },
+    });
+    yield* store.runEnded("run-task", "completed", null, null);
+    expect(yield* Queue.take(updates)).toBe("resync");
+    expect(yield* detail.snapshot("project", "task")).toMatchObject({ status: "pending-delivery" });
+    yield* dispatch.settle("task", {
+      kind: "completed",
+      result: new ExecutorOutcome({ summary: "Draft", text: "Saved result" }),
+    });
+    expect(yield* Queue.take(updates)).toBe("resync");
+    expect(yield* detail.snapshot("project", "task")).toMatchObject({ status: "done" });
+  }).pipe(Effect.provide(testLayer)),
+);
 
 it.effect("projects the latest step attempt without replacing untouched steps", () =>
   Effect.gen(function* () {
