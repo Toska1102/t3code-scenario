@@ -12,7 +12,7 @@ import {
 } from "@tanstack/react-router";
 import { msg, T, useGT, Var } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
@@ -53,6 +53,7 @@ import { configureClientTracing } from "../observability/clientTracing";
 import { resolveInitialServerAuthGateState } from "../environments/primary";
 import { GUEST_PAGE_PATH } from "../guestPage";
 import { hasHostedPairingRequest, isHostedStaticApp } from "../hostedPairing";
+import { shouldShowHostedWorkbench } from "../hostedWorkbench.logic";
 import { useHostedPromptLinkLanding } from "../components/promptLinks/HostedPromptLinkLanding";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { useAtomValue } from "@effect/atom-react";
@@ -62,6 +63,8 @@ import { readProject } from "../state/entities";
 import { getDesktopSnapShotBridge } from "../lib/desktopSnapShot";
 import { isChunkLoadError } from "../lib/chunkReloadGuard";
 import { shouldResumeSnapShotSetupOnStartup } from "../lib/snapShotSetupResume";
+
+const HostedWorkbench = lazy(() => import("../HostedWorkbench"));
 
 export const Route = createRootRoute({
   beforeLoad: async ({ location }) => {
@@ -181,6 +184,14 @@ function RootRouteBranch() {
   const isWelcome = pathname === "/welcome";
   if (authGateState.status !== "authenticated" && authGateState.status !== "hosted-static") {
     return <Outlet />;
+  }
+
+  if (shouldShowHostedWorkbench(authGateState.status, pathname)) {
+    return (
+      <Suspense fallback={null}>
+        <HostedWorkbench />
+      </Suspense>
+    );
   }
 
   // Settings can reopen /welcome mid-session, so it mounts everything the app does except the

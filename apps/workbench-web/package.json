@@ -3,6 +3,9 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "exports": {
+    "./embedded": "./src/EmbeddedWorkbench.tsx"
+  },
   "scripts": {
     "dev": "vp dev",
     "dev:built": "vp build --watch",

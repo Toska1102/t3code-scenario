@@ -3,6 +3,11 @@
 @import "tailwindcss/utilities.css" layer(utilities);
 @source "./";
 
+body {
+  margin: 0;
+  background: #0a0f1a;
+}
+
 @theme {
   --color-foreground: #f3f4f7;
   --color-muted-foreground: #9aa8bc;

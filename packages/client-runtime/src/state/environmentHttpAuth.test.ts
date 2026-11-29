@@ -43,6 +43,7 @@ import { fetchEnvironmentBoundedThreadSnapshot } from "./boundedThreadSnapshotHt
 import * as BoundedThreadSnapshotHttp from "./boundedThreadSnapshotHttp.ts";
 import { fetchEnvironmentThreadHistoryPage } from "./threadHistoryHttp.ts";
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";
+import { fetchAuthenticatedEnvironment } from "./environmentHttpAuth.ts";
 
 const encodeBoundedSnapshot = Schema.encodeSync(OrchestrationV2ThreadBoundedSnapshot);
 const encodeThreadTranscript = Schema.encodeSync(OrchestrationV2ThreadTranscript);
@@ -170,6 +171,7 @@ function makeHarness(reply: (requestNumber: number) => Response | Promise<Respon
     authorizations,
     proofs,
     remoteAuthorization,
+    fetchFn,
     input: {
       prepared: PREPARED,
       signer: Option.some(signer),
@@ -178,6 +180,86 @@ function makeHarness(reply: (requestNumber: number) => Response | Promise<Respon
     httpLayer: RpcHttp.layerRemoteHttpClient(fetchFn),
   };
 }
+
+describe("hosted workbench HTTP", () => {
+  it.effect("signs the actual remote workbench URL and renews rejected DPoP authorization", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness((attempt) =>
+        attempt === 1 ? credentialRejectedResponse() : Response.json({ teams: [] }),
+      );
+      const response = yield* fetchAuthenticatedEnvironment({
+        ...harness.input,
+        path: "/api/workbench/teams?archived=false",
+        fetch: harness.fetchFn,
+        init: { method: "POST", headers: { "content-type": "application/json" }, body: "{}" },
+      });
+      expect(response.status).toBe(200);
+      expect(harness.calls.map((call) => call.url)).toEqual([
+        `${CURRENT_ORIGIN}/api/workbench/teams?archived=false`,
+        `${RENEWED_ORIGIN}/api/workbench/teams?archived=false`,
+      ]);
+      expect(harness.proofs.map((proof) => proof.url)).toEqual(
+        harness.calls.map((call) => call.url),
+      );
+      expect(harness.calls[1]?.init).toMatchObject({
+        method: "POST",
+        body: "{}",
+        credentials: "omit",
+        redirect: "error",
+      });
+      expect(new Headers(harness.calls[1]?.init.headers).get("authorization")).toBe(
+        "DPoP renewed-token",
+      );
+      expect(new Headers(harness.calls[1]?.init.headers).get("content-type")).toBe(
+        "application/json",
+      );
+    }),
+  );
+
+  it.effect("rejects paths that escape the selected backend before signing or sending", () =>
+    Effect.gen(function* () {
+      for (const path of [
+        "https://untrusted.test/api/workbench/teams",
+        "//untrusted.test/api",
+        "/\\untrusted.test/api",
+      ]) {
+        const harness = makeHarness(() => Response.json({}));
+        const result = yield* fetchAuthenticatedEnvironment({
+          ...harness.input,
+          path,
+          fetch: harness.fetchFn,
+        }).pipe(Effect.exit);
+        expect(Exit.isFailure(result)).toBe(true);
+        expect(harness.calls).toEqual([]);
+        expect(harness.proofs).toEqual([]);
+      }
+    }),
+  );
+
+  it.effect("preserves cookie and bearer sessions without inventing reviewer identities", () =>
+    Effect.gen(function* () {
+      for (const authorization of [null, { _tag: "Bearer" as const, token: "paired-browser" }]) {
+        const harness = makeHarness(() =>
+          Response.json({ authenticated: true, sessionId: "private-session-1" }),
+        );
+        const response = yield* fetchAuthenticatedEnvironment({
+          ...harness.input,
+          prepared: { ...PREPARED, httpAuthorization: authorization },
+          path: "/api/auth/session",
+          fetch: harness.fetchFn,
+        });
+        expect(yield* Effect.promise(() => response.json())).toEqual({
+          authenticated: true,
+          sessionId: "private-session-1",
+        });
+        expect(harness.calls[0]?.init.credentials).toBe(authorization ? "omit" : "include");
+        expect(new Headers(harness.calls[0]?.init.headers).get("authorization")).toBe(
+          authorization ? "Bearer paired-browser" : null,
+        );
+      }
+    }),
+  );
+});
 
 // Resolves "settled" instead of hanging when the load finishes without sending another request.
 function nextRequestOrSettled(requests: Queue.Queue<number>, load: Fiber.Fiber<unknown, unknown>) {

@@ -2,20 +2,22 @@ import { PRIMARY_LOCAL_ENVIRONMENT_ID, type DesktopBridge } from "@t3tools/contr
 
 declare global {
   interface Window {
-    desktopBridge?: Pick<
-      DesktopBridge,
-      | "getLocalEnvironmentBootstraps"
-      | "getLocalEnvironmentBearerToken"
-      | "getClientSettings"
-      | "setClientSettings"
-      | "onMenuAction"
-      | "onQuitShortcut"
-      | "getClientPlatform"
-    >;
+    desktopBridge?: DesktopBridge;
   }
 }
 
+let hostedTransport: typeof fetch | undefined;
+
+export function installWorkbenchTransport(transport: typeof fetch) {
+  const previous = hostedTransport;
+  hostedTransport = transport;
+  return () => {
+    if (hostedTransport === transport) hostedTransport = previous;
+  };
+}
+
 export const workbenchFetch: typeof fetch = async (input, options) => {
+  if (hostedTransport) return hostedTransport(input, options);
   const bridge = typeof window === "undefined" ? undefined : window.desktopBridge;
   if (!bridge || typeof input !== "string" || !input.startsWith("/") || input.startsWith("//")) {
     return fetch(input, options);

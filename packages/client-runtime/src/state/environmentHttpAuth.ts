@@ -143,6 +143,97 @@ export const executeConnectedEnvironmentHttpRequest = Effect.fn(
   });
 });
 
+export const fetchAuthenticatedEnvironment = Effect.fn(
+  "environmentHttpAuth.fetchAuthenticatedEnvironment",
+)(function* (input: {
+  readonly prepared: PreparedConnection;
+  readonly signer: Option.Option<ManagedRelay.ManagedRelayDpopSigner["Service"]>;
+  readonly remoteAuthorization?: Option.Option<
+    RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]
+  >;
+  readonly path: string;
+  readonly init?: RequestInit;
+  readonly fetch: typeof globalThis.fetch;
+}) {
+  const method = input.init?.method?.toUpperCase() ?? "GET";
+  if (!["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"].includes(method)) {
+    return yield* new RemoteEnvironmentAuthFetchError({
+      ...translatableMessage(msg("Could not authorize the environment request.")),
+      cause: method,
+    });
+  }
+  const url = (baseUrl: string) => {
+    const base = new URL(baseUrl);
+    const target = new URL(input.path, base);
+    if (
+      !input.path.startsWith("/") ||
+      input.path.startsWith("//") ||
+      target.origin !== base.origin
+    ) {
+      throw new Error("The request must stay on the selected environment.");
+    }
+    return target.href;
+  };
+  yield* Effect.try({
+    try: () => url(input.prepared.httpBaseUrl),
+    catch: (cause) =>
+      new RemoteEnvironmentAuthFetchError({
+        ...translatableMessage(msg("Could not authorize the environment request.")),
+        cause,
+      }),
+  });
+  return yield* executeAuthorizedRequest({
+    ...input,
+    method: method as HttpMethod.HttpMethod,
+    url,
+    timeoutMs: 30_000,
+    request: ({ requestUrl, headers, authorization }) =>
+      Effect.tryPromise({
+        try: (signal) => {
+          const requestHeaders = new Headers(input.init?.headers);
+          for (const [name, value] of Object.entries(headers)) {
+            if (value !== undefined) requestHeaders.set(name, value);
+          }
+          return input.fetch(requestUrl, {
+            ...input.init,
+            headers: requestHeaders,
+            credentials: authorization === null ? "include" : "omit",
+            redirect: "error",
+            signal: input.init?.signal ? AbortSignal.any([signal, input.init.signal]) : signal,
+          });
+        },
+        catch: (cause) =>
+          new RemoteEnvironmentAuthFetchError({
+            ...translatableMessage(msg("Could not authorize the environment request.")),
+            cause,
+          }),
+      }),
+    isUnauthorizedResponse: (response) => response.status === 401,
+  });
+});
+
+export const fetchConnectedEnvironment = Effect.fn("environmentHttpAuth.fetchConnectedEnvironment")(
+  function* (input: { readonly path: string; readonly init?: RequestInit }) {
+    const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+    const prepared = yield* SubscriptionRef.get(supervisor.prepared);
+    if (Option.isNone(prepared)) {
+      return yield* new RemoteEnvironmentAuthFetchError({
+        ...translatableMessage(msg("The environment is not connected.")),
+        cause: supervisor.target._tag,
+      });
+    }
+    return yield* fetchAuthenticatedEnvironment({
+      ...input,
+      prepared: prepared.value,
+      signer: yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner),
+      remoteAuthorization: yield* Effect.serviceOption(
+        RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
+      ),
+      fetch: globalThis.fetch,
+    });
+  },
+);
+
 const ENVIRONMENT_REQUEST_SPAN = "clientRuntime.state.executeAuthenticatedEnvironmentHttpRequest";
 
 const executeEnvironmentRequest = Effect.fnUntraced(function* <
@@ -181,9 +272,43 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
   RemoteEnvironmentRequestError,
   Effect.Services<ReturnType<typeof makeEnvironmentHttpApiGroupClient<Group>>> | R
 > {
+  return yield* executeAuthorizedRequest<
+    A,
+    E | Effect.Error<ReturnType<typeof makeEnvironmentHttpApiGroupClient<Group>>>,
+    R | Effect.Services<ReturnType<typeof makeEnvironmentHttpApiGroupClient<Group>>>
+  >({
+    ...input,
+    url: (baseUrl) => input.url(makeEnvironmentHttpApiUrlBuilder(baseUrl)[input.group]),
+    request: ({ httpBaseUrl, headers }) =>
+      makeEnvironmentHttpApiGroupClient(httpBaseUrl, input.group).pipe(
+        Effect.flatMap((client) => input.request({ client, headers })),
+      ),
+  });
+});
+
+const executeAuthorizedRequest = Effect.fnUntraced(function* <A, E, R>(input: {
+  readonly prepared: Pick<
+    PreparedConnection,
+    "environmentId" | "httpBaseUrl" | "httpAuthorization" | "target"
+  >;
+  readonly signer: Option.Option<ManagedRelay.ManagedRelayDpopSigner["Service"]>;
+  readonly remoteAuthorization?: Option.Option<
+    RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]
+  >;
+  readonly method: HttpMethod.HttpMethod;
+  readonly url: (httpBaseUrl: string) => string;
+  readonly timeoutMs: number;
+  readonly requestInit?: RequestInit;
+  readonly request: (input: {
+    readonly httpBaseUrl: string;
+    readonly requestUrl: string;
+    readonly headers: EnvironmentHttpAuthHeaders;
+    readonly authorization: PreparedHttpAuthorization | null;
+  }) => Effect.Effect<A, E, R>;
+  readonly isUnauthorizedResponse?: (response: NoInfer<A>) => boolean;
+}): Effect.fn.Return<A, RemoteEnvironmentRequestError, R> {
   let httpBaseUrl = input.prepared.httpBaseUrl;
-  const requestUrlFor = (baseUrl: string) =>
-    input.url(makeEnvironmentHttpApiUrlBuilder(baseUrl)[input.group]);
+  const requestUrlFor = input.url;
   return yield* Effect.gen(function* () {
     let rejectedAccessToken: string | undefined;
     for (;;) {
@@ -224,7 +349,6 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
       }
 
       const requestUrl = requestUrlFor(httpBaseUrl);
-      const client = yield* makeEnvironmentHttpApiGroupClient(httpBaseUrl, input.group);
       const headers = yield* buildEnvironmentAuthHeaders(
         authorization,
         input.method,
@@ -237,7 +361,7 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
         withEnvironmentRequestInit(
           authorization,
           input.requestInit,
-          input.request({ client, headers }),
+          input.request({ httpBaseUrl, requestUrl, headers, authorization }),
         ),
       ).pipe(Effect.result);
 
