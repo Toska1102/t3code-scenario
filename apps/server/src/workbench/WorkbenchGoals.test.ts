@@ -121,13 +121,22 @@ const scriptedAgents = (
 const withGoals = <Value, Error>(
   db: NodeSqlite.DatabaseSync,
   agents: WorkflowAgents["Service"],
-  test: Effect.Effect<Value, Error, WorkbenchGoals | Files.WorkbenchFiles | Scope.Scope | T3AgentDeltaFile.T3AgentDeltaFile | ServerSettings.ServerSettingsService>,
+  test: Effect.Effect<
+    Value,
+    Error,
+    | WorkbenchGoals
+    | Files.WorkbenchFiles
+    | Scope.Scope
+    | T3AgentDeltaFile.T3AgentDeltaFile
+    | ServerSettings.ServerSettingsService
+  >,
   storageRoot?: string | GoalProject["Service"]["resolve"],
 ) =>
   Effect.scoped(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const root = typeof storageRoot === "string" ? storageRoot : yield* fs.makeTempDirectoryScoped();
+      const root =
+        typeof storageRoot === "string" ? storageRoot : yield* fs.makeTempDirectoryScoped();
       const fileLayer = Files.layerAt({ storageRoot: root }).pipe(
         Layer.provide(layerTasks),
         Layer.provide(Layer.succeed(GoalDatabase, { database: db })),
@@ -148,7 +157,10 @@ const withGoals = <Value, Error>(
             Layer.provideMerge(fileLayer),
             Layer.provide(
               Layer.succeed(GoalProject, {
-                resolve: typeof storageRoot === "function" ? storageRoot : () => Effect.succeed(ProjectId.make("t3-project-1")),
+                resolve:
+                  typeof storageRoot === "function"
+                    ? storageRoot
+                    : () => Effect.succeed(ProjectId.make("t3-project-1")),
               }),
             ),
             Layer.provide(Layer.succeed(GoalDatabase, { database: db })),
@@ -729,6 +741,7 @@ it.effect(
               },
               node("draft", ["root"]),
               node("independent", ["root"]),
+              node("unblocked", ["root"]),
               reviewer,
             ],
           },
@@ -744,6 +757,7 @@ it.effect(
                   plannedStep("research"),
                   plannedStep("draft", ["research"]),
                   plannedStep("independent"),
+                  plannedStep("unblocked", ["independent"]),
                 ],
               }
             : `${input.origin.step} reviewed output`,
@@ -767,6 +781,7 @@ it.effect(
             "plan",
             "research",
             "independent",
+            "unblocked",
           ]);
           const reviews = createWorkbenchReviewService({
             store: createWorkbenchReviewSqliteStore(db),
@@ -786,7 +801,12 @@ it.effect(
           yield* goals.awaitIdle(taskId);
           expect(yield* goals.get("project-1", taskId)).toMatchObject({
             status: "waiting_review",
-            steps: [{ id: "research", attempt: 2 }, { id: "draft" }, { id: "independent" }],
+            steps: [
+              { id: "research", attempt: 2 },
+              { id: "draft" },
+              { id: "independent" },
+              { id: "unblocked", attempt: 1, status: "succeeded" },
+            ],
           });
           const rework = agents.calls.filter((item) => item.origin.step === "research");
           expect(rework).toHaveLength(2);

@@ -314,8 +314,6 @@ const make = Effect.gen(function* () {
     );
     if (!root)
       return yield* invalid("The project has no root role. Save the organization and retry here.");
-    yield* binding(root);
-
     for (const message of task.messages.filter((item) => !item.handled)) {
       if (task.status === "waiting_input" || (!task.planSaved && task.status === "failed")) {
         task = yield* change(taskId, (state) => {
@@ -426,7 +424,13 @@ const make = Effect.gen(function* () {
           return yield* invalid(
             "The plan contains an invalid subtask identifier or expected output.",
           );
-        const model = yield* binding(node);
+        const model =
+          item.status === "succeeded" &&
+          item.output &&
+          node.assignee?.kind === "agent" &&
+          node.models[0]
+            ? { instanceId: node.assignee.instanceId, model: node.models[0] }
+            : yield* binding(node);
         return new SnapshotStep({
           id: item.id,
           name: node.name,
@@ -506,21 +510,15 @@ const make = Effect.gen(function* () {
     });
     for (const group of layers) {
       const reviewed = yield* io(() => review.getTask(taskId)!);
-      const blocked = group.some((item) =>
-        item.dependsOn?.some((upstream) =>
-          (gates.get(upstream) ?? []).some((id) => reviewed.stepRuns[id]?.status !== "approved"),
+      const ready = group.filter((item) =>
+        (item.dependsOn ?? []).every(
+          (upstream) =>
+            reviewed.stepRuns[upstream]?.status === "succeeded" &&
+            (gates.get(upstream) ?? []).every((id) => reviewed.stepRuns[id]?.status === "approved"),
         ),
       );
-      if (blocked) {
-        yield* change(taskId, (state) => {
-          state.status = "waiting_review";
-          state.message =
-            "A required upstream review is pending. Use the review panel to approve or return it.";
-        });
-        return;
-      }
       yield* Effect.forEach(
-        group,
+        ready,
         (entry) =>
           Effect.gen(function* () {
             const current = yield* io(() => store.get(taskId));
