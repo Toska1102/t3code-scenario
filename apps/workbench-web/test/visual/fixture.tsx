@@ -5,7 +5,9 @@ import "../../src/session.css";
 import "../../src/workbench.css";
 
 createRoot(document.getElementById("root")!).render(
-  <WorkbenchSession initial={{ authenticated: true, sessionId: "isolated-visual-fixture", scopes: ["*"] }}>
+  <WorkbenchSession
+    initial={{ authenticated: true, sessionId: "isolated-visual-fixture", scopes: ["*"] }}
+  >
     <ProductApp />
   </WorkbenchSession>,
 );

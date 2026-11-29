@@ -31,7 +31,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as T3AgentDeltaFile from "./t3AgentDeltaFile.ts";
 import { GoalProject } from "./goalProjectLocation.ts";
-import { GoalDatabase, type GoalState } from "./WorkbenchGoalStore.ts";
+import { openGoalStore, GoalDatabase, type GoalState } from "./WorkbenchGoalStore.ts";
 import * as Files from "./files/WorkbenchFiles.ts";
 import { layerTasks } from "./files/bootstrap.ts";
 import { WorkbenchDispatchStore } from "./WorkbenchDispatchStore.ts";
@@ -123,8 +123,13 @@ const scriptedAgents = (
           ending: output === null ? ("failed" as const) : ("completed" as const),
           detail: "",
           reply: "",
-          ...(output === null ? {} : { output: (typeof output === "string" && inputIsLeaf(inputs.get(turn.turnId)!)
-            ? { needsInput: false, text: output } : output) as import("effect/Schema").Json }),
+          ...(output === null
+            ? {}
+            : {
+                output: (typeof output === "string" && inputIsLeaf(inputs.get(turn.turnId)!)
+                  ? { needsInput: false, text: output }
+                  : output) as import("effect/Schema").Json,
+              }),
         })),
       ),
     interrupt: () => Effect.succeed("ended" as const),
@@ -170,35 +175,47 @@ const withGoals = <Value, Error>(
         ),
       );
       const executionLayer = GoalExecution.layer.pipe(
-            Layer.provideMerge(fileLayer),
-            Layer.provide(
-              Layer.succeed(GoalProject, {
-                find: () => Effect.succeed(ProjectId.make("t3-project-1")),
-                resolve:
-                  typeof storageRoot === "function"
-                    ? storageRoot
-                    : () => Effect.succeed(ProjectId.make("t3-project-1")),
-              }),
-            ),
-            Layer.provide(Layer.succeed(GoalDatabase, { database: db })),
-            Layer.provide(Layer.succeed(WorkflowAgents, agents)),
-            Layer.provide(providerLayer),
-            Layer.provideMerge(agentPreferences),
-            Layer.provide(NodeServices.layer),
-      );
-      const sqlLayer = NodeSqliteClient.layer({ filename: db.location() ?? ":memory:", readerWorker: false, writerWorker: false });
-      const migrations = Layer.effectDiscard(Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        const existing = yield* sql`SELECT 1 FROM sqlite_master WHERE name='workflow_runs'`;
-        if (existing.length === 0) yield* Effect.andThen(WorkflowsMigration, WorkflowSkippedRunsMigration).pipe(
-          Effect.andThen(WorkflowRunTagsMigration), Effect.andThen(WorkflowMailSenderMigration), Effect.andThen(WorkflowPoolsMigration),
-        );
-      })).pipe(Layer.provideMerge(sqlLayer));
-      const runtime = Layer.unwrap(Effect.map(GoalExecution.GoalExecution, (execution) =>
-        Layer.effect(Workflows.Workflows, Effect.map(Workflows.Workflows, (service) => guardGoalStarts(service, execution))).pipe(
-          Layer.provide(WorkflowEngine.layer([makeWorkbenchGoalExecutor(execution)])),
+        Layer.provideMerge(fileLayer),
+        Layer.provide(
+          Layer.succeed(GoalProject, {
+            find: () => Effect.succeed(ProjectId.make("t3-project-1")),
+            resolve:
+              typeof storageRoot === "function"
+                ? storageRoot
+                : () => Effect.succeed(ProjectId.make("t3-project-1")),
+          }),
         ),
-      )).pipe(
+        Layer.provide(Layer.succeed(GoalDatabase, { database: db })),
+        Layer.provide(Layer.succeed(WorkflowAgents, agents)),
+        Layer.provide(providerLayer),
+        Layer.provideMerge(agentPreferences),
+        Layer.provide(NodeServices.layer),
+      );
+      const sqlLayer = NodeSqliteClient.layer({
+        filename: db.location() ?? ":memory:",
+        readerWorker: false,
+        writerWorker: false,
+      });
+      const migrations = Layer.effectDiscard(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const existing = yield* sql`SELECT 1 FROM sqlite_master WHERE name='workflow_runs'`;
+          if (existing.length === 0)
+            yield* Effect.andThen(WorkflowsMigration, WorkflowSkippedRunsMigration).pipe(
+              Effect.andThen(WorkflowRunTagsMigration),
+              Effect.andThen(WorkflowMailSenderMigration),
+              Effect.andThen(WorkflowPoolsMigration),
+            );
+        }),
+      ).pipe(Layer.provideMerge(sqlLayer));
+      const runtime = Layer.unwrap(
+        Effect.map(GoalExecution.GoalExecution, (execution) =>
+          Layer.effect(
+            Workflows.Workflows,
+            Effect.map(Workflows.Workflows, (service) => guardGoalStarts(service, execution)),
+          ).pipe(Layer.provide(WorkflowEngine.layer([makeWorkbenchGoalExecutor(execution)]))),
+        ),
+      ).pipe(
         Layer.provideMerge(executionLayer),
         Layer.provide(Layer.succeed(WorkflowAgents, agents)),
         Layer.provide(Layer.succeed(WorkflowForge.WorkflowForge, WorkflowForge.unavailable)),
@@ -317,9 +334,24 @@ it.effect(
             ...legacy.executionContext!,
             organization: {
               ...legacy.executionContext!.organization,
-              nodes: legacy.executionContext!.organization.nodes.map((role) => ({ ...role, tools: [] })),
+              nodes: legacy.executionContext!.organization.nodes.map((role) => ({
+                ...role,
+                tools: [],
+              })),
             },
           };
+          openGoalStore(db).pinPlan(
+            legacy,
+            legacy.executionContext,
+            legacy.steps.map(({ id, nodeId, input, dependsOn, expectedOutput, taskType }) => ({
+              id,
+              nodeId,
+              input,
+              dependsOn,
+              expectedOutput,
+              taskType,
+            })),
+          );
           db.prepare("UPDATE workbench_goals SET snapshot=? WHERE task_id=?").run(
             JSON.stringify(legacy),
             taskId,
@@ -1079,119 +1111,214 @@ it.live(
     ).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it.effect(
-  "reviews the successful output attempt after a failed leaf retry",
-  () =>
-    Effect.gen(function* () {
-      const db = database();
-      db.prepare("UPDATE workbench_organization_revisions SET snapshot = ?").run(
-        JSON.stringify({
-          organization: {
-            rootNodeId: "root",
-            nodes: [
-              node("root", []),
-              {
-                ...node("draft", ["root"]),
-                reviewRules: [{ id: "quality", taskType: "*", reviewerNodeId: "reviewer", required: true }],
-              },
-              { ...node("reviewer", ["root"]), assignee: { kind: "person", personId: "owner" } },
-            ],
-          },
-        }),
-      );
-      let fail = true;
-      const agents = scriptedAgents((input) => Effect.succeed(
+it.effect("reviews the successful output attempt after a failed leaf retry", () =>
+  Effect.gen(function* () {
+    const db = database();
+    db.prepare("UPDATE workbench_organization_revisions SET snapshot = ?").run(
+      JSON.stringify({
+        organization: {
+          rootNodeId: "root",
+          nodes: [
+            node("root", []),
+            {
+              ...node("draft", ["root"]),
+              reviewRules: [
+                { id: "quality", taskType: "*", reviewerNodeId: "reviewer", required: true },
+              ],
+            },
+            { ...node("reviewer", ["root"]), assignee: { kind: "person", personId: "owner" } },
+          ],
+        },
+      }),
+    );
+    let fail = true;
+    const agents = scriptedAgents((input) =>
+      Effect.succeed(
         input.origin.step === "plan"
           ? { message: "Draft report", needsInput: false, steps: [plannedStep("draft")] }
-          : input.origin.step === "draft" && fail ? null : "Verified report",
-      ));
-      yield* withGoals(db, agents.service, Effect.gen(function* () {
+          : input.origin.step === "draft" && fail
+            ? null
+            : "Verified report",
+      ),
+    );
+    yield* withGoals(
+      db,
+      agents.service,
+      Effect.gen(function* () {
         const goals = yield* WorkbenchGoals;
-        const { taskId } = yield* goals.submit("project-1", "admin", { goal: "Report", requestId: "retry-review" });
+        const { taskId } = yield* goals.submit("project-1", "admin", {
+          goal: "Report",
+          requestId: "retry-review",
+        });
         yield* goals.awaitIdle(taskId);
         fail = false;
         yield* goals.message("project-1", taskId, "admin", { text: "Retry", requestId: "retry" });
         yield* goals.awaitIdle(taskId);
-        const reviews = createWorkbenchReviewService({ store: createWorkbenchReviewSqliteStore(db) });
+        const reviews = createWorkbenchReviewService({
+          store: createWorkbenchReviewSqliteStore(db),
+        });
         const [entry] = reviews.listOpenReviews();
-        expect(entry, JSON.stringify(yield* goals.get("project-1", taskId))).toMatchObject({ attempt: 2 });
+        expect(entry, JSON.stringify(yield* goals.get("project-1", taskId))).toMatchObject({
+          attempt: 2,
+        });
         expect(reviews.getReviewHistory({ taskId, stepId: entry!.stepId })).toMatchObject([
           { attempt: 2, outputAttempts: { draft: 2 } },
         ]);
-        expect(() => reviews.decideReview({ ...entry!, attempt: 1, decision: "approve" }, { actorId: "deputy" })).toThrow();
-        reviews.decideReview({ ...entry!, decision: "approve", requestId: "approve-2" }, { actorId: "deputy" });
+        expect(() =>
+          reviews.decideReview(
+            { ...entry!, attempt: 1, decision: "approve" },
+            { actorId: "deputy" },
+          ),
+        ).toThrow();
+        reviews.decideReview(
+          { ...entry!, decision: "approve", requestId: "approve-2" },
+          { actorId: "deputy" },
+        );
         yield* goals.wakePending;
         yield* goals.awaitIdle(taskId);
         expect((yield* goals.get("project-1", taskId)).status).toBe("completed");
-      })).pipe(Effect.ensuring(Effect.sync(() => db.close())));
-    }),
-);
-
-it.effect(
-  "routes execution clarification through the root and resumes only the waiting leaf after restart",
-  () => Effect.gen(function* () {
-    const db = database();
-    const agents = scriptedAgents((input) => Effect.succeed(
-      input.origin.step === "plan"
-        ? { message: "Research and draft", needsInput: false, steps: [plannedStep("research"), plannedStep("draft"), { ...plannedStep("draft", ["draft"]), id: "finish" }] }
-        : input.origin.step === "draft"
-          ? input.prompt.includes("Budget is 42")
-            ? { needsInput: false, text: "Draft using budget 42" }
-            : { needsInput: true, text: "What is the budget?" }
-          : input.origin.step === "clarification-answer" ? { message: "Resuming draft", answers: [{ stepId: "draft", input: "Budget is 42" }] }
-          : input.origin.step === "clarification" ? "Please tell us the budget."
-            : input.origin.step === "research" ? { needsInput: false, text: "Verified research" }
-              : "Formal conclusion",
-    ));
-    const taskId = yield* withGoals(db, agents.service, Effect.gen(function* () {
-      const goals = yield* WorkbenchGoals;
-      const { taskId } = yield* goals.submit("project-1", "admin", { goal: "Budget report", requestId: "execution-question" });
-      yield* goals.awaitIdle(taskId);
-      expect(yield* goals.get("project-1", taskId)).toMatchObject({
-        status: "waiting_input", result: null,
-        steps: [{ id: "research", status: "succeeded" }, { id: "draft", status: "waiting_input", attempt: 1 }, { id: "finish", status: "pending" }],
-        conversation: expect.arrayContaining([{ id: expect.any(String), role: "assistant", actorId: "root", text: "Please tell us the budget." }]),
-      });
-      expect(agents.calls.some((input) => input.origin.step === "finish" || input.origin.step === "synthesis")).toBe(false);
-      return taskId;
-    }));
-    yield* withGoals(db, agents.service, Effect.gen(function* () {
-      const goals = yield* WorkbenchGoals;
-      yield* goals.message("project-1", taskId, "admin", { text: "Budget is 42", requestId: "budget-answer" });
-      yield* goals.awaitIdle(taskId);
-      expect(yield* goals.get("project-1", taskId)).toMatchObject({ status: "completed", steps: [
-        { id: "research", attempt: 1 }, { id: "draft", attempt: 1, output: "Draft using budget 42" },
-        { id: "finish", status: "succeeded" },
-      ] });
-      expect(agents.calls.filter((input) => input.origin.step === "plan")).toHaveLength(1);
-      expect(agents.calls.filter((input) => input.origin.step === "research")).toHaveLength(1);
-      expect(agents.calls.find((input) => input.origin.step === "clarification")?.thread).toBe("thread-plan");
-    })).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+      }),
+    ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
   }),
 );
 
 it.effect(
-  "pins an immutable business plan and a real versioned T3 executor run",
-  () => Effect.gen(function* () {
+  "routes execution clarification through the root and resumes only the waiting leaf after restart",
+  () =>
+    Effect.gen(function* () {
+      const db = database();
+      const agents = scriptedAgents((input) =>
+        Effect.succeed(
+          input.origin.step === "plan"
+            ? {
+                message: "Research and draft",
+                needsInput: false,
+                steps: [
+                  plannedStep("research"),
+                  plannedStep("draft"),
+                  { ...plannedStep("draft", ["draft"]), id: "finish" },
+                ],
+              }
+            : input.origin.step === "draft"
+              ? input.prompt.includes("Budget is 42")
+                ? { needsInput: false, text: "Draft using budget 42" }
+                : { needsInput: true, text: "What is the budget?" }
+              : input.origin.step === "clarification-answer"
+                ? {
+                    message: "Resuming draft",
+                    answers: [{ stepId: "draft", input: "Budget is 42" }],
+                  }
+                : input.origin.step === "clarification"
+                  ? "Please tell us the budget."
+                  : input.origin.step === "research"
+                    ? { needsInput: false, text: "Verified research" }
+                    : "Formal conclusion",
+        ),
+      );
+      const taskId = yield* withGoals(
+        db,
+        agents.service,
+        Effect.gen(function* () {
+          const goals = yield* WorkbenchGoals;
+          const { taskId } = yield* goals.submit("project-1", "admin", {
+            goal: "Budget report",
+            requestId: "execution-question",
+          });
+          yield* goals.awaitIdle(taskId);
+          expect(yield* goals.get("project-1", taskId)).toMatchObject({
+            status: "waiting_input",
+            result: null,
+            steps: [
+              { id: "research", status: "succeeded" },
+              { id: "draft", status: "waiting_input", attempt: 1 },
+              { id: "finish", status: "pending" },
+            ],
+            conversation: expect.arrayContaining([
+              {
+                id: expect.any(String),
+                role: "assistant",
+                actorId: "root",
+                text: "Please tell us the budget.",
+              },
+            ]),
+          });
+          expect(
+            agents.calls.some(
+              (input) => input.origin.step === "finish" || input.origin.step === "synthesis",
+            ),
+          ).toBe(false);
+          return taskId;
+        }),
+      );
+      yield* withGoals(
+        db,
+        agents.service,
+        Effect.gen(function* () {
+          const goals = yield* WorkbenchGoals;
+          yield* goals.message("project-1", taskId, "admin", {
+            text: "Budget is 42",
+            requestId: "budget-answer",
+          });
+          yield* goals.awaitIdle(taskId);
+          expect(yield* goals.get("project-1", taskId)).toMatchObject({
+            status: "completed",
+            steps: [
+              { id: "research", attempt: 1 },
+              { id: "draft", attempt: 1, output: "Draft using budget 42" },
+              { id: "finish", status: "succeeded" },
+            ],
+          });
+          expect(agents.calls.filter((input) => input.origin.step === "plan")).toHaveLength(1);
+          expect(agents.calls.filter((input) => input.origin.step === "research")).toHaveLength(1);
+          expect(agents.calls.find((input) => input.origin.step === "clarification")?.thread).toBe(
+            "thread-plan",
+          );
+        }),
+      ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+    }),
+);
+
+it.effect("pins an immutable business plan and a real versioned T3 executor run", () =>
+  Effect.gen(function* () {
     const db = database();
-    const agents = scriptedAgents((input) => Effect.succeed(input.origin.step === "plan"
-      ? { message: "Draft", needsInput: false, steps: [plannedStep("draft")] }
-      : "Verified output"));
-    yield* withGoals(db, agents.service, Effect.gen(function* () {
-      const goals = yield* WorkbenchGoals;
-      const { taskId } = yield* goals.submit("project-1", "admin", { goal: "Report", requestId: "pinned-run" });
-      yield* goals.awaitIdle(taskId);
-      const snapshot = yield* goals.get("project-1", taskId);
-      expect(snapshot).toMatchObject({ execution: {
-        workflowVersionId: expect.any(String), executorName: "workbench-root-goal", executorVersion: 1, runId: expect.any(String),
-      } });
-      const available = yield* Effect.serviceOption(Workflows.Workflows);
-      expect(Option.isSome(available)).toBe(true);
-      if (Option.isNone(available)) return;
-      const run = yield* available.value.get(snapshot.execution!.runId!);
-      expect(run.run).toMatchObject({ workflow: "workbench-root-goal", version: 1, status: "completed" });
-      expect(run.steps.some((entry) => entry.name.includes("leaf/draft"))).toBe(true);
-    })).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+    const agents = scriptedAgents((input) =>
+      Effect.succeed(
+        input.origin.step === "plan"
+          ? { message: "Draft", needsInput: false, steps: [plannedStep("draft")] }
+          : "Verified output",
+      ),
+    );
+    yield* withGoals(
+      db,
+      agents.service,
+      Effect.gen(function* () {
+        const goals = yield* WorkbenchGoals;
+        const { taskId } = yield* goals.submit("project-1", "admin", {
+          goal: "Report",
+          requestId: "pinned-run",
+        });
+        yield* goals.awaitIdle(taskId);
+        const snapshot = yield* goals.get("project-1", taskId);
+        expect(snapshot).toMatchObject({
+          execution: {
+            workflowVersionId: expect.any(String),
+            executorName: "workbench-root-goal",
+            executorVersion: 1,
+            runId: expect.any(String),
+          },
+        });
+        const available = yield* Effect.serviceOption(Workflows.Workflows);
+        expect(Option.isSome(available)).toBe(true);
+        if (Option.isNone(available)) return;
+        const run = yield* available.value.get(snapshot.execution!.runId!);
+        expect(run.run).toMatchObject({
+          workflow: "workbench-root-goal",
+          version: 1,
+          status: "completed",
+        });
+        expect(run.steps.some((entry) => entry.name.includes("leaf/draft"))).toBe(true);
+      }),
+    ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
   }),
 );
 

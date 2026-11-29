@@ -1031,7 +1031,10 @@ export const layer = Layer.effectContext(
           Effect.map((rows) => rows.length > 0),
           Effect.orElseSucceed(() => true),
         ),
-        [makeWorkbenchExecutor(authorize, reviews), ...(Option.isSome(goals) ? [makeWorkbenchGoalExecutor(goals.value)] : [])],
+        [
+          makeWorkbenchExecutor(authorize, reviews),
+          ...(Option.isSome(goals) ? [makeWorkbenchGoalExecutor(goals.value)] : []),
+        ],
       ),
       where,
     );

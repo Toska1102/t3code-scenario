@@ -22,10 +22,13 @@ export async function readTaskHistory(
   const messages = new Map<string, ChatMessage>();
   const cursors = new Set<string>();
   for (;;) {
-    const page = await readResponse<TaskDetailHistoryPage>(await transport(
-      `${base}${query.size ? `?${query}` : ""}`,
-      { credentials: "same-origin", cache: "no-store", ...(signal ? { signal } : {}) },
-    ));
+    const page = await readResponse<TaskDetailHistoryPage>(
+      await transport(`${base}${query.size ? `?${query}` : ""}`, {
+        credentials: "same-origin",
+        cache: "no-store",
+        ...(signal ? { signal } : {}),
+      }),
+    );
     signal?.throwIfAborted();
     if (!Array.isArray(page.messages) || !("nextCursor" in page))
       throw new Error("会话记录不完整，请重试。");

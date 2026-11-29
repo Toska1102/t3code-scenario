@@ -50,7 +50,10 @@ export function RootGoalTask({ project, taskId }: { project: Project; taskId: st
   const [settledRevision, setSettledRevision] = useState(-1);
   const [openedResult, setOpenedResult] = useState<{ value: unknown }>();
   const [selectedStepId, setSelectedStepId] = useState<string>();
-  const selectedIndex = snapshot?.steps.findIndex((step, index) => String(step.stepId ?? step.id ?? index) === selectedStepId) ?? -1;
+  const selectedIndex =
+    snapshot?.steps.findIndex(
+      (step, index) => String(step.stepId ?? step.id ?? index) === selectedStepId,
+    ) ?? -1;
   const selectedStep = snapshot?.steps[selectedIndex];
   function refresh() {
     setRevision((value) => value + 1);
@@ -205,13 +208,30 @@ export function RootGoalTask({ project, taskId }: { project: Project; taskId: st
               </p>
               {snapshot.steps.length ? (
                 <>
-                  <RootGoalProgress steps={snapshot.steps} selectedStepId={selectedStepId} onSelectStep={setSelectedStepId} />
-                  {selectedStep && selectedStepId && <RootGoalStepDetails
-                    key={JSON.stringify([project.id, taskId, selectedStepId, selectedStep.attempt])}
-                    projectId={project.id} taskId={taskId} stepId={selectedStepId}
-                    title={String(selectedStep.title ?? selectedStep.name ?? `子任务 ${selectedIndex + 1}`)}
-                    step={selectedStep} onClose={() => setSelectedStepId(undefined)} onSelectStep={setSelectedStepId}
-                  />}
+                  <RootGoalProgress
+                    steps={snapshot.steps}
+                    selectedStepId={selectedStepId}
+                    onSelectStep={setSelectedStepId}
+                  />
+                  {selectedStep && selectedStepId && (
+                    <RootGoalStepDetails
+                      key={JSON.stringify([
+                        project.id,
+                        taskId,
+                        selectedStepId,
+                        selectedStep.attempt,
+                      ])}
+                      projectId={project.id}
+                      taskId={taskId}
+                      stepId={selectedStepId}
+                      title={String(
+                        selectedStep.title ?? selectedStep.name ?? `子任务 ${selectedIndex + 1}`,
+                      )}
+                      step={selectedStep}
+                      onClose={() => setSelectedStepId(undefined)}
+                      onSelectStep={setSelectedStepId}
+                    />
+                  )}
                   <details>
                     <summary>查看子任务输入、依赖与产出</summary>
                     <ol className="root-goal-steps">

@@ -41,7 +41,7 @@ export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: Pro
   const route = parseProductRoute(hash);
   const [location, setLocation] = useState<{
     hash: string;
-    background?: { hash: string; opener: Element | null };
+    background?: { hash: string; opener: Element | null } | undefined;
   }>({ hash });
   if (location.hash !== hash) {
     const previous = parseProductRoute(location.hash);
@@ -57,13 +57,19 @@ export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: Pro
             : undefined,
     });
   }
-  const contentHash = route.page === "dispatch"
-    ? location.background?.hash ?? routeHref({ page: "project", projectId: route.projectId })
-    : hash;
+  const contentHash =
+    route.page === "dispatch"
+      ? (location.background?.hash ?? routeHref({ page: "project", projectId: route.projectId }))
+      : hash;
   const contentRoute = parseProductRoute(contentHash);
   useLayoutEffect(() => {
     const background = location.background;
-    if (route.page !== "dispatch" && hash === background?.hash && background.opener instanceof HTMLElement && background.opener.isConnected)
+    if (
+      route.page !== "dispatch" &&
+      hash === background?.hash &&
+      background.opener instanceof HTMLElement &&
+      background.opener.isConnected
+    )
       background.opener.focus();
   }, [hash, route.page, location.background]);
   const identity = useWorkbenchIdentity();
@@ -152,10 +158,13 @@ export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: Pro
             mounts={mounts}
             onOrganization={organization}
             onSettings={() => {
-              window.location.hash = routeHref({ page: "settings", projectId: route.projectId });
+              window.location.hash = routeHref({
+                page: "settings",
+                projectId: contentRoute.projectId,
+              });
             }}
           />
-        ) : route.page === "not-found" ? (
+        ) : contentRoute.page === "not-found" ? (
           <main className="product-workspace">
             <h1>页面不存在</h1>
             <a className="product-button" href={routeHref({ page: "home" })}>
@@ -167,9 +176,14 @@ export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: Pro
         )}
       </div>
       {route.page === "dispatch" && (
-        <CapabilityPage route={route} mounts={mounts} identity={identity} onClose={() => {
-          window.location.hash = contentHash;
-        }} />
+        <CapabilityPage
+          route={route}
+          mounts={mounts}
+          identity={identity}
+          onClose={() => {
+            window.location.hash = contentHash;
+          }}
+        />
       )}
       {dialog?.page === "organization" && (
         <OrganizationMount

@@ -1,6 +1,10 @@
 import { rootStatus } from "./RootGoalContent";
 
-export function RootGoalProgress({ steps, selectedStepId, onSelectStep }: {
+export function RootGoalProgress({
+  steps,
+  selectedStepId,
+  onSelectStep,
+}: {
   steps: Record<string, unknown>[];
   selectedStepId?: string | undefined;
   onSelectStep?: (stepId: string) => void;
@@ -36,19 +40,26 @@ export function RootGoalProgress({ steps, selectedStepId, onSelectStep }: {
         .map(([column, entries]) => (
           <ol key={column} className="root-goal-graph-column">
             {entries.map((node) => (
-              <li key={node.id} className={`grid gap-2 rounded-[14px] border bg-[#162335] [overflow-wrap:anywhere] ${selectedStepId === node.id ? "border-[#35d5eb]" : "border-[#35d5eb66]"}`}>
-                <button type="button" aria-label={`查看${node.title}`}
+              <li
+                key={node.id}
+                className={`grid gap-2 rounded-[14px] border bg-[#162335] [overflow-wrap:anywhere] ${selectedStepId === node.id ? "border-[#35d5eb]" : "border-[#35d5eb66]"}`}
+              >
+                <button
+                  type="button"
+                  aria-label={`查看${node.title}`}
                   className="grid w-full cursor-pointer gap-2 rounded-[inherit] border-0 bg-transparent p-6 text-left text-inherit outline-offset-4 focus-visible:outline-2 focus-visible:outline-[#35d5eb]"
-                  aria-pressed={selectedStepId === node.id} onClick={() => onSelectStep?.(node.id)}>
-                <strong className="text-[23px]">{node.title}</strong>
-                <span className="text-[var(--product-muted)]">
-                  {node.executor} · {rootStatus(node.status)}
-                </span>
-                {node.dependencies.length > 0 && (
-                  <small>
-                    前置 · {node.dependencies.map((id) => byId.get(id)?.title ?? id).join("、")}
-                  </small>
-                )}
+                  aria-pressed={selectedStepId === node.id}
+                  onClick={() => onSelectStep?.(node.id)}
+                >
+                  <strong className="text-[23px]">{node.title}</strong>
+                  <span className="text-[var(--product-muted)]">
+                    {node.executor} · {rootStatus(node.status)}
+                  </span>
+                  {node.dependencies.length > 0 && (
+                    <small>
+                      前置 · {node.dependencies.map((id) => byId.get(id)?.title ?? id).join("、")}
+                    </small>
+                  )}
                 </button>
               </li>
             ))}

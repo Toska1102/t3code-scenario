@@ -255,7 +255,10 @@ export function createWorkbenchDeliveryService(input: {
       if (
         owner &&
         ((!taskAuthorized &&
-          owner.owner_id !== (input.actor.kind === "workbench-admin" ? workbenchFileOwnerId(input.actor.userId) : "")) ||
+          owner.owner_id !==
+            (input.actor.kind === "workbench-admin"
+              ? workbenchFileOwnerId(input.actor.userId)
+              : "")) ||
           owner.project_id !== input.projectId)
       )
         throw new WorkbenchDeliveryAccessError("交付标识冲突。");
@@ -311,7 +314,10 @@ export function createWorkbenchDeliveryService(input: {
         if (
           known &&
           ((!taskAuthorized &&
-            row?.owner_id !== (input.actor.kind === "workbench-admin" ? workbenchFileOwnerId(input.actor.userId) : "")) ||
+            row?.owner_id !==
+              (input.actor.kind === "workbench-admin"
+                ? workbenchFileOwnerId(input.actor.userId)
+                : "")) ||
             known.projectId !== input.projectId ||
             artifactJson(known) !== artifactJson({ ...base, state: "pending-delivery" }))
         )

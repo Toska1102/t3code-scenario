@@ -21,6 +21,8 @@ import * as ServerSettings from "../serverSettings.ts";
 import { AgentConnections } from "../../../../packages/workbench-core/src/agents/application/AgentConnections.ts";
 import { createT3AgentInstanceStore, emptyWorkbenchAgentDeltas } from "./t3AgentInstanceStore.ts";
 
+const decodeProvider = Schema.decodeEffect(ServerProvider);
+const decodeSettings = Schema.decodeEffect(PiSettings);
 const preferences = ServerSettings.layer.pipe(
   Layer.provide(ServerSecretStore.layer),
   Layer.provide(ManagedPolicy.layerTest()),
@@ -90,7 +92,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       );
       yield* fs.chmod(executable, 0o755);
       const instanceId = ProviderInstanceId.make("pi-work");
-      const snapshot = yield* Schema.decodeEffect(ServerProvider)({
+      const snapshot = yield* decodeProvider({
         instanceId,
         driver: "pi",
         enabled: true,
@@ -130,7 +132,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
         yield* Effect.gen(function* () {
           const settings = yield* ServerSettings.ServerSettingsService;
           const saved = (yield* settings.getSettings).providerInstances[instanceId]!;
-          const config = yield* Schema.decodeEffect(PiSettings)(saved.config ?? {});
+          const config = yield* decodeSettings(saved.config ?? {});
           expect(config.homePath).toBe(directory);
           const service = connections(settings, snapshot);
           const reloaded = yield* Effect.promise(() => service.getSnapshot());
@@ -157,9 +159,12 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
           );
         }).pipe(Effect.provide(Layer.fresh(preferences)));
     }).pipe(
-      Effect.provide(runtime),
-      Effect.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-pi-directory-" })),
-      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      Effect.provide(
+        runtime.pipe(
+          Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-pi-directory-" })),
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
       Effect.scoped,
     ),
 );

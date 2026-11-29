@@ -70,12 +70,27 @@ export class GoalExecution extends Context.Service<
     ) => Effect.Effect<{ taskId: string }, GoalError>;
     readonly pending: Effect.Effect<readonly string[], GoalError>;
     readonly state: (taskId: string) => Effect.Effect<GoalState, GoalError>;
-    readonly attachRun: (taskId: string, key: string, runId: string) => Effect.Effect<void, GoalError>;
-    readonly prepareRun: (taskId: string) => Effect.Effect<{ payload: typeof WorkbenchGoalRunPayload.Type; name: string; version: number }, GoalError>;
-    readonly authorize: (payload: typeof WorkbenchGoalRunPayload.Type, runId?: string) => Effect.Effect<void, GoalError>;
+    readonly attachRun: (
+      taskId: string,
+      key: string,
+      runId: string,
+    ) => Effect.Effect<void, GoalError>;
+    readonly prepareRun: (
+      taskId: string,
+    ) => Effect.Effect<
+      { payload: typeof WorkbenchGoalRunPayload.Type; name: string; version: number },
+      GoalError
+    >;
+    readonly authorize: (
+      payload: typeof WorkbenchGoalRunPayload.Type,
+      runId?: string,
+    ) => Effect.Effect<void, GoalError>;
     readonly fail: (taskId: string, message: string) => Effect.Effect<void, GoalError>;
     readonly changed: (taskId: string, reviewVersion: number) => Effect.Effect<boolean, GoalError>;
-    readonly advance: (taskId: string, cycle: number) => Effect.Effect<typeof GoalExecutionOutcome.Type, GoalError, InRun>;
+    readonly advance: (
+      taskId: string,
+      cycle: number,
+    ) => Effect.Effect<typeof GoalExecutionOutcome.Type, GoalError, InRun>;
   }
 >()("t3/workbench/WorkbenchGoalExecution/GoalExecution") {}
 
@@ -288,10 +303,6 @@ const make = Effect.gen(function* () {
     if (activity.failed) activity = { attempt: activity.attempt + 1 };
     let turn = activity.turn;
     if (!turn) {
-      if (activity.materialIds === undefined) {
-        activity = { ...activity, materialIds: task.materialIds ?? [] };
-        yield* io(() => store.saveActivity(taskId, activityKey, activity));
-      }
       const thread = root ? task.rootThread : undefined;
       const project =
         thread === undefined
@@ -310,6 +321,10 @@ const make = Effect.gen(function* () {
               )
           : undefined;
       const model = yield* binding(node);
+      if (activity.materialIds === undefined) {
+        activity = { ...activity, materialIds: task.materialIds ?? [] };
+        yield* io(() => store.saveActivity(taskId, activityKey, activity));
+      }
       turn = yield* agents
         .start({
           key: `workbench-goal/${taskId}/${activityKey}/${activity.attempt}`,
@@ -377,11 +392,19 @@ const make = Effect.gen(function* () {
   });
 
   const execute = Effect.fn("WorkbenchGoals.execute")(function* (taskId: string, cycle: number) {
-    const call = Effect.fnUntraced(function* <Value, Encoded>(...args: Parameters<typeof agentActivity<Value, Encoded>>) {
+    const call = Effect.fnUntraced(function* <Value, Encoded>(
+      ...args: Parameters<typeof agentActivity<Value, Encoded>>
+    ) {
       if (args[7]?.length) {
         const current = yield* io(() => store.get(taskId));
         yield* io(() => {
-          for (const message of args[7]!) authorizeMessageMaterials(current, message.actorId ?? current.actor, [], message.allowMaterials === true);
+          for (const message of args[7]!)
+            authorizeMessageMaterials(
+              current,
+              message.actorId ?? current.actor,
+              [],
+              message.allowMaterials === true,
+            );
         });
       }
       const result = yield* step.try(
@@ -421,30 +444,53 @@ const make = Effect.gen(function* () {
       const waiting = task.steps.filter((item) => item.status === "waiting_input");
       if (task.planSaved && waiting.length > 0) {
         const response = yield* call(
-          taskId, `clarification-answer/${message.requestId}`, "clarification-answer", root,
+          taskId,
+          `clarification-answer/${message.requestId}`,
+          "clarification-answer",
+          root,
           `Respond in the original root conversation. Route this answer only to the waiting subtasks it actually resolves. Return message and answers containing stepId and the resolved input. If information is still missing, ask in message and leave those steps out of answers.\nOriginal goal: ${task.goal}\nWaiting subtasks: ${jsonText(waiting)}\nUser: ${message.text}`,
-          WorkbenchGoalExecutionAnswers, true, [message],
+          WorkbenchGoalExecutionAnswers,
+          true,
+          [message],
         );
-        if (new Set(response.answers.map((answer) => answer.stepId)).size !== response.answers.length ||
-          response.answers.some((answer) => !waiting.some((item) => item.id === answer.stepId)))
-          return yield* invalid("The root routed an answer to a subtask that is not waiting for input.");
+        if (
+          new Set(response.answers.map((answer) => answer.stepId)).size !==
+            response.answers.length ||
+          response.answers.some((answer) => !waiting.some((item) => item.id === answer.stepId))
+        )
+          return yield* invalid(
+            "The root routed an answer to a subtask that is not waiting for input.",
+          );
         task = yield* change(taskId, (state) => {
           for (const answer of response.answers) {
             const target = state.steps.find((item) => item.id === answer.stepId)!;
-            target.clarifications = [...(target.clarifications ?? []), {
-              question: target.message!, answer: answer.input, requestId: message.requestId,
-            }];
+            target.clarifications = [
+              ...(target.clarifications ?? []),
+              {
+                question: target.message!,
+                answer: answer.input,
+                requestId: message.requestId,
+              },
+            ];
             target.status = "pending";
             delete target.message;
           }
           state.messages.find((item) => item.requestId === message.requestId)!.handled = true;
           state.status = "running";
           state.message = response.message;
-          recordGoalMessage(state, { id: `reply/${message.requestId}`, role: "assistant", text: response.message, actorId: root.id });
+          recordGoalMessage(state, {
+            id: `reply/${message.requestId}`,
+            role: "assistant",
+            text: response.message,
+            actorId: root.id,
+          });
         });
         continue;
       }
-      if ((!task.planSaved && task.status === "waiting_input") || (!task.planSaved && task.status === "failed")) {
+      if (
+        (!task.planSaved && task.status === "waiting_input") ||
+        (!task.planSaved && task.status === "failed")
+      ) {
         task = yield* change(taskId, (state) => {
           state.round++;
           state.planSaved = false;
@@ -478,7 +524,12 @@ const make = Effect.gen(function* () {
       });
     }
     if (task.status === "completed") return;
-    if (!task.planSaved && task.status === "waiting_input" && !task.messages.some((item) => !item.handled)) return;
+    if (
+      !task.planSaved &&
+      task.status === "waiting_input" &&
+      !task.messages.some((item) => !item.handled)
+    )
+      return;
 
     if (!task.planSaved) {
       yield* change(taskId, (state) => {
@@ -498,7 +549,8 @@ const make = Effect.gen(function* () {
       if (plan === undefined) {
         yield* change(taskId, (state) => {
           for (const entry of state.messages) {
-            if (!entry.handled && (!entry.allowMaterials || entry.actorId !== state.actor)) rejectMessage(state, entry.requestId);
+            if (!entry.handled && (!entry.allowMaterials || entry.actorId !== state.actor))
+              rejectMessage(state, entry.requestId);
           }
           state.status = "waiting_input";
           state.message = "请使用有权读取任务材料的账号向根节点回复。";
@@ -656,12 +708,16 @@ const make = Effect.gen(function* () {
     });
     for (const group of layers) {
       const reviewed = yield* io(() => review.getTask(taskId)!);
-      const ready = group.filter((item) => task.steps.find((entry) => entry.id === item.id)?.status !== "waiting_input" &&
-        (item.dependsOn ?? []).every(
-          (upstream) =>
-            reviewed.stepRuns[upstream]?.status === "succeeded" &&
-            (gates.get(upstream) ?? []).every((id) => reviewed.stepRuns[id]?.status === "approved"),
-        ),
+      const ready = group.filter(
+        (item) =>
+          task.steps.find((entry) => entry.id === item.id)?.status !== "waiting_input" &&
+          (item.dependsOn ?? []).every(
+            (upstream) =>
+              reviewed.stepRuns[upstream]?.status === "succeeded" &&
+              (gates.get(upstream) ?? []).every(
+                (id) => reviewed.stepRuns[id]?.status === "approved",
+              ),
+          ),
       );
       yield* Effect.forEach(
         ready,
@@ -748,8 +804,15 @@ const make = Effect.gen(function* () {
     const waiting = task.steps.filter((item) => item.status === "waiting_input");
     if (waiting.length > 0) {
       const key = `clarification/${goalKey(waiting.map((item) => [item.id, item.attempt, item.clarifications, item.message]))}`;
-      const question = yield* call(taskId, key, "clarification", root,
-        `Ask the user for missing execution information in the original root conversation. Explain what is needed without claiming these subtasks succeeded.\nRoot instructions: ${root.prompt}\nOriginal goal: ${task.goal}\nWaiting subtasks: ${jsonText(waiting)}`, readText, true);
+      const question = yield* call(
+        taskId,
+        key,
+        "clarification",
+        root,
+        `Ask the user for missing execution information in the original root conversation. Explain what is needed without claiming these subtasks succeeded.\nRoot instructions: ${root.prompt}\nOriginal goal: ${task.goal}\nWaiting subtasks: ${jsonText(waiting)}`,
+        readText,
+        true,
+      );
       yield* change(taskId, (state) => {
         state.status = "waiting_input";
         state.message = question;
@@ -824,7 +887,17 @@ const make = Effect.gen(function* () {
     }),
     get: Effect.fn("WorkbenchGoals.get")(function* (projectId, taskId) {
       const task = yield* scopedTask(projectId, taskId);
-      const { taskId: id, goal, status, message, result, steps, conversation, materialIds, execution } = task;
+      const {
+        taskId: id,
+        goal,
+        status,
+        message,
+        result,
+        steps,
+        conversation,
+        materialIds,
+        execution,
+      } = task;
       return {
         taskId: id,
         ...(execution && { execution }),
@@ -910,51 +983,87 @@ const make = Effect.gen(function* () {
     ),
     pending: io(() => store.pending()),
     state: Effect.fn("GoalExecution.state")((taskId: string) => io(() => store.get(taskId))),
-    changed: Effect.fn("GoalExecution.changed")((taskId: string, version: number) => io(() => store.get(taskId).messages.some((message) => !message.handled) || (review.getTask(taskId)?.version ?? 0) !== version)),
+    changed: Effect.fn("GoalExecution.changed")((taskId: string, version: number) =>
+      io(
+        () =>
+          store.get(taskId).messages.some((message) => !message.handled) ||
+          (review.getTask(taskId)?.version ?? 0) !== version,
+      ),
+    ),
     prepareRun: Effect.fn("GoalExecution.prepareRun")(function* (taskId) {
       const task = yield* io(() => store.get(taskId));
-      if (!task.execution) return yield* invalid("The goal has no pinned executor identity; restore its original executor before resuming.");
+      if (!task.execution)
+        return yield* invalid(
+          "The goal has no pinned executor identity; restore its original executor before resuming.",
+        );
       const pending = task.messages.find((message) => !message.handled);
-      const key = task.result && pending ? `workbench-goal/${taskId}/message/${goalKey(pending.requestId)}` : `workbench-goal/${taskId}`;
+      const key =
+        task.result && pending
+          ? `workbench-goal/${taskId}/message/${goalKey(pending.requestId)}`
+          : `workbench-goal/${taskId}`;
       const payload = { taskId, projectId: task.projectId, ownerId: task.actor, key };
-      yield* change(taskId, (state) => { (state.runIntents ??= {})[key] = payload; });
-      return { payload, name: task.execution.executorName, version: task.execution.executorVersion };
+      yield* change(taskId, (state) => {
+        (state.runIntents ??= {})[key] = payload;
+      });
+      return {
+        payload,
+        name: task.execution.executorName,
+        version: task.execution.executorVersion,
+      };
     }),
     authorize: Effect.fn("GoalExecution.authorize")(function* (payload, runId) {
       const task = yield* io(() => store.get(payload.taskId));
       const intent = task.runIntents?.[payload.key];
-      if (!intent || !Schema.toEquivalence(WorkbenchGoalRunPayload)(intent, payload) ||
-        task.execution?.executorName !== GOAL_EXECUTOR_NAME || task.execution.executorVersion !== GOAL_EXECUTOR_VERSION ||
-        (runId !== undefined && task.runIds?.[payload.key] !== undefined && task.runIds[payload.key] !== runId))
+      if (
+        !intent ||
+        !Schema.toEquivalence(WorkbenchGoalRunPayload)(intent, payload) ||
+        task.execution?.executorName !== GOAL_EXECUTOR_NAME ||
+        task.execution.executorVersion !== GOAL_EXECUTOR_VERSION ||
+        (runId !== undefined &&
+          task.runIds?.[payload.key] !== undefined &&
+          task.runIds[payload.key] !== runId)
+      )
         return yield* invalid("The executor requires the exact registered goal run intent.");
       if (task.planSaved) yield* io(() => store.verifyPlan(task));
     }),
-    attachRun: Effect.fn("GoalExecution.attachRun")((taskId: string, key: string, runId: string) => change(taskId, (state) => {
-      if (state.runIds?.[key] && state.runIds[key] !== runId) throw invalid("The registered goal run identity changed.");
-      (state.runIds ??= {})[key] = runId;
-      if (state.execution) state.execution = { ...state.execution, runId };
-    }).pipe(Effect.asVoid)),
-    fail: Effect.fn("GoalExecution.fail")((taskId: string, message: string) => change(taskId, (state) => {
-      state.status = state.result ? "completed" : "failed";
-      state.message = message;
-    }).pipe(Effect.asVoid)),
+    attachRun: Effect.fn("GoalExecution.attachRun")((taskId: string, key: string, runId: string) =>
+      change(taskId, (state) => {
+        if (state.runIds?.[key] && state.runIds[key] !== runId)
+          throw invalid("The registered goal run identity changed.");
+        (state.runIds ??= {})[key] = runId;
+        if (state.execution) state.execution = { ...state.execution, runId };
+      }).pipe(Effect.asVoid),
+    ),
+    fail: Effect.fn("GoalExecution.fail")((taskId: string, message: string) =>
+      change(taskId, (state) => {
+        state.status = state.result ? "completed" : "failed";
+        state.message = message;
+      }).pipe(Effect.asVoid),
+    ),
     advance: Effect.fn("GoalExecution.advance")(function* (taskId, cycle) {
-      yield* execute(taskId, cycle).pipe(Effect.catch((error) =>
-        Effect.gen(function* () {
-          const needsPlan = yield* io(() => !review.getTask(taskId));
-          yield* change(taskId, (state) => {
-            state.status = state.result ? "completed" : "failed";
-            state.message = error.message;
-            if (needsPlan && !state.result) {
-              state.planSaved = false;
-              delete state.executionContext;
-            }
-          });
-        }),
-      ));
+      yield* execute(taskId, cycle).pipe(
+        Effect.catch((error) =>
+          Effect.gen(function* () {
+            const needsPlan = yield* io(() => !review.getTask(taskId));
+            yield* change(taskId, (state) => {
+              state.status = state.result ? "completed" : "failed";
+              state.message = error.message;
+              if (needsPlan && !state.result) {
+                state.planSaved = false;
+                delete state.executionContext;
+              }
+            });
+          }),
+        ),
+      );
       return yield* io(() => {
         const task = store.get(taskId);
-        return { status: task.status, message: task.message, messages: task.messages.length, reviewVersion: review.getTask(taskId)?.version ?? 0 };
+        return {
+          status: task.status,
+          message: task.message,
+          messages: task.messages.length,
+          reviewVersion: review.getTask(taskId)?.version ?? 0,
+        };
       });
     }),
   });

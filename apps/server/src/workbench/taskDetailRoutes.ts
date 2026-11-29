@@ -9,13 +9,14 @@ import * as GoalStepRoutes from "./goalStepRoutes.ts";
 import { layerDatabase } from "./WorkbenchGoalStore.ts";
 import * as GoalProject from "./goalProjectLocation.ts";
 
-export const layer = Layer.mergeAll(TaskDetailHttp.layer, GoalStepRoutes.layer.pipe(
-  Layer.provide(GoalStepDetails.layer.pipe(Layer.provide(layerDatabase), Layer.provide(GoalProject.layer))),
-)).pipe(
-  Layer.provide(
-    TaskDetail.layer.pipe(
-      Layer.provide(WorkflowStore.layer),
+export const layer = Layer.mergeAll(
+  TaskDetailHttp.layer,
+  GoalStepRoutes.layer.pipe(
+    Layer.provide(
+      GoalStepDetails.layer.pipe(Layer.provide(layerDatabase), Layer.provide(GoalProject.layer)),
     ),
   ),
+).pipe(
+  Layer.provide(TaskDetail.layer.pipe(Layer.provide(WorkflowStore.layer))),
   Layer.provide(TaskDetailThreads.layer),
 );

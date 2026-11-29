@@ -49,7 +49,10 @@ import * as Goals from "../WorkbenchGoals.ts";
 import * as GoalExecution from "../WorkbenchGoalExecution.ts";
 import * as WorkflowEngine from "../../workflows/WorkflowEngine.ts";
 import * as Workflows from "../../workflows/Workflows.ts";
-import { guardGoalStarts, makeWorkbenchGoalExecutor } from "../../workflows/workbenchGoalExecutor.ts";
+import {
+  guardGoalStarts,
+  makeWorkbenchGoalExecutor,
+} from "../../workflows/workbenchGoalExecutor.ts";
 import * as Files from "../files/bootstrap.ts";
 import * as FileRoutes from "../files/http.ts";
 import * as GoalProject from "../goalProjectLocation.ts";
@@ -267,11 +270,14 @@ export async function createRootGoalUploadHarness() {
     Layer.provide(providers),
     Layer.provide(GoalProject.layer.pipe(Layer.provide(projects))),
   );
-  const runtime = Layer.unwrap(Effect.map(GoalExecution.GoalExecution, (execution) =>
-    Layer.effect(Workflows.Workflows, Effect.map(Workflows.Workflows, (service) => guardGoalStarts(service, execution))).pipe(
-      Layer.provide(WorkflowEngine.layer([makeWorkbenchGoalExecutor(execution)])),
+  const runtime = Layer.unwrap(
+    Effect.map(GoalExecution.GoalExecution, (execution) =>
+      Layer.effect(
+        Workflows.Workflows,
+        Effect.map(Workflows.Workflows, (service) => guardGoalStarts(service, execution)),
+      ).pipe(Layer.provide(WorkflowEngine.layer([makeWorkbenchGoalExecutor(execution)]))),
     ),
-  )).pipe(
+  ).pipe(
     Layer.provideMerge(executionLayer),
     Layer.provide(agents),
     Layer.provide(Layer.succeed(WorkflowForge, unavailable)),

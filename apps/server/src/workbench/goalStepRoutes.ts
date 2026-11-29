@@ -11,48 +11,70 @@ import * as auth from "./auth.ts";
 import * as GoalStepDetails from "./GoalStepDetails.ts";
 import { GoalError } from "./WorkbenchGoalStore.ts";
 
-const invalid = () => new GoalError({
-  status: 400,
-  code: "invalid_request",
-  message: "Invalid step history cursor. Thread targets are resolved by the server only.",
-});
-const read = Effect.fn("GoalStepHttp.read")(function* (kind: "messages" | "activity") {
-  const scopes = yield* auth.WorkbenchAdminScopes;
-  if (!scopes.includes(AuthOrchestrationReadScope))
-    return yield* failEnvironmentScopeRequired(AuthOrchestrationReadScope);
-  const request = yield* HttpServerRequest.HttpServerRequest;
-  const query = new URL(request.url, "http://localhost").searchParams;
-  const allowed = kind === "messages" ? ["stepIndex", "afterPosition", "binding", "expectedAttempt"] : ["expectedAttempt"];
-  if ([...query.keys()].some((key) =>
-    !allowed.includes(key) || query.getAll(key).length !== 1,
-  )) return yield* invalid();
-  const integer = (key: string) => /^-?\d+$/.test(query.get(key) ?? "")
-    ? Number(query.get(key)) : Number.NaN;
-  const expectedAttempt = query.has("expectedAttempt") ? integer("expectedAttempt") : undefined;
-  if (expectedAttempt !== undefined && (!Number.isSafeInteger(expectedAttempt) || expectedAttempt < 1))
-    return yield* invalid();
-  const hasCursor = ["stepIndex", "afterPosition", "binding"].some((key) => query.has(key));
-  const cursor = !hasCursor ? undefined : yield* Schema.decodeUnknownEffect(TaskDetailHistoryCursor)({
-    stepIndex: integer("stepIndex"),
-    afterPosition: integer("afterPosition"),
-    binding: query.get("binding"),
-  }).pipe(Effect.mapError(invalid));
-  const { projectId, taskId, stepId } = yield* HttpRouter.params;
-  const service = yield* GoalStepDetails.GoalStepDetails;
-  const result = yield* (kind === "messages"
-    ? service.history(projectId!, taskId!, stepId!, cursor, expectedAttempt)
-    : service.activity(projectId!, taskId!, stepId!, expectedAttempt));
-  return HttpServerResponse.jsonUnsafe(result, { headers: { "cache-control": "no-store" } });
-}, Effect.catchTags({
-  GoalError: (error) => Effect.succeed(HttpServerResponse.jsonUnsafe(
-    { error: { code: error.code, message: error.message } },
-    { status: error.status, headers: { "cache-control": "no-store" } },
-  )),
-}));
+const decodeCursor = Schema.decodeUnknownEffect(TaskDetailHistoryCursor);
+const invalid = () =>
+  new GoalError({
+    status: 400,
+    code: "invalid_request",
+    message: "Invalid step history cursor. Thread targets are resolved by the server only.",
+  });
+const read = Effect.fn("GoalStepHttp.read")(
+  function* (kind: "messages" | "activity") {
+    const scopes = yield* auth.WorkbenchAdminScopes;
+    if (!scopes.includes(AuthOrchestrationReadScope))
+      return yield* failEnvironmentScopeRequired(AuthOrchestrationReadScope);
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const query = new URL(request.url, "http://localhost").searchParams;
+    const allowed =
+      kind === "messages"
+        ? ["stepIndex", "afterPosition", "binding", "expectedAttempt"]
+        : ["expectedAttempt"];
+    if ([...query.keys()].some((key) => !allowed.includes(key) || query.getAll(key).length !== 1))
+      return yield* invalid();
+    const integer = (key: string) =>
+      /^-?\d+$/.test(query.get(key) ?? "") ? Number(query.get(key)) : Number.NaN;
+    const expectedAttempt = query.has("expectedAttempt") ? integer("expectedAttempt") : undefined;
+    if (
+      expectedAttempt !== undefined &&
+      (!Number.isSafeInteger(expectedAttempt) || expectedAttempt < 1)
+    )
+      return yield* invalid();
+    const hasCursor = ["stepIndex", "afterPosition", "binding"].some((key) => query.has(key));
+    const cursor = !hasCursor
+      ? undefined
+      : yield* decodeCursor({
+          stepIndex: integer("stepIndex"),
+          afterPosition: integer("afterPosition"),
+          binding: query.get("binding"),
+        }).pipe(Effect.mapError(invalid));
+    const { projectId, taskId, stepId } = yield* HttpRouter.params;
+    const service = yield* GoalStepDetails.GoalStepDetails;
+    const result = yield* kind === "messages"
+      ? service.history(projectId!, taskId!, stepId!, cursor, expectedAttempt)
+      : service.activity(projectId!, taskId!, stepId!, expectedAttempt);
+    return HttpServerResponse.jsonUnsafe(result, { headers: { "cache-control": "no-store" } });
+  },
+  Effect.catchTags({
+    GoalError: (error) =>
+      Effect.succeed(
+        HttpServerResponse.jsonUnsafe(
+          { error: { code: error.code, message: error.message } },
+          { status: error.status, headers: { "cache-control": "no-store" } },
+        ),
+      ),
+  }),
+);
 
-export const layer = Layer.unwrap(Effect.map(GoalStepDetails.GoalStepDetails, (service) =>
-  HttpRouter.addAll((["messages", "activity"] as const).map((kind) => HttpRouter.route(
-    "GET", `/api/workbench/projects/:projectId/goals/:taskId/steps/:stepId/${kind}`,
-    read(kind).pipe(Effect.provideService(GoalStepDetails.GoalStepDetails, service)),
-  ))).pipe(Layer.provide(auth.layerAuthenticatedAdmin)),
-));
+export const layer = Layer.unwrap(
+  Effect.map(GoalStepDetails.GoalStepDetails, (service) =>
+    HttpRouter.addAll(
+      (["messages", "activity"] as const).map((kind) =>
+        HttpRouter.route(
+          "GET",
+          `/api/workbench/projects/:projectId/goals/:taskId/steps/:stepId/${kind}`,
+          read(kind).pipe(Effect.provideService(GoalStepDetails.GoalStepDetails, service)),
+        ),
+      ),
+    ).pipe(Layer.provide(auth.layerAuthenticatedAdmin)),
+  ),
+);

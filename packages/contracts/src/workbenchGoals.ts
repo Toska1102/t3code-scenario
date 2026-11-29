@@ -1,7 +1,10 @@
 import * as Schema from "effect/Schema";
 import type { TaskDetailSnapshot } from "./workbenchTaskDetail.ts";
 
-export interface WorkbenchGoalStepActivity extends Pick<TaskDetailSnapshot, "agentTrail" | "activities"> {
+export interface WorkbenchGoalStepActivity extends Pick<
+  TaskDetailSnapshot,
+  "agentTrail" | "activities"
+> {
   readonly stepId: string;
   readonly attempt: number;
 }
@@ -88,9 +91,18 @@ export const WorkbenchGoalSnapshot = Schema.Struct({
       dependsOn: Schema.Array(Schema.String),
       expectedOutput: Schema.String,
       taskType: Schema.String,
-      status: Schema.Literals(["pending", "running", "succeeded", "failed", "waiting_review", "waiting_input"]),
+      status: Schema.Literals([
+        "pending",
+        "running",
+        "succeeded",
+        "failed",
+        "waiting_review",
+        "waiting_input",
+      ]),
       attempt: Schema.Number,
-      clarifications: Schema.optional(Schema.Array(Schema.Struct({ question: text, answer: text, requestId }))),
+      clarifications: Schema.optional(
+        Schema.Array(Schema.Struct({ question: text, answer: text, requestId })),
+      ),
       output: Schema.optional(Schema.String),
       message: Schema.optional(Schema.String),
     }),

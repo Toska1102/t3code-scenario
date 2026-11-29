@@ -36,9 +36,11 @@ export function CapabilityPage({
     [route.projectId],
   );
   const { resource, retry } = useResource(load);
-  const close = onClose ?? (() => {
-    window.location.hash = routeHref({ page: "project", projectId: route.projectId });
-  });
+  const close =
+    onClose ??
+    (() => {
+      window.location.hash = routeHref({ page: "project", projectId: route.projectId });
+    });
   if (resource.status !== "ready")
     return (
       <main className="product-workspace">

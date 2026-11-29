@@ -154,166 +154,192 @@ export function AgentConnectionsDialog({
 
   return (
     <>
-    <dialog
-      ref={dialog}
-      className="agent-connections-dialog"
-      aria-modal="true"
-      aria-label="Agent 连接"
-      aria-busy={working}
-      onKeyDown={(event) => {
-        if (event.key !== "Tab") return;
-        const controls = Array.from(
-          event.currentTarget.querySelectorAll<HTMLElement>(
-            "button, input, select, textarea, a[href], [tabindex]",
-          ),
-        ).filter(
-          (control) =>
-            control.tabIndex >= 0 &&
-            !control.matches(":disabled") &&
-            control.getClientRects().length > 0,
-        );
-        const boundary = event.shiftKey ? controls[0] : controls.at(-1);
-        if (boundary && document.activeElement === boundary) {
+      <dialog
+        ref={dialog}
+        className="agent-connections-dialog"
+        aria-modal="true"
+        aria-label="Agent 连接"
+        aria-busy={working}
+        onKeyDown={(event) => {
+          if (event.key !== "Tab") return;
+          const controls = Array.from(
+            event.currentTarget.querySelectorAll<HTMLElement>(
+              "button, input, select, textarea, a[href], [tabindex]",
+            ),
+          ).filter(
+            (control) =>
+              control.tabIndex >= 0 &&
+              !control.matches(":disabled") &&
+              control.getClientRects().length > 0,
+          );
+          const boundary = event.shiftKey ? controls[0] : controls.at(-1);
+          if (boundary && document.activeElement === boundary) {
+            event.preventDefault();
+            (event.shiftKey ? controls.at(-1) : controls[0])?.focus();
+          }
+        }}
+        onCancel={(event) => {
           event.preventDefault();
-          (event.shiftKey ? controls.at(-1) : controls[0])?.focus();
-        }
-      }}
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!pending.current) close(vm, onClose);
-      }}
-    >
-      <fieldset
-        disabled={working || disablePreview !== undefined}
-        className="agent-connections-frame"
-        style={{
-          width: "100%",
-          minWidth: 0,
-          margin: 0,
-          padding: 0,
-          height: "100%",
-          background: P.pageBackground,
-          border: `2px solid ${P.border}`,
-          borderRadius: 14,
-          display: "flex",
-          flexDirection: "column",
-          overflow: "hidden",
-          color: P.text,
+          if (!pending.current) close(vm, onClose);
         }}
       >
-        <DialogTitle onClose={() => close(vm, onClose)} />
-        <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
-          <AgentSummaryList
-            summary={vm.summary}
-            selectedId={vm.selectedInstanceId}
-            onSelect={(id) => {
-              vm.selectInstance(id);
-              rerender();
-            }}
-          />
-          {selected && (
-            <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
-              <AgentDetailHeader
-                instance={selected}
-                lastCheck={vm.lastCheckFor(selected.instanceId) ?? selected.lastCheck}
-                checking={checking}
-                onToggleEnabled={() =>
-                  setEnabled(selected, !selected.enabled)
-                }
-                onSetDefault={() => run(() => vm.setDefault(selected.instanceId))}
-                onCheck={async () => {
-                  setChecking(true);
-                  try {
-                    await run(() => vm.checkSelected());
-                  } finally {
-                    setChecking(false);
-                  }
-                }}
-              />
-              <div
-                className="agent-connections-cards"
-                style={{
-                  flex: 1,
-                  overflowY: "auto",
-                  padding: "20px",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 30,
-                }}
-              >
-                <LaunchConfigCard vm={vm} instance={selected} rerender={rerender} />
-                <EnvVarsCard
-                  vm={vm}
+        <fieldset
+          disabled={working || disablePreview !== undefined}
+          className="agent-connections-frame"
+          style={{
+            width: "100%",
+            minWidth: 0,
+            margin: 0,
+            padding: 0,
+            height: "100%",
+            background: P.pageBackground,
+            border: `2px solid ${P.border}`,
+            borderRadius: 14,
+            display: "flex",
+            flexDirection: "column",
+            overflow: "hidden",
+            color: P.text,
+          }}
+        >
+          <DialogTitle onClose={() => close(vm, onClose)} />
+          <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
+            <AgentSummaryList
+              summary={vm.summary}
+              selectedId={vm.selectedInstanceId}
+              onSelect={(id) => {
+                vm.selectInstance(id);
+                rerender();
+              }}
+            />
+            {selected && (
+              <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
+                <AgentDetailHeader
                   instance={selected}
-                  rerender={rerender}
-                  secretVisible={secretVisible}
-                  setSecretVisible={setSecretVisible}
-                />
-                <ModelsCard
-                  instance={selected}
-                  modelInput={modelInput}
-                  setModelInput={setModelInput}
-                  modelError={modelError}
-                  onAddModel={async () => {
+                  lastCheck={vm.lastCheckFor(selected.instanceId) ?? selected.lastCheck}
+                  checking={checking}
+                  onToggleEnabled={() => setEnabled(selected, !selected.enabled)}
+                  onSetDefault={() => run(() => vm.setDefault(selected.instanceId))}
+                  onCheck={async () => {
+                    setChecking(true);
                     try {
-                      await vm.addCustomModel(selected.instanceId, modelInput);
-                      setModelError("");
-                      setModelInput("");
-                    } catch (error) {
-                      setModelError(modelErrorMessage(error));
+                      await run(() => vm.checkSelected());
+                    } finally {
+                      setChecking(false);
                     }
+                  }}
+                />
+                <div
+                  className="agent-connections-cards"
+                  style={{
+                    flex: 1,
+                    overflowY: "auto",
+                    padding: "20px",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 30,
+                  }}
+                >
+                  <LaunchConfigCard vm={vm} instance={selected} rerender={rerender} />
+                  <EnvVarsCard
+                    vm={vm}
+                    instance={selected}
+                    rerender={rerender}
+                    secretVisible={secretVisible}
+                    setSecretVisible={setSecretVisible}
+                  />
+                  <ModelsCard
+                    instance={selected}
+                    modelInput={modelInput}
+                    setModelInput={setModelInput}
+                    modelError={modelError}
+                    onAddModel={async () => {
+                      try {
+                        await vm.addCustomModel(selected.instanceId, modelInput);
+                        setModelError("");
+                        setModelInput("");
+                      } catch (error) {
+                        setModelError(modelErrorMessage(error));
+                      }
+                      rerender();
+                    }}
+                    onToggleModel={(modelId, enabled) => setEnabled(selected, enabled, modelId)}
+                    onToggleFavorite={(modelId, favorite) =>
+                      run(() => vm.setModelFavorite(selected.instanceId, modelId, favorite))
+                    }
+                  />
+                </div>
+                {operationError && !disablePreview && (
+                  <p role="alert" style={{ margin: "8px 20px", color: P.text }}>
+                    {operationError}
+                  </p>
+                )}
+                <DialogFooter
+                  hasUnsavedChanges={vm.hasUnsavedChanges}
+                  onDiscard={() => {
+                    vm.discardSelected();
                     rerender();
                   }}
-                  onToggleModel={(modelId, enabled) =>
-                    setEnabled(selected, enabled, modelId)
-                  }
-                  onToggleFavorite={(modelId, favorite) =>
-                    run(() => vm.setModelFavorite(selected.instanceId, modelId, favorite))
-                  }
+                  onSave={() => run(() => vm.saveSelected())}
                 />
               </div>
-              {operationError && !disablePreview && (
-                <p role="alert" style={{ margin: "8px 20px", color: P.text }}>
-                  {operationError}
-                </p>
-              )}
-              <DialogFooter
-                hasUnsavedChanges={vm.hasUnsavedChanges}
-                onDiscard={() => {
-                  vm.discardSelected();
-                  rerender();
-                }}
-                onSave={() => run(() => vm.saveSelected())}
-              />
-            </div>
+            )}
+          </div>
+        </fieldset>
+      </dialog>
+      {disablePreview && (
+        <ProductModal
+          title="停用影响"
+          onClose={() => {
+            if (!pending.current) setDisablePreview(undefined);
+          }}
+        >
+          <p>停用「{disablePreview.label}」将影响以下引用。</p>
+          <p>
+            {disablePreview.impact.nodes.length} 个组织节点，
+            {disablePreview.impact.workflows.length} 个任务工作流。
+          </p>
+          {disablePreview.impact.nodes.length > 0 && (
+            <p>组织节点：{disablePreview.impact.nodes.map((node) => node.name).join("、")}</p>
           )}
-        </div>
-      </fieldset>
-    </dialog>
-    {disablePreview && (
-      <ProductModal title="停用影响" onClose={() => { if (!pending.current) setDisablePreview(undefined); }}>
-        <p>停用「{disablePreview.label}」将影响以下引用。</p>
-        <p>{disablePreview.impact.nodes.length} 个组织节点，{disablePreview.impact.workflows.length} 个任务工作流。</p>
-        {disablePreview.impact.nodes.length > 0 && (
-          <p>组织节点：{disablePreview.impact.nodes.map((node) => node.name).join("、")}</p>
-        )}
-        <ul>
-          {disablePreview.impact.workflows.map((workflow) => (
-            <li key={`${workflow.projectId}/${workflow.id}`}>{workflow.name}（{workflow.projectName}）</li>
-          ))}
-        </ul>
-        <p>停用后，相关流程需调整配置才能继续派发。已开始的任务继续使用原配置。</p>
-        {operationError && <p role="alert">{operationError}</p>}
-        <footer className="product-title-row">
-          <button className="product-button" disabled={working} onClick={() => setDisablePreview(undefined)}>取消</button>
-          <button className="product-button primary" disabled={working} onClick={() => void run(async () => {
-            if (disablePreview.modelId === undefined) await vm.setEnabled(disablePreview.instanceId, false);
-            else await vm.setModelEnabled(disablePreview.instanceId, disablePreview.modelId, false);
-            setDisablePreview(undefined);
-          })}>确认停用</button>
-        </footer>
-      </ProductModal>
-    )}
+          <ul>
+            {disablePreview.impact.workflows.map((workflow) => (
+              <li key={`${workflow.projectId}/${workflow.id}`}>
+                {workflow.name}（{workflow.projectName}）
+              </li>
+            ))}
+          </ul>
+          <p>停用后，相关流程需调整配置才能继续派发。已开始的任务继续使用原配置。</p>
+          {operationError && <p role="alert">{operationError}</p>}
+          <footer className="product-title-row">
+            <button
+              className="product-button"
+              disabled={working}
+              onClick={() => setDisablePreview(undefined)}
+            >
+              取消
+            </button>
+            <button
+              className="product-button primary"
+              disabled={working}
+              onClick={() =>
+                void run(async () => {
+                  if (disablePreview.modelId === undefined)
+                    await vm.setEnabled(disablePreview.instanceId, false);
+                  else
+                    await vm.setModelEnabled(
+                      disablePreview.instanceId,
+                      disablePreview.modelId,
+                      false,
+                    );
+                  setDisablePreview(undefined);
+                })
+              }
+            >
+              确认停用
+            </button>
+          </footer>
+        </ProductModal>
+      )}
     </>
   );
 }

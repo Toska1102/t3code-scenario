@@ -8,8 +8,6 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as Workflows from "../workflows/Workflows.ts";
 import { WorkbenchDispatch } from "./WorkbenchDispatch.ts";
 import { WorkbenchRuntimeReviews } from "./WorkbenchRuntimeReviews.ts";
-import { createWorkbenchReviewService } from "../../../../packages/workbench-core/src/tasks/workbenchReviewService.ts";
-import { createWorkbenchReviewMemoryStore } from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore.ts";
 import { layerRecovery } from "./manualDispatchBootstrap.ts";
 
 it.effect("review notification recovery runs even when dispatch recovery is unavailable", () =>

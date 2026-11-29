@@ -11,15 +11,27 @@ function installDialogMethods() {
     descriptor: Object.getOwnPropertyDescriptor(prototype, name),
   }));
   Object.defineProperties(prototype, {
-    showModal: { configurable: true, value(this: HTMLDialogElement) { this.setAttribute("open", ""); } },
-    close: { configurable: true, value(this: HTMLDialogElement) { this.removeAttribute("open"); } },
+    showModal: {
+      configurable: true,
+      value(this: HTMLDialogElement) {
+        this.setAttribute("open", "");
+      },
+    },
+    close: {
+      configurable: true,
+      value(this: HTMLDialogElement) {
+        this.removeAttribute("open");
+      },
+    },
   });
-  return { [Symbol.dispose]() {
-    for (const { name, descriptor } of originals) {
-      if (descriptor) Object.defineProperty(prototype, name, descriptor);
-      else Reflect.deleteProperty(prototype, name);
-    }
-  } };
+  return {
+    [Symbol.dispose]() {
+      for (const { name, descriptor } of originals) {
+        if (descriptor) Object.defineProperty(prototype, name, descriptor);
+        else Reflect.deleteProperty(prototype, name);
+      }
+    },
+  };
 }
 
 it("keeps the invoking workflow mounted and restores its input and focus when dispatch closes", async () => {
@@ -34,13 +46,32 @@ it("keeps the invoking workflow mounted and restores its input and focus when di
     if (path.endsWith("/activity")) return Response.json({ tasks: [], workflows: [] });
     throw new Error(`Unexpected request ${path}`);
   });
-  await using screen = await renderDom(<ProductApp mounts={{
-    renderWorkflow: ({ navigate, project, workflow }) => <section aria-label="工作流编辑器">
-      <input aria-label="草稿名称" defaultValue="简历审核" />
-      <button onClick={() => navigate({ page: "dispatch", projectId: project.id, workflowId: workflow.id, version: workflow.version })}>填写本次输入</button>
-    </section>,
-  }} />);
-  await vi.waitFor(() => expect(screen.container.querySelector('input[aria-label="草稿名称"]')).not.toBeNull());
+  await using screen = await renderDom(
+    <ProductApp
+      mounts={{
+        renderWorkflow: ({ navigate, project, workflow }) => (
+          <section aria-label="工作流编辑器">
+            <input aria-label="草稿名称" defaultValue="简历审核" />
+            <button
+              onClick={() =>
+                navigate({
+                  page: "dispatch",
+                  projectId: project.id,
+                  workflowId: workflow.id,
+                  version: workflow.version,
+                })
+              }
+            >
+              填写本次输入
+            </button>
+          </section>
+        ),
+      }}
+    />,
+  );
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector('input[aria-label="草稿名称"]')).not.toBeNull(),
+  );
   const editor = screen.container.querySelector('section[aria-label="工作流编辑器"]')!;
   const name = editor.querySelector("input")!;
   await fillInput(name, "未保存的草稿名称");
@@ -50,8 +81,14 @@ it("keeps the invoking workflow mounted and restores its input and focus when di
   await vi.waitFor(() => expect(screen.container.querySelector("dialog[open]")).not.toBeNull());
   expect(editor.isConnected).toBe(true);
   expect(name.value).toBe("未保存的草稿名称");
-  await act(() => screen.container.querySelector('dialog button[aria-label="关闭"]')!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
-  await vi.waitFor(() => expect(window.location.hash).toBe("#/projects/project-a/workflows/hiring/versions/4"));
+  await act(() =>
+    screen.container
+      .querySelector('dialog button[aria-label="关闭"]')!
+      .dispatchEvent(new MouseEvent("click", { bubbles: true })),
+  );
+  await vi.waitFor(() =>
+    expect(window.location.hash).toBe("#/projects/project-a/workflows/hiring/versions/4"),
+  );
   expect(editor.isConnected).toBe(true);
   expect(document.activeElement).toBe(trigger);
   expect(screen.container.querySelector("dialog")).toBeNull();

@@ -10,7 +10,11 @@ import type {
   WorkbenchGoalRunPayload,
   SubmitWorkbenchGoal,
 } from "../../../../packages/contracts/src/workbenchGoals.ts";
-import { GOAL_EXECUTOR_NAME, GOAL_EXECUTOR_VERSION, type WorkbenchGoalPlan } from "../../../../packages/contracts/src/workbenchGoals.ts";
+import {
+  GOAL_EXECUTOR_NAME,
+  GOAL_EXECUTOR_VERSION,
+  type WorkbenchGoalPlan,
+} from "../../../../packages/contracts/src/workbenchGoals.ts";
 import { OrganizationDraft } from "@t3tools/contracts/workbenchOrganization";
 import { layerSchema } from "../../../../packages/workbench-adapters/src/sqlite/schema.ts";
 import { ServerConfig } from "../config.ts";
@@ -194,16 +198,46 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
     pinPlan(state: GoalState, context: GoalContext, steps: WorkbenchGoalPlan["steps"]) {
       const snapshot = JSON.stringify({ goal: state.goal, context, steps });
       const versionId = `goal-plan/${goalKey(snapshot)}`;
-      database.prepare("INSERT INTO workbench_goal_versions VALUES (?, ?) ON CONFLICT(version_id) DO NOTHING").run(versionId, snapshot);
-      if (!state.execution) throw new GoalError({ status: 409, code: "unversioned_goal", message: "This goal has no pinned executor identity. It cannot resume under the current implementation." });
+      database
+        .prepare(
+          "INSERT INTO workbench_goal_versions VALUES (?, ?) ON CONFLICT(version_id) DO NOTHING",
+        )
+        .run(versionId, snapshot);
+      if (!state.execution)
+        throw new GoalError({
+          status: 409,
+          code: "unversioned_goal",
+          message:
+            "This goal has no pinned executor identity. It cannot resume under the current implementation.",
+        });
       state.execution = { ...state.execution, workflowVersionId: versionId };
     },
     verifyPlan(state: GoalState) {
       const versionId = state.execution?.workflowVersionId;
-      const row = database.prepare("SELECT snapshot FROM workbench_goal_versions WHERE version_id = ?").get(versionId ?? "") as { snapshot: string } | undefined;
-      const steps = state.steps.map(({ id, nodeId, input, dependsOn, expectedOutput, taskType }) => ({ id, nodeId, input, dependsOn, expectedOutput, taskType }));
-      if (!row || row.snapshot !== JSON.stringify({ goal: state.goal, context: state.executionContext, steps }))
-        throw new GoalError({ status: 409, code: "plan_version_mismatch", message: "The exact immutable goal plan is unavailable or does not match. Restore its version before resuming." });
+      const row = database
+        .prepare("SELECT snapshot FROM workbench_goal_versions WHERE version_id = ?")
+        .get(versionId ?? "") as { snapshot: string } | undefined;
+      const steps = state.steps.map(
+        ({ id, nodeId, input, dependsOn, expectedOutput, taskType }) => ({
+          id,
+          nodeId,
+          input,
+          dependsOn,
+          expectedOutput,
+          taskType,
+        }),
+      );
+      if (
+        !row ||
+        row.snapshot !==
+          JSON.stringify({ goal: state.goal, context: state.executionContext, steps })
+      )
+        throw new GoalError({
+          status: 409,
+          code: "plan_version_mismatch",
+          message:
+            "The exact immutable goal plan is unavailable or does not match. Restore its version before resuming.",
+        });
     },
     byRequest(projectId: string, requestId: string) {
       const row = database
@@ -311,7 +345,9 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
         .prepare(
           "SELECT activity_key, snapshot FROM workbench_goal_activities WHERE task_id = ? AND activity_key >= ? AND activity_key < ? ORDER BY rowid DESC LIMIT 1",
         )
-        .get(taskId, prefix, `${prefix.slice(0, -1)}0`) as { activity_key: string; snapshot: string } | undefined;
+        .get(taskId, prefix, `${prefix.slice(0, -1)}0`) as
+        | { activity_key: string; snapshot: string }
+        | undefined;
       return row
         ? { key: row.activity_key, activity: JSON.parse(row.snapshot) as GoalActivity }
         : undefined;

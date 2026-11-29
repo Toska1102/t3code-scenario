@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import { MaterialsPanel } from "../files/MaterialsPanel";
@@ -107,7 +107,14 @@ export function ManualDispatch({
           form={resource.value}
           navigate={navigate}
           onClose={onClose}
-          sending={sending}
+          beginSubmit={() => {
+            if (sending.current) return false;
+            sending.current = true;
+            return true;
+          }}
+          endSubmit={() => {
+            sending.current = false;
+          }}
         />
       ) : (
         <ResourceMessage resource={resource} retry={retry} />
@@ -123,7 +130,8 @@ function DispatchForm({
   navigate,
   onClose,
   storageKey,
-  sending,
+  beginSubmit,
+  endSubmit,
 }: {
   projectId: string;
   workflow: WorkflowLink;
@@ -131,7 +139,8 @@ function DispatchForm({
   navigate: ProductMountContext["navigate"];
   onClose: () => void;
   storageKey: string;
-  sending: RefObject<boolean>;
+  beginSubmit: () => boolean;
+  endSubmit: () => void;
 }) {
   const files = useMemo(() => createWorkbenchFilesClient(projectId), [projectId]);
   const [draft] = useState(() => {
@@ -171,8 +180,7 @@ function DispatchForm({
   useEffect(() => () => request.current?.abort(), []);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (sending.current) return;
-    sending.current = true;
+    if (!beginSubmit()) return;
     setBusy(true);
     setError(undefined);
     const controller = new AbortController();
@@ -231,7 +239,7 @@ function DispatchForm({
       }
       setError(cause instanceof Error ? cause.message : "派发失败，请重试。");
     } finally {
-      sending.current = false;
+      endSubmit();
       if (!controller.signal.aborted) setBusy(false);
     }
   }
@@ -249,10 +257,7 @@ function DispatchForm({
       <p className="product-muted">
         使用{form.title} v{workflow.version}。每次填写本次输入，提交后创建独立任务。
       </p>
-      <form
-        aria-label={form.title}
-        onSubmit={(event) => void submit(event)}
-      >
+      <form aria-label={form.title} onSubmit={(event) => void submit(event)}>
         <fieldset disabled={busy || locked}>
           <legend>本次输入</legend>
           {form.fields.map((field) =>
@@ -312,7 +317,11 @@ function DispatchForm({
           ) : sameVersion.length ? (
             <table>
               <thead>
-                <tr><th scope="col">任务</th><th scope="col">岗位</th><th scope="col">状态</th></tr>
+                <tr>
+                  <th scope="col">任务</th>
+                  <th scope="col">岗位</th>
+                  <th scope="col">状态</th>
+                </tr>
               </thead>
               <tbody>
                 {sameVersion.map((task) => (
@@ -323,10 +332,14 @@ function DispatchForm({
                         onClick={(event) => {
                           if (!canLeave(storageKey)) event.preventDefault();
                         }}
-                      >#{task.id}</a>
+                      >
+                        #{task.id}
+                      </a>
                     </td>
                     <td>{task.title}</td>
-                    <td><span className="product-badge">{task.statusLabel}</span></td>
+                    <td>
+                      <span className="product-badge">{task.statusLabel}</span>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -350,23 +363,30 @@ function DispatchForm({
               onClick={(event) => {
                 if (!canLeave(storageKey)) event.preventDefault();
               }}
-              href={routeHref({ page: "workflow", projectId, workflowId: workflow.id, version: workflow.version })}
-            >查看此版本</a>
+              href={routeHref({
+                page: "workflow",
+                projectId,
+                workflowId: workflow.id,
+                version: workflow.version,
+              })}
+            >
+              查看此版本
+            </a>
           </small>
           <div className="product-actions">
-          <button
-            type="button"
-            className="product-button"
-            disabled={busy}
-            onClick={() => {
-              if (canLeave(storageKey)) onClose();
-            }}
-          >
-            取消
-          </button>
-          <button type="submit" className="product-button product-primary" disabled={busy}>
-            {busy ? "派发中…" : locked ? "重试本次派发" : "派发并运行"}
-          </button>
+            <button
+              type="button"
+              className="product-button"
+              disabled={busy}
+              onClick={() => {
+                if (canLeave(storageKey)) onClose();
+              }}
+            >
+              取消
+            </button>
+            <button type="submit" className="product-button product-primary" disabled={busy}>
+              {busy ? "派发中…" : locked ? "重试本次派发" : "派发并运行"}
+            </button>
           </div>
         </footer>
       </form>

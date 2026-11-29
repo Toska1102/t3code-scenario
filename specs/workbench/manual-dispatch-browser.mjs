@@ -2,7 +2,15 @@ import * as NodeAssert from "node:assert/strict";
 import * as NodeCrypto from "node:crypto";
 import * as NodeTimersPromises from "node:timers/promises";
 
-export async function verifyManualDispatch({ page, origin, base, projectId, orgUrl, model, reviewerId }) {
+export async function verifyManualDispatch({
+  page,
+  origin,
+  base,
+  projectId,
+  orgUrl,
+  model,
+  reviewerId,
+}) {
   const workflows = `${base}/projects/${projectId}/workflows`;
   const request = page.request;
   const createConfirmed = async (policy = {}) => {
@@ -50,27 +58,27 @@ export async function verifyManualDispatch({ page, origin, base, projectId, orgU
                 ...policy,
               },
             },
-          ...(reviewerId
-            ? [
-                {
-                  id: "audit",
-                  title: "核对回执",
-                  mode: "humanReview",
-                  ownerId: "reviewer",
-                  dependsOn: ["receipt"],
-                  position: { x: 300, y: 0 },
-                  config: {
-                    prompt: "核对编号后签收",
-                    inputRefs: [{ kind: "step", stepId: "receipt" }],
-                    outputKey: "approved",
-                    outputLabel: "签收回执",
-                    tools: "",
-                    tokens: Number.MAX_SAFE_INTEGER,
-                    model: "",
+            ...(reviewerId
+              ? [
+                  {
+                    id: "audit",
+                    title: "核对回执",
+                    mode: "humanReview",
+                    ownerId: "reviewer",
+                    dependsOn: ["receipt"],
+                    position: { x: 300, y: 0 },
+                    config: {
+                      prompt: "核对编号后签收",
+                      inputRefs: [{ kind: "step", stepId: "receipt" }],
+                      outputKey: "approved",
+                      outputLabel: "签收回执",
+                      tools: "",
+                      tokens: Number.MAX_SAFE_INTEGER,
+                      model: "",
+                    },
                   },
-                },
-              ]
-            : []),
+                ]
+              : []),
           ],
         },
       },

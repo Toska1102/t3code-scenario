@@ -65,9 +65,14 @@ export function ConversationPanel({
         </div>
         <p className="text-xs text-[#9AA8BC]">切换任务时，进度、活动、评审与会话一起切换</p>
       </div>
-      <ConversationMessages messages={messages} {...(writable ? {
-        onRetry: (message) => onRetry(active.scope, message.id, message.text),
-      } : {})} />
+      <ConversationMessages
+        messages={messages}
+        {...(writable
+          ? {
+              onRetry: (message) => onRetry(active.scope, message.id, message.text),
+            }
+          : {})}
+      />
       {writable ? (
         <div className="flex items-end gap-3 border-t border-[#2A384B] py-4">
           <textarea

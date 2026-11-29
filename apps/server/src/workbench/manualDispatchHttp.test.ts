@@ -198,9 +198,14 @@ const harness = Effect.fnUntraced(function* (
           outputKey: "report",
           outputLabel: "Report",
           tools: options.policy
-            ? options.policy.tools?.join(", ") ?? ""
-            : options.constrained ? "read" : options.noTools ? "无工具" : "",
-          tokens: options.policy?.tokenLimit ?? (options.constrained ? 4000 : Number.MAX_SAFE_INTEGER),
+            ? (options.policy.tools?.join(", ") ?? "")
+            : options.constrained
+              ? "read"
+              : options.noTools
+                ? "无工具"
+                : "",
+          tokens:
+            options.policy?.tokenLimit ?? (options.constrained ? 4000 : Number.MAX_SAFE_INTEGER),
           model: "fixture-model",
         },
       },
