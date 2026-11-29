@@ -243,16 +243,18 @@ export async function verifyManualDispatch({
     runIds.add(receipt.runId);
     await page.waitForURL((url) => url.hash.endsWith(`/tasks/${receipt.taskId}`));
     if (reviewerId) {
-      const decision = (actorPage, label) =>
-        Promise.all([
+      const decision = async (actorPage, label) => {
+        const button = actorPage.getByRole("button", { name: label, exact: true });
+        await button.click({ trial: true, timeout: 240_000 });
+        const [response] = await Promise.all([
           actorPage.waitForResponse(
             (response) =>
               response.url().endsWith("/reviews/decide") && response.request().method() === "POST",
           ),
-          actorPage.getByRole("button", { name: label, exact: true }).click({ timeout: 240_000 }),
-        ]).then(([response]) =>
-          NodeAssert.ok(response.ok(), `Review returned ${response.status()}`),
-        );
+          button.click(),
+        ]);
+        NodeAssert.ok(response.ok(), `Review returned ${response.status()}`);
+      };
       if (index === 0) {
         const pairing = await request.post(`${origin}/api/auth/pairing-token`, {
           data: { label: "评审代办验收" },

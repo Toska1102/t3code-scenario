@@ -1122,8 +1122,9 @@ it.effect(
         expect(respondentReview.status).toBe(200);
         const respondentActor = ((await respondentReview.json()) as { currentUserId: string })
           .currentUserId;
-        expect(saved.conversation[2]?.actorId).toBe(respondentActor);
-        expect(respondentActor).not.toBe(saved.conversation[0]?.actorId);
+        expect(saved.conversation[2]?.actorId).toBe("one-time-token");
+        expect(saved.conversation[2]?.actorId).not.toBe(saved.conversation[0]?.actorId);
+        expect(respondentActor).toMatch(/^reviewer-session:/);
         expect(JSON.stringify(saved.conversation)).not.toContain("Internal leaf evidence");
         expect(
           (await send(handler, "POST", `${path}/${taskId}/messages`, respondent, answer)).status,
@@ -1238,7 +1239,7 @@ it.effect(
             .status,
         ).toBe(404);
         const pending = await reviews();
-        expect(pending.currentUserId).toBe("reusable-dev-token");
+        expect(pending.currentUserId).toMatch(/^reviewer-session:/);
         expect(
           pending.task.reviews.filter((entry: { status: string }) => entry.status === "open"),
         ).toHaveLength(2);
