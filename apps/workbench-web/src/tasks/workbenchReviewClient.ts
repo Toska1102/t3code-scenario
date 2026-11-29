@@ -49,12 +49,11 @@ export async function fetchManualReviewOutput(
   signal: AbortSignal,
 ) {
   const projectPath = `/api/workbench/projects/${encodeURIComponent(projectId)}`;
-  const value = await readResponse<unknown>(
-    await workbenchFetch(
-      `${projectPath}/tasks/${encodeURIComponent(taskId)}/reviews/${encodeURIComponent(stepId)}/${attempt}/output`,
-      { credentials: "include", cache: "no-store", signal },
-    ),
+  const response = await workbenchFetch(
+    `${projectPath}/tasks/${encodeURIComponent(taskId)}/reviews/${encodeURIComponent(stepId)}/${attempt}/output`,
+    { credentials: "include", cache: "no-store", signal },
   );
+  const value: unknown = response.ok ? await response.json() : await readResponse(response);
   if (value === null) return null;
   const output = decodeOutput(value);
   if (output.stepId !== stepId || output.attempt !== attempt)

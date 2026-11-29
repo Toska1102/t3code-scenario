@@ -4,7 +4,21 @@ import { expect, it, vi } from "vite-plus/test";
 
 import { renderDom } from "../../test/renderDom";
 import type { TaskDetailSnapshot } from "../workbench/task-detail/domain";
+import { fetchManualReviewOutput } from "../tasks/workbenchReviewClient";
 import { ProductApp } from "./ProductApp";
+
+it("accepts a pending manual review output so the task can poll again", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(null)));
+  expect(
+    await fetchManualReviewOutput(
+      "project-a",
+      "manual-2",
+      "review/draft",
+      1,
+      new AbortController().signal,
+    ),
+  ).toBeNull();
+});
 
 const task = {
   taskId: "manual-2",
