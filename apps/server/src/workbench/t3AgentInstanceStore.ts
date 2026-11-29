@@ -1,0 +1,302 @@
+import type { ProviderInstanceConfig, ServerProvider } from "@t3tools/contracts";
+import {
+  isInstanceAvailable,
+  type AgentInstance,
+  type AgentInstanceModel,
+  type AgentLaunchConfig,
+  type ConnectionCheckResult,
+} from "../../../../packages/workbench-core/src/agents/domain/AgentAvailability.ts";
+import type { AgentInstanceStore } from "../../../../packages/workbench-core/src/agents/application/AgentInstanceStore.ts";
+
+/** ServerProvider drivers that surface as Agent instances in the dialog. */
+const DRIVER_TO_PROVIDER = {
+  pi: "pi",
+  codex: "codex",
+  claudeAgent: "claude-code",
+} as const;
+
+type WorkbenchDriverKind = keyof typeof DRIVER_TO_PROVIDER;
+
+const LAUNCH_FIELDS_BY_DRIVER: Record<
+  WorkbenchDriverKind,
+  { [K in keyof AgentLaunchConfig]: string }
+> = {
+  claudeAgent: {
+    executable: "binaryPath",
+    args: "launchArgs",
+    configDir: "homePath",
+    compressionThreshold: "autoCompactWindow",
+    idleCompression: "idleCompaction",
+  },
+  codex: { executable: "binaryPath", args: "launchArgs", configDir: "homePath" },
+  pi: { executable: "binaryPath", args: "launchArgs" },
+};
+
+/** Workbench-only facts the provider registry does not carry, persisted as one JSON delta file. */
+export interface WorkbenchAgentDeltas {
+  defaultInstanceId?: string;
+  /** Per-instance model overrides and the custom IDs the dialog added. */
+  models: Record<string, Record<string, { enabled?: boolean; favorite?: boolean }>>;
+  customModels: Record<string, string[]>;
+  lastCheck: Record<string, ConnectionCheckResult | undefined>;
+}
+
+export const emptyWorkbenchAgentDeltas = (): WorkbenchAgentDeltas => ({
+  models: {},
+  customModels: {},
+  lastCheck: {},
+});
+
+/** Server-side ports the store binds to; the composition layer wires the real services. */
+export interface T3AgentSettingsPort {
+  getProviderInstance(instanceId: string): Promise<ProviderInstanceConfig | undefined>;
+  updateProviderInstanceConfigs(
+    edits: ReadonlyArray<{ instanceId: string; config: ProviderInstanceConfig }>,
+  ): Promise<void>;
+}
+
+export interface T3AgentSecretsPort {
+  /** Reads the server-side secret store slot named like the settings secret writer stores it. */
+  readStored(name: string): Promise<string | undefined>;
+  writeStored(name: string, value: string): Promise<void>;
+  /** Resolves a secret-provider reference (for example 1Password) to its current value. */
+  resolveReference(reference: { provider: string; reference: string }): Promise<string | undefined>;
+}
+
+export interface T3AgentDeltaFilePort {
+  read(): Promise<WorkbenchAgentDeltas>;
+  write(deltas: WorkbenchAgentDeltas): Promise<void>;
+}
+
+export interface T3AgentInstanceStoreDeps {
+  /** Provider registry snapshots: install state, auth status and discovered models. */
+  snapshots(): Promise<ReadonlyArray<ServerProvider>>;
+  settings: T3AgentSettingsPort;
+  secrets: T3AgentSecretsPort;
+  deltas: T3AgentDeltaFilePort;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const asRecord = (value: unknown): Record<string, unknown> => (isRecord(value) ? value : {});
+
+const envSecretName = (instanceId: string, name: string) =>
+  `provider-env-${Buffer.from(instanceId, "utf8").toString("base64url")}-${Buffer.from(
+    name,
+    "utf8",
+  ).toString("base64url")}`;
+
+const driverOf = (snapshot: ServerProvider): WorkbenchDriverKind | undefined =>
+  snapshot.driver in DRIVER_TO_PROVIDER ? (snapshot.driver as WorkbenchDriverKind) : undefined;
+
+type StoredEnvVariable = NonNullable<ProviderInstanceConfig["environment"]>[number];
+
+const asReference = (value: unknown): { provider: string; reference: string } | undefined =>
+  isRecord(value) && typeof value.provider === "string" && typeof value.reference === "string"
+    ? { provider: value.provider, reference: value.reference }
+    : undefined;
+
+function readStoredEnvValue(
+  instanceId: string,
+  variable: StoredEnvVariable,
+  secrets: T3AgentSecretsPort,
+): Promise<string> {
+  // A secret-provider reference is not itself a secret; the settings service
+  // hands it to us as the variable's value.
+  const reference = typeof variable.value === "string" ? undefined : asReference(variable.value);
+  if (reference) {
+    return secrets.resolveReference(reference).then((value) => value ?? "");
+  }
+  if (variable.valueRedacted === true) {
+    return secrets
+      .readStored(envSecretName(instanceId, String(variable.name)))
+      .then((value) => value ?? "");
+  }
+  return Promise.resolve(typeof variable.value === "string" ? variable.value : "");
+}
+
+function launchFromConfig(driver: WorkbenchDriverKind, config: unknown): AgentLaunchConfig {
+  const fields = asRecord(config);
+  const mapping = LAUNCH_FIELDS_BY_DRIVER[driver];
+  const launch: AgentLaunchConfig = {};
+  for (const [launchKey, configKey] of Object.entries(mapping)) {
+    const value = fields[configKey];
+    if (typeof value === "string" && value.trim())
+      launch[launchKey as keyof AgentLaunchConfig] = value;
+  }
+  return launch;
+}
+
+function launchToConfig(
+  driver: WorkbenchDriverKind,
+  current: unknown,
+  launch: AgentLaunchConfig,
+): Record<string, unknown> {
+  const next = { ...asRecord(current) };
+  const mapping = LAUNCH_FIELDS_BY_DRIVER[driver];
+  for (const [launchKey, configKey] of Object.entries(mapping)) {
+    const value = launch[launchKey as keyof AgentLaunchConfig];
+    next[configKey] = typeof value === "string" ? value : "";
+  }
+  return next;
+}
+
+async function modelsForInstance(
+  snapshot: ServerProvider,
+  deltas: WorkbenchAgentDeltas,
+): Promise<AgentInstanceModel[]> {
+  const prefs = deltas.models[snapshot.instanceId] ?? {};
+  const discovered = snapshot.models.map((model) => {
+    const pref = prefs[model.slug];
+    return {
+      id: model.slug,
+      label: model.name,
+      source: "discovered" as const,
+      verified: true,
+      enabled: pref?.enabled ?? Boolean(model.isDefault),
+      favorite: pref?.favorite ?? false,
+    };
+  });
+  const seen = new Set(discovered.map((model) => model.id));
+  const custom = (deltas.customModels[snapshot.instanceId] ?? []).map((id) => ({
+    id,
+    label: id,
+    source: "custom" as const,
+    verified: false,
+    enabled: prefs[id]?.enabled ?? false,
+    favorite: prefs[id]?.favorite ?? false,
+  }));
+  return [...discovered, ...custom.filter((model) => !seen.has(model.id))];
+}
+
+/**
+ * The store behind the Agent connection dialog on a T3 server: instances
+ * derive from provider registry snapshots (true install, auth and model
+ * state), and secrets never round-trip through views because the core mask
+ * keeps the stored value in place.
+ */
+export function createT3AgentInstanceStore(deps: T3AgentInstanceStoreDeps): AgentInstanceStore {
+  return {
+    async load() {
+      const [snapshots, deltas] = await Promise.all([deps.snapshots(), deps.deltas.read()]);
+      const workbench = snapshots.filter((snapshot) => driverOf(snapshot) !== undefined);
+      const configs = await Promise.all(
+        workbench.map((snapshot) => deps.settings.getProviderInstance(snapshot.instanceId)),
+      );
+      const instances: AgentInstance[] = [];
+      for (const [index, snapshot] of workbench.entries()) {
+        const driver = driverOf(snapshot)!;
+        const config = configs[index];
+        const storedEnvironment = config?.environment ?? [];
+        const envVars = await Promise.all(
+          storedEnvironment.map(async (variable) => ({
+            name: String(variable.name),
+            value: await readStoredEnvValue(snapshot.instanceId, variable, deps.secrets),
+            secret: variable.sensitive === true,
+          })),
+        );
+        const enabled = config?.enabled ?? snapshot.enabled;
+        instances.push({
+          instanceId: snapshot.instanceId,
+          provider: DRIVER_TO_PROVIDER[driver],
+          displayName: snapshot.displayName ?? snapshot.auth.label ?? driver,
+          enabled,
+          authState: snapshot.auth.status,
+          isDefault: false,
+          sourceLabel:
+            [snapshot.installedVersion ?? snapshot.version, snapshot.auth.label]
+              .filter((part) => typeof part === "string" && part.trim())
+              .join(" · ") ||
+            snapshot.displayName ||
+            driver,
+          launch: launchFromConfig(driver, config?.config),
+          envVars,
+          models: await modelsForInstance(snapshot, deltas),
+          lastCheck: deltas.lastCheck[snapshot.instanceId],
+        });
+      }
+      // R13: the stored default stays unless the instance disappeared; then the
+      // first available instance leads, and the next save persists that choice.
+      const stored = instances.find((instance) => instance.instanceId === deltas.defaultInstanceId);
+      const fallback = instances.find(isInstanceAvailable);
+      const defaultId = (stored ?? fallback)?.instanceId;
+      for (const instance of instances) instance.isDefault = instance.instanceId === defaultId;
+      return instances;
+    },
+
+    async save(instances) {
+      const deltas = emptyWorkbenchAgentDeltas();
+      const edits: Array<{ instanceId: string; config: ProviderInstanceConfig }> = [];
+      for (const instance of instances) {
+        if (instance.isDefault) deltas.defaultInstanceId = instance.instanceId;
+        if (instance.lastCheck) deltas.lastCheck[instance.instanceId] = instance.lastCheck;
+        deltas.models[instance.instanceId] = Object.fromEntries(
+          instance.models.map((model) => [
+            model.id,
+            { enabled: model.enabled, favorite: model.favorite },
+          ]),
+        );
+        deltas.customModels[instance.instanceId] = instance.models
+          .filter((model) => model.source === "custom")
+          .map((model) => model.id);
+
+        const driver = (
+          Object.entries(DRIVER_TO_PROVIDER) as Array<[WorkbenchDriverKind, string]>
+        ).find(([, provider]) => provider === instance.provider)?.[0];
+        if (!driver) continue;
+        const current = await deps.settings.getProviderInstance(instance.instanceId);
+        const storedByName = new Map(
+          (current?.environment ?? []).map((variable) => [variable.name, variable]),
+        );
+        const environment: StoredEnvVariable[] = [];
+        for (const envVar of instance.envVars) {
+          const stored = storedByName.get(envVar.name);
+          const unchangedSecret =
+            envVar.secret &&
+            stored !== undefined &&
+            // A value equal to the stored one means the core mask (or an
+            // untouched reference) kept it in place; writing is only needed
+            // on actual replacement.
+            (stored.valueRedacted === true || asReference(stored.value) !== undefined) &&
+            (await readStoredEnvValue(instance.instanceId, stored, deps.secrets)) === envVar.value;
+          if (unchangedSecret) {
+            environment.push({ ...stored });
+            continue;
+          }
+          if (envVar.secret) {
+            await deps.secrets.writeStored(
+              envSecretName(instance.instanceId, envVar.name),
+              envVar.value,
+            );
+            environment.push({
+              name: envVar.name,
+              value: "",
+              sensitive: true,
+              valueRedacted: true,
+            });
+            continue;
+          }
+          environment.push({
+            name: envVar.name,
+            value: envVar.value,
+            sensitive: false,
+          });
+        }
+        edits.push({
+          instanceId: instance.instanceId,
+          config: {
+            driver,
+            ...(current?.displayName !== undefined ? { displayName: current.displayName } : {}),
+            ...(current?.accentColor !== undefined ? { accentColor: current.accentColor } : {}),
+            enabled: instance.enabled,
+            environment,
+            config: launchToConfig(driver, current?.config, instance.launch),
+          },
+        });
+      }
+      await deps.deltas.write(deltas);
+      await deps.settings.updateProviderInstanceConfigs(edits);
+    },
+  };
+}
