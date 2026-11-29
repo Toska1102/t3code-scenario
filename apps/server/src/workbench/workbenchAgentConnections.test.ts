@@ -423,10 +423,7 @@ it.effect.each([
           expect((yield* fs.stat(journalPath)).mode & 0o777).toBe(0o600);
         }
         expect(JSON.parse(yield* fs.readFileString(deltaPath))).toEqual(completed ? after : before);
-      }).pipe(
-        Effect.provide(T3AgentDeltaFile.layer(config.stateDir)),
-        Effect.provide(firstProcess),
-      );
+      }).pipe(Effect.provide(Layer.merge(T3AgentDeltaFile.layer(config.stateDir), firstProcess)));
 
       if (leaveJournal) {
         yield* ServerSettings.ServerSettingsService.pipe(
@@ -460,9 +457,12 @@ it.effect.each([
         const persisted = yield* fs.readFileString(config.settingsPath);
         expect(persisted).not.toContain(firstSecret);
         expect(persisted).not.toContain(nextSecret);
-      }).pipe(Effect.provide(T3AgentDeltaFile.layerConfig), Effect.provide(layerSettings));
+      }).pipe(Effect.provide(T3AgentDeltaFile.layerConfig.pipe(Layer.provideMerge(layerSettings))));
     }).pipe(
-      Effect.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-provider-recovery-" })),
-      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      Effect.provide(
+        ServerConfig.layerTest(process.cwd(), { prefix: "t3-provider-recovery-" }).pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
     ),
 );
