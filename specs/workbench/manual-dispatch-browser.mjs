@@ -5,32 +5,80 @@ import * as NodeTimersPromises from "node:timers/promises";
 export async function verifyManualDispatch({ page, origin, base, projectId, model }) {
   const workflows = `${base}/projects/${projectId}/workflows`;
   const request = page.request;
-  const created = await request.post(workflows, {data: {submissionKey: NodeCrypto.randomUUID(), description: "Prepare a receipt for a reference number.", materials: []}});
+  const created = await request.post(workflows, {
+    data: {
+      submissionKey: NodeCrypto.randomUUID(),
+      description: "Prepare a receipt for a reference number.",
+      materials: [],
+    },
+  });
   NodeAssert.ok(created.ok(), `Create draft returned ${created.status()}`);
   const { value: draft } = await created.json();
-  const version = await request.post(`${workflows}/${draft.id}/confirm`, {data: {draft: {
-    ...draft, name: "编号回执", deliverable: "编号回执", memberIds: ["root"],
-    inputFields: [{key: "reference", label: "回执编号", kind: "shortText", description: "", required: true}],
-    steps: [{id: "receipt", title: "生成回执", mode: "execution", ownerId: "root", dependsOn: [], position: {x: 0,y: 0}, config: {prompt: "Return the supplied reference verbatim in a short receipt.", inputRefs: [{kind: "dispatch", fieldKey: "reference"}], outputKey: "receipt", outputLabel: "编号回执", tools: "", tokens: Number.MAX_SAFE_INTEGER, model}}],
-  }}});
+  const version = await request.post(`${workflows}/${draft.id}/confirm`, {
+    data: {
+      draft: {
+        ...draft,
+        name: "编号回执",
+        deliverable: "编号回执",
+        memberIds: ["root"],
+        inputFields: [
+          {
+            key: "reference",
+            label: "回执编号",
+            kind: "shortText",
+            description: "",
+            required: true,
+          },
+        ],
+        steps: [
+          {
+            id: "receipt",
+            title: "生成回执",
+            mode: "execution",
+            ownerId: "root",
+            dependsOn: [],
+            position: { x: 0, y: 0 },
+            config: {
+              prompt: "Return the supplied reference verbatim in a short receipt.",
+              inputRefs: [{ kind: "dispatch", fieldKey: "reference" }],
+              outputKey: "receipt",
+              outputLabel: "编号回执",
+              tools: "",
+              tokens: Number.MAX_SAFE_INTEGER,
+              model,
+            },
+          },
+        ],
+      },
+    },
+  });
   const confirmed = await version.json();
-  NodeAssert.ok(confirmed.ok, `Confirmation failed: ${confirmed.problems?.map((issue) => issue.code).join(",")}`);
+  NodeAssert.ok(
+    confirmed.ok,
+    `Confirmation failed: ${confirmed.problems?.map((issue) => issue.code).join(",")}`,
+  );
   const dispatch = `${workflows}/${draft.id}/versions/1/dispatch`;
   const taskIds = new Set();
   const runIds = new Set();
   for (let index = 0; index < 2; index++) {
     const marker = NodeCrypto.randomUUID();
     await page.goto(`${origin}/#/projects/${projectId}/workflows/${draft.id}/versions/1/dispatch`);
-    await page.getByRole("textbox", {name: /回执编号/}).fill(marker);
-    const accepted = page.waitForResponse((response) => response.url() === dispatch && response.request().method() === "POST");
-    await page.getByRole("button", {name: "派发并运行"}).click();
+    await page.getByRole("textbox", { name: /回执编号/ }).fill(marker);
+    const accepted = page.waitForResponse(
+      (response) => response.url() === dispatch && response.request().method() === "POST",
+    );
+    await page.getByRole("button", { name: "派发并运行" }).click();
     const response = await accepted;
     const receipt = await response.json();
-    NodeAssert.ok(response.ok(), `Dispatch returned ${response.status()} (${receipt.error?.code ?? "unknown"})`);
+    NodeAssert.ok(
+      response.ok(),
+      `Dispatch returned ${response.status()} (${receipt.error?.code ?? "unknown"})`,
+    );
     NodeAssert.ok(receipt.taskId && receipt.runId);
     taskIds.add(receipt.taskId);
     runIds.add(receipt.runId);
     await page.waitForURL((url) => url.hash.endsWith(`/tasks/${receipt.taskId}`));
+    await page.getByText("运行进度 · AgentTrail", { exact: true }).waitFor();
     const resultUrl = `${base}/projects/${projectId}/tasks/${receipt.taskId}/result`;
     const deadline = Date.now() + 240_000;
     let result;
@@ -39,7 +87,10 @@ export async function verifyManualDispatch({ page, origin, base, projectId, mode
       NodeAssert.ok(fetched.ok(), `Result returned ${fetched.status()}`);
       result = await fetched.json();
       if (result.receipt) break;
-      NodeAssert.ok(!["failed", "cancelled"].includes(result.taskStatus), `Manual task stopped in ${result.taskStatus}`);
+      NodeAssert.ok(
+        !["failed", "cancelled"].includes(result.taskStatus),
+        `Manual task stopped in ${result.taskStatus}`,
+      );
       await NodeTimersPromises.setTimeout(1000);
     } while (Date.now() < deadline);
     NodeAssert.ok(result.receipt, `No persisted result (last status ${result.taskStatus})`);
@@ -49,5 +100,7 @@ export async function verifyManualDispatch({ page, origin, base, projectId, mode
   }
   NodeAssert.equal(taskIds.size, 2);
   NodeAssert.equal(runIds.size, 2);
-  console.log("PASS first dispatch and redispatch of one confirmed version produced two durable, independent receipts");
+  console.log(
+    "PASS first dispatch and redispatch of one confirmed version produced two durable, independent receipts",
+  );
 }

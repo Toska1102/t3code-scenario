@@ -19,6 +19,7 @@ import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as Stream from "effect/Stream";
 
+import { KeyValues, layerKeyValues } from "../workflows/stepServices.ts";
 import * as Workflows from "../workflows/Workflows.ts";
 import * as WorkflowEngine from "../workflows/WorkflowEngine.ts";
 import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
@@ -80,6 +81,8 @@ it.effect(
           ),
         );
         const workflows = yield* Effect.provide(Workflows.Workflows, engine);
+        const kv = yield* KeyValues.pipe(Effect.provide(layerKeyValues));
+        const seed = (key: string, value: unknown) => kv.set(key, JSON.stringify(value));
         const store = yield* Effect.provide(WorkflowStore.WorkflowStore, engine);
         yield* store.runStarted({
           runId: "run-025",
@@ -98,7 +101,7 @@ it.effect(
           yield* store.stepThread("run-025", `step/${stepId}`, threadId, environmentId, "turn-1");
         }
         yield* store.stepStarted("run-025", "review/hidden", "ask");
-        yield* workflows.storeSet("workbench/task/task-025", {
+        yield* seed("workbench/task/task-025", {
           taskId: "task-025",
           projectId: "project-a",
           teamId: "team-a",
@@ -497,7 +500,7 @@ it.effect(
           before.find((row) => row.key === "workbench/task/task-025")?.value,
         );
         const saveTask = (key: string, value: unknown) =>
-          workflows.storeSet(key, WorkflowStore.jsonValue(JSON.stringify(value)));
+          seed(key, WorkflowStore.jsonValue(JSON.stringify(value)));
         yield* saveTask("workbench/task/foreign-task", {
           ...savedRecord,
           taskId: "foreign-task",
@@ -530,7 +533,7 @@ it.effect(
           text: "Formal deliverable",
           savedAt: "2026-11-29T00:00:00Z",
         };
-        yield* workflows.storeSet("workbench/result/task-025", formalResult);
+        yield* seed("workbench/result/task-025", formalResult);
         const completed = yield* get("project-a");
         expect(yield* Effect.promise(() => completed.json())).toMatchObject({ status: "done" });
         const result = yield* get("project-a", "/execution/result");
@@ -550,7 +553,7 @@ it.effect(
           503,
         );
         yield* saveTask("workbench/task/task-025", savedRecord);
-        yield* workflows.storeSet("workbench/result/task-025", {
+        yield* seed("workbench/result/task-025", {
           ...formalResult,
           taskId: "foreign-task",
         });
