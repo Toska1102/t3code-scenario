@@ -36,6 +36,14 @@ describe("conversation store", () => {
     expect(store.messages(reviewThread).map((m) => m.text)).toEqual(["初审结论是什么"]);
   });
 
+  it("accepts user messages only in the root conversation", () => {
+    const store = createConversationStore();
+    expect(store.canSend(reviewThread, "继续")).toBe(false);
+    expect(store.canSend({ ...assistant, kind: "observer" }, "继续")).toBe(false);
+    expect(store.canSend({ ...assistant, stepId: "step-review" }, "继续")).toBe(false);
+    expect(store.canSend(assistant, "继续")).toBe(true);
+  });
+
   it("rejects empty sends without mutating state", () => {
     const store = createConversationStore();
     expect(store.canSend(assistant, "  ")).toBe(false);

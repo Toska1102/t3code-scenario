@@ -1,5 +1,5 @@
 import type { ConversationDescriptor, ConversationScope } from "./domain";
-import { conversationScopeKey } from "./domain";
+import { conversationScopeKey, isRootConversation } from "./domain";
 import type { ConversationStore } from "./conversations";
 import { cn } from "./cn";
 
@@ -30,6 +30,7 @@ export function ConversationPanel({
   const active =
     conversations.find((c) => conversationScopeKey(c.scope) === activeScopeKey) ?? conversations[0];
   if (!active) return null;
+  const writable = isRootConversation(active.scope);
   const messages = store.messages(active.scope);
   const draft = store.draft(active.scope);
   const sending = store.isSending(active.scope);
@@ -79,7 +80,7 @@ export function ConversationPanel({
               )}
             >
               <p className="whitespace-pre-wrap">{message.text}</p>
-              {message.status === "failed" ? (
+              {writable && message.status === "failed" ? (
                 <div className="mt-1 flex items-center gap-2">
                   <span className="text-xs text-red-300">发送失败</span>
                   <button
@@ -95,26 +96,30 @@ export function ConversationPanel({
           </div>
         ))}
       </div>
-      <div className="flex items-end gap-3 border-t border-[#2A384B] py-4">
-        <textarea
-          value={draft}
-          placeholder={composerPlaceholder}
-          onChange={(event) => {
-            store.setDraft(active.scope, event.target.value);
-            onDraftChange();
-          }}
-          rows={2}
-          className="min-h-11 flex-1 resize-none rounded-lg border border-[#2A384B] bg-[#101A29] px-4 py-3 text-sm text-[#F3F4F7] placeholder:text-[#9AA8BC]"
-        />
-        <button
-          type="button"
-          disabled={!store.canSend(active.scope, draft)}
-          onClick={() => onSend(active.scope, draft)}
-          className="rounded-lg bg-cyan-400 px-4 py-2.5 text-sm font-medium text-[#0A0F1A] disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          {sending ? "发送中…" : "发送"}
-        </button>
-      </div>
+      {writable ? (
+        <div className="flex items-end gap-3 border-t border-[#2A384B] py-4">
+          <textarea
+            value={draft}
+            placeholder={composerPlaceholder}
+            onChange={(event) => {
+              store.setDraft(active.scope, event.target.value);
+              onDraftChange();
+            }}
+            rows={2}
+            className="min-h-11 flex-1 resize-none rounded-lg border border-[#2A384B] bg-[#101A29] px-4 py-3 text-sm text-[#F3F4F7] placeholder:text-[#9AA8BC]"
+          />
+          <button
+            type="button"
+            disabled={!store.canSend(active.scope, draft)}
+            onClick={() => onSend(active.scope, draft)}
+            className="rounded-lg bg-cyan-400 px-4 py-2.5 text-sm font-medium text-[#0A0F1A] disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {sending ? "发送中…" : "发送"}
+          </button>
+        </div>
+      ) : (
+        <p className="py-4 text-sm text-[#9AA8BC]">只读记录。如需补充信息，请切换到根节点会话。</p>
+      )}
     </section>
   );
 }

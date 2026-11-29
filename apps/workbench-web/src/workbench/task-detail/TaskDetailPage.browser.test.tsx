@@ -133,10 +133,8 @@ describe("TaskDetailPage (04.01)", () => {
     await expect.element(screen.getByText("已完成 · 4 / 4 步完成")).toBeInTheDocument();
     const user = userEvent.setup();
     await user.type(screen.getByPlaceholder("询问或补充 #025 的任务材料..."), "进度如何了");
-    // switch to the step thread, draft is empty there
     await user.selectOptions(screen.getByRole("combobox"), "步骤线程 · 初审简历");
-    expect(composerOf(screen).value).toBe("");
-    await user.type(screen.getByPlaceholder("询问或补充 #025 的任务材料..."), "初审结论是什么");
+    expect(screen.container.querySelector("textarea")).toBeNull();
     // back to the project assistant, draft restored
     await user.selectOptions(screen.getByRole("combobox"), "项目助手 · #025");
     expect(composerOf(screen).value).toBe("进度如何了");
@@ -312,7 +310,16 @@ describe("TaskDetailPage (04.01)", () => {
     const { screen } = setupResult;
     const user = userEvent.setup();
     await user.click(screen.getByText("初审简历"));
-    await user.click(screen.getByText("进入步骤会话"));
+    await user.click(screen.getByText("查看步骤记录"));
+    await expect
+      .element(screen.getByText("只读记录。如需补充信息，请切换到根节点会话。"))
+      .toBeInTheDocument();
+    expect(screen.container.querySelector("textarea")).toBeNull();
+    expect(
+      Array.from(screen.container.querySelectorAll("button")).some(
+        (button) => button.textContent?.trim() === "发送",
+      ),
+    ).toBe(false);
     const combobox = screen.getByRole("combobox");
     expect((combobox.element() as unknown as HTMLSelectElement).value).toBe(
       "t25::step-thread::step-review",

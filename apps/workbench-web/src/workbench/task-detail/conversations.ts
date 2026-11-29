@@ -1,4 +1,4 @@
-import { conversationScopeKey, type ConversationScope } from "./domain";
+import { conversationScopeKey, isRootConversation, type ConversationScope } from "./domain";
 
 /**
  * Conversation state keyed by exact conversation scope. Drafts, messages and
@@ -37,7 +37,7 @@ export function createConversationStore() {
     },
 
     canSend(scope: ConversationScope, text: string): boolean {
-      return text.trim().length > 0 && !of(scope).sending;
+      return isRootConversation(scope) && text.trim().length > 0 && !of(scope).sending;
     },
 
     setSending(scope: ConversationScope, sending: boolean): void {

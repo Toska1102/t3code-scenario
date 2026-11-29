@@ -176,6 +176,8 @@ export function TaskDetailPage({
 
   const handleRetrySend = useCallback(
     (scope: ConversationScope, messageId: string, text: string) => {
+      if (!store.canSend(scope, text)) return;
+      store.setSending(scope, true);
       store.setStatus(scope, messageId, "pending");
       bumpStore();
       void ports.conversations
@@ -395,7 +397,7 @@ export function TaskDetailPage({
                         }}
                         className="rounded-lg border border-[#2A384B] px-3 py-1 text-xs hover:bg-[#16233A]"
                       >
-                        进入步骤会话
+                        查看步骤记录
                       </button>
                       <button
                         type="button"

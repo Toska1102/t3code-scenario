@@ -78,6 +78,10 @@ export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
 const scopeKey = (taskId: string, kind: ConversationKind, stepId: string | null): string =>
   `${taskId}::${kind}::${stepId ?? "-"}`;
 
+export function isRootConversation(scope: ConversationScope): boolean {
+  return scope.kind === "project-assistant" && scope.stepId === null;
+}
+
 export function conversationScopeKey(scope: ConversationScope): string {
   return scopeKey(scope.taskId, scope.kind, scope.stepId);
 }
