@@ -458,7 +458,7 @@ it.effect("pages pinned history and rejects cursors after rebinding a leaf attem
     const first = await (await send(handler, "GET", historyPath, admin)).json() as TaskDetailHistoryPage;
     expect(first.messages.map((message) => message.id)).toEqual(["thread-leaf/message-0"]);
     expect(first.nextCursor).not.toBeNull();
-    const query = new URLSearchParams(Object.entries(first.nextCursor!).map(([key, value]) => [key, String(value)]));
+    const query = new URLSearchParams(Object.entries(first.nextCursor!).map(([key, value]) => [key, String(value)] as [string, string]));
     const next = await (await send(handler, "GET", `${historyPath}?${query}`, admin)).json() as TaskDetailHistoryPage;
     expect(next.messages.map((message) => message.id)).toEqual(["thread-leaf/message-1"]);
     expect(next.nextCursor).toBeNull();

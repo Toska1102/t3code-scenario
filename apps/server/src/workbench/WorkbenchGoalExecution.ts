@@ -378,6 +378,12 @@ const make = Effect.gen(function* () {
 
   const execute = Effect.fn("WorkbenchGoals.execute")(function* (taskId: string, cycle: number) {
     const call = Effect.fnUntraced(function* <Value, Encoded>(...args: Parameters<typeof agentActivity<Value, Encoded>>) {
+      if (args[7]?.length) {
+        const current = yield* io(() => store.get(taskId));
+        yield* io(() => {
+          for (const message of args[7]!) authorizeMessageMaterials(current, message.actorId ?? current.actor, [], message.allowMaterials === true);
+        });
+      }
       const result = yield* step.try(
         `${cycle}/${args[1]}`,
         { returns: args[5], retry: { times: 0 } },
@@ -417,7 +423,7 @@ const make = Effect.gen(function* () {
         const response = yield* call(
           taskId, `clarification-answer/${message.requestId}`, "clarification-answer", root,
           `Respond in the original root conversation. Route this answer only to the waiting subtasks it actually resolves. Return message and answers containing stepId and the resolved input. If information is still missing, ask in message and leave those steps out of answers.\nOriginal goal: ${task.goal}\nWaiting subtasks: ${jsonText(waiting)}\nUser: ${message.text}`,
-          WorkbenchGoalExecutionAnswers, true,
+          WorkbenchGoalExecutionAnswers, true, [message],
         );
         if (new Set(response.answers.map((answer) => answer.stepId)).size !== response.answers.length ||
           response.answers.some((answer) => !waiting.some((item) => item.id === answer.stepId)))
@@ -490,7 +496,13 @@ const make = Effect.gen(function* () {
         incoming,
       ).pipe(Effect.catchIf(isMaterialAccessFailure, () => Effect.undefined));
       if (plan === undefined) {
-        dirty.add(taskId);
+        yield* change(taskId, (state) => {
+          for (const entry of state.messages) {
+            if (!entry.handled && (!entry.allowMaterials || entry.actorId !== state.actor)) rejectMessage(state, entry.requestId);
+          }
+          state.status = "waiting_input";
+          state.message = "请使用有权读取任务材料的账号向根节点回复。";
+        });
         return;
       }
       if (plan.needsInput && plan.steps.length > 0)

@@ -26,7 +26,7 @@ import WorkflowSkippedRunsMigration from "../persistence/Migrations/113_Workflow
 import WorkflowRunTagsMigration from "../persistence/Migrations/115_WorkflowRunTags.ts";
 import WorkflowMailSenderMigration from "../persistence/Migrations/117_WorkflowMailSender.ts";
 import WorkflowPoolsMigration from "../persistence/Migrations/118_WorkflowPools.ts";
-import { ProjectId, ProviderInstanceId } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as T3AgentDeltaFile from "./t3AgentDeltaFile.ts";
@@ -72,20 +72,22 @@ const database = (filename = ":memory:") => {
   return db;
 };
 
+const providerSnapshots = [
+  {
+    instanceId: "provider-1",
+    driver: "codex",
+    enabled: true,
+    installed: true,
+    auth: { status: "authenticated" },
+    status: "ready",
+    availability: "available",
+    models: [
+      { slug: "model-1", name: "Model 1", isDefault: true, isCustom: false, capabilities: null },
+    ],
+  } as never,
+];
 const providers = Layer.mock(ProviderRegistry)({
-  getProviders: Effect.succeed([
-    {
-      instanceId: "provider-1",
-      enabled: true,
-      installed: true,
-      auth: { status: "authenticated" },
-      status: "ready",
-      availability: "available",
-      models: [
-        { slug: "model-1", name: "Model 1", isDefault: true, isCustom: false, capabilities: null },
-      ],
-    } as never,
-  ]),
+  getProviders: Effect.succeed(providerSnapshots),
 });
 const agentPreferences = Layer.mergeAll(
   ServerSettings.layerTest(),

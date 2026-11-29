@@ -29,6 +29,7 @@ export class GoalStepDetails extends Context.Service<
 
 const missing = () =>
   new GoalError({ status: 404, code: "not_found", message: "Goal step not found in this project." });
+const isGoalError = Schema.is(GoalError);
 const unavailable = (cause?: unknown) =>
   new GoalError({ status: 503, code: "history_unavailable", message: "内部线程记录暂不可用，请重试。", cause });
 const encodeBinding = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -41,7 +42,7 @@ const make = Effect.gen(function* () {
   const readStep = Effect.fn("GoalStepDetails.readStep")(function* (projectId: string, taskId: string, stepId: string) {
     const goal = yield* Effect.try({
       try: () => store.get(taskId),
-      catch: (cause) => cause instanceof GoalError ? cause : unavailable(cause),
+      catch: (cause) => isGoalError(cause) ? cause : unavailable(cause),
     });
     if (goal.projectId !== projectId) return yield* missing();
     const step = goal.steps.find((entry) => entry.id === stepId);
