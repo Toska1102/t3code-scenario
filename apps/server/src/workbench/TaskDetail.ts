@@ -416,7 +416,9 @@ const make = Effect.gen(function* () {
       attemptEvidence.push(evidence);
       evidenceByStep.set(node.id, evidence);
     }
-    const activities = attempts.map(({ journal }) => journal);
+    const activities: TaskDetailSnapshot["activities"][number][] = attempts.map(
+      ({ journal }) => journal,
+    );
     const nativeIds = new Set<string>();
     for (const evidence of attemptEvidence) {
       for (const activity of evidence.activities.slice(1)) {

@@ -334,7 +334,7 @@ describe("TaskDetailPage (04.01)", () => {
             stepId,
             attempt: 3,
             currentAction: "核实新材料",
-            waitReason: "approval",
+            waitReason: "approval" as const,
             lastActivityAt: activity.time,
             agentTrail: { available: true },
             activities: [activity],

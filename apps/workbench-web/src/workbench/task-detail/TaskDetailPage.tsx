@@ -8,7 +8,7 @@ import { conversationScopeKey, isRootConversation } from "./domain";
 import { createConversationStore } from "./conversations";
 import { initialTaskRuntime, reduceTaskRuntime, type TaskRuntimeState } from "./runtime";
 import type { TeamInfo, TaskDetailPorts, TaskSummary } from "./ports";
-import { ActivityRail } from "./ActivityRail";
+import { ActivityRail, AttemptExecution } from "./ActivityRail";
 import { stepAttemptEvidence } from "./attemptEvidence";
 import { ConversationPanel } from "./ConversationPanel";
 import { StepGraph } from "./StepGraph";
@@ -331,7 +331,7 @@ export function TaskDetailPage({
 
   const stepIds = new Set(snapshot?.graph.steps.map((step) => step.id) ?? []);
   const selectedAttempt =
-    snapshot && selectedStep && !renderGoalStepDetails
+    snapshot && selectedStep && (!renderGoalStepDetails || selectedStep.kind === "humanReview")
       ? stepAttemptEvidence(snapshot, selectedStep.id, selectedStep.attempt)
       : undefined;
 
@@ -670,6 +670,11 @@ export function TaskDetailPage({
                         (id) => focusStep(selectedTaskId, id),
                       )
                     : null}
+                  {renderGoalStepDetails &&
+                    selectedStep?.kind === "humanReview" &&
+                    selectedAttempt?.current && (
+                      <AttemptExecution evidence={selectedAttempt.current} />
+                    )}
                   {selectedStep?.kind === "humanReview" && (
                     <p className="py-2 text-sm text-[#C4D2DF]">
                       {t(

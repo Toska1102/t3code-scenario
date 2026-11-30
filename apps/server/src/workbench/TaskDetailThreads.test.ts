@@ -34,6 +34,7 @@ const decodeRun = Schema.decodeEffect(OrchestrationV2Run);
 const decodeProviderTurn = Schema.decodeEffect(OrchestrationV2ProviderTurn);
 const decodeProviderThread = Schema.decodeEffect(OrchestrationV2ProviderThread);
 const decodeRunAttempt = Schema.decodeEffect(OrchestrationV2RunAttempt);
+const decodeRuntimeRequest = Schema.decodeEffect(OrchestrationV2RuntimeRequest);
 const decodeLocalItem = Schema.decodeSync(OrchestrationV2ProjectedTurnItem);
 const decodeRemotePage = Schema.decodeSync(OrchestratorMcpThreadReadResult);
 
@@ -120,7 +121,7 @@ it.effect(
         type: "command_execution",
         input: "private-command",
       });
-      const request = yield* Schema.decodeEffect(OrchestrationV2RuntimeRequest)({
+      const request = yield* decodeRuntimeRequest({
         id: "private-request-id",
         nodeId: "node",
         providerTurnId: nativeTurn.id,

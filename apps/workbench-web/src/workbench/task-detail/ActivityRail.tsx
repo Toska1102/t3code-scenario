@@ -186,7 +186,7 @@ function ActivityMetadata({ activity }: { activity: ActivityItem }) {
   );
 }
 
-function AttemptExecution({
+export function AttemptExecution({
   evidence,
   historical = false,
 }: {

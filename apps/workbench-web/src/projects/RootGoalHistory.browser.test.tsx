@@ -144,6 +144,16 @@ it("opens selectable step history from the real project task entry", async () =>
         nextCursor: null,
       });
     }
+    if (path.includes("/steps/research/activity") && path.includes("historicalAttempt=1")) {
+      expect(path).toContain("expectedAttempt=2");
+      return Response.json({
+        stepId: "research",
+        attempt: 1,
+        agentTrail: { available: true },
+        currentAction: "已找到历史执行证据",
+        activities: [],
+      });
+    }
     if (path.includes("/steps/research/activity"))
       return Response.json({
         stepId: "research",
@@ -172,6 +182,9 @@ it("opens selectable step history from the real project task entry", async () =>
   await expect
     .element(detail.getByText("AgentTrail 已关联此尝试。", { exact: true }))
     .toBeVisible();
+  await userEvent.click(detail.getByRole("button", { name: "查看历史活动" }));
+  await expect.element(detail.getByText("已找到历史执行证据", { exact: true })).toBeVisible();
+  await expect.element(detail.getByText("AgentTrail 未连接", { exact: true })).toBeVisible();
   await expect.element(detail.getByText("完整执行输入", { exact: true })).not.toBeVisible();
   await userEvent.click(detail.getByText("查看执行输入", { exact: true }));
   await expect.element(detail.getByText("完整执行输入", { exact: true })).toBeVisible();

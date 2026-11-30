@@ -40,6 +40,7 @@ import { SnapshotStep } from "./WorkbenchSchema.ts";
 import { GoalProject } from "./goalProjectLocation.ts";
 import { WorkbenchFiles, type WorkbenchFilesError } from "./files/WorkbenchFiles.ts";
 import { agentTrailAvailability } from "./agentTrailAvailability.ts";
+import { attemptEvidence } from "./attemptEvidence.ts";
 import { isSqliteBusy } from "./workbenchSqlite.ts";
 import { goalLeafPrompt, goalAnswerPrompt } from "./workbenchGoalPrompts.ts";
 import {
@@ -1272,6 +1273,33 @@ const make = Effect.gen(function* () {
           ),
         ],
       };
+      const approvalEvidence = graph.steps.flatMap((step) => {
+        if (step.kind !== "humanReview" || step.attempt === undefined) return [];
+        const decision = reviewState?.reviews.findLast(
+          (record) => record.stepId === step.id && record.attempt === step.attempt,
+        );
+        const waiting = step.status === "waiting-review";
+        return [
+          attemptEvidence({
+            stepId: step.id,
+            attempt: step.attempt,
+            status: step.status,
+            ...(waiting && { waitReason: "approval" }),
+            journal: decision?.decidedAt
+              ? [
+                  {
+                    id: `${step.id}/${step.attempt}/${decision.status}`,
+                    kind: "review",
+                    title: "人工评审决定",
+                    time: decision.decidedAt,
+                    actor: "T3",
+                    stepId: step.id,
+                  },
+                ]
+              : [],
+          }),
+        ];
+      });
       const detail: TaskDetailSnapshot = {
         taskId,
         title: goal,
@@ -1294,6 +1322,7 @@ const make = Effect.gen(function* () {
         completedSteps: graph.steps.filter((step) => step.status === "done").length,
         totalSteps: graph.steps.length,
         graph,
+        ...(approvalEvidence.length > 0 && { attemptEvidence: approvalEvidence }),
         activities: [],
         agentTrail: agentTrailAvailability("unlinked"),
         conversations: [
