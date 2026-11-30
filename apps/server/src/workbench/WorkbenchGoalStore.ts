@@ -380,7 +380,7 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
         .prepare(
           `SELECT activity_key, snapshot FROM workbench_goal_activities
            WHERE task_id = ? AND activity_key >= ? AND activity_key < ?
-             AND (instr(substr(activity_key, length(?) + 1), '/') = 0
+             AND ((? = 0 AND instr(substr(activity_key, length(?) + 1), '/') = 0)
                OR (substr(activity_key, 1, length(?)) = ?
                  AND instr(substr(activity_key, length(?) + 1), '/') = 0))
            ORDER BY rowid DESC LIMIT 1`,
@@ -389,6 +389,7 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
           taskId,
           prefix,
           `${prefix.slice(0, -1)}0`,
+          clarificationRound,
           prefix,
           roundPrefix,
           roundPrefix,

@@ -6,6 +6,7 @@ import {
   OrchestrationV2ProviderTurn,
   OrchestrationV2Run,
   OrchestrationV2RunAttempt,
+  OrchestrationV2RuntimeRequest,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2TurnItem,
   OrchestratorMcpThreadReadResult,
@@ -119,8 +120,23 @@ it.effect(
         type: "command_execution",
         input: "private-command",
       });
+      const request = yield* Schema.decodeEffect(OrchestrationV2RuntimeRequest)({
+        id: "private-request-id",
+        nodeId: "node",
+        providerTurnId: nativeTurn.id,
+        nativeRequestRef: null,
+        kind: "user_input",
+        status: "pending",
+        responseCapability: { type: "message" },
+        createdAt: at,
+        resolvedAt: null,
+      });
       let reads = 0;
       let duplicate = false;
+      let running = false;
+      let currentAttempt = true;
+      let disconnected = false;
+      let requestKind: typeof request.kind | undefined;
       const dependencies = Layer.mergeAll(
         Layer.mock(PeerMcpClient.PeerMcpClient)({}),
         Layer.mock(AgentTrail)({
@@ -129,27 +145,50 @@ it.effect(
               reads += 1;
               expect(input.projectId).toBe(projectId);
               expect(input.calls.map((call) => call.callId)).toEqual(["private-call-id"]);
-              return { status: "unlinked" as const, activities: [] };
+              return {
+                status: disconnected ? ("not_connected" as const) : ("unlinked" as const),
+                activities: [],
+              };
             }),
         }),
         Layer.mock(ThreadManagement.ThreadManagementService)({
           getProjectThreadRecords: () =>
             Effect.sync(() => ({
               ...idleThreadProjection(shell),
-              runs: [run],
-              attempts: [attempt],
+              runs: [
+                running
+                  ? {
+                      ...run,
+                      status: "running",
+                      activeAttemptId: currentAttempt ? attempt.id : null,
+                      completedAt: null,
+                    }
+                  : run,
+              ],
+              attempts: [running ? { ...attempt, status: "running", completedAt: null } : attempt],
               providerThreads: [providerThread],
               providerTurns: duplicate
                 ? [nativeTurn, { ...nativeTurn, runAttemptId: null }]
-                : [nativeTurn],
-              turnItems: [item, { ...item, runId: null }, { ...item, providerTurnId: null }],
+                : [running ? { ...nativeTurn, status: "running", completedAt: null } : nativeTurn],
+              turnItems: [
+                running ? { ...item, status: "running", completedAt: null } : item,
+                { ...item, runId: null },
+                { ...item, providerTurnId: null },
+              ],
+              runtimeRequests: requestKind ? [{ ...request, kind: requestKind }] : [],
             })),
           streamDomainEvents: Stream.empty,
         }),
       );
-      const read = (turnId: string, environmentId: string | null) =>
+      const read = (turnId: string, environmentId: string | null, notBefore?: string) =>
         Effect.flatMap(TaskDetailThreads.TaskDetailThreads, (threads) =>
-          threads.activity!({ ...target, turnId, environmentId, stepId: "draft" }),
+          threads.activity!({
+            ...target,
+            turnId,
+            environmentId,
+            stepId: "draft",
+            ...(notBefore && { notBefore }),
+          }),
         ).pipe(Effect.provide(TaskDetailThreads.layer.pipe(Layer.provide(dependencies))));
       const activities = yield* read("run-one", null);
       expect(activities.native).toMatchObject([
@@ -164,6 +203,26 @@ it.effect(
       duplicate = true;
       expect((yield* read("run-one", null)).external.activities).toEqual([]);
       expect(reads).toBe(1);
+      duplicate = false;
+      running = true;
+      disconnected = true;
+      expect(yield* read("run-one", null)).toMatchObject({
+        waitReason: "tool",
+        lastActivityAt: DateTime.formatIso(at),
+        external: { status: "not_connected" },
+      });
+      requestKind = "user_input";
+      expect(yield* read("run-one", null)).toMatchObject({ waitReason: "input" });
+      requestKind = "command";
+      expect(yield* read("run-one", null)).toMatchObject({ waitReason: "approval" });
+      currentAttempt = false;
+      const stale = yield* read("run-one", null);
+      expect(stale.waitReason).toBeUndefined();
+      expect(stale.native.at(-1)?.active).toBe(false);
+      expect(yield* read("run-one", null, "2026-11-29T00:00:01Z")).toEqual({
+        native: [],
+        external: { status: "unlinked", activities: [] },
+      });
     }),
 );
 

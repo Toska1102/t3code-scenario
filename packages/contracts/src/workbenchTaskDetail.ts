@@ -112,6 +112,17 @@ export const TaskDetailStatus = Schema.Literals([
   "failed",
 ]);
 export type TaskDetailStatus = typeof TaskDetailStatus.Type;
+export interface TaskDetailAttemptEvidence {
+  readonly stepId: string;
+  readonly attempt: number;
+  readonly agentTrail: TaskDetailSnapshot["agentTrail"];
+  readonly activities: TaskDetailSnapshot["activities"];
+  readonly waitReason?: "tool" | "approval" | "input" | "dependency" | "unknown";
+  readonly currentAction: string;
+  /** Empty when the attempt has no recorded timestamp. */
+  readonly lastActivityAt: string;
+}
+
 export interface TaskDetailSnapshot {
   readonly taskId: string;
   readonly title: string;
@@ -129,6 +140,7 @@ export interface TaskDetailSnapshot {
     readonly reason?: string;
     readonly reasonCode?: "unlinked" | "remote" | "not_connected";
   };
+  readonly attemptEvidence?: ReadonlyArray<TaskDetailAttemptEvidence>;
   readonly stepAgentTrail?: Readonly<
     Record<string, { readonly attempt: number; readonly status: TaskDetailSnapshot["agentTrail"] }>
   >;

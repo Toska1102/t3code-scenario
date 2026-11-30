@@ -31,7 +31,11 @@ const testLayer = Layer.mergeAll(
   NodeCrypto.layer,
 ).pipe(Layer.provideMerge(NodeServices.layer));
 
-const setup = (snapshot: Partial<WorkbenchTask["snapshot"]> = {}, launched = true) =>
+const setup = (
+  snapshot: Partial<WorkbenchTask["snapshot"]> = {},
+  launched = true,
+  activity?: TaskDetailThreads.TaskDetailThreads["Service"]["activity"],
+) =>
   Effect.gen(function* () {
     yield* Migration;
     yield* SkippedMigration;
@@ -120,12 +124,110 @@ const setup = (snapshot: Partial<WorkbenchTask["snapshot"]> = {}, launched = tru
                   : [],
               nextPosition: afterPosition === -1 ? 0 : null,
             }),
+          ...(activity && { activity }),
           changes: Stream.empty,
         }),
       ),
     );
     return { detail, store, dispatch, reviews };
   });
+
+it.effect("keeps T3 and AgentTrail evidence with the exact manual attempt across rework", () =>
+  Effect.gen(function* () {
+    const time = "2026-11-29T00:00:00Z";
+    let disconnected = false;
+    const { detail, store } = yield* setup({}, true, ({ turnId, stepId }) =>
+      Effect.succeed({
+        native: [
+          {
+            id: `tool-${turnId}`,
+            kind: "step",
+            title: `T3 ${turnId}`,
+            time,
+            actor: "Pi",
+            stepId,
+            active: true,
+          },
+        ],
+        external: disconnected
+          ? { status: "not_connected", activities: [] }
+          : {
+              status: "linked",
+              activities: [
+                {
+                  id: `agenttrail/${turnId}`,
+                  kind: "agenttrail",
+                  title: "AgentTrail command",
+                  time,
+                  actor: "Pi",
+                  stepId,
+                },
+              ],
+            },
+        waitReason: "tool",
+        currentAction: "Waiting for tool",
+      }),
+    );
+    yield* store.stepStarted("run-task", "step/draft", "agent");
+    yield* store.stepThread("run-task", "step/draft", "shared-thread", null, "original");
+    yield* store.stepEnded("run-task", "step/draft", "completed", "Initial output");
+    yield* store.stepStarted("run-task", "step/draft/attempt/2", "agent");
+    yield* store.stepThread(
+      "run-task",
+      "step/draft/attempt/2",
+      "shared-thread",
+      null,
+      "replacement",
+    );
+    const snapshot = yield* detail.snapshot("project", "task");
+    const draft = snapshot.attemptEvidence?.filter((entry) => entry.stepId === "draft");
+    expect(draft).toMatchObject([
+      {
+        attempt: 1,
+        agentTrail: { available: true },
+        lastActivityAt: time,
+        activities: [
+          { attempt: 1, actor: "T3" },
+          { attempt: 1, id: "tool-original", active: false },
+          { attempt: 1, id: "agenttrail/original", kind: "agenttrail" },
+        ],
+      },
+      {
+        attempt: 2,
+        agentTrail: { available: true },
+        waitReason: "tool",
+        currentAction: "Waiting for tool",
+        lastActivityAt: time,
+        activities: [
+          { attempt: 2, actor: "T3" },
+          { attempt: 2, id: "tool-replacement" },
+          { attempt: 2, id: "agenttrail/replacement", kind: "agenttrail" },
+        ],
+      },
+    ]);
+    expect(draft?.[0]?.waitReason).toBeUndefined();
+    expect(snapshot.stepAgentTrail?.draft).toEqual({ attempt: 2, status: draft?.[1]?.agentTrail });
+    expect(snapshot.attemptEvidence?.find((entry) => entry.stepId === "publish")).toMatchObject({
+      waitReason: "dependency",
+      lastActivityAt: "",
+      activities: [],
+    });
+    disconnected = true;
+    const disconnectedSnapshot = yield* detail.snapshot("project", "task");
+    expect(disconnectedSnapshot.stepAgentTrail?.draft?.status).toMatchObject({
+      reasonCode: "not_connected",
+    });
+    yield* store.stepThread("run-task", "step/draft/attempt/2", "shared-thread", null, "original");
+    const ambiguous = yield* detail.snapshot("project", "task");
+    expect(
+      ambiguous.attemptEvidence?.find((entry) => entry.stepId === "draft" && entry.attempt === 2),
+    ).toMatchObject({
+      waitReason: "unknown",
+      agentTrail: { available: false, reasonCode: "unlinked" },
+      activities: [{ actor: "T3" }],
+    });
+  }).pipe(Effect.provide(testLayer)),
+);
 
 it.effect("projects pending rework attempts before their replacement journal entries exist", () =>
   Effect.gen(function* () {
@@ -460,6 +562,11 @@ it.effect("projects DAG review-node attempts without inferring execution-step id
 
     const snapshot = yield* detail.snapshot("project", "task");
     expect(snapshot.status).toBe("awaiting-review");
+    expect(
+      snapshot.attemptEvidence?.find(
+        (entry) => entry.stepId === "editorial" && entry.attempt === 2,
+      ),
+    ).toMatchObject({ waitReason: "approval" });
     expect(snapshot.activities).toMatchObject([
       { kind: "review", stepId: "editorial", title: "Returned for revision" },
       { kind: "review", stepId: "editorial", title: "review/editorial/attempt/2 · running" },

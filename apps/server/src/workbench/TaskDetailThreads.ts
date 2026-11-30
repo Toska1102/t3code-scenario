@@ -4,6 +4,7 @@ import {
   ProjectId,
   RunId,
   ThreadId,
+  type TaskDetailAttemptEvidence,
   type TaskDetailMessage,
   type TaskDetailSnapshot,
 } from "@t3tools/contracts";
@@ -21,6 +22,7 @@ import { AgentTrail } from "./AgentTrailService.ts";
 import type { AgentTrailCall, AgentTrailRead, AgentTrailSession } from "./agentTrail.ts";
 
 const noAgentTrail = { status: "unlinked", activities: [] } as const;
+const MAX_NATIVE_TOOL_ACTIVITIES = 8;
 
 export interface TaskThreadTarget {
   readonly projectId: string;
@@ -30,6 +32,18 @@ export interface TaskThreadTarget {
 export interface TaskActivityTarget extends TaskThreadTarget {
   readonly turnId: string;
   readonly stepId: string;
+  readonly notBefore?: string;
+}
+
+export interface TaskAttemptThreadActivity {
+  readonly native: TaskDetailSnapshot["activities"];
+  readonly external: AgentTrailRead;
+  readonly waitReason?: Extract<
+    TaskDetailAttemptEvidence["waitReason"],
+    "approval" | "input" | "tool"
+  >;
+  readonly currentAction?: string;
+  readonly lastActivityAt?: string;
 }
 
 export class TaskDetailThreadError extends Schema.TaggedError<TaskDetailThreadError>()(
@@ -46,13 +60,9 @@ export class TaskDetailThreads extends Context.Service<
       { readonly messages: ReadonlyArray<TaskDetailMessage>; readonly nextPosition: number | null },
       TaskDetailThreadError
     >;
-    readonly activity?: (target: TaskActivityTarget) => Effect.Effect<
-      {
-        readonly native: TaskDetailSnapshot["activities"];
-        readonly external: AgentTrailRead;
-      },
-      TaskDetailThreadError
-    >;
+    readonly activity?: (
+      target: TaskActivityTarget,
+    ) => Effect.Effect<TaskAttemptThreadActivity, TaskDetailThreadError>;
     readonly changes: Stream.Stream<string, TaskDetailThreadError>;
   }
 >()("t3/workbench/TaskDetailThreads") {}
@@ -89,9 +99,19 @@ const make = Effect.gen(function* () {
         (row) => row.id === runId && row.threadId === target.threadId,
       );
       const run = matchingRuns[0];
-      if (!run || matchingRuns.length !== 1) return empty;
+      const notBefore = target.notBefore === undefined ? undefined : Date.parse(target.notBefore);
+      if (
+        !run ||
+        matchingRuns.length !== 1 ||
+        (notBefore !== undefined && !(DateTime.toEpochMillis(run.requestedAt) >= notBefore))
+      )
+        return empty;
+      let latest = run.completedAt ?? run.startedAt ?? run.requestedAt;
+      const recordTime = (time: typeof latest) => {
+        if (DateTime.toEpochMillis(time) > DateTime.toEpochMillis(latest)) latest = time;
+      };
       const attempts = projection.attempts.filter((attempt) => attempt.runId === run.id);
-      if (attempts.length === 0) return empty;
+      if (attempts.length === 0) return { ...empty, lastActivityAt: DateTime.formatIso(latest) };
       const { providerTurns, providerThreads } = yield* threads.getProjectThreadRecords(
         address,
         ["providerTurns", "providerThreads"],
@@ -150,26 +170,39 @@ const make = Effect.gen(function* () {
           provider.appThreadId !== target.threadId ||
           provider.providerInstanceId !== attempt.providerInstanceId ||
           turn.nodeId !== attempt.rootNodeId ||
-          (turn.nativeTurnRef !== null && turn.nativeTurnRef.driver !== provider.driver) ||
-          !["pi", "codex", "claudeAgent"].includes(provider.driver)
+          (turn.nativeTurnRef !== null && turn.nativeTurnRef.driver !== provider.driver)
         )
           return [];
         const timestamp = turn.completedAt ?? turn.startedAt;
         if (!timestamp) return [];
         const actor =
-          provider.driver === "pi" ? "Pi" : provider.driver === "codex" ? "Codex" : "Claude Code";
-        nativeTurns.set(turn.id, {
-          providerThreadId: provider.id,
-          actor,
-          running: turn.status === "running",
-          ordinal: turn.ordinal,
-          attempt: attempt.attemptOrdinal,
-        });
-        const nativeThread = turn.nativeThreadRef;
-        const pinnedSession = nativeThread?.nativeId ?? attempt.nativeThreadId;
+          provider.driver === "pi"
+            ? "Pi"
+            : provider.driver === "codex"
+              ? "Codex"
+              : provider.driver === "claudeAgent"
+                ? "Claude Code"
+                : "T3";
         const pinnedTurn =
           attempt.providerTurnId === turn.id ||
           (attempt.providerTurnId === null && rootTurnsByAttempt.get(attempt.id) === 1);
+        nativeTurns.set(turn.id, {
+          providerThreadId: provider.id,
+          actor,
+          running:
+            uniqueBindings &&
+            pinnedTurn &&
+            (run.status === "running" || run.status === "waiting") &&
+            run.activeAttemptId === attempt.id &&
+            attempt.status === "running" &&
+            turn.status === "running" &&
+            turn.completedAt === null,
+          ordinal: turn.ordinal,
+          attempt: attempt.attemptOrdinal,
+        });
+        recordTime(timestamp);
+        const nativeThread = turn.nativeThreadRef;
+        const pinnedSession = nativeThread?.nativeId ?? attempt.nativeThreadId;
         const consistentSession =
           nativeThread === undefined ||
           (nativeThread.driver === provider.driver &&
@@ -197,7 +230,9 @@ const make = Effect.gen(function* () {
                     resumePath: pinnedSession,
                   }
                 : undefined
-              : { actor: provider.driver === "codex" ? "codex" : "claude", id: pinnedSession };
+              : provider.driver === "codex" || provider.driver === "claudeAgent"
+                ? { actor: provider.driver === "codex" ? "codex" : "claude", id: pinnedSession }
+                : undefined;
           if (session) {
             externalTurns.set(turn.id, {
               session,
@@ -228,10 +263,11 @@ const make = Effect.gen(function* () {
         ];
       });
       if (!nativeTurns.size) {
-        return { native, external: noAgentTrail };
+        return { native, external: noAgentTrail, lastActivityAt: DateTime.formatIso(latest) };
       }
       const items = yield* threads
-        .getProjectThreadRecords(address, ["turnItems"], {
+        .getProjectThreadRecords(address, ["turnItems", "runtimeRequests"], {
+          runtimeRequestStatuses: ["pending"],
           turnItemRunId: run.id,
           turnItemTypes: [
             "command_execution",
@@ -255,8 +291,11 @@ const make = Effect.gen(function* () {
           !item.startedAt
         )
           continue;
+        recordTime(item.updatedAt);
         const active =
-          nativeTurn.running && (item.status === "running" || item.status === "waiting");
+          nativeTurn.running &&
+          item.completedAt === null &&
+          (item.status === "running" || item.status === "waiting");
         const action = {
           command_execution: "运行命令",
           file_change: "修改文件",
@@ -305,11 +344,31 @@ const make = Effect.gen(function* () {
               : Math.min(binding.completedAt ?? Infinity, DateTime.toEpochMillis(item.completedAt)),
         });
       }
-      native.push(
-        ...toolActivity.sort((left, right) => right.time.localeCompare(left.time)).slice(0, 8),
-      );
+      toolActivity.sort((left, right) => right.time.localeCompare(left.time));
+      const activeTool = toolActivity.find((activity) => activity.active);
+      let waitReason: TaskAttemptThreadActivity["waitReason"] = activeTool && "tool";
+      for (const request of items?.runtimeRequests ?? []) {
+        if (
+          request.status !== "pending" ||
+          request.providerTurnId === null ||
+          ambiguousTurns.has(request.providerTurnId) ||
+          !nativeTurns.get(request.providerTurnId)?.running ||
+          request.kind === "dynamic_tool_call" ||
+          request.kind === "auth_refresh"
+        )
+          continue;
+        recordTime(request.createdAt);
+        if (waitReason !== "approval")
+          waitReason = request.kind === "user_input" ? "input" : "approval";
+      }
+      const facts = {
+        native: [...native, ...toolActivity.slice(0, MAX_NATIVE_TOOL_ACTIVITIES)],
+        lastActivityAt: DateTime.formatIso(latest),
+        ...(waitReason && { waitReason }),
+        ...(waitReason === "tool" && activeTool && { currentAction: activeTool.title }),
+      };
       if (calls.length === 0 || Option.isNone(agentTrail))
-        return { native, external: noAgentTrail };
+        return { ...facts, external: noAgentTrail };
       const external = yield* agentTrail.value
         .read({
           projectId: address.projectId,
@@ -318,7 +377,7 @@ const make = Effect.gen(function* () {
           calls,
         })
         .pipe(Effect.orElseSucceed(() => ({ status: "not_connected" as const, activities: [] })));
-      return { native, external };
+      return { ...facts, external };
     }, Effect.mapError(failure)),
     history: Effect.fn("TaskDetailThreads.history")(function* (target, afterPosition = -1) {
       if (target.environmentId !== null) {

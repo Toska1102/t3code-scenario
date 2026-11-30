@@ -131,6 +131,7 @@ const withServer = <Value>(
     calls: string[],
     awaitIdle: (taskId: string) => Effect.Effect<void>,
     store: () => ReturnType<typeof GoalStore.openGoalStore>,
+    beforeNextActivityRead: (callback: () => void) => void,
   ) => Promise<Value> | Effect.Effect<Value>,
   options: {
     question?: boolean;
@@ -147,6 +148,7 @@ const withServer = <Value>(
   let goals: Goals.WorkbenchGoals["Service"];
   let persisted: ReturnType<typeof GoalStore.openGoalStore>;
   const requests = new Map<string, string>();
+  let beforeActivityRead: (() => void) | undefined;
   const agents = Layer.succeed(
     WorkflowAgents,
     WorkflowAgents.of({
@@ -335,24 +337,31 @@ const withServer = <Value>(
                 });
               },
               getProjectThreadRecords: ({ threadId }, _fields, filter) =>
-                Effect.succeed({
-                  ...idleThreadProjection(shell(threadId)),
-                  messages: [
-                    {
-                      id: filter?.messageIds?.[0] ?? MessageId.make("missing"),
-                      threadId,
-                      runId: null,
-                      nodeId: null,
-                      role: "assistant",
-                      text: threadId === "thread-leaf" ? "Internal leaf evidence" : threadId,
-                      attachments: [],
-                      streaming: false,
-                      createdBy: "agent",
-                      creationSource: "web",
-                      createdAt: at,
-                      updatedAt: at,
-                    },
-                  ],
+                Effect.sync(() => {
+                  if (filter?.runIds?.length && beforeActivityRead) {
+                    const callback = beforeActivityRead;
+                    beforeActivityRead = undefined;
+                    callback();
+                  }
+                  return {
+                    ...idleThreadProjection(shell(threadId)),
+                    messages: [
+                      {
+                        id: filter?.messageIds?.[0] ?? MessageId.make("missing"),
+                        threadId,
+                        runId: null,
+                        nodeId: null,
+                        role: "assistant" as const,
+                        text: threadId === "thread-leaf" ? "Internal leaf evidence" : threadId,
+                        attachments: [],
+                        streaming: false,
+                        createdBy: "agent" as const,
+                        creationSource: "web" as const,
+                        createdAt: at,
+                        updatedAt: at,
+                      },
+                    ],
+                  };
                 }),
               streamDomainEvents: Stream.empty,
             });
@@ -412,6 +421,9 @@ const withServer = <Value>(
           calls,
           (taskId) => goals.awaitIdle(taskId),
           () => persisted,
+          (callback) => {
+            beforeActivityRead = callback;
+          },
         );
         return Effect.isEffect(result) ? result : Effect.promise(() => result);
       }),
@@ -499,7 +511,7 @@ it.effect("reads a persisted goal's leaf history through authenticated project s
 it.effect(
   "reads only the pinned leaf attempt and independently reports unavailable AgentTrail",
   () =>
-    withServer(async (handler, calls, _awaitIdle, persisted) => {
+    withServer(async (handler, calls, _awaitIdle, persisted, beforeNextActivityRead) => {
       const admin = await signIn(handler);
       const submitted = await send(handler, "POST", path, admin, {
         goal: "Pinned attempt evidence",
@@ -518,9 +530,14 @@ it.effect(
         .toBe("completed");
       const store = persisted();
       await advanceLeafAttempt(store, taskId);
+      const startedAt = DateTime.makeUnsafe("2026-11-29T00:00:00Z");
       store.saveActivity(taskId, "leaf/leaf/2/saved", {
         attempt: 1,
-        turn: { threadId: "current-leaf", turnId: "current-turn" },
+        turn: {
+          threadId: "current-leaf",
+          turnId: "current-turn",
+          startedAt: DateTime.toEpochMillis(startedAt),
+        },
         output: "Saved output",
       });
       store.saveActivity(taskId, "leaf/leaf/3/future", {
@@ -547,8 +564,14 @@ it.effect(
       expect(await activity.json()).toMatchObject({
         stepId: "leaf",
         attempt: 2,
-        agentTrail: { available: false, reason: expect.stringContaining("AgentTrail") },
-        activities: [{ stepId: "leaf", actor: "T3" }],
+        agentTrail: {
+          available: false,
+          reasonCode: "unlinked",
+          reason: expect.stringContaining("AgentTrail"),
+        },
+        lastActivityAt: DateTime.formatIso(startedAt),
+        currentAction: "已完成",
+        activities: [{ stepId: "leaf", actor: "T3", attempt: 2 }],
       });
       for (const suffix of ["messages", "activity"]) {
         expect(
@@ -584,7 +607,43 @@ it.effect(
       );
       expect((await send(handler, "GET", `${stepPath}/messages`, restricted)).status).toBe(403);
       expect((await send(handler, "GET", `${stepPath}/activity`, restricted)).status).toBe(403);
+      store.mutate(taskId, (goal) => {
+        goal.steps[0]!.status = "waiting_input";
+      });
+      const waiting = await send(handler, "GET", `${stepPath}/activity?expectedAttempt=2`, admin);
+      expect(await waiting.json()).toMatchObject({
+        waitReason: "input",
+        lastActivityAt: DateTime.formatIso(startedAt),
+      });
+      store.mutate(taskId, (goal) => {
+        const leaf = goal.steps[0]!;
+        leaf.status = "running";
+        leaf.clarifications = [
+          { question: "Which region?", answer: "North", requestId: "clarification" },
+        ];
+      });
+      const retry = await send(handler, "GET", `${stepPath}/activity?expectedAttempt=2`, admin);
+      expect(await retry.json()).toMatchObject({
+        waitReason: "unknown",
+        lastActivityAt: "",
+        activities: [],
+        agentTrail: { reasonCode: "unlinked" },
+      });
+      expect(
+        await (await send(handler, "GET", `${stepPath}/messages?expectedAttempt=2`, admin)).json(),
+      ).toEqual({ messages: [], nextCursor: null });
       expect(calls).toEqual(["plan", "leaf", "synthesis"]);
+      const key = ["leaf", "leaf", 2, 1, "fixture"].join("/");
+      store.saveActivity(taskId, key, { attempt: 1, turn: { threadId: "stale", turnId: "old" } });
+      beforeNextActivityRead(() => {
+        store.saveActivity(taskId, key, {
+          attempt: 2,
+          turn: { threadId: "replacement", turnId: "new" },
+        });
+      });
+      expect(
+        (await send(handler, "GET", `${stepPath}/activity?expectedAttempt=2`, admin)).status,
+      ).toBe(409);
     }),
 );
 

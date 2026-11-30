@@ -7,12 +7,14 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { GoalProject } from "./goalProjectLocation.ts";
-import { GoalDatabase, GoalError, openGoalStore } from "./WorkbenchGoalStore.ts";
+import { GoalDatabase, GoalError, goalKey, openGoalStore } from "./WorkbenchGoalStore.ts";
 import * as TaskDetailThreads from "./TaskDetailThreads.ts";
-import { agentTrailAvailability } from "./agentTrailAvailability.ts";
+import { WorkbenchRuntimeReviews } from "./WorkbenchRuntimeReviews.ts";
+import { attemptEvidence } from "./attemptEvidence.ts";
 
 export class GoalStepDetails extends Context.Service<
   GoalStepDetails,
@@ -46,6 +48,12 @@ const unavailable = (cause?: unknown) =>
     message: "内部线程记录暂不可用，请重试。",
     cause,
   });
+const stepChanged = () =>
+  new GoalError({
+    status: 409,
+    code: "step_changed",
+    message: "步骤尝试已变化，请刷新任务后重新查看。",
+  });
 const encodeBinding = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const isGoalError = Schema.is(GoalError);
 
@@ -53,6 +61,7 @@ const make = Effect.gen(function* () {
   const { database } = yield* GoalDatabase;
   const projects = yield* GoalProject;
   const threads = yield* TaskDetailThreads.TaskDetailThreads;
+  const runtimeReviews = yield* Effect.serviceOption(WorkbenchRuntimeReviews);
   const store = yield* Effect.try({ try: () => openGoalStore(database), catch: unavailable });
   const readStep = Effect.fn("GoalStepDetails.readStep")(function* (
     projectId: string,
@@ -67,32 +76,42 @@ const make = Effect.gen(function* () {
     if (goal.projectId !== projectId) return yield* missing();
     const step = goal.steps.find((entry) => entry.id === stepId);
     if (!step) return yield* missing();
-    if (expectedAttempt !== undefined && expectedAttempt !== step.attempt)
-      return yield* new GoalError({
-        status: 409,
-        code: "step_changed",
-        message: "步骤尝试已变化，请刷新任务后重新查看。",
-      });
-    const saved = yield* Effect.try({
-      try: () => store.leafActivity(taskId, stepId, step.attempt, step.clarifications?.length ?? 0),
+    const reviews = yield* Effect.try({
+      try: () => Option.getOrUndefined(runtimeReviews)?.service.getTask(taskId),
       catch: unavailable,
     });
-    return { goal, step, saved };
+    if (
+      (expectedAttempt !== undefined && expectedAttempt !== step.attempt) ||
+      (reviews?.stepRuns[stepId]?.attempt ?? step.attempt) > step.attempt
+    )
+      return yield* stepChanged();
+    const round = step.clarifications?.length ?? 0;
+    const saved = yield* Effect.try({
+      try: () => store.leafActivity(taskId, stepId, step.attempt, round),
+      catch: unavailable,
+    });
+    const binding = encodeBinding([
+      round,
+      saved?.key ?? null,
+      saved?.activity.attempt ?? null,
+      saved?.activity.turn ?? null,
+    ]);
+    return { goal, step, saved, binding, reviews };
   });
   return GoalStepDetails.of({
     activity: Effect.fn("GoalStepDetails.activity")(
       function* (projectId, taskId, stepId, expectedAttempt) {
-        const { goal, step, saved } = yield* readStep(projectId, taskId, stepId, expectedAttempt);
-        const turn = saved?.activity.turn;
-        const startedAt = turn?.startedAt;
+        const pinned = yield* readStep(projectId, taskId, stepId, expectedAttempt);
+        const turn = pinned.saved?.activity.turn;
         const readActivity = threads.activity;
-        const activity =
+        const thread =
           turn?.threadId &&
           turn.turnId &&
           turn.environment === undefined &&
-          goal.executionContext &&
+          !(pinned.step.status === "running" && pinned.saved?.activity.failed) &&
+          pinned.goal.executionContext &&
           readActivity
-            ? yield* projects.find(goal.projectId, goal.executionContext.project).pipe(
+            ? yield* projects.find(projectId, pinned.goal.executionContext.project).pipe(
                 Effect.flatMap((nativeProjectId) =>
                   nativeProjectId
                     ? readActivity({
@@ -107,42 +126,80 @@ const make = Effect.gen(function* () {
                 Effect.orElseSucceed(() => undefined),
               )
             : undefined;
-        return {
+        const latest = yield* readStep(projectId, taskId, stepId, pinned.step.attempt);
+        if (latest.binding !== pinned.binding) return yield* stepChanged();
+        const { goal, step, saved, reviews } = latest;
+        const awaitingReview = reviews?.reviews.some(
+          (review) => review.status === "open" && review.outputAttempts?.[stepId] === step.attempt,
+        );
+        const waitingOnDependency = step.dependsOn.some(
+          (id) =>
+            goal.steps.find((entry) => entry.id === id)?.status !== "succeeded" ||
+            reviews?.task.steps.some(
+              (gate) =>
+                gate.reviewerId &&
+                gate.dependsOn.includes(id) &&
+                reviews?.stepRuns[gate.stepId]?.status !== "approved",
+            ),
+        );
+        const status =
+          step.status === "succeeded"
+            ? "done"
+            : goal.status === "cancelled"
+              ? "cancelled"
+              : step.status === "waiting_input"
+                ? "waiting-input"
+                : step.status === "waiting_review"
+                  ? "waiting-review"
+                  : step.status;
+        const waitReason =
+          status === "waiting-input"
+            ? "input"
+            : status === "waiting-review" ||
+                (awaitingReview && status === "done" && goal.status !== "cancelled")
+              ? "approval"
+              : status === "pending" && waitingOnDependency
+                ? "dependency"
+                : undefined;
+        const currentTurn = status === "running" && saved?.activity.failed ? undefined : turn;
+        const recordedAt = Option.map(
+          DateTime.make(currentTurn?.startedAt ?? ""),
+          DateTime.formatIso,
+        );
+        return attemptEvidence({
           stepId,
           attempt: step.attempt,
-          agentTrail:
-            activity?.external.status === "linked"
-              ? { available: true }
-              : agentTrailAvailability(
-                  turn?.environment !== undefined
-                    ? "remote"
-                    : (activity?.external.status ?? "unlinked"),
-                ),
-          activities: [
-            ...(saved && turn?.threadId
+          status,
+          ...(waitReason && { waitReason }),
+          ...(thread && currentTurn && { thread }),
+          environmentId: currentTurn?.environment ?? null,
+          journal:
+            saved && currentTurn?.threadId
               ? [
                   {
                     id: `${saved.key}/${saved.activity.attempt}/${step.status}`,
-                    kind: "step" as const,
-                    title: step.message ?? `内部线程运行 · ${step.status}`,
-                    time:
-                      startedAt === undefined
-                        ? "时间未记录"
-                        : DateTime.formatIso(DateTime.makeUnsafe(startedAt)),
+                    kind: "step",
+                    title: `内部线程运行 · ${step.status}`,
+                    time: Option.getOrElse(
+                      recordedAt,
+                      () => thread?.lastActivityAt ?? "时间未记录",
+                    ),
                     actor: "T3",
                     stepId,
                   },
                 ]
-              : []),
-            ...(activity?.native ?? []),
-            ...(activity?.external.activities ?? []),
-          ],
-        };
+              : [],
+        });
       },
     ),
     history: Effect.fn("GoalStepDetails.history")(
       function* (projectId, taskId, stepId, cursor, expectedAttempt) {
-        const { goal, step, saved } = yield* readStep(projectId, taskId, stepId, expectedAttempt);
+        const {
+          goal,
+          step,
+          saved,
+          binding: pinnedBinding,
+        } = yield* readStep(projectId, taskId, stepId, expectedAttempt);
         if (!saved?.activity.turn?.threadId) {
           if (cursor) return yield* missing();
           return { messages: [], nextCursor: null };
@@ -164,6 +221,7 @@ const make = Effect.gen(function* () {
           step.attempt,
           saved.key,
           saved.activity.attempt,
+          goalKey(saved.activity.turn.turnId),
           target,
         ]);
         if (cursor && (cursor.stepIndex !== 0 || cursor.binding !== binding))
@@ -171,6 +229,8 @@ const make = Effect.gen(function* () {
         const page = yield* threads
           .history(target, cursor?.afterPosition)
           .pipe(Effect.mapError(unavailable));
+        const latest = yield* readStep(projectId, taskId, stepId, step.attempt);
+        if (latest.binding !== pinnedBinding) return yield* stepChanged();
         return {
           messages: page.messages,
           nextCursor:

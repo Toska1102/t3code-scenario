@@ -1,5 +1,6 @@
 import {
   WorkbenchTask,
+  type TaskDetailAttemptEvidence,
   type TaskDetailTaskRecord,
   TaskDetailResult,
   TaskDetailReviewOutput,
@@ -19,6 +20,7 @@ import * as Workflows from "../workflows/Workflows.ts";
 import * as WorkflowStore from "../workflows/WorkflowStore.ts";
 import * as TaskDetailThreads from "./TaskDetailThreads.ts";
 import { agentTrailAvailability } from "./agentTrailAvailability.ts";
+import { attemptEvidence as buildAttemptEvidence } from "./attemptEvidence.ts";
 
 import { ManualRootConversation } from "./ManualRootConversation.ts";
 import { WorkbenchDispatchStore } from "./WorkbenchDispatchStore.ts";
@@ -93,6 +95,9 @@ const decodeReviewRequest = Schema.decodeUnknownEffect(
 );
 const binding = (target: TaskDetailThreads.TaskThreadTarget) =>
   JSON.stringify([target.environmentId, target.threadId]);
+
+const MAX_LOCAL_ATTEMPT_READS = 25;
+const ATTEMPT_READ_CONCURRENCY = 4;
 
 const attemptNumber = (name: string, baseName: string) => {
   if (name === baseName) return 1;
@@ -242,10 +247,10 @@ const make = Effect.gen(function* () {
         kind: node.kind === "ask" ? ("humanReview" as const) : ("execution" as const),
         ...(node.expectedOutput && { expectedOutput: node.expectedOutput }),
         ...(actual && { lastActivityAt: actual.endedAt ?? actual.startedAt }),
-        attempt:
-          reviewState?.stepRuns[node.id]?.attempt ??
-          attemptNumber(actual?.name ?? "", node.name) ??
-          1,
+        attempt: Math.max(
+          reviewState?.stepRuns[node.id]?.attempt ?? 1,
+          attemptNumber(actual?.name ?? "", node.name) ?? 1,
+        ),
         status:
           actual?.status === "completed"
             ? ("done" as const)
@@ -292,49 +297,19 @@ const make = Effect.gen(function* () {
           label: `${step.name} · 步骤线程`,
         });
     }
+    const stepsById = new Map(steps.map((step) => [step.id, step]));
     const attempts = (detail?.steps ?? []).flatMap((step) => {
       if (step.kind !== "agent" && step.kind !== "ask") return [];
-      const stepId = nodes.find(
+      const matches = nodes.filter(
         (node) => node.kind === step.kind && attemptNumber(step.name, node.name) !== undefined,
-      )?.id;
-      return [{ step, stepId: stepId ?? null }];
-    });
-    const linked = attempts.flatMap(({ step, stepId }) =>
-      stepId !== null && step.kind === "agent" && step.threadId && step.turnId
-        ? [
-            {
-              projectId: record.snapshot.runtimeProjectId ?? projectId,
-              threadId: step.threadId,
-              environmentId: step.environmentId,
-              turnId: step.turnId,
-              stepId,
-              attempt: attemptNumber(step.name, `step/${stepId}`) ?? 1,
-            },
-          ]
-        : [],
-    );
-    const readActivity = threads.activity;
-    const local = linked.filter((target) => target.environmentId === null);
-    const activityGroups =
-      includeNativeActivity && readActivity
-        ? yield* Effect.forEach(
-            local.slice(-25),
-            (target) =>
-              readActivity(target).pipe(
-                Effect.map((group) => ({ ...group, target })),
-                Effect.orElseSucceed(() => undefined),
-              ),
-            { concurrency: 4 },
-          )
-        : [];
-    const externalLinked = activityGroups.some((group) => group?.external.status === "linked");
-    const externalDisconnected = activityGroups.some(
-      (group) => group?.external.status === "not_connected",
-    );
-    const activities: TaskDetailSnapshot["activities"][number][] = attempts.map(
-      ({ step, stepId }) => ({
+      );
+      const node = matches.length === 1 ? matches[0] : undefined;
+      const attempt = node ? attemptNumber(step.name, node.name) : undefined;
+      const stepId = node?.id ?? null;
+      const current = node ? stepsById.get(node.id) : undefined;
+      const journal = {
         id: `${record.runId}/${step.name}/${step.attempts}/${step.status}`,
-        kind: step.kind === "ask" ? "review" : "step",
+        kind: step.kind === "ask" ? ("review" as const) : ("step" as const),
         title:
           stepId === null
             ? "未关联的 T3 运行记录"
@@ -342,44 +317,122 @@ const make = Effect.gen(function* () {
         time: step.endedAt ?? step.startedAt,
         actor: "T3",
         stepId,
-        ...(stepId && {
-          attempt: attemptNumber(step.name, nodes.find((node) => node.id === stepId)!.name) ?? 1,
-        }),
-      }),
+        ...(attempt !== undefined && { attempt }),
+      };
+      const target =
+        node && step.kind === "agent" && step.threadId && step.turnId
+          ? {
+              projectId: record.snapshot.runtimeProjectId ?? projectId,
+              threadId: step.threadId,
+              environmentId: step.environmentId,
+              turnId: step.turnId,
+              stepId: node.id,
+              ...(step.attempts > 1 && { notBefore: step.startedAt }),
+            }
+          : undefined;
+      return [{ step, node, attempt, journal, current, target }];
+    });
+    const linked = attempts.flatMap((entry) => {
+      const { target } = entry;
+      return target
+        ? [{ ...entry, target, key: JSON.stringify([binding(target), target.turnId]) }]
+        : [];
+    });
+    const turnBindings = new Set<string>();
+    const ambiguousTurns = new Set<string>();
+    for (const { key } of linked) {
+      if (turnBindings.has(key)) ambiguousTurns.add(key);
+      turnBindings.add(key);
+    }
+    const local = linked.filter((entry) => entry.target.environmentId === null);
+    const readActivity = threads.activity;
+    const activityGroups = new Map(
+      includeNativeActivity && readActivity
+        ? yield* Effect.forEach(
+            local
+              .filter(({ key }) => !ambiguousTurns.has(key))
+              .sort(
+                (left, right) =>
+                  Number(right.current?.attempt === right.attempt) -
+                    Number(left.current?.attempt === left.attempt) ||
+                  right.journal.time.localeCompare(left.journal.time),
+              )
+              .slice(0, MAX_LOCAL_ATTEMPT_READS),
+            (entry) =>
+              readActivity(entry.target).pipe(
+                Effect.orElseSucceed(() => undefined),
+                Effect.map((activity) => [entry.step.name, activity] as const),
+              ),
+            { concurrency: ATTEMPT_READ_CONCURRENCY },
+          )
+        : [],
     );
-    const stepAgentTrail: NonNullable<TaskDetailSnapshot["stepAgentTrail"]> = Object.fromEntries(
-      steps
-        .filter((step) => step.kind === "execution")
-        .map((step) => {
-          const linkedAttempt = linked.find(
-            (entry) => entry.stepId === step.id && entry.attempt === step.attempt,
-          );
-          const group = activityGroups.find((item) => item?.target === linkedAttempt);
-          return [
-            step.id,
-            {
-              attempt: step.attempt,
-              status:
-                group?.external.status === "linked"
-                  ? { available: true }
-                  : agentTrailAvailability(
-                      linkedAttempt && linkedAttempt.environmentId !== null
-                        ? "remote"
-                        : (group?.external.status ?? "unlinked"),
-                    ),
-            },
-          ];
-        }),
-    );
+    const evidenceByStep = new Map<string, TaskDetailAttemptEvidence>();
+    const attemptEvidence: TaskDetailAttemptEvidence[] = [];
+    const inactiveStatus = failed
+      ? detail?.run.status === "cancelled"
+        ? "cancelled"
+        : "failed"
+      : paused
+        ? "paused"
+        : detail?.run.status === "completed"
+          ? "superseded"
+          : undefined;
+    for (const { node, step, attempt, journal, current, target } of attempts) {
+      if (!node || attempt === undefined) continue;
+      const isCurrent = current?.attempt === attempt;
+      const status =
+        step.status === "completed"
+          ? "done"
+          : step.status === "failed"
+            ? "failed"
+            : !isCurrent
+              ? "superseded"
+              : (inactiveStatus ?? current.status);
+      const thread = activityGroups.get(step.name);
+      const evidence = buildAttemptEvidence({
+        stepId: node.id,
+        attempt,
+        status,
+        journal: [journal],
+        ...(status === "waiting-review" && { waitReason: "approval" }),
+        ...(thread !== undefined && { thread }),
+        ...(target && { environmentId: target.environmentId }),
+      });
+      attemptEvidence.push(evidence);
+      if (isCurrent) evidenceByStep.set(node.id, evidence);
+    }
+    for (const node of nodes) {
+      if (evidenceByStep.has(node.id)) continue;
+      const step = stepsById.get(node.id)!;
+      const waitingOnDependency = node.dependsOn.some((id) => stepsById.get(id)?.status !== "done");
+      const evidence = buildAttemptEvidence({
+        stepId: node.id,
+        attempt: step.attempt,
+        status: inactiveStatus ?? step.status,
+        journal: [],
+        ...(!inactiveStatus && waitingOnDependency && { waitReason: "dependency" }),
+      });
+      attemptEvidence.push(evidence);
+      evidenceByStep.set(node.id, evidence);
+    }
+    const activities = attempts.map(({ journal }) => journal);
     const nativeIds = new Set<string>();
-    for (const group of activityGroups) {
-      if (!group) continue;
-      for (const activity of [...group.native, ...group.external.activities]) {
+    for (const evidence of attemptEvidence) {
+      for (const activity of evidence.activities.slice(1)) {
         if (nativeIds.has(activity.id)) continue;
         nativeIds.add(activity.id);
-        activities.push({ ...activity, attempt: group.target.attempt });
+        activities.push(activity);
       }
     }
+    const stepAgentTrail = Object.fromEntries(
+      steps
+        .filter((step) => step.kind === "execution")
+        .map((step) => [
+          step.id,
+          { attempt: step.attempt, status: evidenceByStep.get(step.id)!.agentTrail },
+        ]),
+    );
     return {
       taskId,
       title: record.input.title ?? taskId,
@@ -407,20 +460,24 @@ const make = Effect.gen(function* () {
       completedSteps: steps.filter((step) => step.status === "done").length,
       totalSteps: steps.length,
       graph: {
-        steps,
+        steps: steps.map((step) => {
+          const lastActivityAt = evidenceByStep.get(step.id)?.lastActivityAt;
+          return lastActivityAt ? { ...step, lastActivityAt } : step;
+        }),
         edges: nodes.flatMap((node) => node.dependsOn.map((from) => ({ from, to: node.id }))),
       },
-      agentTrail: externalLinked
+      agentTrail: attemptEvidence.some((entry) => entry.agentTrail.available)
         ? { available: true }
         : agentTrailAvailability(
             linked.length > 0 && local.length === 0
               ? "remote"
-              : externalDisconnected
+              : attemptEvidence.some((entry) => entry.agentTrail.reasonCode === "not_connected")
                 ? "not_connected"
                 : "unlinked",
           ),
       activities,
       conversations,
+      ...(includeNativeActivity && { attemptEvidence }),
       stepAgentTrail,
     };
   });
