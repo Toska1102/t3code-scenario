@@ -363,18 +363,8 @@ it.effect(
               })),
             },
           };
-          openGoalStore(db).pinPlan(
-            legacy,
-            legacy.executionContext,
-            legacy.steps.map(({ id, nodeId, input, dependsOn, expectedOutput, taskType }) => ({
-              id,
-              nodeId,
-              input,
-              dependsOn,
-              expectedOutput,
-              taskType,
-            })),
-          );
+          delete legacy.reviewRequirements;
+          openGoalStore(db).pinPlan(legacy, legacy.executionContext);
           db.prepare("UPDATE workbench_goals SET snapshot=? WHERE task_id=?").run(
             JSON.stringify(legacy),
             taskId,
@@ -2588,6 +2578,158 @@ it.effect("retries formal-result persistence without repeating successful agents
   }),
 );
 
+it.effect.each(["omitted", "wrong owner", "unassigned reviewer"] as const)(
+  "clarifies a goal with a required review that is %s and gates the corrected plan",
+  (issue) =>
+    Effect.gen(function* () {
+      const db = database();
+      const required = { ownerNodeId: "research", ruleId: "accept" };
+      const rule = {
+        id: required.ruleId,
+        taskType: "Accept evidence",
+        reviewerNodeId: "reviewer",
+        required: false,
+      };
+      db.prepare("UPDATE workbench_organization_revisions SET snapshot = ?").run(
+        JSON.stringify({
+          organization: {
+            rootNodeId: "root",
+            nodes: [
+              { ...node("root", []), reviewRules: [{ ...rule, reviewerNodeId: "other" }] },
+              {
+                ...node("research", ["root"]),
+                reviewRules: [rule, { ...rule, id: "unassigned", reviewerNodeId: "draft" }],
+              },
+              node("draft", ["root"]),
+              {
+                ...node("reviewer", ["root"]),
+                assignee: { kind: "person", personId: "review-owner" },
+              },
+              { ...node("other", ["root"]), assignee: { kind: "person", personId: "other-owner" } },
+            ],
+          },
+        }),
+      );
+      const correctedText = "Review the evidence produced by research";
+      const agents = scriptedAgents((input) => {
+        if (input.origin.step !== "plan") return Effect.succeed(`${input.origin.step} output`);
+        const reviewRules = input.prompt.includes(correctedText)
+          ? [required]
+          : issue === "wrong owner"
+            ? [{ ...required, ownerNodeId: "root" }]
+            : [];
+        return Effect.succeed({
+          message: "Research then draft",
+          needsInput: false,
+          steps: [{ ...plannedStep("research"), reviewRules }, plannedStep("draft", ["research"])],
+        });
+      });
+      yield* withGoals(
+        db,
+        agents.service,
+        Effect.gen(function* () {
+          const goals = yield* WorkbenchGoals;
+          const teamId = openGoalStore(db).context("project-1").teamId;
+          const corrected = { teamId, rules: [required] };
+          const submit = {
+            goal: "Deliver a report based on approved evidence",
+            requestId: "review-coverage",
+            reviewRequirements:
+              issue === "unassigned reviewer"
+                ? { teamId, rules: [{ ...required, ruleId: "unassigned" }] }
+                : corrected,
+          };
+          const { taskId } = yield* goals.submit("project-1", "admin", submit);
+          yield* goals.awaitIdle(taskId);
+          expect(yield* goals.get("project-1", taskId)).toMatchObject({
+            status: "waiting_input",
+            canEditReviewRequirements: true,
+            steps: [],
+            message: expect.stringContaining(
+              issue === "unassigned reviewer"
+                ? "assigned human reviewer"
+                : "omitted required review for accept on research",
+            ),
+            result: null,
+          });
+          expect(yield* goals.pinnedPlan("project-1", taskId).pipe(Effect.flip)).toMatchObject({
+            status: 404,
+          });
+          expect(agents.calls.map((input) => input.origin.step)).toEqual(
+            issue === "unassigned reviewer" ? [] : ["plan"],
+          );
+          const reply = {
+            requestId: "correct-review",
+            text: correctedText,
+            ...(issue === "unassigned reviewer" && { reviewRequirements: corrected }),
+          };
+          expect(yield* goals.message("project-1", taskId, "admin", reply)).toEqual({ taskId });
+          yield* goals.awaitIdle(taskId);
+          expect(yield* goals.submit("project-1", "admin", submit)).toEqual({ taskId });
+          expect(yield* goals.message("project-1", taskId, "admin", reply)).toEqual({ taskId });
+          yield* goals.awaitIdle(taskId);
+          expect(
+            yield* goals
+              .message("project-1", taskId, "admin", {
+                ...reply,
+                reviewRequirements: { teamId, rules: [] },
+              })
+              .pipe(Effect.flip),
+          ).toMatchObject({ code: "idempotency_conflict" });
+          expect(yield* goals.pinnedPlan("project-1", taskId)).toMatchObject({
+            reviewRequirements: corrected,
+          });
+          expect(yield* goals.get("project-1", taskId)).toMatchObject({
+            status: "waiting_review",
+            result: null,
+          });
+          expect(agents.calls.map((input) => input.origin.step).slice(-2)).toEqual([
+            "plan",
+            "research",
+          ]);
+          const reviews = createWorkbenchReviewService({
+            store: createWorkbenchReviewSqliteStore(db),
+          });
+          const [entry] = reviews.listOpenReviews();
+          expect(reviews.listOpenReviews()).toHaveLength(1);
+          expect(entry).toMatchObject({
+            stepId: "review/research/research/accept",
+            assignedReviewerId: "review-owner",
+          });
+          const { organization, revision } = openGoalStore(db).context("project-1");
+          const revisedOrganization = {
+            ...organization,
+            nodes: organization.nodes.map((node) =>
+              node.id === "reviewer"
+                ? { ...node, assignee: { kind: "person", personId: "replacement-reviewer" } }
+                : node,
+            ),
+          };
+          db.prepare("INSERT INTO workbench_organization_revisions VALUES (?, ?, ?)").run(
+            teamId,
+            revision + 1,
+            JSON.stringify({ organization: revisedOrganization }),
+          );
+          reviews.decideReview(
+            { ...entry!, decision: "approve", requestId: "approve" },
+            { actorId: "review-owner" },
+          );
+          yield* goals.wakePending;
+          yield* goals.awaitIdle(taskId);
+          expect(yield* goals.get("project-1", taskId)).toMatchObject({
+            status: "completed",
+            result: { text: "synthesis output" },
+          });
+          expect(agents.calls.map((input) => input.origin.step).slice(-3)).toEqual([
+            "research",
+            "draft",
+            "synthesis",
+          ]);
+        }),
+      ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+    }),
+);
+
 it.effect.each([
   ["root assignment", [{ ...plannedStep("research"), nodeId: "root" }]],
   ["missing leaf", [{ ...plannedStep("research"), nodeId: "unknown" }]],
@@ -2613,7 +2755,7 @@ it.effect.each([
         yield* goals.awaitIdle(taskId);
         expect(agents.calls[0]?.prompt).toContain(`exact Agent role IDs: ["research","draft"]`);
         expect(yield* goals.get("project-1", taskId)).toMatchObject({
-          status: "failed",
+          status: label === "unknown review rule" ? "waiting_input" : "failed",
           result: null,
         });
         expect(agents.calls.map((item) => item.origin.step)).toEqual(["plan"]);

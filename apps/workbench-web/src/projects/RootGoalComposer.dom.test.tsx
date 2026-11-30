@@ -32,6 +32,62 @@ it("keeps project upload actions in the optional materials disclosure without re
   expect(details.querySelector('textarea[aria-label="补充材料（可选）"]')).not.toBeNull();
 });
 
+it("submits selected organization rules and preserves the scoped selection on retry", async () => {
+  sessionStorage.clear();
+  const submissions: Record<string, unknown>[] = [];
+  using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    if (String(input).endsWith("/teams/team/organization")) {
+      const rule = { id: "accept", taskType: "验收", reviewerNodeId: "human", required: false };
+      return Response.json({
+        organization: {
+          nodes: [
+            { id: "research", name: "研究", reviewRules: [rule] },
+            { id: "draft", name: "写作", reviewRules: [rule] },
+            {
+              id: "human",
+              name: "评审人",
+              reviewRules: [],
+              assignee: { kind: "person", personId: "reviewer" },
+            },
+          ],
+        },
+      });
+    }
+    expect(String(input)).toBe("/api/workbench/projects/message-project/goals");
+    submissions.push(JSON.parse(String(init?.body)));
+    return Response.json({ error: { message: "发送回执丢失" } }, { status: 503 });
+  });
+  {
+    await using screen = await renderDom(<RootGoalComposer project={project} />);
+    await act(() =>
+      [...screen.container.querySelectorAll("button")]
+        .find((button) => button.textContent === "指定必须通过的评审")!
+        .click(),
+    );
+    const choices = screen.container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+    expect(choices).toHaveLength(2);
+    expect([...choices].every((choice) => !choice.checked)).toBe(true);
+    await act(() => choices[0]!.click());
+    await act(() => {
+      const textarea = screen.container.querySelector("textarea")!;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
+        textarea,
+        "核实证据",
+      );
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(() => screen.container.querySelector("form")!.requestSubmit());
+    expect(submissions[0]?.reviewRequirements).toEqual({
+      teamId: "team",
+      rules: [{ ownerNodeId: "research", ruleId: "accept" }],
+    });
+  }
+  await using screen = await renderDom(<RootGoalComposer project={project} />);
+  await act(() => screen.container.querySelector("form")!.requestSubmit());
+  expect(submissions).toEqual([submissions[0], submissions[0]]);
+  sessionStorage.clear();
+});
+
 it.each([401, 403, 404, 503])(
   "retains clarification attachments across upload retry, removal, reload and message retry after HTTP %s",
   async (status) => {

@@ -2,7 +2,10 @@ import { workbenchFetch } from "../http";
 import { readResponse } from "./productClient";
 import {
   WorkbenchGoalExecution,
+  WorkbenchGoalReviewRequirements,
   WorkbenchPinnedGoalPlan,
+  type SendWorkbenchDirectGoalMessage,
+  type SubmitWorkbenchGoal,
   type WorkbenchGoalMessage,
   type TaskDetailSnapshot,
   type WorkbenchGoalStepActivity,
@@ -12,6 +15,7 @@ import { readTaskDetailSnapshot, readTaskHistory } from "../workbench/task-detai
 import type { ChatMessage } from "../workbench/task-detail/conversations";
 
 const isExecution = Schema.is(WorkbenchGoalExecution);
+const isReviewRequirements = Schema.is(WorkbenchGoalReviewRequirements);
 
 const decodePlan = Schema.decodeUnknownSync(WorkbenchPinnedGoalPlan);
 
@@ -26,6 +30,8 @@ export interface RootGoalSnapshot {
   result: unknown;
   steps: Record<string, unknown>[];
   materialIds?: readonly string[];
+  reviewRequirements?: WorkbenchGoalReviewRequirements;
+  canEditReviewRequirements?: boolean;
   replyPending?: boolean;
   conversation?: readonly WorkbenchGoalMessage[];
 }
@@ -109,11 +115,7 @@ export const rootGoalClient = {
       throw new Error("步骤活动已变化或数据不完整，请刷新任务。");
     return value;
   },
-  async create(
-    projectId: string,
-    input: { goal: string; requestId: string; materialIds?: readonly string[] },
-    signal: AbortSignal,
-  ) {
+  async create(projectId: string, input: typeof SubmitWorkbenchGoal.Type, signal: AbortSignal) {
     const result = await readResponse<unknown>(await post(projectPath(projectId), input, signal));
     if (!isRecord(result) || typeof result.taskId !== "string" || !result.taskId.trim())
       throw new Error("提交回执缺少任务编号。请重试以找回同一任务。");
@@ -152,6 +154,10 @@ export const rootGoalClient = {
       result.materialIds.every((id) => typeof id === "string")
         ? { materialIds: result.materialIds as string[] }
         : {}),
+      ...(result.canEditReviewRequirements === true && { canEditReviewRequirements: true }),
+      ...(isReviewRequirements(result.reviewRequirements) && {
+        reviewRequirements: result.reviewRequirements,
+      }),
       ...(result.replyPending === true && { replyPending: true }),
       ...(Array.isArray(result.conversation) &&
       result.conversation.every(
@@ -172,7 +178,7 @@ export const rootGoalClient = {
   async message(
     projectId: string,
     taskId: string,
-    input: { text: string; requestId: string; materialIds?: readonly string[] },
+    input: typeof SendWorkbenchDirectGoalMessage.Type,
     signal: AbortSignal,
   ) {
     const response = await post(`${taskPath(projectId, taskId)}/messages`, input, signal);

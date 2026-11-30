@@ -16,7 +16,8 @@ import {
   GOAL_EXECUTOR_NAME,
   GOAL_EXECUTOR_VERSION,
   type SubmitWorkbenchGoal,
-  type SendWorkbenchGoalMessage,
+  type SendWorkbenchDirectGoalMessage,
+  type WorkbenchGoalReviewRequirements,
   type WorkbenchPinnedGoalPlan,
 } from "@t3tools/contracts";
 import { isModelDispatchable } from "../../../../packages/workbench-core/src/agents/domain/AgentAvailability.ts";
@@ -50,37 +51,93 @@ import {
   openGoalStore,
   pendingFollowup,
   recordGoalMessage,
+  sameGoalReviewRequirements,
   type GoalActivity,
+  type GoalContext,
   type GoalState,
 } from "./WorkbenchGoalStore.ts";
+
+type GoalReviewRuleRef = WorkbenchGoalReviewRequirements["rules"][number];
+const ruleKey = ({ ownerNodeId, ruleId }: GoalReviewRuleRef) =>
+  JSON.stringify([ownerNodeId, ruleId]);
+const gateSegment = (id: string) => id.replaceAll("%", "%25").replaceAll("/", "%2F");
+// Existing review records keep the gate IDs written by the pinned legacy plan.
+const gateId = (stepId: string, ownerNodeId: string, ruleId: string, scoped: boolean) =>
+  scoped
+    ? `review/${stepId}/${gateSegment(ownerNodeId)}/${gateSegment(ruleId)}`
+    : `review/${stepId}/${ownerNodeId}/${ruleId}`;
+
+function reviewRequirementsIssue(
+  requirements: WorkbenchGoalReviewRequirements,
+  context: GoalContext,
+) {
+  if (requirements.teamId !== context.teamId)
+    return "The project’s team changed. Select review rules from the current team and reply here.";
+  for (const ref of requirements.rules) {
+    const owner = context.organization.nodes.find((node) => node.id === ref.ownerNodeId);
+    const matches = owner?.reviewRules.filter((rule) => rule.id === ref.ruleId) ?? [];
+    if (matches.length !== 1)
+      return `Required review ${ref.ruleId} on ${owner?.name ?? ref.ownerNodeId} is missing or ambiguous. Fix the organization or select a replacement review and reply here.`;
+    const reviewer = context.organization.nodes.find(
+      (node) => node.id === matches[0]!.reviewerNodeId,
+    );
+    if (reviewer?.assignee?.kind !== "person" || !reviewer.assignee.personId.trim())
+      return `Required review ${ref.ruleId} on ${owner!.name} needs an assigned human reviewer. Fix the organization or select a replacement review and reply here.`;
+  }
+}
 
 const goalReviewGates = Effect.fn("WorkbenchGoals.reviewGates")(function* (
   steps: WorkbenchGoalPlan["steps"],
   nodes: readonly OrgNode[],
+  requirements: WorkbenchGoalReviewRequirements | undefined,
 ) {
   const reviewSteps: WorkbenchReviewStep[] = [];
   const gates = new Map<string, string[]>();
+  const covered = new Set<string>();
   for (const item of steps) {
     const ancestors = new Set([item.nodeId]);
     for (let depth = 0; depth < nodes.length; depth++) {
       for (const node of nodes)
         if (ancestors.has(node.id)) for (const parent of node.parentIds) ancestors.add(parent);
     }
+    const scopedNodes = nodes.filter((node) => ancestors.has(node.id));
     const requested = new Set(item.reviewRuleIds);
     const unmatched = new Set(requested);
-    for (const node of nodes.filter((entry) => ancestors.has(entry.id))) {
-      for (const rule of node.reviewRules.filter(
-        (entry) =>
-          (entry.required && (entry.taskType === "*" || entry.taskType === item.taskType)) ||
-          requested.has(entry.id),
-      )) {
-        unmatched.delete(rule.id);
-        const reviewer = nodes.find((entry) => entry.id === rule.reviewerNodeId);
-        if (reviewer?.assignee?.kind !== "person")
+    const refs = new Set(item.reviewRules?.map(ruleKey));
+    if (requirements) {
+      for (const id of requested) {
+        const matches = scopedNodes.flatMap((node) =>
+          node.reviewRules.filter((rule) => rule.id === id),
+        );
+        if (matches.length > 1)
           return yield* invalid(
-            `Required review ${rule.id} has no human reviewer. Fix the assignment and retry.`,
+            `Step ${item.id} must identify the owner role for ambiguous review rule ${id}. Reply here to retry planning.`,
           );
-        const id = `review/${item.id}/${node.id}/${rule.id}`;
+      }
+    }
+    for (const node of scopedNodes) {
+      for (const rule of node.reviewRules) {
+        const ref = ruleKey({ ownerNodeId: node.id, ruleId: rule.id });
+        const explicit = refs.has(ref) || requested.has(rule.id);
+        const automatic =
+          rule.required && (rule.taskType === "*" || rule.taskType === item.taskType);
+        if (!explicit && !automatic) continue;
+        if (requirements && node.reviewRules.filter((entry) => entry.id === rule.id).length !== 1)
+          return yield* invalid(
+            `Review rule ${rule.id} on ${node.name} is duplicated. Fix the organization and reply here.`,
+          );
+        refs.delete(ref);
+        unmatched.delete(rule.id);
+        covered.add(ref);
+        const reviewer = nodes.find((entry) => entry.id === rule.reviewerNodeId);
+        if (
+          reviewer?.assignee?.kind !== "person" ||
+          (requirements && !reviewer.assignee.personId.trim())
+        )
+          return yield* invalid(
+            `Required review ${rule.id} on ${node.name} needs an assigned human reviewer. Fix the organization and reply here.`,
+          );
+        const id = gateId(item.id, node.id, rule.id, requirements !== undefined);
         gates.set(item.id, [...(gates.get(item.id) ?? []), id]);
         reviewSteps.push({
           stepId: id,
@@ -90,13 +147,21 @@ const goalReviewGates = Effect.fn("WorkbenchGoals.reviewGates")(function* (
         });
       }
     }
-    if (unmatched.size)
+    if (unmatched.size || refs.size)
       return yield* invalid(
-        `Step ${item.id} refers to an inapplicable review rule: ${[...unmatched].join(", ")}.`,
+        `Step ${item.id} refers to review rules outside its role or reporting chain: ${[...unmatched, ...refs].join(", ")}. Reply with what this step should produce and who should review it.`,
       );
   }
+  const missing = requirements?.rules.filter((ref) => !covered.has(ruleKey(ref))) ?? [];
+  if (missing.length)
+    return yield* invalid(
+      `The plan omitted required review for ${missing.map(({ ownerNodeId, ruleId }) => `${ruleId} on ${nodes.find((node) => node.id === ownerNodeId)?.name ?? ownerNodeId}`).join(", ")}. Reply with the output to review and the role that should produce it, or select corrected review rules.`,
+    );
   return { gates, reviewSteps };
 });
+
+const canEditReviewRequirements = (task: GoalState) =>
+  !task.planSaved && !task.pendingResult && !task.result && task.status === "waiting_input";
 
 const isMaterialIds = Schema.is(WorkbenchGoalMaterialIds);
 
@@ -121,7 +186,7 @@ export class GoalExecution extends Context.Service<
       projectId: string,
       taskId: string,
       actor: string,
-      input: typeof SendWorkbenchGoalMessage.Type,
+      input: typeof SendWorkbenchDirectGoalMessage.Type,
       access?: { readonly allowMaterials: boolean },
     ) => Effect.Effect<{ taskId: string }, GoalError>;
     readonly retryDelivery: (projectId: string, taskId: string) => Effect.Effect<void, GoalError>;
@@ -592,7 +657,7 @@ const make = Effect.gen(function* () {
     yield* capture(task);
     if (task.planSaved) yield* io(() => store.verifyPlan(task));
     const context = task.executionContext ?? (yield* io(() => store.context(task.projectId)));
-    if (validateOrganization(context.organization).length > 0)
+    if (task.planSaved && validateOrganization(context.organization).length > 0)
       return yield* invalid(
         "The organization is invalid. Save a valid organization and reply here to retry.",
       );
@@ -654,16 +719,13 @@ const make = Effect.gen(function* () {
         });
         continue;
       }
-      if (
-        !task.result &&
-        !task.planSaved &&
-        (task.status === "waiting_input" || task.status === "failed")
-      ) {
-        task = yield* change(taskId, (state) => {
-          state.round++;
-          state.planSaved = false;
-          state.status = "queued";
-        });
+      if (!task.result && !task.planSaved) {
+        if (task.status === "waiting_input" || task.status === "failed") {
+          task = yield* change(taskId, (state) => {
+            state.round++;
+            state.status = "queued";
+          });
+        }
         break;
       }
       const response = yield* call(
@@ -708,10 +770,40 @@ const make = Effect.gen(function* () {
       return;
 
     if (!task.planSaved) {
-      yield* change(taskId, (state) => {
+      task = yield* change(taskId, (state) => {
         state.status = "planning";
       });
       const incoming = task.messages.filter((item) => !item.handled);
+      const requirements =
+        incoming.findLast((item) => item.reviewRequirements)?.reviewRequirements ??
+        (task.reviewRequirements?.rules.length
+          ? task.reviewRequirements
+          : { teamId: context.teamId, rules: [] });
+      const clarifyPlan = (feedback: string) =>
+        change(taskId, (state) => {
+          state.reviewRequirements = requirements;
+          state.teamId = context.teamId;
+          state.revision = context.revision;
+          state.message = feedback;
+          state.status = "waiting_input";
+          recordGoalMessage(state, {
+            id: `plan/${state.round}`,
+            role: "assistant",
+            text: feedback,
+            actorId: root.id,
+          });
+          for (const item of state.messages)
+            if (incoming.some((entry) => entry.requestId === item.requestId)) item.handled = true;
+        });
+      const requirementIssue = reviewRequirementsIssue(requirements, context);
+      if (requirementIssue) {
+        yield* clarifyPlan(requirementIssue);
+        return;
+      }
+      if (validateOrganization(context.organization).length > 0)
+        return yield* invalid(
+          "The organization is invalid. Save a valid organization and reply here to retry.",
+        );
       const agentIds = context.organization.nodes
         .filter((node) => node.id !== root.id && node.assignee?.kind === "agent")
         .map((node) => node.id);
@@ -731,7 +823,7 @@ const make = Effect.gen(function* () {
         `plan/${task.round}`,
         "plan",
         root,
-        `Plan the team's execution. Use these exact Agent role IDs: ${jsonText(agentIds)}. Model research acceptance, writing, and verification as separate Agent steps whenever the process requires them. Put the producer's step ID in the dependencies of work that needs its output. For every required human decision, put its exact organization review rule ID in reviewRuleIds on the step producing the material to review. The runtime will wait for approval before starting downstream steps or saving the final result. Use rules from that role or its ancestors. If a needed human decision cannot be expressed using those rules, ask how to configure it: needsInput=true, steps=[]. Include a concrete expectedOutput for each step, including the material the root needs to produce the final deliverable. Return id, nodeId, input, dependsOn, expectedOutput, taskType, reviewRuleIds. If essential information is missing, set needsInput=true, steps=[] and ask a specific question in message. Never request internal thread ids.\nRoot instructions: ${root.prompt}\nOriginal goal: ${task.goal}\nOrganization: ${jsonText(organization)}\nUser answers: ${jsonText(incoming.map((item) => item.text))}`,
+        `Plan the team's execution. Use these exact Agent role IDs: ${jsonText(agentIds)}. Model research acceptance, writing, and verification as separate Agent steps whenever the process requires them. Put the producer's step ID in the dependencies of work that needs its output. For every required human decision, put its exact {ownerNodeId, ruleId} in reviewRules on the step producing the material to review. Cover every goal review requirement below. The runtime will wait for approval before starting downstream steps or saving the final result. Use rules from that role or its ancestors. If a needed human decision cannot be expressed using those rules, ask how to configure it: needsInput=true, steps=[]. Include a concrete expectedOutput for each step, including the material the root needs to produce the final deliverable. Return id, nodeId, input, dependsOn, expectedOutput, taskType, reviewRules. If essential information is missing, set needsInput=true, steps=[] and ask a specific question in message. Never request internal thread ids.\nRoot instructions: ${root.prompt}\nOriginal goal: ${task.goal}\nOrganization: ${jsonText(organization)}\nRequired goal reviews: ${jsonText(requirements.rules)}\nPrevious planning feedback: ${task.round ? task.message : ""}\nUser answers: ${jsonText(incoming.map((item) => item.text))}`,
         WorkbenchGoalPlan,
         true,
         incoming,
@@ -759,48 +851,53 @@ const make = Effect.gen(function* () {
         return yield* invalid(
           "The planner returned no executable work. Reply here to retry planning.",
         );
-      if (!plan.needsInput) {
-        const ids = new Set(plan.steps.map((item) => item.id));
-        if (
-          ids.size !== plan.steps.length ||
-          plan.steps.some(
-            (item) =>
-              !/^[A-Za-z][A-Za-z0-9_-]*$/.test(item.id) ||
-              !agentIds.includes(item.nodeId) ||
-              !item.expectedOutput.trim() ||
-              !item.taskType.trim(),
-          )
+      if (plan.needsInput) {
+        yield* clarifyPlan(plan.message);
+        return;
+      }
+      const ids = new Set(plan.steps.map((item) => item.id));
+      if (
+        ids.size !== plan.steps.length ||
+        plan.steps.some(
+          (item) =>
+            !/^[A-Za-z][A-Za-z0-9_-]*$/.test(item.id) ||
+            !agentIds.includes(item.nodeId) ||
+            !item.expectedOutput.trim() ||
+            !item.taskType.trim(),
         )
-          return yield* invalid(
-            "The plan has an invalid step, owner, or expected output. Reply here to request a corrected plan.",
-          );
-        const layers = layersOf(plan.steps);
-        if (typeof layers === "string") return yield* invalid(layers);
-        yield* goalReviewGates(plan.steps, context.organization.nodes);
+      )
+        return yield* invalid(
+          "The plan has an invalid step, owner, or expected output. Reply here to request a corrected plan.",
+        );
+      const layers = layersOf(plan.steps);
+      if (typeof layers === "string") return yield* invalid(layers);
+      const gateCheck = yield* Effect.result(
+        goalReviewGates(plan.steps, context.organization.nodes, requirements),
+      );
+      if (gateCheck._tag === "Failure") {
+        yield* clarifyPlan(gateCheck.failure.message);
+        return;
       }
       task = yield* change(taskId, (state) => {
-        if (!plan.needsInput) {
-          const current = store.context(state.projectId);
-          if (
-            current.teamId !== context.teamId ||
-            current.revision !== context.revision ||
-            current.project !== context.project
-          )
-            throw invalid("项目或团队配置在规划期间已变更，请在根节点会话中重试。");
-          state.executionContext = context;
-        }
+        const current = store.context(state.projectId);
+        if (
+          current.teamId !== context.teamId ||
+          current.revision !== context.revision ||
+          current.project !== context.project
+        )
+          throw invalid("项目或团队配置在规划期间已变更，请在根节点会话中重试。");
+        state.executionContext = context;
+        state.reviewRequirements = requirements;
         state.steps = plan.steps.map((item) => ({
           ...item,
           dependsOn: [...item.dependsOn],
           status: "pending",
           attempt: 1,
         }));
-        if (!plan.needsInput) store.pinPlan(state, context, plan.steps);
+        store.pinPlan(state, context);
         state.revision = context.revision;
         state.teamId = context.teamId;
-        const summary = plan.needsInput
-          ? plan.message
-          : "已固定本次执行计划。运行进度中可查看执行步骤、依赖、预期产出和人工评审。";
+        const summary = "已固定本次执行计划。运行进度中可查看执行步骤、依赖、预期产出和人工评审。";
         state.message = summary;
         recordGoalMessage(state, {
           id: `plan/${state.round}`,
@@ -808,12 +905,11 @@ const make = Effect.gen(function* () {
           text: summary,
           actorId: root.id,
         });
-        state.planSaved = !plan.needsInput;
-        state.status = plan.needsInput ? "waiting_input" : "running";
+        state.planSaved = true;
+        state.status = "running";
         for (const item of state.messages)
           if (incoming.some((entry) => entry.requestId === item.requestId)) item.handled = true;
       });
-      if (plan.needsInput) return;
     }
     if (task.revision !== context.revision)
       return yield* invalid(
@@ -866,6 +962,7 @@ const make = Effect.gen(function* () {
     const { gates, reviewSteps: approvalSteps } = yield* goalReviewGates(
       task.steps,
       context.organization.nodes,
+      task.reviewRequirements,
     );
     reviewSteps.push(...approvalSteps);
     yield* io(() => {
@@ -1109,6 +1206,7 @@ const make = Effect.gen(function* () {
         steps,
         conversation,
         materialIds,
+        reviewRequirements,
         execution,
       } = task;
       const reviewState = yield* io(() => review.getTask(taskId));
@@ -1134,9 +1232,17 @@ const make = Effect.gen(function* () {
           })),
           ...recordedGates.map((gate): TaskDetailSnapshot["graph"]["steps"][number] => {
             const run = reviewState?.stepRuns[gate.stepId];
-            const rule = roles
-              .flatMap((role) => role.reviewRules)
-              .find((entry) => gate.stepId.endsWith(`/${entry.id}`));
+            const producer = gate.dependsOn[0];
+            const rule =
+              producer === undefined
+                ? undefined
+                : roles.flatMap((role) =>
+                    role.reviewRules.filter(
+                      (rule) =>
+                        gate.stepId ===
+                        gateId(producer, role.id, rule.id, reviewRequirements !== undefined),
+                    ),
+                  )[0];
             return {
               id: gate.stepId,
               title: rule?.taskType === "*" ? gate.executor : (rule?.taskType ?? gate.executor),
@@ -1209,6 +1315,8 @@ const make = Effect.gen(function* () {
         result,
         steps,
         ...(materialIds && { materialIds }),
+        ...(reviewRequirements?.rules.length ? { reviewRequirements } : {}),
+        ...(canEditReviewRequirements(task) && { canEditReviewRequirements: true }),
         ...(conversation && { conversation }),
         ...(task.messages.some((entry) => !entry.handled) && { replyPending: true }),
       };
@@ -1240,6 +1348,10 @@ const make = Effect.gen(function* () {
         );
         const previous = task.messages.find((item) => item.requestId === input.requestId);
         if (!previous) {
+          if (input.reviewRequirements && !canEditReviewRequirements(task))
+            return yield* invalid(
+              "Review requirements can only change while the root goal awaits planning clarification.",
+            );
           const materialIds = [
             ...new Set([...(task.materialIds ?? []), ...(input.materialIds ?? [])]),
           ];
@@ -1260,6 +1372,7 @@ const make = Effect.gen(function* () {
             (existing.text !== input.text ||
               JSON.stringify(existing.materialIds ?? []) !==
                 JSON.stringify(input.materialIds ?? []) ||
+              !sameGoalReviewRequirements(existing.reviewRequirements, input.reviewRequirements) ||
               (existing.actorId !== undefined && existing.actorId !== actor))
           )
             throw new GoalError({
@@ -1268,6 +1381,10 @@ const make = Effect.gen(function* () {
               message: "This requestId already belongs to a different message.",
             });
           if (!existing) {
+            if (input.reviewRequirements && !canEditReviewRequirements(state))
+              throw invalid(
+                "Review requirements can only change while the root goal awaits planning clarification.",
+              );
             const materialIds = [
               ...new Set([...(state.materialIds ?? []), ...(input.materialIds ?? [])]),
             ];
@@ -1281,6 +1398,7 @@ const make = Effect.gen(function* () {
               allowMaterials: access?.allowMaterials === true,
               handled: false,
               actorId: actor,
+              ...(input.reviewRequirements && { reviewRequirements: input.reviewRequirements }),
             });
             const key = followupKey(taskId, input.requestId);
             (state.runIntents ??= {})[key] = { key, taskId, projectId, ownerId: state.actor };
@@ -1290,6 +1408,7 @@ const make = Effect.gen(function* () {
               text: input.text,
               actorId: actor,
               ...(input.materialIds?.length ? { materialIds: input.materialIds } : {}),
+              ...(input.reviewRequirements && { reviewRequirements: input.reviewRequirements }),
             });
           }
         });

@@ -106,7 +106,7 @@ const fixtures = (review: boolean) =>
               reviewRules: review
                 ? ["sources", "quality"].map((id) => ({
                     id,
-                    taskType: "research",
+                    taskType: id === "sources" ? "research" : "acceptance",
                     reviewerNodeId: "human",
                     required: true,
                   }))
@@ -180,6 +180,10 @@ const withServer = <Value>(
                             dependsOn: [],
                             expectedOutput: "Evidence",
                             taskType: "research",
+                            ...(options.review &&
+                              calls.filter((stage) => stage === "plan").length > 1 && {
+                                reviewRules: [{ ownerNodeId: "leaf", ruleId: "quality" }],
+                              }),
                           },
                           ...(options.review
                             ? [
@@ -1090,6 +1094,7 @@ it.effect(
       expect(Object.keys(task).sort()).toEqual(
         [
           "taskId",
+          "detail",
           "teamId",
           "execution",
           "goal",
@@ -1188,7 +1193,7 @@ it.effect(
           ["user", "Original goal"],
           ["assistant", "Which region?"],
           ["user", "Shanghai"],
-          ["assistant", "Delegate"],
+          ["assistant", expect.stringContaining("已固定本次执行计划")],
           ["assistant", "Formal team report"],
         ]);
         expect(saved.conversation[0]?.actorId).toBeTruthy();
@@ -1285,12 +1290,17 @@ it.effect(
   "reviews a real root goal through authenticated HTTP, reworks only the returned branch and resumes after every required approval",
   () =>
     withServer(
-      async (handler) => {
+      async (handler, calls) => {
         const admin = await signIn(handler);
+        const reviewRequirements = {
+          teamId: "team-1",
+          rules: [{ ownerNodeId: "leaf", ruleId: "quality" }],
+        };
         const { taskId } = (await (
           await send(handler, "POST", path, admin, {
             goal: "Reviewed goal",
             requestId: "review-goal",
+            reviewRequirements,
           })
         ).json()) as { taskId: string };
         const read = async () => {
@@ -1303,14 +1313,33 @@ it.effect(
           (
             await send(handler, "GET", `/api/workbench/tasks/${taskId}/review`, admin)
           ).json() as Promise<{ currentUserId: string; task: WorkbenchTaskReviewState }>;
+        const planPath = `${path}/${taskId}/plan`;
+        await vi.waitFor(async () =>
+          expect(await read()).toMatchObject({
+            status: "waiting_input",
+            message: expect.stringContaining("omitted required review for quality on leaf"),
+            canEditReviewRequirements: true,
+            steps: [],
+            reviewRequirements,
+          }),
+        );
+        expect((await send(handler, "GET", planPath, admin)).status).toBe(404);
+        expect(calls).toEqual(["plan"]);
+        const reply = await send(handler, "POST", `${path}/${taskId}/messages`, admin, {
+          text: "The leaf evidence requires quality approval before delivery.",
+          requestId: "correct-review",
+          reviewRequirements,
+        });
+        expect(reply.status).toBe(200);
+        expect(await reply.json()).toEqual({ taskId });
         await vi.waitFor(async () => expect((await read()).status).toBe("waiting_review"));
         const original = await read();
-        const planPath = `${path}/${taskId}/plan`;
         const planResponse = await send(handler, "GET", planPath, admin);
         expect(planResponse.status).toBe(200);
         const plan = await planResponse.json();
         expect(plan).toMatchObject({
           versionId: original.execution?.workflowVersionId,
+          reviewRequirements,
           steps: expect.arrayContaining([expect.objectContaining({ id: "leaf" })]),
         });
         expect(

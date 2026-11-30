@@ -8,7 +8,7 @@ import type {
   WorkbenchGoalDetail,
   WorkbenchPinnedGoalPlan,
   SubmitWorkbenchGoal,
-  SendWorkbenchGoalMessage,
+  SendWorkbenchDirectGoalMessage,
 } from "@t3tools/contracts";
 import { GoalError } from "./WorkbenchGoalStore.ts";
 import { GoalExecution } from "./WorkbenchGoalExecution.ts";
@@ -35,7 +35,7 @@ export class WorkbenchGoals extends Context.Service<
       projectId: string,
       taskId: string,
       actor: string,
-      input: typeof SendWorkbenchGoalMessage.Type,
+      input: typeof SendWorkbenchDirectGoalMessage.Type,
       access?: { readonly allowMaterials: boolean },
     ) => Effect.Effect<{ taskId: string }, GoalError>;
     readonly retryDelivery: (projectId: string, taskId: string) => Effect.Effect<void, GoalError>;

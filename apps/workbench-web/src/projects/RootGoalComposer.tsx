@@ -9,6 +9,8 @@ import {
   type ReactNode,
 } from "react";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Schema from "effect/Schema";
+import { WorkbenchGoalReviewRequirements } from "@t3tools/contracts";
 
 import { useWorkbenchIdentity } from "../WorkbenchSession";
 import { useCopy } from "../i18n/LanguageProvider";
@@ -18,7 +20,7 @@ import {
   createMaterialsDraftController,
   type MaterialsDraftUploadItem,
 } from "../files/materialsDraftController";
-import type { Project } from "./productClient";
+import { productClient, type Project } from "./productClient";
 import { routeHref } from "./productRoutes";
 import { rootGoalClient } from "./rootGoalClient";
 import { manualRootClient } from "./manualRootClient";
@@ -28,9 +30,30 @@ interface Draft {
   text: string;
   materials: string;
   selected?: { name: string; materialId: string }[];
-  pending?: { text: string; requestId: string; materialIds?: readonly string[] } | undefined;
+  reviewRequirements?: WorkbenchGoalReviewRequirements;
+  pending?:
+    | {
+        text: string;
+        requestId: string;
+        materialIds?: readonly string[];
+        reviewRequirements?: WorkbenchGoalReviewRequirements;
+      }
+    | undefined;
   receipt?: string;
 }
+
+const isReviewRequirements = Schema.is(WorkbenchGoalReviewRequirements);
+type ReviewRuleRef = WorkbenchGoalReviewRequirements["rules"][number];
+const sameRule = (left: ReviewRuleRef, right: ReviewRuleRef) =>
+  left.ownerNodeId === right.ownerNodeId && left.ruleId === right.ruleId;
+type ReviewOptions =
+  | { status: "loading" | "error" | "unavailable" }
+  | {
+      status: "ready";
+      teamId: string;
+      options: { ref: ReviewRuleRef; owner: string; taskType: string; reviewer: string }[];
+      saved: WorkbenchGoalReviewRequirements | undefined;
+    };
 
 function readDraft(key: string): Draft {
   try {
@@ -54,6 +77,10 @@ function readDraft(key: string): Draft {
                 typeof item.materialId === "string",
             )
           : [];
+      const rules =
+        "reviewRequirements" in value && isReviewRequirements(value.reviewRequirements)
+          ? { reviewRequirements: value.reviewRequirements }
+          : {};
       const receipt =
         "receipt" in value && typeof value.receipt === "string" && value.receipt
           ? { receipt: value.receipt }
@@ -70,6 +97,7 @@ function readDraft(key: string): Draft {
           text: value.text,
           materials: value.materials,
           selected,
+          ...rules,
           pending: {
             text: pending.text,
             requestId: pending.requestId,
@@ -78,10 +106,13 @@ function readDraft(key: string): Draft {
             pending.materialIds.every((id) => typeof id === "string")
               ? { materialIds: pending.materialIds as string[] }
               : {}),
+            ...("reviewRequirements" in pending && isReviewRequirements(pending.reviewRequirements)
+              ? { reviewRequirements: pending.reviewRequirements }
+              : {}),
           },
           ...receipt,
         };
-      return { text: value.text, materials: value.materials, selected, ...receipt };
+      return { text: value.text, materials: value.materials, selected, ...rules, ...receipt };
     }
   } catch {}
   return { text: "", materials: "" };
@@ -148,12 +179,15 @@ function ScopedRootComposer({
   const [error, setError] = useState<string>();
   const [sent, setSent] = useState(false);
   const request = useRef<AbortController | null>(null);
+  const reviewRequest = useRef<AbortController | null>(null);
+  const [reviewOptions, setReviewOptions] = useState<ReviewOptions>();
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
       request.current?.abort();
+      reviewRequest.current?.abort();
     };
   }, []);
   function update(next: Draft) {
@@ -161,6 +195,50 @@ function ScopedRootComposer({
     storeDraft(storageKey, next);
     setDraft(next);
     setSent(false);
+  }
+  async function openReviewOptions() {
+    if (reviewOptions && reviewOptions.status !== "error") {
+      reviewRequest.current?.abort();
+      setReviewOptions(undefined);
+      return;
+    }
+    const controller = new AbortController();
+    reviewRequest.current = controller;
+    setReviewOptions({ status: "loading" });
+    try {
+      const task = taskId
+        ? await rootGoalClient.read(project.id, taskId, controller.signal)
+        : undefined;
+      const teamId = project.teamId;
+      if (!teamId || (task && !task.canEditReviewRequirements)) {
+        if (!controller.signal.aborted) setReviewOptions({ status: "unavailable" });
+        return;
+      }
+      const { organization } = await productClient.organization(teamId, controller.signal);
+      if (controller.signal.aborted) return;
+      const options = organization.nodes.flatMap((node) =>
+        node.reviewRules.flatMap((rule) => {
+          const reviewer = organization.nodes.find(
+            (candidate) => candidate.id === rule.reviewerNodeId,
+          );
+          return reviewer?.assignee?.kind === "person" &&
+            reviewer.assignee.personId.trim() &&
+            node.reviewRules.filter((candidate) => candidate.id === rule.id).length === 1
+            ? [
+                {
+                  ref: { ownerNodeId: node.id, ruleId: rule.id },
+                  owner: node.name,
+                  taskType: rule.taskType,
+                  reviewer: reviewer.name,
+                },
+              ]
+            : [];
+        }),
+      );
+      setReviewOptions({ status: "ready", options, teamId, saved: task?.reviewRequirements });
+    } catch {
+      if (!controller.signal.aborted) setReviewOptions({ status: "error" });
+    }
   }
   async function upload(item: MaterialsDraftUploadItem) {
     const selected = currentDraft.current.selected ?? [];
@@ -223,6 +301,7 @@ function ScopedRootComposer({
       text,
       requestId: SecureRandom.uuidV4Unsafe(),
       ...(materialIds?.length ? { materialIds } : {}),
+      ...(draft.reviewRequirements && { reviewRequirements: draft.reviewRequirements }),
     };
     update({ ...draft, pending });
     const controller = new AbortController();
@@ -237,6 +316,8 @@ function ScopedRootComposer({
         for (const item of materialsController.getState().items)
           materialsController.remove(item.localId);
         update({ text: "", materials: "" });
+        reviewRequest.current?.abort();
+        setReviewOptions(undefined);
         setSent(true);
         onSent?.();
       } else {
@@ -246,6 +327,7 @@ function ScopedRootComposer({
             goal: pending.text,
             requestId: pending.requestId,
             ...(pending.materialIds ? { materialIds: pending.materialIds } : {}),
+            ...(pending.reviewRequirements && { reviewRequirements: pending.reviewRequirements }),
           },
           controller.signal,
         );
@@ -366,6 +448,122 @@ function ScopedRootComposer({
       )}
     </>
   );
+  const chosen =
+    draft.reviewRequirements ??
+    (reviewOptions?.status === "ready" ? reviewOptions.saved : undefined);
+  const reviewControls = project.teamId && (
+    <div>
+      <button
+        className="product-button"
+        type="button"
+        onClick={openReviewOptions}
+        aria-expanded={Boolean(reviewOptions)}
+      >
+        {reviewOptions?.status === "error"
+          ? t("重新加载评审规则", "Reload review rules")
+          : taskId
+            ? t("更改评审要求", "Change required reviews")
+            : t("指定必须通过的评审", "Require organization reviews")}
+      </button>
+      {draft.reviewRequirements && (
+        <p role="status">
+          {t("已选择 {count} 项必需评审", "{count} required reviews selected", {
+            count: String(draft.reviewRequirements.rules.length),
+          })}
+        </p>
+      )}
+      {reviewOptions?.status === "loading" && (
+        <p role="status">{t("正在加载评审规则…", "Loading review rules…")}</p>
+      )}
+      {reviewOptions?.status === "error" && (
+        <p role="alert">
+          {t(
+            "无法加载团队评审规则，请重试。",
+            "Could not load the team’s review rules. Try again.",
+          )}
+        </p>
+      )}
+      {reviewOptions?.status === "unavailable" && (
+        <p role="status">
+          {t(
+            "只有等待规划澄清的任务可以更改评审要求。",
+            "Review requirements can be changed while the goal awaits planning clarification.",
+          )}
+        </p>
+      )}
+      {reviewOptions?.status === "ready" && (
+        <fieldset disabled={filesDisabled}>
+          <legend>{t("必须通过的团队评审", "Required team reviews")}</legend>
+          {reviewOptions.options.length === 0 && (
+            <p>
+              {t(
+                "团队尚无已指派人工评审人的可用规则。",
+                "The team has no available rules with an assigned human reviewer.",
+              )}
+            </p>
+          )}
+          {chosen?.rules.some(
+            (ref) =>
+              chosen.teamId !== reviewOptions.teamId ||
+              !reviewOptions.options.some((option) => sameRule(option.ref, ref)),
+          ) && (
+            <p role="alert">
+              {t(
+                "有已选规则不可用，请重选或清除评审要求。",
+                "Some selected rules are unavailable. Select replacements or clear the review requirements.",
+              )}
+            </p>
+          )}
+          {reviewOptions.options.map(({ ref, owner, taskType, reviewer }) => {
+            const selected = chosen?.teamId === reviewOptions.teamId ? chosen.rules : [];
+            const wrongTeam = Boolean(
+              chosen?.rules.length && chosen.teamId !== reviewOptions.teamId,
+            );
+            const checked = selected.some((rule) => sameRule(rule, ref));
+            return (
+              <label className="product-composer-label" key={JSON.stringify(ref)}>
+                <span>
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    disabled={wrongTeam || (!checked && selected.length >= 32)}
+                    onChange={(event) => {
+                      const rules = event.target.checked
+                        ? [...selected, ref]
+                        : selected.filter((rule) => !sameRule(rule, ref));
+                      update({
+                        ...currentDraft.current,
+                        reviewRequirements: { teamId: reviewOptions.teamId, rules },
+                      });
+                    }}
+                  />
+                  {t(
+                    "{owner} · {type}（评审人：{reviewer}）",
+                    "{owner} · {type} (Reviewer: {reviewer})",
+                    { owner, type: taskType, reviewer },
+                  )}
+                </span>
+              </label>
+            );
+          })}
+          {chosen?.rules.length ? (
+            <button
+              className="product-button"
+              type="button"
+              onClick={() =>
+                update({
+                  ...currentDraft.current,
+                  reviewRequirements: { teamId: reviewOptions.teamId, rules: [] },
+                })
+              }
+            >
+              {t("清除指定评审", "Clear selected reviews")}
+            </button>
+          ) : null}
+        </fieldset>
+      )}
+    </div>
+  );
   const feedback = (
     <>
       {error && (
@@ -469,6 +667,7 @@ function ScopedRootComposer({
           </label>
         </details>
       )}
+      {reviewControls}
       {feedback}
       <footer className="product-title-row">
         <a className="product-button" href={routeHref({ page: "settings", projectId: project.id })}>

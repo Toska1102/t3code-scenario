@@ -12,6 +12,7 @@ import {
   GOAL_EXECUTOR_NAME,
   GOAL_EXECUTOR_VERSION,
   type WorkbenchGoalPlan,
+  WorkbenchGoalReviewRequirements,
 } from "@t3tools/contracts";
 import { OrganizationDraft } from "@t3tools/contracts/workbenchOrganization";
 import { layerSchema } from "../../../../packages/workbench-adapters/src/sqlite/schema.ts";
@@ -74,8 +75,13 @@ export interface GoalState extends Omit<Mutable<WorkbenchGoalSnapshot>, "steps">
     actorId?: string;
     materialIds?: readonly string[];
     allowMaterials?: boolean;
+    reviewRequirements?: WorkbenchGoalReviewRequirements;
   }>;
 }
+
+export const sameGoalReviewRequirements = Schema.toEquivalence(
+  Schema.UndefinedOr(WorkbenchGoalReviewRequirements),
+);
 
 export function recordGoalMessage(state: GoalState, entry: WorkbenchGoalMessage) {
   const conversation = state.conversation ?? [
@@ -204,11 +210,27 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
       )
       .run(taskId, key, JSON.stringify(state));
   }
+  function planSnapshot(state: GoalState, context: GoalContext | undefined) {
+    const { goal, reviewRequirements } = state;
+    const steps: WorkbenchGoalPlan["steps"] = state.steps.map(
+      ({ id, nodeId, input, dependsOn, expectedOutput, taskType, reviewRuleIds, reviewRules }) => ({
+        id,
+        nodeId,
+        input,
+        dependsOn,
+        expectedOutput,
+        taskType,
+        ...(reviewRuleIds !== undefined && { reviewRuleIds }),
+        ...(reviewRules !== undefined && { reviewRules }),
+      }),
+    );
+    return JSON.stringify({ goal, context, steps, reviewRequirements });
+  }
   return {
     get,
     context,
-    pinPlan(state: GoalState, context: GoalContext, steps: WorkbenchGoalPlan["steps"]) {
-      const snapshot = JSON.stringify({ goal: state.goal, context, steps });
+    pinPlan(state: GoalState, context: GoalContext) {
+      const snapshot = planSnapshot(state, context);
       const versionId = `goal-plan/${goalKey(snapshot)}`;
       database
         .prepare(
@@ -231,33 +253,27 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
         .prepare("SELECT snapshot FROM workbench_goal_versions WHERE version_id = ?")
         .get(versionId) as { snapshot: string } | undefined;
       if (!row || versionId !== `goal-plan/${goalKey(row.snapshot)}`) return undefined;
-      const { context, steps } = JSON.parse(row.snapshot) as {
+      const { context, steps, reviewRequirements } = JSON.parse(row.snapshot) as {
         context: GoalContext;
         steps: WorkbenchGoalPlan["steps"];
+        reviewRequirements?: WorkbenchGoalReviewRequirements;
       };
-      return { versionId, organizationRevision: context.revision, steps };
+      return {
+        versionId,
+        organizationRevision: context.revision,
+        steps,
+        ...(reviewRequirements && { reviewRequirements }),
+      };
     },
     verifyPlan(state: GoalState) {
       const versionId = state.execution?.workflowVersionId;
       const row = database
         .prepare("SELECT snapshot FROM workbench_goal_versions WHERE version_id = ?")
         .get(versionId ?? "") as { snapshot: string } | undefined;
-      const steps = state.steps.map(
-        ({ id, nodeId, input, dependsOn, expectedOutput, taskType, reviewRuleIds }) => ({
-          id,
-          nodeId,
-          input,
-          dependsOn,
-          expectedOutput,
-          taskType,
-          ...(reviewRuleIds !== undefined && { reviewRuleIds }),
-        }),
-      );
       if (
         !row ||
         versionId !== `goal-plan/${goalKey(row.snapshot)}` ||
-        row.snapshot !==
-          JSON.stringify({ goal: state.goal, context: state.executionContext, steps })
+        row.snapshot !== planSnapshot(state, state.executionContext)
       )
         throw new GoalError({
           status: 409,
@@ -292,7 +308,11 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
             task.actor !== actor ||
             JSON.stringify(
               task.conversation?.find((entry) => entry.id === "goal")?.materialIds ?? [],
-            ) !== JSON.stringify(input.materialIds ?? [])
+            ) !== JSON.stringify(input.materialIds ?? []) ||
+            !sameGoalReviewRequirements(
+              task.conversation?.find((entry) => entry.id === "goal")?.reviewRequirements,
+              input.reviewRequirements,
+            )
           )
             throw new GoalError({
               status: 409,
@@ -320,6 +340,7 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
           runIntents: { [key]: { key, taskId, projectId, ownerId: actor } },
           goal: input.goal,
           ...(input.materialIds?.length ? { materialIds: input.materialIds } : {}),
+          ...(input.reviewRequirements && { reviewRequirements: input.reviewRequirements }),
           status: "queued",
           message: "Goal accepted.",
           result: null,
@@ -335,6 +356,7 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
               text: input.goal,
               actorId: actor,
               ...(input.materialIds?.length ? { materialIds: input.materialIds } : {}),
+              ...(input.reviewRequirements && { reviewRequirements: input.reviewRequirements }),
             },
           ],
         };

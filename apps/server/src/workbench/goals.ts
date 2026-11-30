@@ -4,7 +4,7 @@ import {
   AuthFilesystemWriteScope,
   AuthOrchestrationReadScope,
   AuthOrchestrationOperateScope,
-  SendWorkbenchGoalMessage,
+  SendWorkbenchDirectGoalMessage,
   SubmitWorkbenchGoal,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -98,7 +98,7 @@ const read = Effect.fn("WorkbenchGoalsHttp.read")(
 const message = Effect.gen(function* () {
   const { subject } = yield* WorkbenchActor.WorkbenchActor;
   const { projectId, taskId } = yield* HttpRouter.params;
-  const input = yield* body(SendWorkbenchGoalMessage);
+  const input = yield* body(SendWorkbenchDirectGoalMessage);
   const goals = yield* WorkbenchGoals;
   const task = yield* goals.get(projectId!, taskId!);
   const access = yield* authorizeMaterials([

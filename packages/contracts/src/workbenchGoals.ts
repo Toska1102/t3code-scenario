@@ -25,8 +25,25 @@ export const WorkbenchGoalMaterialIds = Schema.Array(
   Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128)),
 ).check(Schema.isMaxLength(20));
 const materialIds = Schema.optional(WorkbenchGoalMaterialIds);
-export const SubmitWorkbenchGoal = Schema.Struct({ goal: text, requestId, materialIds });
+const reviewRuleRef = Schema.Struct({ ownerNodeId: requestId, ruleId: requestId });
+const reviewRuleRefs = Schema.Array(reviewRuleRef).check(Schema.isMaxLength(32));
+export const WorkbenchGoalReviewRequirements = Schema.Struct({
+  teamId: requestId,
+  rules: reviewRuleRefs,
+});
+export type WorkbenchGoalReviewRequirements = typeof WorkbenchGoalReviewRequirements.Type;
+const reviewRequirements = Schema.optional(WorkbenchGoalReviewRequirements);
+export const SubmitWorkbenchGoal = Schema.Struct({
+  goal: text,
+  requestId,
+  materialIds,
+  reviewRequirements,
+});
 export const SendWorkbenchGoalMessage = Schema.Struct({ text, requestId, materialIds });
+export const SendWorkbenchDirectGoalMessage = Schema.Struct({
+  ...SendWorkbenchGoalMessage.fields,
+  reviewRequirements,
+});
 const goalReviewRuleIds = Schema.optional(
   Schema.Array(Schema.String).check(Schema.isMaxLength(32)),
 );
@@ -42,6 +59,7 @@ export const WorkbenchGoalPlan = Schema.Struct({
       expectedOutput: text,
       taskType: Schema.String,
       reviewRuleIds: goalReviewRuleIds,
+      reviewRules: Schema.optional(reviewRuleRefs),
     }),
   ).check(Schema.isMaxLength(64)),
 });
@@ -50,6 +68,7 @@ export type WorkbenchGoalPlan = typeof WorkbenchGoalPlan.Type;
 export const WorkbenchPinnedGoalPlan = Schema.Struct({
   versionId: Schema.String,
   organizationRevision: Schema.Number,
+  reviewRequirements,
   steps: WorkbenchGoalPlan.fields.steps,
 });
 export type WorkbenchPinnedGoalPlan = typeof WorkbenchPinnedGoalPlan.Type;
@@ -66,6 +85,7 @@ export const WorkbenchGoalMessage = Schema.Struct({
   text: Schema.String,
   actorId: Schema.String,
   materialIds,
+  reviewRequirements,
 });
 export type WorkbenchGoalMessage = typeof WorkbenchGoalMessage.Type;
 
@@ -83,6 +103,8 @@ export const WorkbenchGoalSnapshot = Schema.Struct({
   teamId: Schema.optional(Schema.String),
   goal: Schema.String,
   materialIds,
+  reviewRequirements,
+  canEditReviewRequirements: Schema.optional(Schema.Boolean),
   status: Schema.Literals([
     "queued",
     "planning",
@@ -108,6 +130,7 @@ export const WorkbenchGoalSnapshot = Schema.Struct({
       expectedOutput: Schema.String,
       taskType: Schema.String,
       reviewRuleIds: goalReviewRuleIds,
+      reviewRules: Schema.optional(reviewRuleRefs),
       status: Schema.Literals([
         "pending",
         "running",
