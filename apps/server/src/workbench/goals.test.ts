@@ -76,6 +76,8 @@ const config = Layer.effect(
   }),
 ).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-goal-http-" })));
 
+const explicitReview = { ownerNodeId: `leaf-${"x".repeat(200)}`, ruleId: "" };
+
 const fixtures = (review: boolean) =>
   Layer.effectDiscard(
     Effect.gen(function* () {
@@ -102,9 +104,10 @@ const fixtures = (review: boolean) =>
           nodes: [
             role("root", []),
             {
-              ...role("leaf", ["root"]),
+              ...role(review ? explicitReview.ownerNodeId : "leaf", ["root"]),
+              name: "leaf",
               reviewRules: review
-                ? ["sources", "quality"].map((id) => ({
+                ? ["sources", explicitReview.ruleId].map((id) => ({
                     id,
                     taskType: id === "sources" ? "research" : "acceptance",
                     reviewerNodeId: "human",
@@ -175,14 +178,14 @@ const withServer = <Value>(
                         steps: [
                           {
                             id: "leaf",
-                            nodeId: "leaf",
+                            nodeId: options.review ? explicitReview.ownerNodeId : "leaf",
                             input: "Research",
                             dependsOn: [],
                             expectedOutput: "Evidence",
                             taskType: "research",
                             ...(options.review &&
                               calls.filter((stage) => stage === "plan").length > 1 && {
-                                reviewRules: [{ ownerNodeId: "leaf", ruleId: "quality" }],
+                                reviewRules: [explicitReview],
                               }),
                           },
                           ...(options.review
@@ -1294,15 +1297,27 @@ it.effect(
         const admin = await signIn(handler);
         const reviewRequirements = {
           teamId: "team-1",
-          rules: [{ ownerNodeId: "leaf", ruleId: "quality" }],
+          rules: [explicitReview],
         };
-        const { taskId } = (await (
-          await send(handler, "POST", path, admin, {
-            goal: "Reviewed goal",
-            requestId: "review-goal",
-            reviewRequirements,
-          })
-        ).json()) as { taskId: string };
+        const submission = {
+          goal: "Reviewed goal",
+          requestId: "review-goal",
+          reviewRequirements,
+        };
+        const oversized = await send(handler, "POST", path, admin, {
+          ...submission,
+          reviewRequirements: {
+            ...reviewRequirements,
+            rules: Array.from({ length: 33 }, (_, index) => ({
+              ...explicitReview,
+              ruleId: String(index),
+            })),
+          },
+        });
+        expect(oversized.status).toBe(400);
+        const response = await send(handler, "POST", path, admin, submission);
+        expect(response.status).toBe(200);
+        const { taskId } = (await response.json()) as { taskId: string };
         const read = async () => {
           const snapshot = decodeGoal(
             await (await send(handler, "GET", `${path}/${taskId}`, admin)).json(),
@@ -1317,7 +1332,7 @@ it.effect(
         await vi.waitFor(async () =>
           expect(await read()).toMatchObject({
             status: "waiting_input",
-            message: expect.stringContaining("omitted required review for quality on leaf"),
+            message: expect.stringContaining("omitted required review"),
             canEditReviewRequirements: true,
             steps: [],
             reviewRequirements,

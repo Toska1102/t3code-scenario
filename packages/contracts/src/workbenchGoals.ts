@@ -25,10 +25,10 @@ export const WorkbenchGoalMaterialIds = Schema.Array(
   Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128)),
 ).check(Schema.isMaxLength(20));
 const materialIds = Schema.optional(WorkbenchGoalMaterialIds);
-const reviewRuleRef = Schema.Struct({ ownerNodeId: requestId, ruleId: requestId });
+const reviewRuleRef = Schema.Struct({ ownerNodeId: Schema.String, ruleId: Schema.String });
 const reviewRuleRefs = Schema.Array(reviewRuleRef).check(Schema.isMaxLength(32));
 export const WorkbenchGoalReviewRequirements = Schema.Struct({
-  teamId: requestId,
+  teamId: Schema.String,
   rules: reviewRuleRefs,
 });
 export type WorkbenchGoalReviewRequirements = typeof WorkbenchGoalReviewRequirements.Type;

@@ -59,6 +59,11 @@ import {
 } from "./WorkbenchGoalStore.ts";
 
 type GoalReviewRuleRef = WorkbenchGoalReviewRequirements["rules"][number];
+interface AgentActivityOptions {
+  readonly followupRunKey?: string;
+  readonly outputOnDecodeFailure?: Schema.Json;
+}
+
 const ruleKey = ({ ownerNodeId, ruleId }: GoalReviewRuleRef) =>
   JSON.stringify([ownerNodeId, ruleId]);
 const gateSegment = (id: string) => id.replaceAll("%", "%25").replaceAll("/", "%2F");
@@ -422,7 +427,7 @@ const make = Effect.gen(function* () {
     returns: Schema.Codec<Value, Encoded>,
     root: boolean,
     messages: ReadonlyArray<GoalState["messages"][number]> = [],
-    followupRunKey?: string,
+    options?: AgentActivityOptions,
   ) {
     const run = yield* RunContext;
     const task = yield* io(() => store.get(taskId));
@@ -439,7 +444,7 @@ const make = Effect.gen(function* () {
     const activityKey = `${key}/${goalKey([node, prompt])}`;
     const persist = (activity: GoalActivity, rootThread?: string) =>
       io(() =>
-        store.persistActivity(taskId, activityKey, activity, rootThread, followupRunKey),
+        store.persistActivity(taskId, activityKey, activity, rootThread, options?.followupRunKey),
       ).pipe(
         Effect.filterOrFail(Boolean, () => invalid("This follow-up attempt is no longer current.")),
       );
@@ -549,13 +554,19 @@ const make = Effect.gen(function* () {
         `The ${stage} branch ${ended.ending}.${reason ? ` ${reason}` : ""} Reply here to retry; successful branches are retained.`,
       );
     }
-    const output =
+    let output =
       ended.output === undefined && stage === "message" && ended.reply.trim()
         ? ended.reply
         : ended.output;
-    const decoded = yield* Schema.decodeUnknownEffect(returns, { onExcessProperty: "error" })(
-      output,
-    ).pipe(
+    const decodeOutput = Schema.decodeUnknownEffect(returns, { onExcessProperty: "error" });
+    const decoded = yield* decodeOutput(output).pipe(
+      Effect.catchTags({
+        SchemaError: (error) => {
+          if (options?.outputOnDecodeFailure === undefined) return Effect.fail(error);
+          output = options.outputOnDecodeFailure;
+          return decodeOutput(output);
+        },
+      }),
       Effect.mapError(() =>
         invalid(`The ${stage} agent did not return the required output. Reply here to retry.`),
       ),
@@ -596,7 +607,7 @@ const make = Effect.gen(function* () {
       returns: Schema.Codec<Value, Encoded>,
       root: boolean,
       messages: ReadonlyArray<GoalState["messages"][number]> = [],
-      followupRunKey?: string,
+      options?: AgentActivityOptions,
     ) {
       if (messages.length) {
         const current = yield* io(() => store.get(taskId));
@@ -623,7 +634,7 @@ const make = Effect.gen(function* () {
           returns,
           root,
           messages,
-          followupRunKey,
+          options,
         ).pipe(Effect.provideService(RunContext, run)),
       );
       if (result.outcome === "failed") return yield* invalid(result.reason);
@@ -737,7 +748,7 @@ const make = Effect.gen(function* () {
         readText,
         true,
         [message],
-        task.result ? key : undefined,
+        task.result ? { followupRunKey: key } : undefined,
       ).pipe(Effect.catchIf(isMaterialAccessFailure, () => Effect.undefined));
       if (response === undefined) {
         task = yield* change(taskId, (state) => {
@@ -828,6 +839,16 @@ const make = Effect.gen(function* () {
         WorkbenchGoalPlan,
         true,
         incoming,
+        requirements.rules.length
+          ? {
+              outputOnDecodeFailure: {
+                message:
+                  "The planning agent did not return a valid plan. Reply with what should be reviewed and which role should produce it, or update the required reviews.",
+                needsInput: true,
+                steps: [],
+              } satisfies WorkbenchGoalPlan,
+            }
+          : undefined,
       ).pipe(Effect.catchIf(isMaterialAccessFailure, () => Effect.undefined));
       if (plan === undefined) {
         yield* change(taskId, (state) => {

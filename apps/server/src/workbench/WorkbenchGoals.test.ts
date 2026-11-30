@@ -2578,9 +2578,16 @@ it.effect("retries formal-result persistence without repeating successful agents
   }),
 );
 
-it.effect.each(["omitted", "wrong owner", "unassigned reviewer"] as const)(
-  "clarifies a goal with a required review that is %s and gates the corrected plan",
-  (issue) =>
+it.effect.each([
+  ["omitted", "omitted required review for accept on research"],
+  ["wrong owner", "omitted required review for accept on research"],
+  ["unassigned reviewer", "assigned human reviewer"],
+  ["malformed", "did not return a valid plan"],
+  ["missing output", "did not return a valid plan"],
+  ["failed turn", "The plan branch failed"],
+] as const)(
+  "handles required-review planning when the review or result is %s",
+  ([issue, feedback]) =>
     Effect.gen(function* () {
       const db = database();
       const required = { ownerNodeId: "research", ruleId: "accept" };
@@ -2613,11 +2620,16 @@ it.effect.each(["omitted", "wrong owner", "unassigned reviewer"] as const)(
       const correctedText = "Review the evidence produced by research";
       const agents = scriptedAgents((input) => {
         if (input.origin.step !== "plan") return Effect.succeed(`${input.origin.step} output`);
-        const reviewRules = input.prompt.includes(correctedText)
+        const isCorrection = input.prompt.includes(correctedText);
+        if (!isCorrection && issue === "failed turn") return Effect.succeed(null);
+        if (!isCorrection && issue === "missing output") return Effect.undefined;
+        const reviewRules = isCorrection
           ? [required]
           : issue === "wrong owner"
             ? [{ ...required, ownerNodeId: "root" }]
-            : [];
+            : issue === "malformed"
+              ? [{ ruleId: required.ruleId }]
+              : [];
         return Effect.succeed({
           message: "Research then draft",
           needsInput: false,
@@ -2642,14 +2654,10 @@ it.effect.each(["omitted", "wrong owner", "unassigned reviewer"] as const)(
           const { taskId } = yield* goals.submit("project-1", "admin", submit);
           yield* goals.awaitIdle(taskId);
           expect(yield* goals.get("project-1", taskId)).toMatchObject({
-            status: "waiting_input",
-            canEditReviewRequirements: true,
+            status: issue === "failed turn" ? "failed" : "waiting_input",
+            ...(issue !== "failed turn" && { canEditReviewRequirements: true }),
             steps: [],
-            message: expect.stringContaining(
-              issue === "unassigned reviewer"
-                ? "assigned human reviewer"
-                : "omitted required review for accept on research",
-            ),
+            message: expect.stringContaining(feedback),
             result: null,
           });
           expect(yield* goals.pinnedPlan("project-1", taskId).pipe(Effect.flip)).toMatchObject({
@@ -2658,6 +2666,7 @@ it.effect.each(["omitted", "wrong owner", "unassigned reviewer"] as const)(
           expect(agents.calls.map((input) => input.origin.step)).toEqual(
             issue === "unassigned reviewer" ? [] : ["plan"],
           );
+          if (issue === "failed turn") return;
           const reply = {
             requestId: "correct-review",
             text: correctedText,
