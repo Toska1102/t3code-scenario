@@ -573,6 +573,26 @@ it.effect(
         currentAction: "已完成",
         activities: [{ stepId: "leaf", actor: "T3", attempt: 2 }],
       });
+      const earlier = await send(
+        handler,
+        "GET",
+        `${stepPath}/activity?expectedAttempt=2&historicalAttempt=1`,
+        admin,
+      );
+      expect(earlier.status).toBe(200);
+      expect(await earlier.json()).toMatchObject({
+        stepId: "leaf",
+        attempt: 1,
+        currentAction: "尝试已结束",
+      });
+      for (const query of [
+        "historicalAttempt=1",
+        "expectedAttempt=2&historicalAttempt=2",
+        "expectedAttempt=2&historicalAttempt=3",
+      ])
+        expect((await send(handler, "GET", `${stepPath}/activity?${query}`, admin)).status).toBe(
+          400,
+        );
       for (const suffix of ["messages", "activity"]) {
         expect(
           (await send(handler, "GET", `${stepPath}/${suffix}?expectedAttempt=1`, admin)).status,

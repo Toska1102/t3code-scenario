@@ -373,8 +373,22 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
         .get(taskId, key) as { snapshot: string } | undefined;
       return row ? (JSON.parse(row.snapshot) as GoalActivity) : { attempt: 1 };
     },
-    leafActivity(taskId: string, stepId: string, attempt: number, clarificationRound: number) {
+    leafActivity(taskId: string, stepId: string, attempt: number, clarificationRound?: number) {
       const prefix = `leaf/${stepId}/${attempt}/`;
+      if (clarificationRound === undefined) {
+        const rows = database
+          .prepare(
+            `SELECT activity_key, snapshot FROM workbench_goal_activities
+           WHERE task_id = ? AND activity_key >= ? AND activity_key < ?
+           ORDER BY rowid DESC`,
+          )
+          .iterate(taskId, prefix, `${prefix.slice(0, -1)}0`);
+        for (const row of rows as Iterable<{ activity_key: string; snapshot: string }>) {
+          if (/^(?:[0-9]+\/)?[^/]+$/.test(row.activity_key.slice(prefix.length)))
+            return { key: row.activity_key, activity: JSON.parse(row.snapshot) as GoalActivity };
+        }
+        return undefined;
+      }
       const roundPrefix = `${prefix}${clarificationRound}/`;
       const row = database
         .prepare(

@@ -118,7 +118,9 @@ it("keeps the production task's step inspection read-only and independently reco
   expect(getByText(detail, "记录已截断")).toBeTruthy();
   expect(getByText(detail, "AgentTrail 连接中断")).toBeTruthy();
   expect(getByText(detail, "研究产出")).toBeTruthy();
-  expect(detail.querySelector("textarea, input, [contenteditable=true]")).toBeNull();
+  expect(
+    detail.querySelector('textarea, input:not([name="historicalAttempt"]), [contenteditable=true]'),
+  ).toBeNull();
   const initialHistoryReads = historyReads;
   await act(() => getByRole(detail, "button", { name: "重试 AgentTrail" }).click());
   await vi.waitFor(() =>

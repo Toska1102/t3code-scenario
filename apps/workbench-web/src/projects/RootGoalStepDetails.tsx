@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import type { TaskDetailSnapshot, WorkbenchGoalStepActivity } from "@t3tools/contracts";
@@ -12,6 +12,7 @@ import {
 import { rootGoalClient } from "./rootGoalClient";
 import { RootGoalContent, rootStatus } from "./RootGoalContent";
 import { useCopy } from "../i18n/LanguageProvider";
+import { useResource } from "./useResource";
 
 export function RootGoalStepDetails({
   projectId,
@@ -103,8 +104,24 @@ export function RootGoalStepDetails({
     }).catch(() => undefined);
     return () => controller.abort();
   }, [projectId, taskId, stepId, attempt, activityRevision, running]);
+  const [earlierAttempt, setEarlierAttempt] = useState<number>();
+  const loadEarlier = useCallback(
+    (signal: AbortSignal) =>
+      earlierAttempt === undefined
+        ? Promise.resolve(undefined)
+        : rootGoalClient.stepActivity(projectId, taskId, stepId, attempt, signal, earlierAttempt),
+    [projectId, taskId, stepId, attempt, earlierAttempt],
+  );
+  const { resource: earlier, retry: retryEarlier } = useResource(loadEarlier);
   const attemptDetails = stepAttemptEvidence(snapshot, stepId, attempt);
   const currentEvidence = activity ?? attemptDetails.current;
+  const selectedEarlier = earlier.status === "ready" ? earlier.value : undefined;
+  const earlierEvidence = selectedEarlier
+    ? [
+        selectedEarlier,
+        ...attemptDetails.history.filter((item) => item.attempt !== selectedEarlier.attempt),
+      ]
+    : attemptDetails.history;
   const retryResult = activityError
     ? t("请求失败，详见上方错误信息。", "Request failed. See the error above.")
     : activity?.agentTrail.reasonCode === "not_connected"
@@ -189,7 +206,46 @@ export function RootGoalStepDetails({
                   ? { available: false, reason: t("正在读取 AgentTrail…", "Loading…") }
                   : undefined))
           }
-          attemptDetails={{ ...attemptDetails, current: currentEvidence }}
+          attemptDetails={{ ...attemptDetails, current: currentEvidence, history: earlierEvidence }}
+          attemptPicker={
+            attempt > 1 && (
+              <form
+                className="mx-5 mb-3 flex flex-wrap items-end gap-2"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const value = Number(new FormData(event.currentTarget).get("historicalAttempt"));
+                  if (!Number.isSafeInteger(value) || value < 1 || value >= attempt) return;
+                  if (value === earlierAttempt) retryEarlier();
+                  else setEarlierAttempt(value);
+                }}
+              >
+                <label className="flex flex-col text-xs">
+                  {t("历史尝试", "Earlier attempt")}
+                  <input
+                    className="product-input w-24"
+                    type="number"
+                    name="historicalAttempt"
+                    min={1}
+                    max={attempt - 1}
+                    defaultValue={attempt - 1}
+                    required
+                  />
+                </label>
+                <button
+                  className="product-button"
+                  type="submit"
+                  disabled={earlierAttempt !== undefined && earlier.status === "loading"}
+                >
+                  {t("查看历史活动", "View earlier activity")}
+                </button>
+                {earlier.status === "failed" && (
+                  <p className="w-full" role="alert">
+                    {earlier.message}
+                  </p>
+                )}
+              </form>
+            )
+          }
           stepIds={new Set([stepId])}
           focusedStepId={null}
           onJumpToStep={onSelectStep}

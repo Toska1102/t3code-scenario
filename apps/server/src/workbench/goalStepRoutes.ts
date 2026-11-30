@@ -28,7 +28,7 @@ const read = Effect.fnUntraced(
     const allowed =
       kind === "messages"
         ? ["stepIndex", "afterPosition", "binding", "expectedAttempt"]
-        : ["expectedAttempt"];
+        : ["expectedAttempt", "historicalAttempt"];
     if ([...query.keys()].some((key) => !allowed.includes(key) || query.getAll(key).length !== 1))
       return yield* invalid();
     const integer = (key: string) =>
@@ -37,6 +37,17 @@ const read = Effect.fnUntraced(
     if (
       expectedAttempt !== undefined &&
       (!Number.isSafeInteger(expectedAttempt) || expectedAttempt < 1)
+    )
+      return yield* invalid();
+    const historicalAttempt = query.has("historicalAttempt")
+      ? integer("historicalAttempt")
+      : undefined;
+    if (
+      historicalAttempt !== undefined &&
+      (!Number.isSafeInteger(historicalAttempt) ||
+        historicalAttempt < 1 ||
+        expectedAttempt === undefined ||
+        historicalAttempt >= expectedAttempt)
     )
       return yield* invalid();
     const hasCursor = ["stepIndex", "afterPosition", "binding"].some((key) => query.has(key));
@@ -51,7 +62,7 @@ const read = Effect.fnUntraced(
     const service = yield* GoalStepDetails.GoalStepDetails;
     const result = yield* kind === "messages"
       ? service.history(projectId!, taskId!, stepId!, cursor, expectedAttempt)
-      : service.activity(projectId!, taskId!, stepId!, expectedAttempt);
+      : service.activity(projectId!, taskId!, stepId!, expectedAttempt, historicalAttempt);
     return HttpServerResponse.jsonUnsafe(result, { headers: { "cache-control": "no-store" } });
   },
   Effect.catchTags({

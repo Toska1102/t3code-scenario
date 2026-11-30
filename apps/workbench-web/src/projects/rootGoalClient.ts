@@ -90,16 +90,19 @@ export const rootGoalClient = {
     stepId: string,
     attempt: number,
     signal: AbortSignal,
+    historicalAttempt?: number,
   ) {
+    const query = new URLSearchParams({ expectedAttempt: String(attempt) });
+    if (historicalAttempt !== undefined) query.set("historicalAttempt", String(historicalAttempt));
     const value = await readResponse<WorkbenchGoalStepActivity>(
       await workbenchFetch(
-        `${taskPath(projectId, taskId)}/steps/${encodeURIComponent(stepId)}/activity?expectedAttempt=${attempt}`,
+        `${taskPath(projectId, taskId)}/steps/${encodeURIComponent(stepId)}/activity?${query}`,
         { credentials: "same-origin", cache: "no-store", signal },
       ),
     );
     if (
       value.stepId !== stepId ||
-      value.attempt !== attempt ||
+      value.attempt !== (historicalAttempt ?? attempt) ||
       !Array.isArray(value.activities) ||
       typeof value.agentTrail?.available !== "boolean"
     )

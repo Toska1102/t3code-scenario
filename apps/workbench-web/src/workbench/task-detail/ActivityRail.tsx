@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useCopy } from "../../i18n/LanguageProvider";
 import type { AttemptEvidence, stepAttemptEvidence } from "./attemptEvidence";
 import type { ActivityItem, AgentTrailStatus } from "./domain";
@@ -8,6 +9,7 @@ export function ActivityRail({
   activities,
   agentTrail,
   attemptDetails,
+  attemptPicker,
   stepIds,
   focusedStepId,
   onJumpToStep,
@@ -20,6 +22,7 @@ export function ActivityRail({
   activities: readonly ActivityItem[];
   agentTrail: AgentTrailStatus | undefined;
   attemptDetails?: ReturnType<typeof stepAttemptEvidence> | undefined;
+  attemptPicker?: ReactNode;
   stepIds: ReadonlySet<string>;
   focusedStepId: string | null;
   onJumpToStep: (stepId: string) => void;
@@ -130,6 +133,7 @@ export function ActivityRail({
           );
         })}
       </ol>
+      {attemptPicker}
       {attemptDetails && <AttemptHistory {...attemptDetails} />}
     </aside>
   );

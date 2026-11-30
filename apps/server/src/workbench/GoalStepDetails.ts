@@ -24,6 +24,7 @@ export class GoalStepDetails extends Context.Service<
       taskId: string,
       stepId: string,
       expectedAttempt?: number,
+      historicalAttempt?: number,
     ) => Effect.Effect<WorkbenchGoalStepActivity, GoalError>;
     readonly history: (
       projectId: string,
@@ -100,15 +101,26 @@ const make = Effect.gen(function* () {
   });
   return GoalStepDetails.of({
     activity: Effect.fn("GoalStepDetails.activity")(
-      function* (projectId, taskId, stepId, expectedAttempt) {
+      function* (projectId, taskId, stepId, expectedAttempt, historicalAttempt) {
         const pinned = yield* readStep(projectId, taskId, stepId, expectedAttempt);
-        const turn = pinned.saved?.activity.turn;
+        const older =
+          historicalAttempt === undefined
+            ? undefined
+            : yield* Effect.try({
+                try: () => store.leafActivity(taskId, stepId, historicalAttempt),
+                catch: unavailable,
+              });
+        if (historicalAttempt !== undefined && (historicalAttempt >= pinned.step.attempt || !older))
+          return yield* missing();
+        const savedActivity = older ?? pinned.saved;
+        const turn = savedActivity?.activity.turn;
         const readActivity = threads.activity;
         const thread =
           turn?.threadId &&
           turn.turnId &&
           turn.environment === undefined &&
-          !(pinned.step.status === "running" && pinned.saved?.activity.failed) &&
+          (older !== undefined ||
+            !(pinned.step.status === "running" && savedActivity?.activity.failed)) &&
           pinned.goal.executionContext &&
           readActivity
             ? yield* projects.find(projectId, pinned.goal.executionContext.project).pipe(
@@ -128,6 +140,30 @@ const make = Effect.gen(function* () {
             : undefined;
         const latest = yield* readStep(projectId, taskId, stepId, pinned.step.attempt);
         if (latest.binding !== pinned.binding) return yield* stepChanged();
+        if (older && historicalAttempt !== undefined) {
+          const recordedAt = Option.getOrUndefined(
+            Option.map(DateTime.make(turn?.startedAt ?? ""), DateTime.formatIso),
+          );
+          return attemptEvidence({
+            stepId,
+            attempt: historicalAttempt,
+            status: "superseded",
+            ...(thread && { thread }),
+            environmentId: turn?.environment ?? null,
+            journal: recordedAt
+              ? [
+                  {
+                    id: older.key,
+                    kind: "step",
+                    title: "历史执行记录",
+                    time: recordedAt,
+                    actor: "T3",
+                    stepId,
+                  },
+                ]
+              : [],
+          });
+        }
         const { goal, step, saved, reviews } = latest;
         const awaitingReview = reviews?.reviews.some(
           (review) => review.status === "open" && review.outputAttempts?.[stepId] === step.attempt,
