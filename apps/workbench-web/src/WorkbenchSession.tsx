@@ -29,7 +29,8 @@ export async function getInitialSession(): Promise<ProductIdentity & { problem?:
   try {
     if (credential) {
       const clean = stripPairingTokenFromUrl(url);
-      if (clean.pathname === "/pair") clean.pathname = "/";
+      const base = import.meta.env.BASE_URL;
+      if (base.startsWith("/") && clean.pathname === `${base}pair`) clean.pathname = base;
       window.history.replaceState(window.history.state, "", clean);
       await pair(credential);
     }

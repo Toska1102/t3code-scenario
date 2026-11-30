@@ -19,7 +19,15 @@ export function installWorkbenchTransport(transport: typeof fetch) {
 export const workbenchFetch: typeof fetch = async (input, options) => {
   if (hostedTransport) return hostedTransport(input, options);
   const bridge = typeof window === "undefined" ? undefined : window.desktopBridge;
-  if (!bridge || typeof input !== "string" || !input.startsWith("/") || input.startsWith("//")) {
+  if (!bridge) {
+    const base = import.meta.env.BASE_URL;
+    const apiPath = typeof input === "string" && input.startsWith("/api/");
+    return fetch(
+      apiPath && base.startsWith("/") && base !== "/" ? `${base.slice(0, -1)}${input}` : input,
+      options,
+    );
+  }
+  if (typeof input !== "string" || !input.startsWith("/") || input.startsWith("//")) {
     return fetch(input, options);
   }
   const backend = bridge

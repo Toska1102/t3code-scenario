@@ -43,6 +43,22 @@ it("preserves browser cookie authentication and single-origin paths", async () =
   expect(desktop.token).not.toHaveBeenCalled();
 });
 
+it("prefixes only standalone browser API calls when built below the site root", async () => {
+  using desktop = setupDesktop();
+  vi.stubEnv("BASE_URL", "/workbench/");
+  try {
+    vi.stubGlobal("window", {});
+    await workbenchFetch("/api/auth/session");
+    await workbenchFetch("https://example.test/api/file");
+    expect(desktop.transport.mock.calls).toEqual([
+      ["/workbench/api/auth/session", undefined],
+      ["https://example.test/api/file", undefined],
+    ]);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 it("preserves mutation headers, body and cancellation in the desktop renderer", async () => {
   using desktop = setupDesktop();
   const controller = new AbortController();
