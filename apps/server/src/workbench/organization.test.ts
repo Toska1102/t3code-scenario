@@ -291,6 +291,7 @@ it.effect(
                 inputRefs: [],
                 outputKey: "review",
                 outputLabel: "Review",
+                producesDeliverable: true,
                 tools: "",
                 tokens: 0,
                 model: "model-a",

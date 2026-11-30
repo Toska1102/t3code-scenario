@@ -26,10 +26,14 @@ export interface WorkflowDispatchDefinition {
     projectId: string;
     teamId: string;
     organizationRevision?: number;
+    deliverableStepId?: string;
+    deliverable?: string;
     steps: Array<{
       id: string;
       name: string;
       agentInstanceId: string;
+      roleName?: string;
+      expectedOutput?: string;
       model: string;
       brief: string;
       dependsOn: string[];

@@ -4,39 +4,20 @@
  * cross-task or cross-step matching may be inferred from timestamps or actors.
  */
 
-import type { TaskDetailStatus } from "@t3tools/contracts";
+import type {
+  TaskDetailStatus,
+  TaskDetailStepStatus,
+  TaskDetailSnapshot as ContractTaskDetail,
+} from "@t3tools/contracts";
 
-export type StepStatus = "pending" | "running" | "done" | "failed" | "blocked";
-
-export interface StepNode {
-  readonly id: string;
-  readonly title: string;
-  readonly agentName: string;
-  readonly status: StepStatus;
-}
-
-export interface StepEdge {
-  readonly from: string;
-  readonly to: string;
-}
-
-export interface TaskGraph {
-  readonly steps: readonly StepNode[];
-  readonly edges: readonly StepEdge[];
-}
+export type StepStatus = TaskDetailStepStatus;
+export type TaskGraph = ContractTaskDetail["graph"];
+export type StepNode = TaskGraph["steps"][number];
 
 export type ActivityKind =
   import("@t3tools/contracts").TaskDetailSnapshot["activities"][number]["kind"];
 
-export interface ActivityItem {
-  readonly id: string;
-  readonly kind: ActivityKind;
-  readonly title: string;
-  readonly time: string;
-  readonly actor: string;
-  /** Explicit link to a step of this task; `null` means unlinked (show reason). */
-  readonly stepId: string | null;
-}
+export type ActivityItem = ContractTaskDetail["activities"][number];
 
 export type ConversationKind = "project-assistant" | "step-thread" | "observer";
 
@@ -55,20 +36,7 @@ export type TaskStatus = TaskDetailStatus;
 
 export type AgentTrailStatus = import("@t3tools/contracts").TaskDetailSnapshot["agentTrail"];
 
-export interface TaskDetailSnapshot {
-  readonly taskId: string;
-  readonly title: string;
-  readonly status: TaskStatus;
-  readonly workflowVersion: string;
-  readonly input?: Readonly<Record<string, string>>;
-  readonly materialIds?: ReadonlyArray<string>;
-  readonly completedSteps: number;
-  readonly totalSteps: number;
-  readonly agentTrail: AgentTrailStatus;
-  readonly graph: TaskGraph;
-  readonly activities: readonly ActivityItem[];
-  readonly conversations: readonly ConversationDescriptor[];
-}
+export type TaskDetailSnapshot = ContractTaskDetail;
 
 const scopeKey = (taskId: string, kind: ConversationKind, stepId: string | null): string =>
   `${taskId}::${kind}::${stepId ?? "-"}`;

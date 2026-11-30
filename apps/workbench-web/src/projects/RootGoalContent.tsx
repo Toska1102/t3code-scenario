@@ -1,3 +1,4 @@
+import { taskHint } from "../tasks/taskIdentity";
 import type { ReactNode } from "react";
 import { useCopy } from "../i18n/LanguageProvider";
 import type { Translate } from "../i18n/copy";
@@ -107,6 +108,14 @@ export function RootGoalContent({ value }: { value: unknown }): ReactNode {
   return (
     <dl className="root-goal-fields">
       {Object.entries(value).map(([field, content]) => {
+        if (field === "taskId" && typeof content === "string")
+          return (
+            <div key={field}>
+              <dt tabIndex={0} {...taskHint(content)}>
+                {t("任务", "Task")}
+              </dt>
+            </div>
+          );
         const label = labels.get(field);
         const href =
           (field === "url" || field === "downloadUrl") && typeof content === "string"

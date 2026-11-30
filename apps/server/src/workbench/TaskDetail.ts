@@ -189,7 +189,8 @@ const make = Effect.gen(function* () {
       ...record.snapshot.steps.map((step) => ({
         id: step.id,
         title: step.name,
-        agentName: step.agentInstanceId,
+        agentName: step.roleName ?? "",
+        expectedOutput: step.expectedOutput,
         dependsOn: step.dependsOn ?? [],
         kind: "agent" as const,
         name: `step/${step.id}`,
@@ -197,7 +198,8 @@ const make = Effect.gen(function* () {
       ...reviews.map((review) => ({
         id: review.id ?? `review/${review.stepId}`,
         title: review.title,
-        agentName: review.title,
+        agentName: "",
+        expectedOutput: undefined,
         dependsOn: review.dependsOn ?? [review.stepId],
         kind: "ask" as const,
         name: `review/${review.id ?? review.stepId}`,
@@ -237,13 +239,22 @@ const make = Effect.gen(function* () {
         id: node.id,
         title: node.title,
         agentName: node.agentName,
+        kind: node.kind === "ask" ? ("humanReview" as const) : ("execution" as const),
+        ...(node.expectedOutput && { expectedOutput: node.expectedOutput }),
+        ...(actual && { lastActivityAt: actual.endedAt ?? actual.startedAt }),
+        attempt:
+          reviewState?.stepRuns[node.id]?.attempt ??
+          attemptNumber(actual?.name ?? "", node.name) ??
+          1,
         status:
           actual?.status === "completed"
             ? ("done" as const)
             : actual?.status === "failed"
               ? ("failed" as const)
               : actual
-                ? ("running" as const)
+                ? node.kind === "ask"
+                  ? ("waiting-review" as const)
+                  : ("running" as const)
                 : blocked.has(node.id)
                   ? ("blocked" as const)
                   : ("pending" as const),
@@ -297,6 +308,7 @@ const make = Effect.gen(function* () {
               environmentId: step.environmentId,
               turnId: step.turnId,
               stepId,
+              attempt: attemptNumber(step.name, `step/${stepId}`) ?? 1,
             },
           ]
         : [],
@@ -307,7 +319,11 @@ const make = Effect.gen(function* () {
       includeNativeActivity && readActivity
         ? yield* Effect.forEach(
             local.slice(-25),
-            (target) => readActivity(target).pipe(Effect.orElseSucceed(() => undefined)),
+            (target) =>
+              readActivity(target).pipe(
+                Effect.map((group) => ({ ...group, target })),
+                Effect.orElseSucceed(() => undefined),
+              ),
             { concurrency: 4 },
           )
         : [];
@@ -326,7 +342,34 @@ const make = Effect.gen(function* () {
         time: step.endedAt ?? step.startedAt,
         actor: "T3",
         stepId,
+        ...(stepId && {
+          attempt: attemptNumber(step.name, nodes.find((node) => node.id === stepId)!.name) ?? 1,
+        }),
       }),
+    );
+    const stepAgentTrail: NonNullable<TaskDetailSnapshot["stepAgentTrail"]> = Object.fromEntries(
+      steps
+        .filter((step) => step.kind === "execution")
+        .map((step) => {
+          const linkedAttempt = linked.find(
+            (entry) => entry.stepId === step.id && entry.attempt === step.attempt,
+          );
+          const group = activityGroups.find((item) => item?.target === linkedAttempt);
+          return [
+            step.id,
+            {
+              attempt: step.attempt,
+              status:
+                group?.external.status === "linked"
+                  ? { available: true }
+                  : agentTrailAvailability(
+                      linkedAttempt && linkedAttempt.environmentId !== null
+                        ? "remote"
+                        : (group?.external.status ?? "unlinked"),
+                    ),
+            },
+          ];
+        }),
     );
     const nativeIds = new Set<string>();
     for (const group of activityGroups) {
@@ -334,26 +377,33 @@ const make = Effect.gen(function* () {
       for (const activity of [...group.native, ...group.external.activities]) {
         if (nativeIds.has(activity.id)) continue;
         nativeIds.add(activity.id);
-        activities.push(activity);
+        activities.push({ ...activity, attempt: group.target.attempt });
       }
     }
     return {
       taskId,
       title: record.input.title ?? taskId,
       workflowVersion: record.workflowVersionId,
+      planOrigin: "workflow",
+      ...(record.snapshot.deliverable && { deliverable: record.snapshot.deliverable }),
+      ...(record.snapshot.deliverableStepId && {
+        deliverableStepId: record.snapshot.deliverableStepId,
+      }),
       input: record.input,
       materialIds: record.materialIds ?? [],
       status: saved
         ? "done"
-        : failed
-          ? "failed"
-          : paused
-            ? "paused"
-            : pendingDelivery
-              ? "pending-delivery"
-              : review
-                ? "awaiting-review"
-                : "running",
+        : detail?.run.status === "cancelled"
+          ? "cancelled"
+          : failed
+            ? "failed"
+            : paused
+              ? "paused"
+              : pendingDelivery
+                ? "pending-delivery"
+                : review
+                  ? "awaiting-review"
+                  : "running",
       completedSteps: steps.filter((step) => step.status === "done").length,
       totalSteps: steps.length,
       graph: {
@@ -371,6 +421,7 @@ const make = Effect.gen(function* () {
           ),
       activities,
       conversations,
+      stepAgentTrail,
     };
   });
   const targets = Effect.fn("TaskDetail.targets")(function* (

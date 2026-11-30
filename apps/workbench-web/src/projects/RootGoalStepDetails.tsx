@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
+import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 import type { WorkbenchGoalStepActivity } from "@t3tools/contracts";
 import type { ChatMessage } from "../workbench/task-detail/conversations";
 import { ConversationMessages } from "../workbench/task-detail/ConversationMessages";
-import { ActivityRail } from "../workbench/task-detail/ActivityRail";
+import { ActivityRail, StepExecutionActivity } from "../workbench/task-detail/ActivityRail";
 import { rootGoalClient } from "./rootGoalClient";
 import { RootGoalContent, rootStatus } from "./RootGoalContent";
 import { useCopy } from "../i18n/LanguageProvider";
@@ -66,32 +68,51 @@ export function RootGoalStepDetails({
       );
     return () => controller.abort();
   }, [projectId, taskId, stepId, attempt, historyRevision]);
+  const running = step.status === "running";
   useEffect(() => {
     const controller = new AbortController();
-    void rootGoalClient.stepActivity(projectId, taskId, stepId, attempt, controller.signal).then(
-      (value) => {
-        if (!controller.signal.aborted) {
-          setActivity(value);
-          setActivityError(undefined);
-          setSettledActivityRevision(activityRevision);
-        }
-      },
-      (cause: unknown) => {
-        if (!controller.signal.aborted) {
-          setActivityError(cause instanceof Error ? cause.message : "AgentTrail 活动读取失败。");
-          setSettledActivityRevision(activityRevision);
-        }
-      },
-    );
+    const read = Effect.promise(async () => {
+      if (running && document.visibilityState !== "visible") return;
+      try {
+        const value = await rootGoalClient.stepActivity(
+          projectId,
+          taskId,
+          stepId,
+          attempt,
+          controller.signal,
+        );
+        if (controller.signal.aborted) return;
+        setActivity(value);
+        setActivityError(undefined);
+      } catch (cause) {
+        if (controller.signal.aborted) return;
+        setActivityError(cause instanceof Error ? cause.message : "步骤活动读取失败。");
+      } finally {
+        if (!controller.signal.aborted) setSettledActivityRevision(activityRevision);
+      }
+    });
+    void Effect.runPromise(running ? Effect.repeat(read, Schedule.spaced("4 seconds")) : read, {
+      signal: controller.signal,
+    }).catch(() => undefined);
     return () => controller.abort();
-  }, [projectId, taskId, stepId, attempt, activityRevision]);
+  }, [projectId, taskId, stepId, attempt, activityRevision, running]);
+  const retryResult = activityError
+    ? t("请求失败，详见上方错误信息。", "Request failed. See the error above.")
+    : activity?.agentTrail.reasonCode === "not_connected"
+      ? t(
+          "请在本步骤的工作目录启动 AgentTrail 采集，再重试。",
+          "Start AgentTrail in the step’s workspace, then retry.",
+        )
+      : t("本次读取到 {count} 条 AgentTrail 活动。", "Found {count} AgentTrail activities.", {
+          count: activity?.activities.filter((entry) => entry.kind === "agenttrail").length ?? 0,
+        });
   return (
     <section className="border-t border-[var(--product-border)]" aria-label={attemptTitle}>
       <header className="product-title-row px-6 py-5">
         <div>
           <h3>{attemptTitle}</h3>
           <p className="product-muted">
-            {String(step.nodeId ?? step.executor ?? t("团队岗位", "Team role"))} ·{" "}
+            {String(step.executor || step.nodeId || t("团队岗位", "Team role"))} ·{" "}
             {rootStatus(String(step.status ?? "pending"), t)}
           </p>
         </div>
@@ -99,6 +120,7 @@ export function RootGoalStepDetails({
           {t("返回任务总览", "Back to task overview")}
         </button>
       </header>
+      <StepExecutionActivity activities={activity?.activities ?? []} />
       <div className="flex flex-col items-stretch xl:flex-row">
         <div className="root-goal-section flex-1 p-6">
           <section
@@ -145,7 +167,7 @@ export function RootGoalStepDetails({
             {!historyLoading && !historyError && history.length === 0 && (
               <p>{t("此尝试暂无内部线程记录。", "No internal thread history for this attempt.")}</p>
             )}
-            <ConversationMessages messages={history} />
+            <ConversationMessages messages={history} collapseExecutionInputs />
           </section>
         </div>
         <ActivityRail
@@ -165,6 +187,14 @@ export function RootGoalStepDetails({
           onClearStepFocus={onClose}
           onRetryAgentTrail={() => setActivityRevision((value) => value + 1)}
           retrying={activityLoading}
+          retryFeedback={
+            activityRevision > 0 && !activityLoading
+              ? t("第 {attempt} 次重试完成。{result}", "Retry {attempt} finished. {result}", {
+                  attempt: activityRevision,
+                  result: retryResult,
+                })
+              : undefined
+          }
         />
       </div>
     </section>

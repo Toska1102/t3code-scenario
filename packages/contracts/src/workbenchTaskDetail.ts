@@ -91,8 +91,19 @@ export const TaskDetailReviewOutput = Schema.Struct({
 });
 export type TaskDetailReviewOutput = typeof TaskDetailReviewOutput.Type;
 
-export type TaskDetailStepStatus = "pending" | "running" | "done" | "failed" | "blocked";
+export type TaskDetailStepStatus =
+  | "pending"
+  | "running"
+  | "done"
+  | "failed"
+  | "blocked"
+  | "waiting-input"
+  | "waiting-review"
+  | "cancelled";
 export const TaskDetailStatus = Schema.Literals([
+  "planning",
+  "awaiting-input",
+  "cancelled",
   "running",
   "paused",
   "awaiting-review",
@@ -106,6 +117,9 @@ export interface TaskDetailSnapshot {
   readonly title: string;
   readonly status: TaskDetailStatus;
   readonly workflowVersion: string;
+  readonly planOrigin?: "workflow" | "goal";
+  readonly deliverable?: string;
+  readonly deliverableStepId?: string;
   readonly input?: Readonly<Record<string, string>>;
   readonly materialIds?: ReadonlyArray<string>;
   readonly completedSteps: number;
@@ -115,11 +129,18 @@ export interface TaskDetailSnapshot {
     readonly reason?: string;
     readonly reasonCode?: "unlinked" | "remote" | "not_connected";
   };
+  readonly stepAgentTrail?: Readonly<
+    Record<string, { readonly attempt: number; readonly status: TaskDetailSnapshot["agentTrail"] }>
+  >;
   readonly graph: {
     readonly steps: ReadonlyArray<{
       readonly id: string;
       readonly title: string;
       readonly agentName: string;
+      readonly kind?: "execution" | "humanReview" | "delivery";
+      readonly expectedOutput?: string;
+      readonly attempt?: number;
+      readonly lastActivityAt?: string;
       readonly status: TaskDetailStepStatus;
     }>;
     readonly edges: ReadonlyArray<{ readonly from: string; readonly to: string }>;
@@ -129,6 +150,8 @@ export interface TaskDetailSnapshot {
     readonly kind: "step" | "review" | "dispatch" | "conversation" | "agenttrail";
     readonly title: string;
     readonly time: string;
+    readonly attempt?: number;
+    readonly active?: boolean;
     readonly actor: string;
     readonly stepId: string | null;
   }>;

@@ -7,7 +7,8 @@ import * as Schema from "effect/Schema";
 import {
   ProviderInstanceId,
   WorkbenchGoalPlan,
-  WorkbenchGoalSnapshot,
+  type WorkbenchGoalDetail,
+  type TaskDetailSnapshot,
   WorkbenchGoalMaterialIds,
   WorkbenchGoalLeafResult,
   WorkbenchGoalExecutionAnswers,
@@ -37,6 +38,7 @@ import { layersOf } from "../workflows/workbenchExecutor.ts";
 import { SnapshotStep } from "./WorkbenchSchema.ts";
 import { GoalProject } from "./goalProjectLocation.ts";
 import { WorkbenchFiles, type WorkbenchFilesError } from "./files/WorkbenchFiles.ts";
+import { agentTrailAvailability } from "./agentTrailAvailability.ts";
 import { isSqliteBusy } from "./workbenchSqlite.ts";
 import { goalLeafPrompt, goalAnswerPrompt } from "./workbenchGoalPrompts.ts";
 import {
@@ -52,6 +54,50 @@ import {
   type GoalState,
 } from "./WorkbenchGoalStore.ts";
 
+const goalReviewGates = Effect.fn("WorkbenchGoals.reviewGates")(function* (
+  steps: WorkbenchGoalPlan["steps"],
+  nodes: readonly OrgNode[],
+) {
+  const reviewSteps: WorkbenchReviewStep[] = [];
+  const gates = new Map<string, string[]>();
+  for (const item of steps) {
+    const ancestors = new Set([item.nodeId]);
+    for (let depth = 0; depth < nodes.length; depth++) {
+      for (const node of nodes)
+        if (ancestors.has(node.id)) for (const parent of node.parentIds) ancestors.add(parent);
+    }
+    const requested = new Set(item.reviewRuleIds);
+    const unmatched = new Set(requested);
+    for (const node of nodes.filter((entry) => ancestors.has(entry.id))) {
+      for (const rule of node.reviewRules.filter(
+        (entry) =>
+          (entry.required && (entry.taskType === "*" || entry.taskType === item.taskType)) ||
+          requested.has(entry.id),
+      )) {
+        unmatched.delete(rule.id);
+        const reviewer = nodes.find((entry) => entry.id === rule.reviewerNodeId);
+        if (reviewer?.assignee?.kind !== "person")
+          return yield* invalid(
+            `Required review ${rule.id} has no human reviewer. Fix the assignment and retry.`,
+          );
+        const id = `review/${item.id}/${node.id}/${rule.id}`;
+        gates.set(item.id, [...(gates.get(item.id) ?? []), id]);
+        reviewSteps.push({
+          stepId: id,
+          dependsOn: [item.id],
+          executor: reviewer.name,
+          reviewerId: reviewer.assignee.personId,
+        });
+      }
+    }
+    if (unmatched.size)
+      return yield* invalid(
+        `Step ${item.id} refers to an inapplicable review rule: ${[...unmatched].join(", ")}.`,
+      );
+  }
+  return { gates, reviewSteps };
+});
+
 const isMaterialIds = Schema.is(WorkbenchGoalMaterialIds);
 
 export class GoalExecution extends Context.Service<
@@ -66,7 +112,7 @@ export class GoalExecution extends Context.Service<
     readonly get: (
       projectId: string,
       taskId: string,
-    ) => Effect.Effect<WorkbenchGoalSnapshot, GoalError>;
+    ) => Effect.Effect<WorkbenchGoalDetail, GoalError>;
     readonly pinnedPlan: (
       projectId: string,
       taskId: string,
@@ -432,8 +478,9 @@ const make = Effect.gen(function* () {
     if ((yield* run.store.run(run.runId))?.status === "cancelled") return yield* cancelled();
     if (ended.ending !== "completed") {
       yield* persist({ ...activity, failed: true });
+      const reason = ended.ending === "failed" && ended.detail !== "failed" ? ended.detail : "";
       return yield* invalid(
-        `The ${stage} branch ${ended.ending}. Reply here to retry; successful branches are retained.`,
+        `The ${stage} branch ${ended.ending}.${reason ? ` ${reason}` : ""} Reply here to retry; successful branches are retained.`,
       );
     }
     const output =
@@ -665,18 +712,26 @@ const make = Effect.gen(function* () {
         state.status = "planning";
       });
       const incoming = task.messages.filter((item) => !item.handled);
-      const parentIds = new Set(context.organization.nodes.flatMap((node) => node.parentIds));
-      const leafIds = context.organization.nodes
-        .filter(
-          (node) =>
-            node.id !== root.id && !parentIds.has(node.id) && node.assignee?.kind === "agent",
-        )
+      const agentIds = context.organization.nodes
+        .filter((node) => node.id !== root.id && node.assignee?.kind === "agent")
         .map((node) => node.id);
+      const organization = {
+        rootNodeId: root.id,
+        nodes: context.organization.nodes.map((node) => ({
+          id: node.id,
+          name: node.name,
+          type: node.type,
+          responsibility: node.responsibility,
+          parentIds: node.parentIds,
+          assigneeKind: node.assignee?.kind ?? null,
+          reviewRules: node.reviewRules,
+        })),
+      };
       const plan = yield* call(
         `plan/${task.round}`,
         "plan",
         root,
-        `Act as the team's root planner. Use the original goal and role responsibilities to delegate only to leaf roles whose assignee kind is agent. Every step.nodeId must be one of these exact Agent leaf IDs: ${jsonText(leafIds)}. The runtime handles root synthesis and human reviews separately; omit them from steps. Return steps with id, nodeId, input, dependsOn, expectedOutput, taskType. If essential information is missing, set needsInput=true, steps=[] and ask a specific question in message. Never request internal thread ids.\nRoot instructions: ${root.prompt}\nOriginal goal: ${task.goal}\nOrganization: ${jsonText(context.organization)}\nUser answers: ${jsonText(incoming.map((item) => item.text))}`,
+        `Plan the team's execution. Use these exact Agent role IDs: ${jsonText(agentIds)}. Model research acceptance, writing, and verification as separate Agent steps whenever the process requires them. Put the producer's step ID in the dependencies of work that needs its output. For every required human decision, put its exact organization review rule ID in reviewRuleIds on the step producing the material to review. The runtime will wait for approval before starting downstream steps or saving the final result. Use rules from that role or its ancestors. If a needed human decision cannot be expressed using those rules, ask how to configure it: needsInput=true, steps=[]. Include a concrete expectedOutput for each step, including the material the root needs to produce the final deliverable. Return id, nodeId, input, dependsOn, expectedOutput, taskType, reviewRuleIds. If essential information is missing, set needsInput=true, steps=[] and ask a specific question in message. Never request internal thread ids.\nRoot instructions: ${root.prompt}\nOriginal goal: ${task.goal}\nOrganization: ${jsonText(organization)}\nUser answers: ${jsonText(incoming.map((item) => item.text))}`,
         WorkbenchGoalPlan,
         true,
         incoming,
@@ -702,8 +757,27 @@ const make = Effect.gen(function* () {
         );
       if (!plan.needsInput && plan.steps.length === 0)
         return yield* invalid(
-          "The planner returned no executable leaf work. Reply here to retry planning.",
+          "The planner returned no executable work. Reply here to retry planning.",
         );
+      if (!plan.needsInput) {
+        const ids = new Set(plan.steps.map((item) => item.id));
+        if (
+          ids.size !== plan.steps.length ||
+          plan.steps.some(
+            (item) =>
+              !/^[A-Za-z][A-Za-z0-9_-]*$/.test(item.id) ||
+              !agentIds.includes(item.nodeId) ||
+              !item.expectedOutput.trim() ||
+              !item.taskType.trim(),
+          )
+        )
+          return yield* invalid(
+            "The plan has an invalid step, owner, or expected output. Reply here to request a corrected plan.",
+          );
+        const layers = layersOf(plan.steps);
+        if (typeof layers === "string") return yield* invalid(layers);
+        yield* goalReviewGates(plan.steps, context.organization.nodes);
+      }
       task = yield* change(taskId, (state) => {
         if (!plan.needsInput) {
           const current = store.context(state.projectId);
@@ -724,11 +798,14 @@ const make = Effect.gen(function* () {
         if (!plan.needsInput) store.pinPlan(state, context, plan.steps);
         state.revision = context.revision;
         state.teamId = context.teamId;
-        state.message = plan.message;
+        const summary = plan.needsInput
+          ? plan.message
+          : "已固定本次执行计划。运行进度中可查看执行步骤、依赖、预期产出和人工评审。";
+        state.message = summary;
         recordGoalMessage(state, {
           id: `plan/${state.round}`,
           role: "assistant",
-          text: plan.message,
+          text: summary,
           actorId: root.id,
         });
         state.planSaved = !plan.needsInput;
@@ -745,13 +822,9 @@ const make = Effect.gen(function* () {
     const steps = yield* Effect.forEach(task.steps, (item) =>
       Effect.gen(function* () {
         const node = context.organization.nodes.find((candidate) => candidate.id === item.nodeId);
-        if (
-          !node ||
-          node.id === root.id ||
-          context.organization.nodes.some((candidate) => candidate.parentIds.includes(node.id))
-        )
+        if (!node || node.id === root.id || node.assignee?.kind !== "agent")
           return yield* invalid(
-            `Step ${item.id} is not bound to a leaf role. Reply here to correct the plan.`,
+            `Step ${item.id} is not bound to an execution role. Reply here to correct the plan.`,
           );
         if (
           !item.id.trim() ||
@@ -790,35 +863,11 @@ const make = Effect.gen(function* () {
       dependsOn: [...(item.dependsOn ?? [])],
       executor: item.name,
     }));
-    const gates = new Map<string, string[]>();
-    for (const item of task.steps) {
-      const ancestors = new Set([item.nodeId]);
-      for (let depth = 0; depth < context.organization.nodes.length; depth++) {
-        for (const node of context.organization.nodes)
-          if (ancestors.has(node.id)) for (const parent of node.parentIds) ancestors.add(parent);
-      }
-      for (const node of context.organization.nodes.filter((entry) => ancestors.has(entry.id))) {
-        for (const rule of node.reviewRules.filter(
-          (entry) => entry.required && (entry.taskType === "*" || entry.taskType === item.taskType),
-        )) {
-          const reviewer = context.organization.nodes.find(
-            (entry) => entry.id === rule.reviewerNodeId,
-          );
-          if (reviewer?.assignee?.kind !== "person")
-            return yield* invalid(
-              `Required review ${rule.id} has no human reviewer. Fix the assignment and retry.`,
-            );
-          const id = `review/${item.id}/${node.id}/${rule.id}`;
-          gates.set(item.id, [...(gates.get(item.id) ?? []), id]);
-          reviewSteps.push({
-            stepId: id,
-            dependsOn: [item.id],
-            executor: reviewer.name,
-            reviewerId: reviewer.assignee.personId,
-          });
-        }
-      }
-    }
+    const { gates, reviewSteps: approvalSteps } = yield* goalReviewGates(
+      task.steps,
+      context.organization.nodes,
+    );
+    reviewSteps.push(...approvalSteps);
     yield* io(() => {
       if (!review.getTask(taskId)) review.createTask({ taskId, steps: reviewSteps });
       const failed = store.get(taskId).steps.filter((item) => item.status === "failed");
@@ -1062,9 +1111,96 @@ const make = Effect.gen(function* () {
         materialIds,
         execution,
       } = task;
+      const reviewState = yield* io(() => review.getTask(taskId));
+      const recordedGates = reviewState?.task.steps.filter((step) => step.reviewerId) ?? [];
+      const roles = task.executionContext?.organization.nodes ?? [];
+      const graph: TaskDetailSnapshot["graph"] = {
+        steps: [
+          ...steps.map((step): TaskDetailSnapshot["graph"]["steps"][number] => ({
+            id: step.id,
+            title: step.taskType,
+            agentName: roles.find((role) => role.id === step.nodeId)?.name ?? "",
+            kind: "execution",
+            expectedOutput: step.expectedOutput,
+            attempt: step.attempt,
+            status:
+              step.status === "succeeded"
+                ? "done"
+                : step.status === "waiting_input"
+                  ? "waiting-input"
+                  : step.status === "waiting_review"
+                    ? "waiting-review"
+                    : step.status,
+          })),
+          ...recordedGates.map((gate): TaskDetailSnapshot["graph"]["steps"][number] => {
+            const run = reviewState?.stepRuns[gate.stepId];
+            const rule = roles
+              .flatMap((role) => role.reviewRules)
+              .find((entry) => gate.stepId.endsWith(`/${entry.id}`));
+            return {
+              id: gate.stepId,
+              title: rule?.taskType === "*" ? gate.executor : (rule?.taskType ?? gate.executor),
+              agentName: gate.executor,
+              kind: "humanReview",
+              attempt: run?.attempt ?? 1,
+              status:
+                run?.status === "approved"
+                  ? "done"
+                  : run?.status === "waitingReview"
+                    ? "waiting-review"
+                    : "pending",
+            };
+          }),
+        ],
+        edges: [
+          ...steps.flatMap((step) =>
+            step.dependsOn.flatMap((from) => {
+              const gates = recordedGates.filter((gate) => gate.dependsOn.includes(from));
+              return gates.length
+                ? gates.map((gate) => ({ from: gate.stepId, to: step.id }))
+                : [{ from, to: step.id }];
+            }),
+          ),
+          ...recordedGates.flatMap((gate) =>
+            gate.dependsOn.map((from) => ({ from, to: gate.stepId })),
+          ),
+        ],
+      };
+      const detail: TaskDetailSnapshot = {
+        taskId,
+        title: goal,
+        status:
+          status === "queued" || status === "planning"
+            ? "planning"
+            : status === "waiting_input"
+              ? "awaiting-input"
+              : status === "waiting_review"
+                ? "awaiting-review"
+                : status === "pending_delivery"
+                  ? "pending-delivery"
+                  : status === "completed"
+                    ? "done"
+                    : status === "saving"
+                      ? "running"
+                      : status,
+        workflowVersion: execution?.workflowVersionId ?? "",
+        planOrigin: "goal",
+        completedSteps: graph.steps.filter((step) => step.status === "done").length,
+        totalSteps: graph.steps.length,
+        graph,
+        activities: [],
+        agentTrail: agentTrailAvailability("unlinked"),
+        conversations: [
+          {
+            scope: { taskId, projectId, kind: "project-assistant", stepId: null },
+            label: "根节点会话",
+          },
+        ],
+      };
       const teamId = task.executionContext?.teamId ?? task.teamId;
       return {
         taskId: id,
+        detail,
         ...(execution && { execution }),
         ...(teamId && { teamId }),
         goal,

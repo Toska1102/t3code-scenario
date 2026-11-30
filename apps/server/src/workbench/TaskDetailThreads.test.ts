@@ -152,7 +152,10 @@ it.effect(
           threads.activity!({ ...target, turnId, environmentId, stepId: "draft" }),
         ).pipe(Effect.provide(TaskDetailThreads.layer.pipe(Layer.provide(dependencies))));
       const activities = yield* read("run-one", null);
-      expect(activities.native).toMatchObject([{ actor: "Pi", stepId: "draft" }]);
+      expect(activities.native).toMatchObject([
+        { actor: "Pi", stepId: "draft" },
+        { actor: "Pi", stepId: "draft", title: "运行命令", active: false },
+      ]);
       expect(JSON.stringify(activities)).not.toMatch(
         /private-native-id|private-call-id|private-command/,
       );

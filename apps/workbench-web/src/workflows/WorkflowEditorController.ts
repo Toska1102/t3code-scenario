@@ -345,7 +345,16 @@ export class WorkflowEditorController {
   updateStep(stepId: string, patch: Partial<WorkflowStep>): void {
     this.setDraft({
       steps: this.state.draft.steps.map((step) =>
-        step.id === stepId ? { ...step, ...patch } : step,
+        step.id === stepId
+          ? {
+              ...step,
+              ...patch,
+              ...(patch.mode === "humanReview" &&
+                step.config.producesDeliverable && {
+                  config: { ...step.config, producesDeliverable: false },
+                }),
+            }
+          : step,
       ),
     });
   }
@@ -353,7 +362,11 @@ export class WorkflowEditorController {
   updateStepConfig(stepId: string, patch: Partial<WorkflowStepConfig>): void {
     this.setDraft({
       steps: this.state.draft.steps.map((step) =>
-        step.id === stepId ? { ...step, config: { ...step.config, ...patch } } : step,
+        step.id === stepId
+          ? { ...step, config: { ...step.config, ...patch } }
+          : patch.producesDeliverable && step.config.producesDeliverable
+            ? { ...step, config: { ...step.config, producesDeliverable: false } }
+            : step,
       ),
     });
   }

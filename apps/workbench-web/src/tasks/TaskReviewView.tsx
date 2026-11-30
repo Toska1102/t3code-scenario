@@ -1,3 +1,4 @@
+import { taskDisplayTitle, taskHint } from "./taskIdentity";
 import type { WorkbenchReviewRecord } from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore";
 import { ReviewBranchDiagram } from "./ReviewBranchDiagram";
 import { useCopy } from "../i18n/LanguageProvider";
@@ -39,7 +40,9 @@ export function TaskReviewView(props: {
       aria-label={t("任务评审 {title}", "Task review {title}", { title: snapshot.title })}
     >
       <header className="task-review-header">
-        <h2>{snapshot.title}</h2>
+        <h2 tabIndex={0} {...taskHint(snapshot.taskId)}>
+          {taskDisplayTitle(snapshot.title, snapshot.taskId, t("任务", "Task"))}
+        </h2>
         <span className="task-review-progress">
           {done} / {snapshot.steps.length} 步完成
         </span>

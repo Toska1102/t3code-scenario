@@ -41,6 +41,52 @@ it("opens selectable step history from the real project task entry", async () =>
         goal: "验证历史的目标",
         status: "completed",
         message: "已完成",
+        detail: {
+          taskId: "goal-history",
+          title: "验证历史的目标",
+          status: "done",
+          workflowVersion: "goal-plan/fixture",
+          planOrigin: "goal",
+          completedSteps: 3,
+          totalSteps: 3,
+          agentTrail: { available: false },
+          graph: {
+            steps: [
+              {
+                id: "research",
+                title: "子任务 1",
+                agentName: "研究岗",
+                kind: "execution",
+                status: "done",
+              },
+              {
+                id: "review/research/approval",
+                title: "故事线放行",
+                agentName: "合伙人",
+                kind: "humanReview",
+                status: "done",
+              },
+              {
+                id: "write",
+                title: "子任务 2",
+                agentName: "写作岗",
+                kind: "execution",
+                status: "done",
+              },
+            ],
+            edges: [
+              { from: "research", to: "review/research/approval" },
+              { from: "review/research/approval", to: "write" },
+            ],
+          },
+          activities: [],
+          conversations: [
+            {
+              scope: { taskId: "goal-history", kind: "project-assistant", stepId: null },
+              label: "根节点会话",
+            },
+          ],
+        },
         result: { id: "result-1", text: "正式结果仍可查看" },
         steps: [
           {
@@ -67,6 +113,7 @@ it("opens selectable step history from the real project task entry", async () =>
       expect(init?.credentials).toBe("same-origin");
       return Response.json({
         messages: [
+          { id: "execution-input", role: "user", text: "完整执行输入", status: "sent" },
           {
             id: "research-message",
             role: "assistant",
@@ -92,10 +139,15 @@ it("opens selectable step history from the real project task entry", async () =>
   await using screen = await render(<ProductApp />);
   await userEvent.click(screen.getByRole("link", { name: /查看结果/ }));
   await expect.element(screen.getByRole("region", { name: "任务结果" })).toHaveFocus();
-  await expect.element(screen.getByRole("heading", { name: "任务详情 · 研究项目" })).toBeVisible();
+  await expect.element(screen.getByRole("heading", { name: "验证历史的目标" })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "查看故事线放行" }));
+  await expect.element(screen.getByRole("link", { name: "查看评审", exact: true })).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "查看子任务 1" }));
   const detail = screen.getByRole("region", { name: "子任务 1 · 第 2 次尝试" });
   await expect.element(detail.getByText("历史来源与核实过程", { exact: true })).toBeVisible();
+  await expect.element(detail.getByText("完整执行输入", { exact: true })).not.toBeVisible();
+  await userEvent.click(detail.getByText("查看执行输入", { exact: true }));
+  await expect.element(detail.getByText("完整执行输入", { exact: true })).toBeVisible();
   await expect
     .element(screen.getByRole("button", { name: "查看子任务 1" }))
     .toHaveAttribute("aria-pressed", "true");

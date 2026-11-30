@@ -245,7 +245,12 @@ export function workflowDispatchDefinition(
       );
   }
   const wireIds = workflowDispatchStepIds(version);
+  const producer = execution.find((step) => step.config.producesDeliverable);
   const snapshot: WorkflowDispatchDefinition["snapshot"] = {
+    ...(producer && {
+      deliverableStepId: wireIds.get(producer.id)!,
+      deliverable: version.deliverable,
+    }),
     workflowVersionId: version.versionId,
     projectId: version.projectId,
     teamId: graph.teamId,
@@ -266,6 +271,10 @@ export function workflowDispatchDefinition(
         id: wireIds.get(step.id)!,
         name: step.title,
         agentInstanceId: binding.instanceId,
+        ...(producer && {
+          roleName: nodes.get(step.ownerId)!.name,
+          expectedOutput: step.id === producer.id ? version.deliverable : step.config.outputLabel,
+        }),
         model: step.config.model,
         brief: [
           step.config.prompt,

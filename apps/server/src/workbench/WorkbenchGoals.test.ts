@@ -2400,7 +2400,7 @@ it.effect.each([false, true])(
                 reviewRules: [
                   {
                     id: "quality",
-                    taskType: "research",
+                    taskType: "Research acceptance",
                     reviewerNodeId: "reviewer",
                     required: true,
                   },
@@ -2424,7 +2424,7 @@ it.effect.each([false, true])(
                 message: "Research then draft",
                 needsInput: false,
                 steps: [
-                  plannedStep("research"),
+                  { ...plannedStep("research"), reviewRuleIds: ["quality"] },
                   plannedStep("draft", ["research"]),
                   plannedStep("independent"),
                   plannedStep("unblocked", ["independent"]),
@@ -2446,6 +2446,20 @@ it.effect.each([false, true])(
           expect(yield* goals.get("project-1", taskId)).toMatchObject({
             status: "waiting_review",
             result: null,
+            detail: {
+              graph: {
+                steps: expect.arrayContaining([
+                  expect.objectContaining({
+                    id: "review/research/research/quality",
+                    kind: "humanReview",
+                    status: "waiting-review",
+                  }),
+                ]),
+                edges: expect.arrayContaining([
+                  { from: "review/research/research/quality", to: "draft" },
+                ]),
+              },
+            },
           });
           expect(agents.calls.map((item) => item.origin.step)).toEqual([
             "plan",
@@ -2579,6 +2593,7 @@ it.effect.each([
   ["missing leaf", [{ ...plannedStep("research"), nodeId: "unknown" }]],
   ["dependency cycle", [plannedStep("research", ["draft"]), plannedStep("draft", ["research"])]],
   ["unknown dependency", [plannedStep("research", ["missing"])]],
+  ["unknown review rule", [{ ...plannedStep("research"), reviewRuleIds: ["unknown"] }]],
   ["duplicate subtask", [plannedStep("research"), plannedStep("research")]],
 ] as const)("rejects a planner's %s before dispatching any leaf", ([label, steps]) =>
   Effect.gen(function* () {
@@ -2596,12 +2611,84 @@ it.effect.each([
           requestId: label,
         });
         yield* goals.awaitIdle(taskId);
-        expect(agents.calls[0]?.prompt).toContain(`exact Agent leaf IDs: ["research","draft"]`);
+        expect(agents.calls[0]?.prompt).toContain(`exact Agent role IDs: ["research","draft"]`);
         expect(yield* goals.get("project-1", taskId)).toMatchObject({
           status: "failed",
           result: null,
         });
         expect(agents.calls.map((item) => item.origin.step)).toEqual(["plan"]);
+      }),
+    ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+  }),
+);
+
+it.effect("plans with role responsibilities and sends the full handbook only to its executor", () =>
+  Effect.gen(function* () {
+    const db = database();
+    const handbook = "research-only\n".repeat(10_000);
+    db.prepare("UPDATE workbench_organization_revisions SET snapshot = ?").run(
+      JSON.stringify({
+        organization: {
+          rootNodeId: "root",
+          nodes: [
+            { ...node("root", []), prompt: "unique root instructions" },
+            { ...node("research", ["root"]), prompt: handbook },
+          ],
+        },
+      }),
+    );
+    const agents = scriptedAgents((input) =>
+      Effect.succeed(
+        input.origin.step === "plan"
+          ? { message: "Research", needsInput: false, steps: [plannedStep("research")] }
+          : "Finished",
+      ),
+    );
+    yield* withGoals(
+      db,
+      agents.service,
+      Effect.gen(function* () {
+        const goals = yield* WorkbenchGoals;
+        const { taskId } = yield* goals.submit("project-1", "admin", {
+          goal: "Research",
+          requestId: "handbook",
+        });
+        yield* goals.awaitIdle(taskId);
+        const planner = agents.calls.find((input) => input.origin.step === "plan")!.prompt;
+        expect(planner).toContain("Work as research");
+        expect(planner.match(/unique root instructions/g)).toHaveLength(1);
+        expect(planner).not.toContain("research-only");
+        expect(agents.calls.find((input) => input.origin.step === "research")?.prompt).toContain(
+          handbook,
+        );
+      }),
+    ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+  }),
+);
+
+it.effect("shows the provider validation reason on the failed goal", () =>
+  Effect.gen(function* () {
+    const db = database();
+    const detail = "Message exceeds 120,000 characters after expanding quotes.";
+    const scripted = scriptedAgents(() => Effect.succeed(null));
+    const agents = WorkflowAgents.of({
+      ...scripted.service,
+      result: () => Effect.succeed({ ending: "failed", detail, reply: "" }),
+    });
+    yield* withGoals(
+      db,
+      agents,
+      Effect.gen(function* () {
+        const goals = yield* WorkbenchGoals;
+        const { taskId } = yield* goals.submit("project-1", "admin", {
+          goal: "Research",
+          requestId: "validation",
+        });
+        yield* goals.awaitIdle(taskId);
+        expect(yield* goals.get("project-1", taskId)).toMatchObject({
+          status: "failed",
+          message: expect.stringContaining(detail),
+        });
       }),
     ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
   }),

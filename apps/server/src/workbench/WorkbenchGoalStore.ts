@@ -243,13 +243,14 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
         .prepare("SELECT snapshot FROM workbench_goal_versions WHERE version_id = ?")
         .get(versionId ?? "") as { snapshot: string } | undefined;
       const steps = state.steps.map(
-        ({ id, nodeId, input, dependsOn, expectedOutput, taskType }) => ({
+        ({ id, nodeId, input, dependsOn, expectedOutput, taskType, reviewRuleIds }) => ({
           id,
           nodeId,
           input,
           dependsOn,
           expectedOutput,
           taskType,
+          ...(reviewRuleIds !== undefined && { reviewRuleIds }),
         }),
       );
       if (

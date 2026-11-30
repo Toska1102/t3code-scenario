@@ -1,3 +1,4 @@
+import { taskHint } from "../tasks/taskIdentity";
 import { Component, useCallback, type ReactNode } from "react";
 
 import { ProjectBreadcrumb, ResourceMessage } from "../product-shell/ProductShell";
@@ -99,7 +100,11 @@ export function CapabilityPage({
               })}
             </p>
           )}
-          {"taskId" in route && <p>{t("任务 {id}", "Task {id}", { id: route.taskId })}</p>}
+          {"taskId" in route && (
+            <p tabIndex={0} {...taskHint(route.taskId)}>
+              {t("任务", "Task")}
+            </p>
+          )}
         </div>
         <button className="product-button" onClick={close}>
           {t("返回项目", "Back to project")}

@@ -1,3 +1,4 @@
+import { taskHint } from "./taskIdentity";
 import "./workbenchReview.css";
 
 export interface ReviewQueueEntry {
@@ -25,10 +26,10 @@ export function ReviewQueue(props: {
             <li key={`${entry.taskId}-${entry.stepId}-${entry.attempt}`}>
               <button
                 type="button"
+                {...taskHint(entry.taskId)}
                 onClick={() => props.onSelect?.(entry)}
                 aria-label={`任务 ${entry.taskId} 步骤 ${entry.stepId} 第 ${entry.attempt} 次产出 待评审`}
               >
-                <span className="review-queue-task">{entry.taskId}</span>
                 <span className="review-queue-step">
                   {entry.stepId} · {entry.executor}
                 </span>

@@ -245,6 +245,12 @@ const payloadProblem = ({ snapshot, input, materials }: ExecutorPayload): string
     return "The snapshot must pin a workflow version, team and project";
   if (materials !== undefined && materials.projectId !== snapshot.projectId)
     return "Materials belong to another project";
+  const { deliverable, deliverableStepId } = snapshot;
+  if (
+    (deliverable !== undefined || deliverableStepId !== undefined) &&
+    (!deliverable?.trim() || !snapshot.steps.some((entry) => entry.id === deliverableStepId))
+  )
+    return "The formal deliverable must have a pinned Agent execution step";
   const nodes = nodesOf(snapshot);
   if (nodes.length === 0) return "The workflow snapshot has no execution or review steps";
   if (new Set(nodes.map((entry) => entry.id)).size !== nodes.length)
@@ -338,9 +344,10 @@ const runStep = (
   materials?: WorkbenchTaskMaterials,
   attempt = 1,
   feedback?: { reason: string; previousOutput: string },
+  deliverable?: string,
 ) =>
   agent(attemptName("step", step.id, attempt), {
-    brief: `${fillBrief(step.brief, values)}${feedback === undefined ? "" : `\n\n${JSON.stringify({ review: feedback })}`}`,
+    brief: `${fillBrief(step.brief, values)}${deliverable === undefined ? "" : `\n\nProduce the formal deliverable: ${deliverable}`}${feedback === undefined ? "" : `\n\n${JSON.stringify({ review: feedback })}`}`,
     project: projectId,
     ...(materials === undefined ? {} : { materials }),
     model: { instanceId: step.agentInstanceId, model: step.model },
@@ -429,6 +436,7 @@ export const makeWorkbenchExecutor = (
             payload.materials,
             attempt,
             feedback.get(node.id),
+            node.id === snapshot.deliverableStepId ? snapshot.deliverable : undefined,
           ).pipe(
             Effect.provideService(WorkflowAgents, {
               ...agents,
@@ -638,7 +646,9 @@ export const makeWorkbenchExecutor = (
       const sinkIds = nodes
         .filter((node) => !nodes.some((other) => other.dependsOn.includes(node.id)))
         .map((node) => node.id);
-      const { text, files } = mergeOutputs(sinkIds);
+      const { text, files } = mergeOutputs(
+        snapshot.deliverableStepId === undefined ? sinkIds : [snapshot.deliverableStepId],
+      );
       if (files.length > 20) return yield* stop("The formal result has too many files.");
       if (!text.trim() && files.length === 0)
         return yield* stop("The workflow produced no formal result.");

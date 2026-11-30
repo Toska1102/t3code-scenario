@@ -93,6 +93,8 @@ export class SnapshotStep extends Schema.Class<SnapshotStep>("SnapshotStep")({
   name: Schema.String,
   /** The agent instance to run this step on, as the snapshot pins it. */
   agentInstanceId: Schema.String,
+  roleName: Schema.optional(Schema.String),
+  expectedOutput: Schema.optional(Schema.String),
   model: Schema.String,
   /** Step brief; `{fieldId}` placeholders are filled from the dispatch input. */
   brief: Schema.String,
@@ -122,6 +124,8 @@ export class ExecutionSnapshot extends Schema.Class<ExecutionSnapshot>("Executio
   organizationRevision: Schema.optional(
     Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0)),
   ),
+  deliverableStepId: Schema.optional(Schema.String),
+  deliverable: Schema.optional(Schema.String),
   fieldMaterialIds: Schema.optional(DispatchFieldMaterialIds),
   runtimeProjectId: Schema.optional(Schema.String),
   steps: Schema.Array(SnapshotStep),

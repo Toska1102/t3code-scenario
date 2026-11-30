@@ -71,14 +71,15 @@ describe("TaskDetailPage (04.01)", () => {
     const { screen } = setupResult;
     await expect.element(screen.getByText("返回项目详情")).toBeInTheDocument();
     await expect.element(screen.getByText("Agent 连接")).toBeInTheDocument();
-    await expect.element(screen.getByText("产品经理简历审核 #025").first()).toBeInTheDocument();
+    await expect.element(screen.getByTitle("t25", { exact: true }).first()).toBeInTheDocument();
+    expect(screen.container.querySelector(".task-sidebar")?.textContent).not.toContain("#025");
     // Step graph nodes
     await expect.element(screen.getByText("明确岗位审核标准")).toBeInTheDocument();
     await expect.element(screen.getByText("初审简历")).toBeInTheDocument();
     await expect.element(screen.getByText("汇总待核事项")).toBeInTheDocument();
     await expect.element(screen.getByText("复核审核建议")).toBeInTheDocument();
     // Activity feed
-    await expect.element(screen.getByText("#025 运行活动")).toBeInTheDocument();
+    await expect.element(screen.getByText("产品经理简历审核 运行活动")).toBeInTheDocument();
     await expect.element(screen.getByText("完成初审简历")).toBeInTheDocument();
     // Conversation section
     await expect.element(screen.getByText("会话")).toBeInTheDocument();
@@ -108,7 +109,7 @@ describe("TaskDetailPage (04.01)", () => {
     await using setupResult = await setup(undefined, true);
     const { screen } = setupResult;
     const user = userEvent.setup();
-    await user.click(screen.getByText("产品经理简历审核 #024").first());
+    await user.click(screen.getByTitle("t24", { exact: true }).first());
     await expect.element(screen.getByText("待评审 · 2 / 4 步完成")).toBeInTheDocument();
     // t24 has no 完成汇总待核事项 activity yet
     expect(screen.container.querySelector('[data-activity-id="a3"]')).toBeNull();
@@ -116,7 +117,7 @@ describe("TaskDetailPage (04.01)", () => {
     const options = [
       ...screen.container.querySelectorAll('select[aria-label="切换会话"] option'),
     ].map((o) => o.textContent);
-    expect(options).toEqual(["项目助手 · #024", "只读观察"]);
+    expect(options).toEqual(["项目助手", "只读观察"]);
   });
 
   it("preserves per-conversation drafts across conversation and task switches", async () => {
@@ -136,14 +137,17 @@ describe("TaskDetailPage (04.01)", () => {
     );
     await expect.element(screen.getByText("已完成 · 4 / 4 步完成")).toBeInTheDocument();
     const user = userEvent.setup();
-    await user.type(screen.getByPlaceholder("询问或补充 #025 的任务材料..."), "进度如何了");
+    await user.type(
+      screen.getByPlaceholder("询问或补充 产品经理简历审核 的任务材料..."),
+      "进度如何了",
+    );
     await user.selectOptions(
       screen.getByRole("combobox", { name: "切换会话" }),
       "步骤线程 · 初审简历",
     );
     expect(screen.container.querySelector("textarea")).toBeNull();
     // back to the project assistant, draft restored
-    await user.selectOptions(screen.getByRole("combobox", { name: "切换会话" }), "项目助手 · #025");
+    await user.selectOptions(screen.getByRole("combobox", { name: "切换会话" }), "项目助手");
     expect(composerOf(screen).value).toBe("进度如何了");
   });
 
@@ -168,7 +172,10 @@ describe("TaskDetailPage (04.01)", () => {
     const user = userEvent.setup();
     const send = () => screen.getByText("发送").element() as unknown as HTMLButtonElement;
     expect(send().disabled).toBe(true);
-    await user.type(screen.getByPlaceholder("询问或补充 #025 的任务材料..."), "进度如何了");
+    await user.type(
+      screen.getByPlaceholder("询问或补充 产品经理简历审核 的任务材料..."),
+      "进度如何了",
+    );
     expect(send().disabled).toBe(false);
     await user.click(screen.getByText("发送"));
     await expect.element(screen.getByText("进度如何了")).toBeInTheDocument();
@@ -201,7 +208,7 @@ describe("TaskDetailPage (04.01)", () => {
     );
     // not visible in t25's current conversation
     expect(screen.container.textContent).not.toContain("t24 的迟到回复");
-    await user.click(screen.getByText("产品经理简历审核 #024").first());
+    await user.click(screen.getByTitle("t24", { exact: true }).first());
     await expect.element(screen.getByText("待评审 · 2 / 4 步完成")).toBeInTheDocument();
     await expect.element(screen.getByText("t24 的迟到回复")).toBeInTheDocument();
   });
@@ -304,7 +311,7 @@ describe("TaskDetailPage (04.01)", () => {
     const { screen } = setupResult;
     const user = userEvent.setup();
     // t24's pending 复核审核建议 step has no activity yet.
-    await user.click(screen.getByText("产品经理简历审核 #024").first());
+    await user.click(screen.getByTitle("t24", { exact: true }).first());
     await expect.element(screen.getByText("待评审 · 2 / 4 步完成")).toBeInTheDocument();
     await user.click(screen.getByText("复核审核建议"));
     await expect.element(screen.getByText("该步骤暂无活动")).toBeInTheDocument();
@@ -340,11 +347,11 @@ describe("TaskDetailPage (04.01)", () => {
     await user.click(screen.getByText("初审简历"));
     let node = screen.container.querySelector('[data-step-id="step-review"]');
     expect(node?.getAttribute("data-selected")).toBe("true");
-    await user.click(screen.getByText("产品经理简历审核 #024").first());
+    await user.click(screen.getByTitle("t24", { exact: true }).first());
     await expect.element(screen.getByText("待评审 · 2 / 4 步完成")).toBeInTheDocument();
     node = screen.container.querySelector('[data-step-id="step-review-24"]');
     expect(node?.getAttribute("data-selected")).toBe("false");
-    await user.click(screen.getByText("产品经理简历审核 #025").first());
+    await user.click(screen.getByTitle("t25", { exact: true }).first());
     await expect.element(screen.getByText("已完成 · 4 / 4 步完成")).toBeInTheDocument();
     node = screen.container.querySelector('[data-step-id="step-review"]');
     expect(node?.getAttribute("data-selected")).toBe("true");

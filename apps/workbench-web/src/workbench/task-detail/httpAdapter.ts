@@ -15,6 +15,23 @@ import type { TaskDetailEventPort, TaskDetailPorts, TaskSummary } from "./ports"
 
 const isTaskDetailStatus = Schema.is(TaskDetailStatus);
 
+export function readTaskDetailSnapshot(input: unknown, taskId: string): TaskDetailSnapshot {
+  const value = input as Partial<TaskDetailSnapshot> | null;
+  if (
+    value?.taskId !== taskId ||
+    !Array.isArray(value.graph?.steps) ||
+    !Array.isArray(value.graph.edges) ||
+    !Array.isArray(value.activities) ||
+    !Array.isArray(value.conversations) ||
+    typeof value.workflowVersion !== "string" ||
+    typeof value.agentTrail?.available !== "boolean" ||
+    !isTaskDetailStatus(value.status) ||
+    value.conversations.some((entry) => entry?.scope?.taskId !== taskId)
+  )
+    throw new Error("任务数据不完整或不属于当前任务，请重新读取。");
+  return value as TaskDetailSnapshot;
+}
+
 export async function readTaskHistory(
   path: string,
   transport: typeof fetch = workbenchFetch,
@@ -65,17 +82,7 @@ export function createTaskDetailClient(
   }
   async function snapshot(taskId: string, signal?: AbortSignal) {
     const value = await read<TaskDetailSnapshot>(taskPath(taskId), signal);
-    if (
-      value.taskId !== taskId ||
-      !Array.isArray(value.graph?.steps) ||
-      !Array.isArray(value.graph.edges) ||
-      !Array.isArray(value.activities) ||
-      !Array.isArray(value.conversations) ||
-      !isTaskDetailStatus(value.status) ||
-      value.conversations.some((entry) => entry.scope.taskId !== taskId)
-    )
-      throw new Error("任务数据不完整或不属于当前任务，请重新读取。");
-    return value;
+    return readTaskDetailSnapshot(value, taskId);
   }
   async function readHistoryPage(
     scope: ConversationScope,

@@ -67,6 +67,14 @@ export function confirmProblems(draft: WorkflowDraft, graph: TeamGraphSnapshot):
       message: "请填写交付物。",
     });
   }
+  const producers = draft.steps.filter((step) => step.config.producesDeliverable === true);
+  if (draft.steps.length && (producers.length !== 1 || producers[0]?.mode !== "execution")) {
+    problems.push({
+      code: "workflow.deliverable.producer",
+      target: { kind: "workflow" },
+      message: "请在且仅在一个 Agent 执行步骤中勾选「产出正式交付物」。",
+    });
+  }
   if (!draft.inputFields.length) {
     problems.push({
       code: "workflow.inputFields.invalid",
@@ -229,21 +237,31 @@ export function confirmProblems(draft: WorkflowDraft, graph: TeamGraphSnapshot):
       (step) => step.ownerId === rule.ownerNodeId && step.mode === "execution",
     );
     if (reviewedSteps.length === 0) continue;
+    const requiredReviews = draft.steps.filter(
+      (step) =>
+        step.ownerId === rule.reviewerNodeId &&
+        step.mode === "humanReview" &&
+        reviewedSteps.every((reviewed) =>
+          transitiveAncestors(draft.steps, step.id).has(reviewed.id),
+        ),
+    );
     const satisfied =
       reviewer !== undefined &&
-      draft.steps.some(
-        (step) =>
-          step.ownerId === rule.reviewerNodeId &&
-          step.mode === "humanReview" &&
-          reviewedSteps.every((reviewed) =>
-            transitiveAncestors(draft.steps, step.id).has(reviewed.id),
-          ),
-      );
+      requiredReviews.some((gate) => {
+        const prerequisites = transitiveAncestors(draft.steps, gate.id);
+        return draft.steps.every((step) => {
+          if (step.mode !== "execution" || prerequisites.has(step.id)) return true;
+          const upstream = transitiveAncestors(draft.steps, step.id);
+          return (
+            upstream.has(gate.id) || reviewedSteps.every((reviewed) => !upstream.has(reviewed.id))
+          );
+        });
+      });
     if (!satisfied) {
       problems.push({
         code: "policy.review.unmet",
         target: { kind: "policy", id: edgeId(rule.ownerNodeId, rule.reviewerNodeId) },
-        message: `「${reviewer?.name ?? rule.reviewerNodeId}」的评审规则要求对这些步骤进行人工必审。`,
+        message: `「${reviewer?.name ?? rule.reviewerNodeId}」须完成人工必审。使用这些产出的后续步骤应等待评审通过。`,
       });
     }
   }

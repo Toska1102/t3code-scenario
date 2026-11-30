@@ -1,3 +1,4 @@
+import { taskDisplayTitle, taskHint } from "../tasks/taskIdentity";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
 import {
@@ -271,8 +272,11 @@ export function ProjectDetail({
                 >
                   {pending.map(({ task, stepId, attempt }) => (
                     <li key={JSON.stringify([task.kind, task.id, stepId, attempt])}>
-                      <a href={taskLink(task, { section: "review", stepId, attempt })}>
-                        #{task.id} {task.title} · {stepId} ·{" "}
+                      <a
+                        {...taskHint(task.id)}
+                        href={taskLink(task, { section: "review", stepId, attempt })}
+                      >
+                        {taskDisplayTitle(task.title, task.id, t("任务", "Task"))} · {stepId} ·{" "}
                         {t("尝试 {attempt}", "Attempt {attempt}", { attempt })}
                       </a>
                     </li>
@@ -292,11 +296,12 @@ export function ProjectDetail({
                       <li key={`${task.kind}:${task.id}`}>
                         <div className="product-title-row">
                           <a
+                            {...taskHint(task.id)}
                             className="product-project-task-link"
                             ref={task.id === focusTaskId ? taskToFocus : undefined}
                             href={taskHref}
                           >
-                            <small>#{task.id}</small> <span>{task.title}</span>{" "}
+                            <span>{taskDisplayTitle(task.title, task.id, t("任务", "Task"))}</span>{" "}
                             <ProjectTaskStatus task={task} />
                           </a>
                           <a
@@ -479,8 +484,8 @@ export function ProjectDetail({
                             )}
                           </small>
                           {calls.map((task) => (
-                            <a key={task.id} href={taskLink(task)}>
-                              #{task.id} {task.title}
+                            <a key={task.id} {...taskHint(task.id)} href={taskLink(task)}>
+                              {taskDisplayTitle(task.title, task.id, t("任务", "Task"))}
                             </a>
                           ))}
                         </div>

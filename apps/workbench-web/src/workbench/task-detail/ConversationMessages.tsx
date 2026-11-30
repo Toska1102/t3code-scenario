@@ -6,9 +6,11 @@ export function ConversationMessages({
   messages,
   label,
   onRetry,
+  collapseExecutionInputs = false,
 }: {
   messages: readonly (ChatMessage & { author?: string; materials?: ReactNode })[];
   label?: string;
+  collapseExecutionInputs?: boolean;
   onRetry?: (message: ChatMessage) => void;
 }) {
   const t = useCopy();
@@ -18,7 +20,14 @@ export function ConversationMessages({
         <li key={message.id} data-message-id={message.id} data-role={message.role}>
           {message.author && <span className="task-chat-author">{message.author}</span>}
           <div className="task-chat-bubble" data-failed={message.status === "failed" || undefined}>
-            <p className="whitespace-pre-wrap">{message.text}</p>
+            {collapseExecutionInputs && message.role === "user" ? (
+              <details>
+                <summary>{t("查看执行输入", "View execution input")}</summary>
+                <p className="whitespace-pre-wrap">{message.text}</p>
+              </details>
+            ) : (
+              <p className="whitespace-pre-wrap">{message.text}</p>
+            )}
             {message.materials}
             {message.textTruncated && (
               <p className="mt-1 text-xs text-[#9AA8BC]">{t("记录已截断", "Record truncated")}</p>

@@ -84,6 +84,7 @@ function parseConfig(
     inputRefs,
     outputKey: outputKey as string,
     outputLabel: typeof raw.outputLabel === "string" ? raw.outputLabel : (outputKey as string),
+    ...(raw.producesDeliverable === true && { producesDeliverable: true }),
     tools: tools as string,
     tokens: tokens as number,
     model: model as string,

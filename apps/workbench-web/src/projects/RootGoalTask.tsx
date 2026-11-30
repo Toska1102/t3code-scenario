@@ -5,18 +5,11 @@ import { workbenchFetch } from "../http";
 import { useCopy } from "../i18n/LanguageProvider";
 import { ProductModal } from "../product-shell/ProductModal";
 import { createWorkbenchFilesClient } from "../files/filesClient";
-import type { Project } from "./productClient";
+import { productClient, type Project } from "./productClient";
 import { RootGoalComposer } from "./RootGoalComposer";
 import { RootGoalReview } from "./RootGoalReview";
-import { RootGoalProgress } from "./RootGoalProgress";
 import { RootGoalStepDetails } from "./RootGoalStepDetails";
-import {
-  hasSavedResult,
-  isRootSuccess,
-  rootContentEntries,
-  RootGoalContent,
-  rootStatus,
-} from "./RootGoalContent";
+import { hasSavedResult, isRootSuccess, RootGoalContent } from "./RootGoalContent";
 import { rootGoalClient, type RootGoalSnapshot } from "./rootGoalClient";
 import { routeHref, type TaskDestination } from "./productRoutes";
 import type { ProductMounts } from "./productMounts";
@@ -24,6 +17,8 @@ import { projectTaskRoute, useProjectTasks } from "./useProjectTasks";
 import { useResource } from "./useResource";
 import { ResourceMessage } from "../product-shell/ProductShell";
 import { TaskDestinationSection } from "./TaskDestinationSection";
+import { TaskDetailPage } from "../workbench/task-detail/TaskDetailPage";
+import { goalStepId, legacyGoalDetail, taskListStatus } from "./taskDetailProjection";
 import "./rootGoal.css";
 
 export function GoalMaterialLinks({
@@ -91,6 +86,7 @@ function PinnedGoalPlan({
   const { resource, retry } = useResource(load);
   return (
     <ProductModal
+      className="original-plan-modal"
       title={t("原始执行计划（只读）", "Original execution plan (read-only)")}
       onClose={onClose}
     >
@@ -118,6 +114,8 @@ export function RootGoalTask({
   openOrganization,
   loadProjectActivity,
   projectActivity,
+  openAgents,
+  navigate,
 }: {
   project: Project;
   taskId: string;
@@ -125,6 +123,8 @@ export function RootGoalTask({
   openOrganization?: (teamId: string) => void;
   loadProjectActivity?: ProductMounts["loadProjectActivity"];
   projectActivity?: ReturnType<typeof useProjectTasks>;
+  openAgents?: () => void;
+  navigate?: import("./productMounts").TaskMountContext["navigate"];
 }) {
   const t = useCopy();
   const ownActivity = useProjectTasks(
@@ -143,12 +143,6 @@ export function RootGoalTask({
   const [saveError, setSaveError] = useState<string>();
   const saving = useRef(false);
   const versionId = snapshot?.execution?.workflowVersionId;
-  const [selectedStepId, setSelectedStepId] = useState<string>();
-  const selectedIndex =
-    snapshot?.steps.findIndex(
-      (step, index) => String(step.stepId ?? step.id ?? index) === selectedStepId,
-    ) ?? -1;
-  const selectedStep = snapshot?.steps[selectedIndex];
   function refresh() {
     setRevision((value) => value + 1);
   }
@@ -220,108 +214,93 @@ export function RootGoalTask({
   }, [project.id, taskId, revision]);
   const projectTasks = activity.resource.status === "ready" ? activity.resource.value.tasks : [];
   const teamId = snapshot?.teamId;
-  const currentRoute = routeHref(projectTaskRoute(project.id, { kind: "goal", id: taskId }));
+  const loadTeam = useCallback(
+    async (signal: AbortSignal) => {
+      if (!teamId) return undefined;
+      const { teams } = await productClient.teams(signal);
+      return teams.find((team) => team.id === teamId);
+    },
+    [teamId],
+  );
+  const { resource: teamResource } = useResource(loadTeam);
+  const team = teamResource.status === "ready" ? teamResource.value : undefined;
+  const detail = snapshot ? (snapshot.detail ?? legacyGoalDetail(snapshot, t)) : undefined;
+  const tasks = projectTasks.map((task) => ({
+    taskId: task.id,
+    title: task.title,
+    status: taskListStatus(task),
+  }));
+  if (detail && !tasks.some((task) => task.taskId === taskId)) tasks.unshift(detail);
+  const taskRoute = { page: "goal-task" as const, projectId: project.id, taskId };
   return (
-    <main className="product-workspace root-goal-page">
-      <div className="product-title-row">
-        <h1>{t("任务详情 · {project}", "Task details · {project}", { project: project.name })}</h1>
-        <div className="product-actions">
-          <a
-            className="product-button"
-            href={routeHref({
-              page: "project",
-              projectId: project.id,
-              section: "tasks",
-              focusTaskId: taskId,
-            })}
-          >
-            {t("返回项目", "Back to project")}
-          </a>
-          {versionId && (
-            <button type="button" className="product-button" onClick={() => setPlanOpen(true)}>
-              {t("查看原始计划", "View original plan")}
-            </button>
-          )}
-          {teamId && openOrganization && (
+    <div className="h-[calc(100dvh-80px)] min-h-0">
+      <TaskDetailPage
+        projectName={project.name}
+        team={{ name: team?.name ?? "", description: team?.description ?? "" }}
+        tasks={tasks}
+        selectedTaskId={taskId}
+        onSelectTask={(id) => {
+          const task = projectTasks.find((item) => item.id === id);
+          if (task) window.location.hash = routeHref(projectTaskRoute(project.id, task));
+        }}
+        onBackToProject={() => {
+          window.location.hash = routeHref({
+            page: "project",
+            projectId: project.id,
+            section: "tasks",
+            focusTaskId: taskId,
+          });
+        }}
+        {...(openAgents && { onOpenAgentConnections: openAgents })}
+        {...(navigate && {
+          onDescribeGoal: () => navigate({ page: "assistant", projectId: project.id }),
+          onOpenProjectSettings: () => navigate({ page: "settings", projectId: project.id }),
+        })}
+        {...(teamId && openOrganization && { onOpenOrganization: () => openOrganization(teamId) })}
+        readOnly
+        showNavigation={false}
+        goalSnapshot={detail}
+        taskListNotice={<ResourceMessage resource={activity.resource} retry={activity.retry} />}
+        goalHeader={
+          <>
+            {versionId && (
+              <button type="button" className="product-button" onClick={() => setPlanOpen(true)}>
+                {t("查看原始计划", "View original plan")}
+              </button>
+            )}
             <button
               type="button"
               className="product-button"
-              onClick={() => openOrganization(teamId)}
+              onClick={refresh}
+              disabled={settledRevision !== revision}
             >
-              {t("组织架构", "Organization")}
+              {error ? t("重新读取任务", "Retry loading task") : t("刷新任务", "Refresh task")}
             </button>
-          )}
-          <button
-            className="product-button"
-            onClick={refresh}
-            disabled={settledRevision !== revision}
-          >
-            {t("刷新任务", "Refresh task")}
-          </button>
-        </div>
-      </div>
-      <div className="product-actions">
-        <label>
-          {t("项目任务", "Project tasks")}{" "}
-          <select
-            value={currentRoute}
-            onChange={(event) => {
-              window.location.hash = event.target.value;
-            }}
-          >
-            {!projectTasks.some((task) => task.kind === "goal" && task.id === taskId) && (
-              <option value={currentRoute}>
-                #{taskId} {snapshot?.goal}
-              </option>
+            {error ? (
+              <p role="alert">{error}</p>
+            ) : (
+              !snapshot && <p role="status">{t("正在读取任务…", "Loading…")}</p>
             )}
-            {projectTasks.map((task) => {
-              const href = routeHref(projectTaskRoute(project.id, task));
-              return (
-                <option key={href} value={href}>
-                  #{task.id} {task.title}
-                </option>
-              );
-            })}
-          </select>
-        </label>
-        <ResourceMessage resource={activity.resource} retry={activity.retry} />
-      </div>
-      <p className="product-muted">
-        {t(
-          "任务 {task} · 仅与根节点对话，子任务进度只读。",
-          "Task {task} · Chat with the root agent only. Subtask progress is read-only.",
-          { task: taskId },
-        )}
-      </p>
-      {error && (
-        <div className="product-error" role="alert">
-          <p>{error}</p>
-          <button className="product-button" onClick={refresh}>
-            {t("重新读取任务", "Refresh task")}
-          </button>
-        </div>
-      )}
-      {!snapshot && !error && <p role="status">{t("正在读取任务…", "Loading…")}</p>}
-      {snapshot && (
-        <>
-          <section className="product-card root-goal-section root-goal-summary">
-            <h2>{t("原始目标", "Original goal")}</h2>
-            <p className="root-goal-copy">{snapshot.goal}</p>
-            <p className="product-badge" role="status" aria-label={t("任务状态", "Task status")}>
-              {isRootSuccess(snapshot.status)
-                ? hasSavedResult(snapshot.result)
-                  ? t("已完成", "Completed")
-                  : t("待保存正式结果", "Waiting to save formal results")
-                : rootStatus(snapshot.status, t)}
-            </p>
-            <p className="product-muted">
-              {t(
-                "进度从服务端自动更新；子任务完成不等于团队正式交付。",
-                "Progress updates automatically. Completing subtasks does not mean the team has delivered the final result.",
-              )}
-            </p>
-          </section>
-          <div className="product-detail-grid">
+          </>
+        }
+        renderGoalStepDetails={(node, close, select) => {
+          const step = snapshot?.steps.find((entry, index) => goalStepId(entry, index) === node.id);
+          if (!step) return null;
+          return (
+            <RootGoalStepDetails
+              key={JSON.stringify([project.id, taskId, node.id, step.attempt])}
+              projectId={project.id}
+              taskId={taskId}
+              stepId={node.id}
+              title={node.title}
+              step={{ ...step, executor: node.agentName }}
+              onClose={close}
+              onSelectStep={select}
+            />
+          );
+        }}
+        rootConversation={
+          snapshot && (
             <div className="root-goal-section">
               <section
                 className="product-card root-goal-section"
@@ -387,141 +366,82 @@ export function RootGoalTask({
               {!error && snapshot.status !== "cancelled" && (
                 <RootGoalComposer project={project} taskId={taskId} onSent={refresh} />
               )}
-              <RootGoalReview
-                projectId={project.id}
-                snapshot={snapshot}
-                onChanged={refresh}
-                destination={destination?.section === "review" ? destination : undefined}
-              />
             </div>
-            <section
-              className="product-card root-goal-section root-goal-progress"
-              aria-label={t("子任务进度（只读）", "Subtask progress (read-only)")}
+          )
+        }
+        reviewSlot={
+          snapshot && (
+            <RootGoalReview
+              projectId={project.id}
+              snapshot={snapshot}
+              onChanged={refresh}
+              destination={destination?.section === "review" ? destination : undefined}
+            />
+          )
+        }
+        resultsSlot={
+          snapshot && (
+            <TaskDestinationSection
+              active={destination?.section === "results"}
+              className="product-card root-goal-section"
+              label={t("任务结果", "Task results")}
             >
-              <h2>{t("子任务进度（只读）", "Subtask progress (read-only)")}</h2>
-              <p className="product-muted">
-                {t(
-                  "执行岗位、输入、依赖、尝试和产出由根节点安排。这里不提供对岗位或内部线程的续聊入口。",
-                  "The root agent manages roles, inputs, dependencies, attempts, and outputs. You cannot continue internal conversations here.",
-                )}
-              </p>
-              {snapshot.steps.length ? (
+              <h2>{t("任务结果", "Task results")}</h2>
+              {hasSavedResult(snapshot.result) ? (
                 <>
-                  <RootGoalProgress
-                    steps={snapshot.steps}
-                    selectedStepId={selectedStepId}
-                    onSelectStep={setSelectedStepId}
-                  />
-                  {selectedStep && selectedStepId && (
-                    <RootGoalStepDetails
-                      key={JSON.stringify([
-                        project.id,
-                        taskId,
-                        selectedStepId,
-                        selectedStep.attempt,
-                      ])}
-                      projectId={project.id}
-                      taskId={taskId}
-                      stepId={selectedStepId}
-                      title={String(
-                        selectedStep.title ??
-                          selectedStep.name ??
-                          t("子任务 {count}", "Subtask {count}", { count: selectedIndex + 1 }),
-                      )}
-                      step={selectedStep}
-                      onClose={() => setSelectedStepId(undefined)}
-                      onSelectStep={setSelectedStepId}
-                    />
-                  )}
-                  <details>
-                    <summary>
-                      {t(
-                        "查看子任务输入、依赖与产出",
-                        "View subtask inputs, dependencies, and outputs",
-                      )}
-                    </summary>
-                    <ol className="root-goal-steps">
-                      {rootContentEntries(snapshot.steps).map((entry) => (
-                        <li key={entry.key}>
-                          <RootGoalContent value={entry.value} />
-                        </li>
-                      ))}
-                    </ol>
-                  </details>
+                  <RootGoalContent value={snapshot.result} />
+                  <a
+                    className="product-button"
+                    href="#formal-result"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      setOpenedResult({ value: snapshot.result });
+                    }}
+                  >
+                    {t("打开正式交付物", "Open formal deliverable")}
+                  </a>
                 </>
+              ) : snapshot.status === "pending_delivery" ? (
+                <>
+                  <p role="status">
+                    {t(
+                      "结果保存失败，已完成的执行与评审已保留。",
+                      "Saving results failed. Completed steps and reviews are preserved.",
+                    )}
+                  </p>
+                  <button
+                    type="button"
+                    className="product-button"
+                    disabled={retryingSave || settledRevision !== revision}
+                    onClick={() => void retrySave()}
+                  >
+                    {retryingSave
+                      ? t("正在保存结果…", "Saving results…")
+                      : t("重试保存结果", "Retry saving results")}
+                  </button>
+                  {saveError && <p role="alert">{saveError}</p>}
+                </>
+              ) : snapshot.status === "cancelled" ? (
+                <p>
+                  {t(
+                    "任务已取消，未保存正式交付物。",
+                    "The task was cancelled before a deliverable was saved.",
+                  )}
+                </p>
               ) : (
                 <p>
-                  {snapshot.status === "cancelled"
-                    ? t(
-                        "任务取消前未派发子任务。",
-                        "No subtasks were dispatched before cancellation.",
-                      )
-                    : t(
-                        "根节点尚未派发子任务。目标已归当前任务，可在原会话补充信息，无需重新提交目标。",
-                        "The root agent has not assigned any subtasks yet. Your goal is already linked to this task. Add information in the existing conversation without resubmitting the goal.",
-                      )}
-                </p>
-              )}
-            </section>
-          </div>
-          <TaskDestinationSection
-            active={destination?.section === "results"}
-            className="product-card root-goal-section root-goal-result"
-            label={t("任务结果", "Task results")}
-          >
-            <h2>{t("任务结果", "Task results")}</h2>
-            {hasSavedResult(snapshot.result) ? (
-              <>
-                <RootGoalContent value={snapshot.result} />
-                <a
-                  className="product-button"
-                  href="#formal-result"
-                  onClick={(event) => {
-                    event.preventDefault();
-                    setOpenedResult({ value: snapshot.result });
-                  }}
-                >
-                  {t("打开正式交付物", "Open formal deliverable")}
-                </a>
-              </>
-            ) : snapshot.status === "pending_delivery" ? (
-              <>
-                <p role="status">
                   {t(
-                    "结果保存失败，已完成的执行与评审已保留。",
-                    "Saving results failed. Completed steps and reviews are preserved.",
+                    "尚无已保存的正式交付物。根节点须收齐必要子任务的有效产出、通过适用必审并保存正式结果，任务才能完成。可向根节点询问具体缺项或请求重试保存，无需重跑有效分支。",
+                    "No final deliverable has been saved. To complete the task, the root agent must collect valid subtask outputs, pass any required reviews, and save the final result. Ask what is missing or request another save without rerunning valid branches.",
                   )}
                 </p>
-                <button
-                  type="button"
-                  className="product-button"
-                  disabled={retryingSave || settledRevision !== revision}
-                  onClick={() => void retrySave()}
-                >
-                  {retryingSave
-                    ? t("正在保存结果…", "Saving results…")
-                    : t("重试保存结果", "Retry saving results")}
-                </button>
-                {saveError && <p role="alert">{saveError}</p>}
-              </>
-            ) : snapshot.status === "cancelled" ? (
-              <p>
-                {t(
-                  "任务已取消，未保存正式交付物。",
-                  "The task was cancelled before a deliverable was saved.",
-                )}
-              </p>
-            ) : (
-              <p>
-                {t(
-                  "尚无已保存的正式交付物。根节点须收齐必要子任务的有效产出、通过适用必审并保存正式结果，任务才能完成。可向根节点询问具体缺项或请求重试保存，无需重跑有效分支。",
-                  "No final deliverable has been saved. To complete the task, the root agent must collect valid subtask outputs, pass any required reviews, and save the final result. Ask what is missing or request another save without rerunning valid branches.",
-                )}
-              </p>
-            )}
-          </TaskDestinationSection>
-        </>
-      )}
+              )}
+            </TaskDestinationSection>
+          )
+        }
+        reviewHref={routeHref({ ...taskRoute, destination: { section: "review" } })}
+        resultsHref={routeHref({ ...taskRoute, destination: { section: "results" } })}
+      />
       {planOpen && versionId && (
         <PinnedGoalPlan
           key={versionId}
@@ -539,6 +459,6 @@ export function RootGoalTask({
           <RootGoalContent value={openedResult.value} />
         </ProductModal>
       )}
-    </main>
+    </div>
   );
 }

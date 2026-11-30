@@ -16,6 +16,9 @@ const STATUS_STYLE: Record<StepStatus, string> = {
   running: "border-cyan-300 text-white",
   failed: "border-red-400/80 text-white",
   blocked: "border-amber-400/70 text-white",
+  "waiting-input": "border-amber-400/70 text-white",
+  "waiting-review": "border-amber-400/70 text-white",
+  cancelled: "border-[#2A384B] text-[#9AA8BC]",
   pending: "border-[#2A384B] text-[#9AA8BC]",
 };
 
@@ -35,10 +38,30 @@ function StepNodeView({
   canvasWidth: number;
 }) {
   const t = useCopy();
+  const statuses: Record<StepStatus, string> = {
+    done: t("已完成", "Completed"),
+    running: t("进行中", "Running"),
+    failed: t("失败", "Failed"),
+    blocked: t("等待前置步骤", "Waiting for dependencies"),
+    pending: t("待开始", "Pending"),
+    "waiting-input": t("等待补充信息", "Waiting for input"),
+    "waiting-review": t("等待评审人决定", "Waiting for a review decision"),
+    cancelled: t("已取消", "Cancelled"),
+  };
+  const kind =
+    step.kind === "humanReview"
+      ? t("真人评审", "Human review")
+      : step.kind === "delivery"
+        ? t("正式交付", "Formal delivery")
+        : step.kind === "execution"
+          ? t("Agent 执行", "Agent execution")
+          : "";
   return (
     <button
       type="button"
       data-step-id={step.id}
+      aria-pressed={selected}
+      aria-label={t("查看{step}", "View {step}", { step: step.title })}
       data-selected={selected ? "true" : "false"}
       onClick={() => onSelect(step.id)}
       style={{
@@ -54,17 +77,11 @@ function StepNodeView({
     >
       <span className="block truncate text-sm font-medium">{step.title}</span>
       <span className="mt-1.5 block truncate text-xs text-[#9AA8BC]">
-        {step.agentName} ·{" "}
-        {step.status === "done"
-          ? t("已完成", "Completed")
-          : step.status === "running"
-            ? t("进行中", "Running")
-            : step.status === "failed"
-              ? t("失败", "Failed")
-              : step.status === "blocked"
-                ? t("受阻", "Blocked")
-                : t("待开始", "Pending")}
+        {[kind, step.agentName, statuses[step.status]].filter(Boolean).join(" · ")}
       </span>
+      {step.expectedOutput && (
+        <span className="mt-1 block truncate text-xs text-[#9AA8BC]">{step.expectedOutput}</span>
+      )}
     </button>
   );
 }
@@ -108,11 +125,11 @@ export function StepGraph({
   return (
     <div
       className="task-step-graph relative flex-1 overflow-auto bg-[#0c1723]"
-      style={{ minHeight: totalHeight }}
+      style={{ minHeight: Math.min(totalHeight, 760), maxHeight: 760 }}
     >
       <div
         className="relative h-full w-full"
-        style={{ minWidth: Math.min(totalWidth, 1000), height: totalHeight }}
+        style={{ minWidth: Math.round((totalWidth * 1000) / 1791), height: totalHeight }}
       >
         <svg
           className="absolute inset-0"

@@ -198,6 +198,7 @@ export async function createNativeFixtures() {
         inputRefs: [{ kind: "dispatch" as const, fieldKey: "position" }],
         outputKey: step.id,
         outputLabel: step.id === "prepare" ? "岗位审核标准" : "审核结果",
+        ...(step.id === "summary" && { producesDeliverable: true }),
         tools: "读取文件",
         tokens: 6000,
         model: "Claude Sonnet",

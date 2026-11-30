@@ -10,7 +10,7 @@ import { createTaskDetailClient } from "../workbench/task-detail/httpAdapter";
 import { TaskDetailPage } from "../workbench/task-detail/TaskDetailPage";
 import type { TaskDetailSnapshot } from "../workbench/task-detail/domain";
 import { productClient } from "./productClient";
-import type { ProductMounts, ProjectTask, TaskMountContext } from "./productMounts";
+import type { ProductMounts, TaskMountContext } from "./productMounts";
 import { projectTaskRoute, useProjectTasks } from "./useProjectTasks";
 import { TaskDestinationSection } from "./TaskDestinationSection";
 import { RootGoalTask } from "./RootGoalTask";
@@ -19,13 +19,7 @@ import { RootGoalReview } from "./RootGoalReview";
 import { routeHref } from "./productRoutes";
 import { useResource } from "./useResource";
 
-function projectTaskStatus(task: ProjectTask): TaskDetailSnapshot["status"] {
-  if (task.hasOpenReview) return "awaiting-review";
-  if (task.status === "pending_delivery") return "pending-delivery";
-  if (task.status === "completed") return "done";
-  if (task.status === "failed" || task.status === "cancelled") return "failed";
-  return "running";
-}
+import { taskListStatus } from "./taskDetailProjection";
 
 export function ManualTask({
   project,
@@ -81,6 +75,8 @@ export function ManualTask({
         project={project}
         taskId={taskId}
         destination={destination}
+        openAgents={openAgents}
+        navigate={navigate}
         openOrganization={openOrganization}
         projectActivity={activity}
       />
@@ -91,7 +87,7 @@ export function ManualTask({
   const tasks = projectTasks.map((entry) => ({
     taskId: entry.id,
     title: entry.title,
-    status: projectTaskStatus(entry),
+    status: taskListStatus(entry),
   }));
   if (!tasks.some((entry) => entry.taskId === taskId)) tasks.unshift(snapshot);
   const pinned = /^(.*)\/v([1-9]\d*)$/.exec(version.workflowVersionId);

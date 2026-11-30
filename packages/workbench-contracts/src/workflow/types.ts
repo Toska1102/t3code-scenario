@@ -38,6 +38,7 @@ export interface WorkflowStepConfig {
   inputRefs: StepInputRef[];
   outputKey: string;
   outputLabel: string;
+  producesDeliverable?: boolean;
   tools: string;
   tokens: number;
   model: string;
@@ -162,6 +163,7 @@ export type WorkflowProblemCode =
   | "workflow.name.required"
   | "workflow.description.required"
   | "workflow.deliverable.required"
+  | "workflow.deliverable.producer"
   | "workflow.inputFields.invalid"
   | "workflow.inputFields.duplicateKey"
   | "workflow.steps.empty"

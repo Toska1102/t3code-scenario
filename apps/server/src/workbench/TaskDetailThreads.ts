@@ -127,7 +127,17 @@ const make = Effect.gen(function* () {
           rootTurnsByAttempt.set(attempt.id, (rootTurnsByAttempt.get(attempt.id) ?? 0) + 1);
         }
       }
-      const native = providerTurns.flatMap((turn) => {
+      const nativeTurns = new Map<
+        string,
+        {
+          providerThreadId: string;
+          actor: string;
+          running: boolean;
+          ordinal: number;
+          attempt: number;
+        }
+      >();
+      const native: TaskDetailSnapshot["activities"][number][] = providerTurns.flatMap((turn) => {
         if (seenTurns.has(turn.id)) ambiguousTurns.add(turn.id);
         seenTurns.add(turn.id);
         if (turn.promptDropped || turn.runAttemptId === null) return [];
@@ -148,6 +158,13 @@ const make = Effect.gen(function* () {
         if (!timestamp) return [];
         const actor =
           provider.driver === "pi" ? "Pi" : provider.driver === "codex" ? "Codex" : "Claude Code";
+        nativeTurns.set(turn.id, {
+          providerThreadId: provider.id,
+          actor,
+          running: turn.status === "running",
+          ordinal: turn.ordinal,
+          attempt: attempt.attemptOrdinal,
+        });
         const nativeThread = turn.nativeThreadRef;
         const pinnedSession = nativeThread?.nativeId ?? attempt.nativeThreadId;
         const pinnedTurn =
@@ -210,7 +227,7 @@ const make = Effect.gen(function* () {
           },
         ];
       });
-      if (externalTurns.size === 0 || Option.isNone(agentTrail)) {
+      if (!nativeTurns.size) {
         return { native, external: noAgentTrail };
       }
       const items = yield* threads
@@ -226,8 +243,44 @@ const make = Effect.gen(function* () {
         })
         .pipe(Effect.orElseSucceed(() => undefined));
       const calls: AgentTrailCall[] = [];
+      const toolActivity: TaskDetailSnapshot["activities"][number][] = [];
       for (const item of items?.turnItems ?? []) {
         if (item.providerTurnId === null || ambiguousTurns.has(item.providerTurnId)) continue;
+        const nativeTurn = nativeTurns.get(item.providerTurnId);
+        if (
+          !nativeTurn ||
+          item.threadId !== target.threadId ||
+          item.runId !== run.id ||
+          item.providerThreadId !== nativeTurn.providerThreadId ||
+          !item.startedAt
+        )
+          continue;
+        const active =
+          nativeTurn.running && (item.status === "running" || item.status === "waiting");
+        const action = {
+          command_execution: "运行命令",
+          file_change: "修改文件",
+          file_search: "搜索文件",
+          web_search: "网页搜索",
+          dynamic_tool: "工具调用",
+        }[
+          item.type as
+            | "command_execution"
+            | "file_change"
+            | "file_search"
+            | "web_search"
+            | "dynamic_tool"
+        ];
+        if (action)
+          toolActivity.push({
+            id: `t3-tool/${target.threadId}/${target.turnId}/${nativeTurn.attempt}/${nativeTurn.ordinal}/${item.ordinal}`,
+            kind: "step",
+            title: active ? `${action} · 等待返回` : action,
+            time: DateTime.formatIso(item.completedAt ?? item.startedAt),
+            actor: nativeTurn.actor,
+            stepId: target.stepId,
+            active,
+          });
         const binding = externalTurns.get(item.providerTurnId);
         if (
           !binding ||
@@ -252,13 +305,19 @@ const make = Effect.gen(function* () {
               : Math.min(binding.completedAt ?? Infinity, DateTime.toEpochMillis(item.completedAt)),
         });
       }
-      if (calls.length === 0) return { native, external: noAgentTrail };
-      const external = yield* agentTrail.value.read({
-        projectId: address.projectId,
-        worktreePath: projection.thread.worktreePath,
-        stepId: target.stepId,
-        calls,
-      });
+      native.push(
+        ...toolActivity.sort((left, right) => right.time.localeCompare(left.time)).slice(0, 8),
+      );
+      if (calls.length === 0 || Option.isNone(agentTrail))
+        return { native, external: noAgentTrail };
+      const external = yield* agentTrail.value
+        .read({
+          projectId: address.projectId,
+          worktreePath: projection.thread.worktreePath,
+          stepId: target.stepId,
+          calls,
+        })
+        .pipe(Effect.orElseSucceed(() => ({ status: "not_connected" as const, activities: [] })));
       return { native, external };
     }, Effect.mapError(failure)),
     history: Effect.fn("TaskDetailThreads.history")(function* (target, afterPosition = -1) {

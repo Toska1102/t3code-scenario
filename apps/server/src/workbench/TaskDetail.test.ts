@@ -308,7 +308,7 @@ it.effect("includes a distinct review gate and its dependencies in the selectabl
     yield* store.stepStarted("run-task", "review/editorial", "ask");
     const waiting = yield* detail.snapshot("project", "task");
     expect(waiting.graph.steps).toContainEqual(
-      expect.objectContaining({ id: "editorial", status: "running" }),
+      expect.objectContaining({ id: "editorial", status: "waiting-review" }),
     );
     expect(waiting.status).toBe("awaiting-review");
     expect(waiting.totalSteps).toBe(3);

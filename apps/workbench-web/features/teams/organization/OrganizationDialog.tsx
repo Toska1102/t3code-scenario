@@ -4,7 +4,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import { useCopy } from "../../../src/i18n/LanguageProvider";
 import type { Translate } from "../../../src/i18n/copy";
 import type { ConfigurationImpact } from "@t3tools/contracts/workbenchOrganization";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { parseImportedOrganization, serializeOrganizationForExport } from "./organizationImport.ts";
 import { organizationLayout } from "./organizationLayout.ts";
 import { rebaseOrganization } from "./rebaseOrganization.ts";
@@ -76,7 +76,6 @@ const COLORS = {
   muted: "rgb(154, 168, 188)",
   danger: "rgb(239, 67, 67)",
   link: "rgb(69, 96, 118)",
-  overlayAmber: "#dbae65",
 };
 
 const DEFAULT_TOOLS = ["读取文件", "写入文件", "执行命令", "网络检索"];
@@ -214,7 +213,6 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
     else onClose();
   }, [dirty, onClose]);
 
-  // 页内联动：选中节点与配置卡片之间的琥珀色虚线（画板标注色）。
   const dialogRef = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const element = dialogRef.current!;
@@ -225,54 +223,6 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
       if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus();
     };
   }, []);
-  const mainRef = useRef<HTMLElement>(null);
-  const canvasRef = useRef<HTMLDivElement>(null);
-  const selectedNodeRef = useRef<HTMLButtonElement>(null);
-  const formRef = useRef<HTMLElement>(null);
-  const linkRef = useRef<SVGPathElement>(null);
-  useLayoutEffect(() => {
-    const main = mainRef.current;
-    const canvas = canvasRef.current;
-    const node = selectedNodeRef.current;
-    const form = formRef.current;
-    const link = linkRef.current;
-    if (!main || !canvas || !node || !form || !link) return;
-
-    const positionLink = () => {
-      const base = main.getBoundingClientRect();
-      const canvasBox = canvas.getBoundingClientRect();
-      const nodeBox = node.getBoundingClientRect();
-      const formBox = form.getBoundingClientRect();
-      const nodeCenter = nodeBox.left + nodeBox.width / 2;
-      if (
-        nodeCenter < canvasBox.left ||
-        nodeCenter > canvasBox.right ||
-        nodeBox.bottom < canvasBox.top ||
-        nodeBox.top > canvasBox.bottom
-      ) {
-        link.removeAttribute("d");
-        return;
-      }
-      const x1 = nodeCenter - base.left;
-      const y1 = Math.min(nodeBox.bottom, canvasBox.bottom) - base.top;
-      const x2 = formBox.left - base.left + 24;
-      const y2 = formBox.top - base.top + 57;
-      const bend = (canvasBox.bottom + formBox.top) / 2 - base.top;
-      link.setAttribute("d", `M ${x1} ${y1} V ${bend} H ${x2} V ${y2} h 8`);
-    };
-    positionLink();
-    const observer =
-      typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(positionLink);
-    observer?.observe(main);
-    observer?.observe(canvas);
-    observer?.observe(node);
-    canvas.addEventListener("scroll", positionLink, { passive: true });
-    return () => {
-      observer?.disconnect();
-      canvas.removeEventListener("scroll", positionLink);
-    };
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- selection, graph and import changes move the endpoints
-  }, [selectedId, layout, zoom, importOpen]);
 
   const addNode = () => {
     const parent = selected ?? root;
@@ -666,7 +616,6 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
       </header>
 
       <main
-        ref={mainRef}
         className="organization-content"
         style={{
           width: "calc(100% - 64px)",
@@ -833,7 +782,6 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
 
           {/* 组织汇报关系图 */}
           <div
-            ref={canvasRef}
             data-role="canvas"
             aria-label={t("组织汇报关系图", "Organization reporting graph")}
             onPointerDown={(e) => {
@@ -976,7 +924,6 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
                 return (
                   <button
                     key={node.id}
-                    ref={isSelected ? selectedNodeRef : undefined}
                     type="button"
                     data-node-id={node.id}
                     aria-pressed={isSelected}
@@ -1137,7 +1084,6 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
 
         {/* 所选岗位配置 */}
         <section
-          ref={formRef}
           data-role="node-form"
           aria-label={t("所选岗位配置", "Selected role settings")}
           style={{
@@ -1190,19 +1136,6 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
             </p>
           )}
         </section>
-        {selected && (
-          <svg aria-hidden="true" className="organization-selection-link">
-            <path
-              ref={linkRef}
-              fill="none"
-              stroke={COLORS.overlayAmber}
-              strokeWidth="2.8"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeDasharray="7 6"
-            />
-          </svg>
-        )}
       </main>
 
       {/* 页脚 */}

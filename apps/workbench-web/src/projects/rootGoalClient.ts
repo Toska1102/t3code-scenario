@@ -4,10 +4,11 @@ import {
   WorkbenchGoalExecution,
   WorkbenchPinnedGoalPlan,
   type WorkbenchGoalMessage,
+  type TaskDetailSnapshot,
   type WorkbenchGoalStepActivity,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { readTaskHistory } from "../workbench/task-detail/httpAdapter";
+import { readTaskDetailSnapshot, readTaskHistory } from "../workbench/task-detail/httpAdapter";
 import type { ChatMessage } from "../workbench/task-detail/conversations";
 
 const isExecution = Schema.is(WorkbenchGoalExecution);
@@ -18,6 +19,7 @@ export interface RootGoalSnapshot {
   taskId: string;
   teamId?: string;
   goal: string;
+  detail?: TaskDetailSnapshot;
   execution?: typeof WorkbenchGoalExecution.Type;
   status: string;
   message: unknown;
@@ -137,6 +139,7 @@ export const rootGoalClient = {
       taskId: result.taskId,
       ...(typeof result.teamId === "string" && { teamId: result.teamId }),
       goal: result.goal,
+      ...(result.detail !== undefined && { detail: readTaskDetailSnapshot(result.detail, taskId) }),
       status: result.status,
       message: result.message,
       result: result.result,

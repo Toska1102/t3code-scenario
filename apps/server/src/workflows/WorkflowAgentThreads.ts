@@ -353,6 +353,20 @@ const make = Effect.gen(function* () {
         if (run.status !== "completed") {
           // Interrupted or cancelled is someone stopping it; the rest is the turn dying.
           const ending = run.status === "failed" ? ("failed" as const) : ("stopped" as const);
+          if (ending === "failed") {
+            const records = yield* threads
+              .getThreadRecords(threadId, ["turnItems"])
+              .pipe(Effect.orElseSucceed(() => null));
+            const validation = records?.turnItems.findLast(
+              (item) =>
+                item.runId === run.id &&
+                item.type === "error" &&
+                item.failure?.class === "validation_error",
+            );
+            if (validation?.type === "error" && validation.failure?.message) {
+              return { ending, detail: validation.failure.message, reply: "" };
+            }
+          }
           return { ending, detail: run.status, reply: "" };
         }
         const records = yield* threads

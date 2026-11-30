@@ -133,15 +133,13 @@ it("the normal project route loads durable activity, counts workflows once and r
   await userEvent.click(screen.getByRole("link", { name: /查看结果/ }));
   await expect.element(screen.getByText("Goal result destination")).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "返回项目" }));
-  await userEvent.click(screen.getByRole("link", { name: /#manual-a 招聘流程 执行中/ }));
+  await userEvent.click(screen.getByRole("link", { name: /招聘流程 执行中/ }));
   await expect.element(screen.getByRole("heading", { name: "Manual detail" })).toBeVisible();
   expect(screen.container.querySelector(".product-route-breadcrumb")?.textContent).toBe(
     "招聘项目 / 具体任务",
   );
   await userEvent.click(screen.getByRole("button", { name: "返回项目" }));
-  await expect
-    .element(screen.getByRole("link", { name: /#manual-a 招聘流程 执行中/ }))
-    .toHaveFocus();
+  await expect.element(screen.getByRole("link", { name: /招聘流程 执行中/ })).toHaveFocus();
   expect(
     transport.mock.calls.filter(([path]) => path === "/api/workbench/projects/project-a/activity"),
   ).toHaveLength(4);

@@ -1,4 +1,4 @@
-import { getByRole } from "@testing-library/dom";
+import { getAllByRole, getByRole } from "@testing-library/dom";
 import { act } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -154,7 +154,7 @@ it("mounts the real task detail with scoped reads, read-only history, pinned red
       />,
     );
     await vi.waitFor(() =>
-      expect(screen.container.querySelector("h1")?.textContent).toBe(task.title),
+      expect(screen.container.querySelector("h1")?.textContent).toBe("审核简历"),
     );
     const taskStatus = () => screen.container.querySelector(".task-title .task-status-badge");
     expect(taskStatus()?.textContent).toBe("已暂停 · 0 / 1 步完成");
@@ -179,7 +179,7 @@ it("mounts the real task detail with scoped reads, read-only history, pinned red
     const before = reads;
     status = "running";
     await resync();
-    await vi.waitFor(() => expect(taskStatus()?.textContent).toBe("进行中 · 0 / 1 步完成"));
+    await vi.waitFor(() => expect(taskStatus()?.textContent).toBe("执行中 · 0 / 1 步完成"));
     expect(reads).toBeGreaterThan(before);
     await vi.waitFor(() => expect(historyReads).toBeGreaterThan(1));
     expect(transport.mock.calls.some(([path]) => String(path).includes("afterPosition="))).toBe(
@@ -222,7 +222,7 @@ it("mounts the real task detail with scoped reads, read-only history, pinned red
       screen.container.querySelector<HTMLButtonElement>('[data-task-id="goal-other"]')!.click(),
     );
     await vi.waitFor(() => expect(screen.container.textContent).toContain("目标结果"));
-    const goalOrganization = getByRole(screen.container, "button", { name: "组织架构" });
+    const goalOrganization = getAllByRole(screen.container, "button", { name: "组织架构" })[0]!;
     await act(() => goalOrganization.click());
     await vi.waitFor(() =>
       expect(getByRole(screen.container, "textbox", { name: "团队名称" })).toHaveProperty(
@@ -235,11 +235,11 @@ it("mounts the real task detail with scoped reads, read-only history, pinned red
       const select = getByRole(screen.container, "combobox", {
         name: "项目任务",
       }) as HTMLSelectElement;
-      select.value = "#/projects/project-a/tasks/manual-2";
+      select.value = "manual-2";
       select.dispatchEvent(new Event("change", { bubbles: true }));
     });
     await vi.waitFor(() =>
-      expect(screen.container.querySelector("h1")?.textContent).toBe(task.title),
+      expect(screen.container.querySelector("h1")?.textContent).toBe("审核简历"),
     );
     expect(
       transport.mock.calls.some(([path]) => String(path).includes("/teams/team-b/organization")),

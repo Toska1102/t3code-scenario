@@ -92,7 +92,7 @@ export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: Pro
   const dialogTrigger = useRef<HTMLElement | null>(null);
   const openAgents = useCallback(() => {
     setDialog({ page: "agents", opener: document.activeElement });
-  }, []);
+  }, [setDialog]);
   useLayoutEffect(() => {
     if (dialog && "opener" in dialog && dialog.opener instanceof HTMLElement) {
       dialogTrigger.current = dialog.opener;
@@ -111,6 +111,7 @@ export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: Pro
       <RootGoalTask
         key={JSON.stringify([context.project.id, context.taskId])}
         {...context}
+        openAgents={openAgents}
         openOrganization={organization}
         loadProjectActivity={overrides.loadProjectActivity}
       />

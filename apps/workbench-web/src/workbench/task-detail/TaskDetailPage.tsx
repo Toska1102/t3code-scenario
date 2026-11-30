@@ -1,13 +1,14 @@
+import { taskDisplayTitle, taskHint } from "../../tasks/taskIdentity";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { TaskDetailHistoryCursor } from "@t3tools/contracts";
 import { useCopy } from "../../i18n/LanguageProvider";
 
-import type { ConversationScope } from "./domain";
+import type { ConversationScope, StepNode, TaskDetailSnapshot } from "./domain";
 import { conversationScopeKey, isRootConversation } from "./domain";
 import { createConversationStore } from "./conversations";
 import { initialTaskRuntime, reduceTaskRuntime, type TaskRuntimeState } from "./runtime";
 import type { TeamInfo, TaskDetailPorts, TaskSummary } from "./ports";
-import { ActivityRail } from "./ActivityRail";
+import { ActivityRail, StepExecutionActivity } from "./ActivityRail";
 import { ConversationPanel } from "./ConversationPanel";
 import { StepGraph } from "./StepGraph";
 import { cn } from "./cn";
@@ -19,10 +20,17 @@ export interface TaskDetailPageProps {
   readonly tasks: readonly TaskSummary[];
   readonly selectedTaskId: string;
   readonly onSelectTask: (taskId: string) => void;
-  readonly ports: TaskDetailPorts;
+  readonly ports?: TaskDetailPorts;
+  readonly goalSnapshot?: TaskDetailSnapshot | undefined;
+  readonly goalHeader?: ReactNode;
+  readonly renderGoalStepDetails?: (
+    step: StepNode,
+    close: () => void,
+    select: (id: string) => void,
+  ) => ReactNode;
   readonly agentAvailability?: string;
   readonly onBackToProject: () => void;
-  readonly onOpenAgentConnections: () => void;
+  readonly onOpenAgentConnections?: () => void;
   /** Review area owned by the review flow; rendered between the graph and conversations. */
   readonly reviewSlot?: ReactNode;
   /** Results area owned by the delivery flow; rendered next to the review slot. */
@@ -44,13 +52,14 @@ export interface TaskDetailPageProps {
   readonly redispatchHref?: string;
 }
 
-const shortTaskId = (title: string): string => /#\S+/.exec(title)?.[0] ?? "";
-
 const TASK_BADGE_STYLE: Record<TaskSummary["status"], string> = {
   done: "text-[#1cca5b]",
   "awaiting-review": "text-[#ffcf66]",
   "pending-delivery": "text-[#ffcf66]",
   paused: "text-[#ffcf66]",
+  planning: "text-cyan-300",
+  "awaiting-input": "text-[#ffcf66]",
+  cancelled: "text-[#9AA8BC]",
   running: "text-cyan-300",
   failed: "text-red-300",
 };
@@ -62,6 +71,9 @@ export function TaskDetailPage({
   selectedTaskId,
   onSelectTask,
   ports,
+  goalSnapshot,
+  goalHeader,
+  renderGoalStepDetails,
   agentAvailability,
   onBackToProject,
   onOpenAgentConnections,
@@ -85,8 +97,11 @@ export function TaskDetailPage({
 }: TaskDetailPageProps) {
   const t = useCopy();
   const statusLabels = {
-    running: t("进行中", "Running"),
+    running: t("执行中", "Running"),
     paused: t("已暂停", "Paused"),
+    planning: t("正在规划", "Planning"),
+    "awaiting-input": t("待补充信息", "Awaiting input"),
+    cancelled: t("已取消", "Cancelled"),
     "awaiting-review": t("待评审", "Awaiting review"),
     "pending-delivery": t("待保存正式结果", "Waiting to save formal results"),
     done: t("已完成", "Completed"),
@@ -96,7 +111,11 @@ export function TaskDetailPage({
     () => new Map([[selectedTaskId, initialTaskRuntime(selectedTaskId)]]),
   );
   const runtime = runtimes.get(selectedTaskId) ?? initialTaskRuntime(selectedTaskId);
-  const snapshot = runtime.snapshot;
+  const snapshot = goalSnapshot ?? runtime.snapshot;
+  const versionNumber =
+    snapshot?.planOrigin === "workflow"
+      ? /\/v(\d+)$/.exec(snapshot.workflowVersion)?.[1]
+      : undefined;
 
   // The store is a mutable cache outside React; storeVersion bumps force re-render.
   const store = useMemo(() => createConversationStore(), []);
@@ -108,6 +127,16 @@ export function TaskDetailPage({
     () => new Map(),
   );
   const selectedStepId = stepFocusByTask.get(selectedTaskId) ?? null;
+  const selectedStep = snapshot?.graph.steps.find((step) => step.id === selectedStepId);
+  const selectedEvidence = selectedStep ? snapshot?.stepAgentTrail?.[selectedStep.id] : undefined;
+  const focusedActivities =
+    snapshot?.activities.filter(
+      (item) =>
+        !selectedStep ||
+        (item.stepId === selectedStep.id &&
+          (item.attempt === undefined || item.attempt === selectedStep.attempt)),
+    ) ?? [];
+
   const [scopeByTask, setScopeByTask] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [historyFailure, setHistoryError] = useState<"load" | "paging" | { message: string }>();
   const historyError =
@@ -139,6 +168,8 @@ export function TaskDetailPage({
   );
 
   useEffect(() => {
+    if (!ports) return;
+    const { snapshot: snapshotPort, events } = ports;
     const selectedTaskId = snapshotRequest.taskId;
     let active = true;
     let loading = false;
@@ -152,7 +183,7 @@ export function TaskDetailPage({
         queued = false;
         updateRuntime(selectedTaskId, { type: "snapshot-loading" });
         try {
-          const next = await ports.snapshot.fetchSnapshot(selectedTaskId);
+          const next = await snapshotPort.fetchSnapshot(selectedTaskId);
           if (!active) return;
           updateRuntime(selectedTaskId, { type: "snapshot-loaded", snapshot: next });
           onSnapshot?.(next);
@@ -166,7 +197,7 @@ export function TaskDetailPage({
       }
       loading = false;
     }
-    const subscription = ports.events.subscribe(selectedTaskId, {
+    const subscription = events.subscribe(selectedTaskId, {
       onEvent: (event) => {
         if (event.type === "conversation-message") {
           store.append(event.scope, event.message);
@@ -194,14 +225,14 @@ export function TaskDetailPage({
     ? (scopeByTask.get(selectedTaskId) ??
       (snapshot.conversations[0] ? conversationScopeKey(snapshot.conversations[0].scope) : ""))
     : "";
-  const activeScope = useMemo(() => {
-    if (!snapshot || !activeScopeKey) return null;
-    return (
-      snapshot.conversations.find((c) => conversationScopeKey(c.scope) === activeScopeKey)?.scope ??
-      snapshot.conversations[0]?.scope ??
-      null
-    );
-  }, [snapshot, activeScopeKey]);
+  const activeScope =
+    snapshot && activeScopeKey
+      ? (snapshot.conversations.find(
+          (entry) => conversationScopeKey(entry.scope) === activeScopeKey,
+        )?.scope ??
+        snapshot.conversations[0]?.scope ??
+        null)
+      : null;
   const showRoot = Boolean(rootConversation && activeScope && isRootConversation(activeScope));
   const historyRequest = useMemo(
     () => ({
@@ -218,7 +249,7 @@ export function TaskDetailPage({
 
   useEffect(() => {
     const activeScope = historyRequest.scope;
-    if (!activeScope) return;
+    if (!activeScope || !ports) return;
     let active = true;
     const controller = new AbortController();
     const page = ports.conversations.readHistoryPage
@@ -246,7 +277,7 @@ export function TaskDetailPage({
 
   const handleSend = useCallback(
     (scope: ConversationScope, text: string) => {
-      if (readOnly || !store.canSend(scope, text)) return;
+      if (!ports || readOnly || !store.canSend(scope, text)) return;
       sendSeq.current += 1;
       const messageId = `local-${sendSeq.current}`;
       store.setSending(scope, true);
@@ -272,7 +303,7 @@ export function TaskDetailPage({
 
   const handleRetrySend = useCallback(
     (scope: ConversationScope, messageId: string, text: string) => {
-      if (readOnly || !store.canSend(scope, text)) return;
+      if (!ports || readOnly || !store.canSend(scope, text)) return;
       store.setSending(scope, true);
       store.setStatus(scope, messageId, "pending");
       bumpStore();
@@ -306,10 +337,7 @@ export function TaskDetailPage({
     [onSelectTask],
   );
 
-  const stepIds = useMemo(
-    () => new Set(snapshot?.graph.steps.map((step) => step.id) ?? []),
-    [snapshot],
-  );
+  const stepIds = new Set(snapshot?.graph.steps.map((step) => step.id) ?? []);
 
   return (
     <div
@@ -425,6 +453,7 @@ export function TaskDetailPage({
                   <li key={task.taskId}>
                     <button
                       type="button"
+                      {...taskHint(task.taskId)}
                       data-task-id={task.taskId}
                       aria-current={selected ? "true" : undefined}
                       onClick={() => selectTask(task.taskId)}
@@ -436,10 +465,9 @@ export function TaskDetailPage({
                       )}
                     >
                       <span className="min-w-0">
-                        <span className="block text-sm font-medium">{task.title}</span>
-                        {!shortTaskId(task.title) && (
-                          <span className="mt-1 block text-xs text-[#9AA8BC]">#{task.taskId}</span>
-                        )}
+                        <span className="block text-sm font-medium">
+                          {taskDisplayTitle(task.title, task.taskId, t("任务", "Task"))}
+                        </span>
                       </span>
                       <span className={cn("task-status-badge", TASK_BADGE_STYLE[task.status])}>
                         {statusLabels[task.status]}
@@ -452,7 +480,10 @@ export function TaskDetailPage({
           </section>
         </aside>
         <main className="task-main min-h-0 min-w-0 flex-1 overflow-y-auto">
-          <label className="task-mobile-picker flex items-center gap-2 py-2 text-sm lg:hidden">
+          <label
+            {...taskHint(selectedTaskId)}
+            className="task-mobile-picker flex items-center gap-2 py-2 text-sm lg:hidden"
+          >
             <span className="shrink-0">{t("项目任务", "Project tasks")}</span>
             <select
               aria-label={t("项目任务", "Project tasks")}
@@ -461,7 +492,7 @@ export function TaskDetailPage({
             >
               {tasks.map((task) => (
                 <option key={task.taskId} value={task.taskId}>
-                  {task.title} {shortTaskId(task.title) ? "" : `#${task.taskId}`}
+                  {taskDisplayTitle(task.title, task.taskId, t("任务", "Task"))}
                 </option>
               ))}
             </select>
@@ -491,14 +522,23 @@ export function TaskDetailPage({
           )}
           <div className="task-toolbar flex flex-wrap items-center justify-between gap-3 border-b border-[#2A384B] py-4">
             <h2 className="border-b-2 border-cyan-300 pb-4 text-sm font-medium text-cyan-300">
-              {t("运行进度", "Run progress")} · AgentTrail
+              {t("运行进度", "Run progress")}
             </h2>
             <div className="flex flex-wrap items-center gap-3">
               {snapshot ? (
                 <span className="rounded-full border border-[#2A384B] px-3 py-1.5 text-xs text-[#9AA8BC]">
-                  {t("执行流程", "Execution workflow")} · {snapshot.workflowVersion}
+                  {snapshot.planOrigin === "goal"
+                    ? t("根节点生成的计划", "Plan generated by the root agent")
+                    : t("已固定的工作流版本", "Pinned workflow version")}
+                  {versionNumber && ` · v${versionNumber}`}
                 </span>
               ) : null}
+              {!showNavigation && (
+                <button type="button" onClick={onBackToProject}>
+                  {t("返回项目", "Back to project")}
+                </button>
+              )}
+              {goalHeader}
               {workflowHref ? (
                 <a
                   href={workflowHref}
@@ -506,7 +546,7 @@ export function TaskDetailPage({
                 >
                   {t("查看流程", "View workflow")}
                 </a>
-              ) : (
+              ) : onViewWorkflow ? (
                 <button
                   type="button"
                   onClick={onViewWorkflow}
@@ -515,7 +555,7 @@ export function TaskDetailPage({
                 >
                   {t("查看流程", "View workflow")}
                 </button>
-              )}
+              ) : null}
               {redispatchHref ? (
                 <a
                   href={redispatchHref}
@@ -523,7 +563,7 @@ export function TaskDetailPage({
                 >
                   {t("用此流程再派一单", "Dispatch using this workflow")}
                 </a>
-              ) : (
+              ) : onRedispatch ? (
                 <button
                   type="button"
                   onClick={onRedispatch}
@@ -532,7 +572,7 @@ export function TaskDetailPage({
                 >
                   {t("用此流程再派一单", "Dispatch using this workflow")}
                 </button>
-              )}
+              ) : null}
             </div>
           </div>
           {runtime.phase === "failed" ? (
@@ -554,7 +594,9 @@ export function TaskDetailPage({
           {snapshot ? (
             <div className="task-run-view flex flex-col">
               <div className="task-title flex items-center justify-between py-4">
-                <h1 className="text-lg font-semibold">{snapshot.title}</h1>
+                <h1 tabIndex={0} {...taskHint(snapshot.taskId)} className="text-lg font-semibold">
+                  {taskDisplayTitle(snapshot.title, snapshot.taskId, t("任务", "Task"))}
+                </h1>
                 {(resultsHref || (reviewHref && snapshot.status === "awaiting-review")) && (
                   <div className="task-destination-links flex flex-wrap gap-x-4">
                     {reviewHref && snapshot.status === "awaiting-review" && (
@@ -564,16 +606,29 @@ export function TaskDetailPage({
                   </div>
                 )}
                 <span className={cn("task-status-badge", TASK_BADGE_STYLE[snapshot.status])}>
-                  {statusLabels[snapshot.status]} ·{" "}
+                  <span role="status" aria-label={t("任务状态", "Task status")}>
+                    {statusLabels[snapshot.status]}
+                  </span>{" "}
+                  ·{" "}
                   {t("{completed} / {total} 步完成", "{completed} / {total} steps completed", {
                     completed: snapshot.completedSteps,
                     total: snapshot.totalSteps,
                   })}
                 </span>
               </div>
+              {snapshot.deliverable && (
+                <p className="text-sm text-[#9AA8BC]">
+                  {t("计划交付物 · {name}", "Planned deliverable · {name}", {
+                    name: snapshot.deliverable,
+                  })}
+                </p>
+              )}
               <div className="flex min-h-0 flex-1 flex-col">
                 <div className="task-conversation-column flex min-w-0 flex-1 flex-col">
-                  <div className="task-progress-panel">
+                  <section
+                    className="task-progress-panel"
+                    aria-label={t("子任务进度（只读）", "Subtask progress (read-only)")}
+                  >
                     <div className="task-step-canvas">
                       <p className="pb-2 text-xs text-[#9AA8BC]">
                         {t("本次任务步骤", "Task steps")}
@@ -584,20 +639,50 @@ export function TaskDetailPage({
                         onSelectStep={(stepId) => focusStep(selectedTaskId, stepId)}
                       />
                     </div>
-                    <ActivityRail
-                      feedTitle={t("{task} 运行活动", "{task} run activity", {
-                        task: shortTaskId(snapshot.title),
-                      })}
-                      activities={snapshot.activities}
-                      agentTrail={snapshot.agentTrail}
-                      stepIds={stepIds}
-                      focusedStepId={selectedStepId}
-                      onJumpToStep={(stepId) => focusStep(selectedTaskId, stepId)}
-                      onClearStepFocus={() => focusStep(selectedTaskId, null)}
-                      onRetryAgentTrail={() => setSnapshotAttempt((attempt) => attempt + 1)}
-                    />
-                  </div>
-                  {selectedStepId ? (
+                    {!renderGoalStepDetails && (
+                      <ActivityRail
+                        feedTitle={t("{task} 运行活动", "{task} run activity", {
+                          task: taskDisplayTitle(
+                            snapshot.title,
+                            snapshot.taskId,
+                            t("任务", "Task"),
+                          ),
+                        })}
+                        activities={focusedActivities}
+                        agentTrail={selectedEvidence?.status ?? snapshot.agentTrail}
+                        stepIds={stepIds}
+                        focusedStepId={selectedStepId}
+                        onJumpToStep={(stepId) => focusStep(selectedTaskId, stepId)}
+                        onClearStepFocus={() => focusStep(selectedTaskId, null)}
+                        onRetryAgentTrail={() => setSnapshotAttempt((attempt) => attempt + 1)}
+                      />
+                    )}
+                  </section>
+                  {renderGoalStepDetails && selectedStep
+                    ? renderGoalStepDetails(
+                        selectedStep,
+                        () => focusStep(selectedTaskId, null),
+                        (id) => focusStep(selectedTaskId, id),
+                      )
+                    : selectedStep && <StepExecutionActivity activities={focusedActivities} />}
+                  {selectedStep?.kind === "humanReview" && (
+                    <p className="py-2 text-sm text-[#C4D2DF]">
+                      {t(
+                        "此关口由指定评审人作出决定。",
+                        "The assigned reviewer makes the decision at this gate.",
+                      )}
+                      {reviewHref && (
+                        <a className="ml-2 underline" href={reviewHref}>
+                          {t("查看评审", "View reviews")}
+                        </a>
+                      )}
+                    </p>
+                  )}
+                  {!renderGoalStepDetails &&
+                  selectedStepId &&
+                  snapshot.conversations.some(
+                    (c) => c.scope.kind === "step-thread" && c.scope.stepId === selectedStepId,
+                  ) ? (
                     <div className="flex items-center gap-3 pt-3">
                       <span className="text-xs text-[#9AA8BC]">
                         {t("已选中步骤", "Selected step")}
@@ -633,110 +718,121 @@ export function TaskDetailPage({
                       </button>
                     </div>
                   ) : null}
-                  <ConversationPanel
-                    rootConversation={showRoot ? rootConversation : undefined}
-                    readOnly={readOnly}
-                    conversations={snapshot.conversations}
-                    activeScopeKey={activeScopeKey}
-                    onScopeChange={(scope) => {
-                      setScopeByTask((prev) =>
-                        new Map(prev).set(scope.taskId, conversationScopeKey(scope)),
-                      );
-                      bumpStore();
-                    }}
-                    store={store}
-                    composerPlaceholder={t(
-                      "询问或补充 {task} 的任务材料...",
-                      "Ask about or add materials for {task}…",
-                      { task: shortTaskId(snapshot.title) },
-                    )}
-                    onDraftChange={bumpStore}
-                    onSend={handleSend}
-                    onRetry={handleRetrySend}
-                    historyControls={
-                      !showRoot && (
-                        <>
-                          {historyError && (
-                            <div role="alert">
-                              {historyError}
-                              <button
-                                type="button"
-                                onClick={() => setHistoryAttempt((value) => value + 1)}
+                  {renderGoalStepDetails ? (
+                    rootConversation
+                  ) : (
+                    <ConversationPanel
+                      rootConversation={showRoot ? rootConversation : undefined}
+                      readOnly={readOnly}
+                      conversations={snapshot.conversations}
+                      activeScopeKey={activeScopeKey}
+                      onScopeChange={(scope) => {
+                        setScopeByTask((prev) =>
+                          new Map(prev).set(scope.taskId, conversationScopeKey(scope)),
+                        );
+                        bumpStore();
+                      }}
+                      store={store}
+                      composerPlaceholder={t(
+                        "询问或补充 {task} 的任务材料...",
+                        "Ask about or add materials for {task}…",
+                        {
+                          task: taskDisplayTitle(
+                            snapshot.title,
+                            snapshot.taskId,
+                            t("任务", "Task"),
+                          ),
+                        },
+                      )}
+                      onDraftChange={bumpStore}
+                      onSend={handleSend}
+                      onRetry={handleRetrySend}
+                      historyControls={
+                        !showRoot && (
+                          <>
+                            {historyError && (
+                              <div role="alert">
+                                {historyError}
+                                <button
+                                  type="button"
+                                  onClick={() => setHistoryAttempt((value) => value + 1)}
+                                >
+                                  {t("重新读取会话", "Reload conversation")}
+                                </button>
+                              </div>
+                            )}
+                            {ports?.conversations.readHistoryPage && (
+                              <nav
+                                aria-label={t("会话分页", "Conversation pages")}
+                                className="flex items-center gap-3 py-2"
                               >
-                                {t("重新读取会话", "Reload conversation")}
-                              </button>
-                            </div>
-                          )}
-                          {ports.conversations.readHistoryPage && (
-                            <nav
-                              aria-label={t("会话分页", "Conversation pages")}
-                              className="flex items-center gap-3 py-2"
-                            >
-                              <button
-                                type="button"
-                                className="rounded-lg border border-[#2A384B] px-3 py-1 text-xs hover:bg-[#16233A] disabled:opacity-50"
-                                disabled={
-                                  historyPages?.scopeKey !== activeScopeKey ||
-                                  historyPages.cursors.length < 2
-                                }
-                                onClick={() =>
-                                  setHistoryPages(
-                                    (current) =>
-                                      current && {
-                                        ...current,
-                                        cursors: current.cursors.slice(0, -1),
-                                      },
-                                  )
-                                }
-                              >
-                                {t("较早记录", "Earlier messages")}
-                              </button>
-                              <span>
-                                {t("第 {page} 页", "Page {page}", {
-                                  page:
-                                    historyPages?.scopeKey === activeScopeKey
-                                      ? historyPages.cursors.length
-                                      : 1,
-                                })}
-                              </span>
-                              <button
-                                type="button"
-                                className="rounded-lg border border-[#2A384B] px-3 py-1 text-xs hover:bg-[#16233A] disabled:opacity-50"
-                                disabled={
-                                  historyPage?.request !== historyRequest || !historyPage.nextCursor
-                                }
-                                onClick={() => {
-                                  const next =
-                                    historyPage?.request === historyRequest
-                                      ? historyPage.nextCursor
-                                      : null;
-                                  if (!next) return;
-                                  const cursors =
-                                    historyPages?.scopeKey === activeScopeKey
-                                      ? historyPages.cursors
-                                      : [undefined];
-                                  if (
-                                    cursors.some(
-                                      (cursor) => JSON.stringify(cursor) === JSON.stringify(next),
-                                    )
-                                  ) {
-                                    setHistoryError("paging");
-                                    return;
+                                <button
+                                  type="button"
+                                  className="rounded-lg border border-[#2A384B] px-3 py-1 text-xs hover:bg-[#16233A] disabled:opacity-50"
+                                  disabled={
+                                    historyPages?.scopeKey !== activeScopeKey ||
+                                    historyPages.cursors.length < 2
                                   }
-                                  setHistoryPages({
-                                    scopeKey: activeScopeKey,
-                                    cursors: [...cursors, next],
-                                  });
-                                }}
-                              >
-                                {t("后续记录", "Newer messages")}
-                              </button>
-                            </nav>
-                          )}
-                        </>
-                      )
-                    }
-                  />
+                                  onClick={() =>
+                                    setHistoryPages(
+                                      (current) =>
+                                        current && {
+                                          ...current,
+                                          cursors: current.cursors.slice(0, -1),
+                                        },
+                                    )
+                                  }
+                                >
+                                  {t("较早记录", "Earlier messages")}
+                                </button>
+                                <span>
+                                  {t("第 {page} 页", "Page {page}", {
+                                    page:
+                                      historyPages?.scopeKey === activeScopeKey
+                                        ? historyPages.cursors.length
+                                        : 1,
+                                  })}
+                                </span>
+                                <button
+                                  type="button"
+                                  className="rounded-lg border border-[#2A384B] px-3 py-1 text-xs hover:bg-[#16233A] disabled:opacity-50"
+                                  disabled={
+                                    historyPage?.request !== historyRequest ||
+                                    !historyPage.nextCursor
+                                  }
+                                  onClick={() => {
+                                    const next =
+                                      historyPage?.request === historyRequest
+                                        ? historyPage.nextCursor
+                                        : null;
+                                    if (!next) return;
+                                    const cursors =
+                                      historyPages?.scopeKey === activeScopeKey
+                                        ? historyPages.cursors
+                                        : [undefined];
+                                    if (
+                                      cursors.some(
+                                        (cursor) => JSON.stringify(cursor) === JSON.stringify(next),
+                                      )
+                                    ) {
+                                      setHistoryError("paging");
+                                      return;
+                                    }
+                                    setHistoryPages({
+                                      scopeKey: activeScopeKey,
+                                      cursors: [...cursors, next],
+                                    });
+                                  }}
+                                >
+                                  {t("后续记录", "Newer messages")}
+                                </button>
+                              </nav>
+                            )}
+                          </>
+                        )
+                      }
+                    />
+                  )}
                 </div>
               </div>
             </div>

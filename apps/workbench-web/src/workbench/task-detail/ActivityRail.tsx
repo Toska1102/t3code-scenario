@@ -17,6 +17,7 @@ export function ActivityRail({
   onClearStepFocus,
   onRetryAgentTrail,
   retrying = false,
+  retryFeedback,
 }: {
   feedTitle: string;
   activities: readonly ActivityItem[];
@@ -28,6 +29,7 @@ export function ActivityRail({
   onClearStepFocus: () => void;
   onRetryAgentTrail: () => void;
   retrying?: boolean;
+  retryFeedback?: string | undefined;
 }) {
   const t = useCopy();
   const reasons = {
@@ -92,6 +94,9 @@ export function ActivityRail({
           </button>
         </div>
       ) : null}
+      <div role="status" aria-live="polite">
+        {retryFeedback && <p className="mx-5 mt-2 text-sm text-[#C4D2DF]">{retryFeedback}</p>}
+      </div>
       <ol className="m-0 mt-2 shrink-0 list-none px-5 pb-5">
         {focusedActivities.length === 0 ? (
           <li className="pt-2 text-xs text-[#9AA8BC]">
@@ -141,7 +146,10 @@ export function ActivityRail({
                   </span>
                 )}
                 <p className="mt-0.5 text-xs text-[#9AA8BC]">
-                  {activity.time} · {activity.actor}
+                  {activity.time} · {activity.kind === "agenttrail" ? "AgentTrail" : "T3"} ·{" "}
+                  {activity.actor}
+                  {activity.attempt !== undefined &&
+                    ` · ${t("第 {attempt} 次尝试", "Attempt {attempt}", { attempt: activity.attempt })}`}
                 </p>
               </div>
             </li>
@@ -149,5 +157,29 @@ export function ActivityRail({
         })}
       </ol>
     </aside>
+  );
+}
+
+export function StepExecutionActivity({ activities }: { activities: readonly ActivityItem[] }) {
+  const t = useCopy();
+  const native = activities.filter((item) => item.kind === "step");
+  const latest = native.reduce<ActivityItem | undefined>(
+    (latest, item) => (!latest || item.time > latest.time ? item : latest),
+    undefined,
+  );
+  const active = native.filter((item) => item.active);
+  if (!latest) return null;
+  return (
+    <div className="space-y-1 px-4 py-3 text-sm text-[#C4D2DF]">
+      {active.map((item) => (
+        <p key={item.id}>
+          {item.title} · <time dateTime={item.time}>{item.time}</time>
+        </p>
+      ))}
+      <p>
+        {t("最近 T3 活动", "Latest T3 activity")} · {latest.title} ·{" "}
+        <time dateTime={latest.time}>{latest.time}</time>
+      </p>
+    </div>
   );
 }

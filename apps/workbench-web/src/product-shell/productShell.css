@@ -401,6 +401,10 @@
   color: #f3f4f7;
   font: inherit;
 }
+.product-modal.original-plan-modal {
+  width: 1280px;
+  font-size: 15px;
+}
 .product-modal::backdrop {
   background: #04080eaa;
 }

@@ -300,6 +300,7 @@ it.live(
                   inputRefs: [{ kind: "dispatch" as const, fieldKey: "position" }],
                   outputKey: "report",
                   outputLabel: "Report",
+                  producesDeliverable: true,
                   tools: "read",
                   tokens: 4000,
                   model: "raw-model-id",

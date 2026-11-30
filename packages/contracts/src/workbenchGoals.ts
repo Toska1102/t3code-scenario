@@ -33,6 +33,9 @@ export const WorkbenchGoalMaterialIds = Schema.Array(
 const materialIds = Schema.optional(WorkbenchGoalMaterialIds);
 export const SubmitWorkbenchGoal = Schema.Struct({ goal: text, requestId, materialIds });
 export const SendWorkbenchGoalMessage = Schema.Struct({ text, requestId, materialIds });
+const goalReviewRuleIds = Schema.optional(
+  Schema.Array(Schema.String).check(Schema.isMaxLength(32)),
+);
 export const WorkbenchGoalPlan = Schema.Struct({
   message: text,
   needsInput: Schema.Boolean,
@@ -44,6 +47,7 @@ export const WorkbenchGoalPlan = Schema.Struct({
       dependsOn: Schema.Array(Schema.String),
       expectedOutput: text,
       taskType: Schema.String,
+      reviewRuleIds: goalReviewRuleIds,
     }),
   ).check(Schema.isMaxLength(64)),
 });
@@ -109,6 +113,7 @@ export const WorkbenchGoalSnapshot = Schema.Struct({
       dependsOn: Schema.Array(Schema.String),
       expectedOutput: Schema.String,
       taskType: Schema.String,
+      reviewRuleIds: goalReviewRuleIds,
       status: Schema.Literals([
         "pending",
         "running",
@@ -128,3 +133,4 @@ export const WorkbenchGoalSnapshot = Schema.Struct({
   ),
 });
 export type WorkbenchGoalSnapshot = typeof WorkbenchGoalSnapshot.Type;
+export type WorkbenchGoalDetail = WorkbenchGoalSnapshot & { readonly detail?: TaskDetailSnapshot };

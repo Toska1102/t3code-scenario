@@ -36,6 +36,12 @@ export function createAssistantGenerator(): WorkflowGenerator {
         });
         previousId = id;
       }
+      const producer = steps.at(-1);
+      if (producer) {
+        const config = producer.config as WorkflowStepConfig;
+        config.producesDeliverable = true;
+        config.outputLabel = draft.deliverable;
+      }
       for (const rule of coverage.appliedReviewRules.length
         ? coverage.appliedReviewRules
         : applicableReviewRules(teamGraph, draft.name)) {

@@ -89,6 +89,7 @@ export async function verifyManualDispatch({
                 inputRefs: [{ kind: "dispatch", fieldKey: "reference" }],
                 outputKey: "receipt",
                 outputLabel: "编号回执",
+                producesDeliverable: true,
                 tools: "",
                 tokens: Number.MAX_SAFE_INTEGER,
                 model,

@@ -5,7 +5,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import type {
-  WorkbenchGoalSnapshot,
+  WorkbenchGoalDetail,
   WorkbenchPinnedGoalPlan,
   SubmitWorkbenchGoal,
   SendWorkbenchGoalMessage,
@@ -26,7 +26,7 @@ export class WorkbenchGoals extends Context.Service<
     readonly get: (
       projectId: string,
       taskId: string,
-    ) => Effect.Effect<WorkbenchGoalSnapshot, GoalError>;
+    ) => Effect.Effect<WorkbenchGoalDetail, GoalError>;
     readonly pinnedPlan: (
       projectId: string,
       taskId: string,

@@ -170,8 +170,25 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
 
   const invalidFieldKeys = new WeakMap<WorkflowDraft["inputFields"][number], string>();
   let blockedConnection: (DependencyEdge & { steps: WorkflowDraft["steps"] }) | undefined;
+  let composing = false;
+  let renderAfterComposition: number | undefined;
+  const onCompositionStart = () => {
+    composing = true;
+  };
+  const onCompositionEnd = () => {
+    composing = false;
+    // Browsers can send the committed input after compositionend. Keep its target attached.
+    if (renderAfterComposition === undefined) {
+      renderAfterComposition = requestAnimationFrame(() => {
+        renderAfterComposition = undefined;
+        render();
+      });
+    }
+  };
+  container.addEventListener("compositionstart", onCompositionStart);
+  container.addEventListener("compositionend", onCompositionEnd);
   const render = (): void => {
-    if (destroyed) return;
+    if (destroyed || composing || renderAfterComposition !== undefined) return;
     if (blockedConnection?.steps !== controller.getState().draft.steps)
       blockedConnection = undefined;
     const controls = Array.from(
@@ -226,6 +243,9 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
       destroyed = true;
       gesture?.abort();
       unsubscribe();
+      container.removeEventListener("compositionstart", onCompositionStart);
+      container.removeEventListener("compositionend", onCompositionEnd);
+      if (renderAfterComposition !== undefined) cancelAnimationFrame(renderAfterComposition);
       document.removeEventListener("keydown", onKeyDown);
       container.replaceChildren();
     },
@@ -1039,6 +1059,15 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
       controller.updateStepConfig(step.id, { outputLabel: outputLabel.value }),
     );
     outputs.append(labeled(t("输出", "Output"), outputLabel));
+    if (step.mode === "execution") {
+      const producer = el("input");
+      producer.type = "checkbox";
+      producer.checked = step.config.producesDeliverable === true;
+      producer.addEventListener("change", () =>
+        controller.updateStepConfig(step.id, { producesDeliverable: producer.checked }),
+      );
+      outputs.append(labeled(t("产出正式交付物", "Produces the final deliverable"), producer));
+    }
     const outputKey = el("input");
     outputKey.value = step.config.outputKey;
     outputKey.placeholder = t("输出标识（必填）", "Output ID (required)");
@@ -1151,6 +1180,7 @@ export function mountWorkflowEditor(options: WorkflowEditorMountOptions): Workfl
       case "workflow.description.required":
         return t("请填写这件事通常怎么做。", "Describe how the work is usually done.");
       case "workflow.deliverable.required":
+      case "workflow.deliverable.producer":
         return t("请填写交付物。", "Enter a deliverable.");
       case "workflow.inputFields.invalid":
         return target.kind === "workflow"

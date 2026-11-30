@@ -208,6 +208,7 @@ const harness = Effect.fnUntraced(function* (
           inputRefs: [{ kind: "dispatch" as const, fieldKey: "position" }],
           outputKey: "report",
           outputLabel: "Report",
+          producesDeliverable: true,
           tools: options.policy
             ? (options.policy.tools?.join(", ") ?? "")
             : options.constrained
@@ -234,6 +235,7 @@ const harness = Effect.fnUntraced(function* (
           ...structuredClone(template.config),
           prompt: "Draft evidence",
           outputKey: "draft",
+          producesDeliverable: false,
         },
       },
       {
@@ -244,6 +246,7 @@ const harness = Effect.fnUntraced(function* (
           ...structuredClone(template.config),
           prompt: "Independent evidence",
           outputKey: "independent",
+          producesDeliverable: false,
         },
       },
       {
@@ -272,6 +275,7 @@ const harness = Effect.fnUntraced(function* (
           ...structuredClone(template.config),
           inputRefs: [{ kind: "step", stepId: "final" }],
           outputKey: "approved",
+          producesDeliverable: false,
         },
       },
     ];
@@ -679,6 +683,7 @@ it.live(
           input,
           runId: result.runId,
         });
+        expect(task.snapshot.deliverableStepId).toBe("review");
         expect(task.snapshot.steps[0]).toMatchObject({
           agentInstanceId: "fixture-agent",
           model: "fixture-model",
@@ -693,6 +698,9 @@ it.live(
         expect((yield* server.store.get(result.taskId)).status).toBe("completed");
         expect(yield* server.store.result(result.taskId)).toMatchObject({ taskId: result.taskId });
         expect([...server.prompts.values()].join("\n")).toContain("Pinned review instructions");
+        expect([...server.prompts.values()].join("\n")).toContain(
+          "Produce the formal deliverable: Candidate report",
+        );
         expect([...server.prompts.values()].join("\n")).not.toContain(
           "Never run unconfirmed instructions",
         );
@@ -948,6 +956,7 @@ it.live(
             ...execution.config,
             inputRefs: [{ kind: "step", stepId: execution.id }],
             outputKey: "approval",
+            producesDeliverable: false,
           },
         });
         expect(

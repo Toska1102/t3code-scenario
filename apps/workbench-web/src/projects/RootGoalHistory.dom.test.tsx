@@ -107,7 +107,7 @@ it("keeps the production task's step inspection read-only and independently reco
   });
   await using screen = await renderDom(<ProductApp />);
   await vi.waitFor(() =>
-    expect(getByRole(screen.container, "heading", { name: "任务详情 · 研究项目" })).toBeTruthy(),
+    expect(getByRole(screen.container, "heading", { name: "原始目标" })).toBeTruthy(),
   );
   await act(() => getByRole(screen.container, "button", { name: "查看子任务 1" }).click());
   const detail = getByRole(screen.container, "region", { name: "子任务 1 · 第 2 次尝试" });
@@ -122,6 +122,7 @@ it("keeps the production task's step inspection read-only and independently reco
     expect(getByRole(detail, "button", { name: "研究运行记录" })).toBeTruthy(),
   );
   expect(historyReads).toBe(initialHistoryReads);
+  expect(getByText(detail, /第 1 次重试完成/)).toBeTruthy();
   expect(activityAttempts).toBe(2);
   expect(getByText(detail, "历史核实过程")).toBeTruthy();
   await act(() => getByRole(detail, "button", { name: "刷新内部线程记录" }).click());

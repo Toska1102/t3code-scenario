@@ -52,6 +52,7 @@ function step(overrides: Partial<WorkflowStep> = {}): WorkflowStep {
       inputRefs: [],
       outputKey: "标准",
       outputLabel: "岗位标准",
+      producesDeliverable: (overrides.id ?? "s1") === "s1" && overrides.mode !== "humanReview",
       tools: "读取文件",
       tokens: 6000,
       model: "Claude Sonnet",
@@ -174,15 +175,22 @@ describe("confirm validation", () => {
 
   it("requires a human binding for 人工必审 steps", () => {
     const problems = confirmProblems(draft({}, [step({ mode: "humanReview" })]), graph);
-    expect(problems.map((problem) => problem.code)).toEqual(["step.review.needsHuman"]);
+    expect(problems.map((problem) => problem.code)).toEqual([
+      "workflow.deliverable.producer",
+      "step.review.needsHuman",
+    ]);
     expect(
       confirmProblems(
         draft({}, [
-          step({ ownerId: "hr", mode: "humanReview", config: { ...step().config, tokens: 3000 } }),
+          step({
+            ownerId: "hr",
+            mode: "humanReview",
+            config: { ...step().config, tokens: 3000, producesDeliverable: false },
+          }),
         ]),
         graph,
       ),
-    ).toEqual([]);
+    ).toEqual([expect.objectContaining({ code: "workflow.deliverable.producer" })]);
     for (const binding of [
       { kind: "human", personName: " " } as const,
       { kind: "human", personName: "", personId: "reviewer-id" } as const,
@@ -197,7 +205,11 @@ describe("confirm validation", () => {
         confirmProblems(draft({}, [step({ mode: "humanReview" })]), current).map(
           (problem) => problem.code,
         ),
-      ).toEqual(binding.personId ? [] : ["step.review.needsHuman"]);
+      ).toEqual(
+        binding.personId
+          ? ["workflow.deliverable.producer"]
+          : ["workflow.deliverable.producer", "step.review.needsHuman"],
+      );
     }
   });
 
@@ -234,7 +246,11 @@ describe("confirm validation", () => {
     };
     expect(
       confirmProblems(draft({}, [step({ mode })]), current).map((problem) => problem.code),
-    ).toEqual(["step.owner.notRole"]);
+    ).toEqual(
+      mode === "humanReview"
+        ? ["workflow.deliverable.producer", "step.owner.notRole"]
+        : ["step.owner.notRole"],
+    );
   });
 
   it("narrows tools, model and the positive token hard limit to the org node", () => {
@@ -266,6 +282,7 @@ describe("confirm validation", () => {
       dependsOn: ["a"],
       config: {
         ...step().config,
+        producesDeliverable: false,
         inputRefs: [
           { kind: "dispatch", fieldKey: "missing" },
           { kind: "step", stepId: "ghost" },
@@ -274,7 +291,11 @@ describe("confirm validation", () => {
     });
     const forward = step({
       id: "c",
-      config: { ...step().config, inputRefs: [{ kind: "step", stepId: "d" }] },
+      config: {
+        ...step().config,
+        producesDeliverable: false,
+        inputRefs: [{ kind: "step", stepId: "d" }],
+      },
     });
     const later = step({ id: "d", dependsOn: ["c"] });
     const problems = confirmProblems(draft({}, [second, first, forward, later]), graph);
@@ -283,6 +304,16 @@ describe("confirm validation", () => {
       "step.input.unresolved",
       "step.input.unresolved",
     ]);
+  });
+
+  it("requires exactly one execution step to produce the formal deliverable", () => {
+    const missing = step({ id: "another-step" });
+    const duplicate = step({ id: "another-step", config: step().config });
+    for (const steps of [[missing], [step(), duplicate]]) {
+      expect(confirmProblems(draft({}, steps), graph)).toContainEqual(
+        expect.objectContaining({ code: "workflow.deliverable.producer" }),
+      );
+    }
   });
 
   it("requires an output key on every step", () => {
@@ -308,12 +339,12 @@ describe("confirm validation", () => {
     ]);
     // Review step present but not downstream of the OD step.
     const misplaced = draft({}, [
-      step({ id: "od-step", ownerId: "od" }),
+      step({ id: "od-step", ownerId: "od", config: step().config }),
       step({
         id: "hr-step",
         ownerId: "hr",
         mode: "humanReview",
-        config: { ...step().config, inputRefs: [], tokens: 3000 },
+        config: { ...step().config, inputRefs: [], tokens: 3000, producesDeliverable: false },
       }),
     ]);
     expect(confirmProblems(misplaced, graphWithRule).map((problem) => problem.code)).toEqual([
@@ -330,11 +361,32 @@ describe("confirm validation", () => {
         config: {
           ...step().config,
           inputRefs: [{ kind: "step", stepId: "od-step" }],
+          producesDeliverable: false,
           tokens: 3000,
         },
       }),
     ]);
     expect(confirmProblems(ok, graphWithRule)).toEqual([]);
+  });
+
+  it("requires downstream consumers to wait for the applicable human gate", () => {
+    const current = structuredClone(graphWithRule);
+    current.nodes.push(node("writer"));
+    const reviewed = step();
+    const gate = step({
+      id: "gate",
+      ownerId: "hr",
+      mode: "humanReview",
+      dependsOn: [reviewed.id],
+      config: { ...step().config, tokens: 3000, producesDeliverable: false },
+    });
+    const writer = step({ id: "writer-step", ownerId: "writer", dependsOn: [reviewed.id] });
+    const task = draft({ memberIds: ["od", "writer"] }, [reviewed, gate, writer]);
+    expect(confirmProblems(task, current).map((problem) => problem.code)).toEqual([
+      "policy.review.unmet",
+    ]);
+    writer.dependsOn.push(gate.id);
+    expect(confirmProblems(task, current)).toEqual([]);
   });
 
   it("ignores review rules whose task-type keywords do not match the workflow name", () => {

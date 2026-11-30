@@ -76,6 +76,7 @@ function validDraft(id: string): WorkflowDraft {
           inputRefs: [{ kind: "dispatch", fieldKey: "position" }],
           outputKey: "标准",
           outputLabel: "岗位标准",
+          producesDeliverable: true,
           tools: "读取文件",
           tokens: 6000,
           model: "Claude Sonnet",

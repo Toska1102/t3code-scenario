@@ -1,3 +1,4 @@
+import { taskHint } from "../tasks/taskIdentity";
 import {
   useEffect,
   useRef,
@@ -426,11 +427,10 @@ function ScopedRootComposer({
         <a
           className="product-button"
           aria-label={t("最近提交的目标任务", "Most recently submitted goal task")}
+          {...taskHint(draft.receipt)}
           href={routeHref({ page: "goal-task", projectId: project.id, taskId: draft.receipt })}
         >
-          {t("查看最近提交的任务 · {task}", "View the most recently submitted task · {task}", {
-            task: draft.receipt,
-          })}
+          {t("查看最近提交的任务", "View the most recently submitted task")}
         </a>
       )}
       {taskId && materialControls}

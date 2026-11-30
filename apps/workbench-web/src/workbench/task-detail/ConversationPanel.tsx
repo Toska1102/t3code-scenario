@@ -1,3 +1,4 @@
+import { taskDisplayTitle, taskHint } from "../../tasks/taskIdentity";
 import type { ReactNode } from "react";
 import type { ConversationDescriptor, ConversationScope } from "./domain";
 import { useCopy } from "../../i18n/LanguageProvider";
@@ -63,12 +64,17 @@ export function ConversationPanel({
           >
             {conversations.map((conversation) => (
               <option
+                {...taskHint(conversation.scope.taskId)}
                 key={conversationScopeKey(conversation.scope)}
                 value={conversationScopeKey(conversation.scope)}
               >
                 {isRootConversation(conversation.scope) && conversation.label === "根节点会话"
                   ? t("根节点会话", "Root agent conversation")
-                  : conversation.label}
+                  : taskDisplayTitle(
+                      conversation.label,
+                      conversation.scope.taskId,
+                      t("会话", "Conversation"),
+                    )}
               </option>
             ))}
           </select>
@@ -84,6 +90,7 @@ export function ConversationPanel({
       {rootConversation ?? (
         <>
           <ConversationMessages
+            collapseExecutionInputs={readOnly && active?.scope.kind === "step-thread"}
             messages={messages}
             {...(writable
               ? { onRetry: (message) => onRetry(active.scope, message.id, message.text) }

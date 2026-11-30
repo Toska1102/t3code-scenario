@@ -62,6 +62,7 @@ class AuthApi extends HttpApi.make("environment").add(EnvironmentHttpApi.groups.
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodePlan = Schema.decodeEffect(WorkbenchGoalPlan);
 const decodeRun = Schema.decodeEffect(OrchestrationV2Run);
+const decodeJson = Schema.decodeUnknownEffect(Schema.Json);
 
 export async function createRootGoalUploadHarness() {
   const project = {
@@ -188,7 +189,10 @@ export async function createRootGoalUploadHarness() {
           checkpointId: null,
           contextHandoffId: null,
           ...(outputSchema === undefined ? {} : { outputSchema }),
-          output: { value: output, submittedAt: "2026-11-29T00:00:00.000Z" },
+          output: {
+            value: yield* decodeJson(output),
+            submittedAt: "2026-11-29T00:00:00.000Z",
+          },
         });
         runs.set(run.id, run);
         return run;

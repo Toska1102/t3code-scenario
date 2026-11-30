@@ -1,3 +1,4 @@
+import { taskDisplayTitle, taskHint } from "../tasks/taskIdentity";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { ManualDispatchSourceMaterials } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -1085,7 +1086,6 @@ function DispatchForm({
                   <thead>
                     <tr>
                       <th scope="col">{t("任务", "Task")}</th>
-                      <th scope="col">{t("岗位", "Role")}</th>
                       <th scope="col">{t("状态", "Status")}</th>
                     </tr>
                   </thead>
@@ -1094,15 +1094,15 @@ function DispatchForm({
                       <tr key={task.id}>
                         <td>
                           <a
+                            {...taskHint(task.id)}
                             href={routeHref({ page: "task", projectId, taskId: task.id })}
                             onClick={(event) => {
                               if (!mayLeave()) event.preventDefault();
                             }}
                           >
-                            #{task.id}
+                            {taskDisplayTitle(task.title, task.id, t("任务", "Task"))}
                           </a>
                         </td>
-                        <td>{task.title}</td>
                         <td>
                           <ProjectTaskStatus task={task} />
                         </td>
