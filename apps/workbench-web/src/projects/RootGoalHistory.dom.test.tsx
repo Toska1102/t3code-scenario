@@ -78,6 +78,9 @@ it("keeps the production task's step inspection read-only and independently reco
         : Response.json({
             stepId: "research",
             attempt: 2,
+            currentAction: "核实引用",
+            waitReason: "tool",
+            lastActivityAt: "2026-06-30T12:34:56Z",
             agentTrail: { available: false, reason: "AgentTrail 未连接" },
             activities: [
               {
@@ -124,6 +127,10 @@ it("keeps the production task's step inspection read-only and independently reco
   expect(historyReads).toBe(initialHistoryReads);
   expect(getByText(detail, /第 1 次重试完成/)).toBeTruthy();
   expect(activityAttempts).toBe(2);
+  expect(getByText(detail, "核实引用")).toBeTruthy();
+  expect(getByText(detail, "工具")).toBeTruthy();
+  expect(detail.querySelector('time[datetime="2026-06-30T12:34:56Z"]')).toBeTruthy();
+  expect(getByText(detail, "历史尝试的证据不可用。")).toBeTruthy();
   expect(getByText(detail, "历史核实过程")).toBeTruthy();
   await act(() => getByRole(detail, "button", { name: "刷新内部线程记录" }).click());
   await vi.waitFor(() => expect(getByText(detail, "第二页读取失败")).toBeTruthy());
@@ -143,6 +150,7 @@ it("keeps the production task's step inspection read-only and independently reco
   const writing = getByRole(screen.container, "region", { name: "子任务 2 · 第 1 次尝试" });
   await vi.waitFor(() => expect(getByText(writing, "写作历史")).toBeTruthy());
   expect(queryByText(writing, "历史核实过程")).toBeNull();
+  expect(queryByText(writing, "核实引用")).toBeNull();
   await act(async () => {
     lateHistory.resolve(
       Response.json({

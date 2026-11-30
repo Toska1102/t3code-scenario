@@ -1,10 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
-import type { WorkbenchGoalStepActivity } from "@t3tools/contracts";
+import type { TaskDetailSnapshot, WorkbenchGoalStepActivity } from "@t3tools/contracts";
 import type { ChatMessage } from "../workbench/task-detail/conversations";
 import { ConversationMessages } from "../workbench/task-detail/ConversationMessages";
-import { ActivityRail, StepExecutionActivity } from "../workbench/task-detail/ActivityRail";
+import { ActivityRail } from "../workbench/task-detail/ActivityRail";
+import {
+  stepAttemptEvidence,
+  type AttemptEvidence,
+} from "../workbench/task-detail/attemptEvidence";
 import { rootGoalClient } from "./rootGoalClient";
 import { RootGoalContent, rootStatus } from "./RootGoalContent";
 import { useCopy } from "../i18n/LanguageProvider";
@@ -15,6 +19,7 @@ export function RootGoalStepDetails({
   stepId,
   title,
   step,
+  snapshot,
   onClose,
   onSelectStep,
 }: {
@@ -23,6 +28,7 @@ export function RootGoalStepDetails({
   stepId: string;
   title: string;
   step: Record<string, unknown>;
+  snapshot: TaskDetailSnapshot | undefined;
   onClose: () => void;
   onSelectStep: (stepId: string) => void;
 }) {
@@ -38,7 +44,7 @@ export function RootGoalStepDetails({
   const [historyRevision, setHistoryRevision] = useState(0);
   const [settledHistoryRevision, setSettledHistoryRevision] = useState(-1);
   const historyLoading = settledHistoryRevision !== historyRevision;
-  const [activity, setActivity] = useState<WorkbenchGoalStepActivity>();
+  const [activity, setActivity] = useState<WorkbenchGoalStepActivity & AttemptEvidence>();
   const [activityError, setActivityError] = useState<string>();
   const [activityRevision, setActivityRevision] = useState(0);
   const [settledActivityRevision, setSettledActivityRevision] = useState(-1);
@@ -47,6 +53,7 @@ export function RootGoalStepDetails({
     const controller = new AbortController();
     void rootGoalClient
       .stepHistory(projectId, taskId, stepId, attempt, controller.signal, (messages) => {
+        if (controller.signal.aborted) return;
         for (const message of messages) historyCache.current.set(message.id, message);
         setHistory([...historyCache.current.values()]);
       })
@@ -96,6 +103,8 @@ export function RootGoalStepDetails({
     }).catch(() => undefined);
     return () => controller.abort();
   }, [projectId, taskId, stepId, attempt, activityRevision, running]);
+  const attemptDetails = stepAttemptEvidence(snapshot, stepId, attempt);
+  const currentEvidence = activity ?? attemptDetails.current;
   const retryResult = activityError
     ? t("请求失败，详见上方错误信息。", "Request failed. See the error above.")
     : activity?.agentTrail.reasonCode === "not_connected"
@@ -120,7 +129,6 @@ export function RootGoalStepDetails({
           {t("返回任务总览", "Back to task overview")}
         </button>
       </header>
-      <StepExecutionActivity activities={activity?.activities ?? []} />
       <div className="flex flex-col items-stretch xl:flex-row">
         <div className="root-goal-section flex-1 p-6">
           <section
@@ -171,16 +179,17 @@ export function RootGoalStepDetails({
           </section>
         </div>
         <ActivityRail
-          feedTitle={t("AgentTrail · 步骤活动", "AgentTrail · Step activity")}
-          activities={activity?.activities ?? []}
+          feedTitle={t("步骤活动", "Step activity")}
+          activities={currentEvidence?.activities ?? []}
           agentTrail={
             activityError
               ? { available: false, reason: activityError }
-              : (activity?.agentTrail ?? {
-                  available: false,
-                  reason: t("正在读取 AgentTrail…", "Loading…"),
-                })
+              : (currentEvidence?.agentTrail ??
+                (activityLoading
+                  ? { available: false, reason: t("正在读取 AgentTrail…", "Loading…") }
+                  : undefined))
           }
+          attemptDetails={{ ...attemptDetails, current: currentEvidence }}
           stepIds={new Set([stepId])}
           focusedStepId={null}
           onJumpToStep={onSelectStep}

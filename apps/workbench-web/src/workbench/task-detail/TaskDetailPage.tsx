@@ -8,7 +8,8 @@ import { conversationScopeKey, isRootConversation } from "./domain";
 import { createConversationStore } from "./conversations";
 import { initialTaskRuntime, reduceTaskRuntime, type TaskRuntimeState } from "./runtime";
 import type { TeamInfo, TaskDetailPorts, TaskSummary } from "./ports";
-import { ActivityRail, StepExecutionActivity } from "./ActivityRail";
+import { ActivityRail } from "./ActivityRail";
+import { stepAttemptEvidence } from "./attemptEvidence";
 import { ConversationPanel } from "./ConversationPanel";
 import { StepGraph } from "./StepGraph";
 import { cn } from "./cn";
@@ -128,15 +129,6 @@ export function TaskDetailPage({
   );
   const selectedStepId = stepFocusByTask.get(selectedTaskId) ?? null;
   const selectedStep = snapshot?.graph.steps.find((step) => step.id === selectedStepId);
-  const selectedEvidence = selectedStep ? snapshot?.stepAgentTrail?.[selectedStep.id] : undefined;
-  const focusedActivities =
-    snapshot?.activities.filter(
-      (item) =>
-        !selectedStep ||
-        (item.stepId === selectedStep.id &&
-          (item.attempt === undefined || item.attempt === selectedStep.attempt)),
-    ) ?? [];
-
   const [scopeByTask, setScopeByTask] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [historyFailure, setHistoryError] = useState<"load" | "paging" | { message: string }>();
   const historyError =
@@ -338,6 +330,10 @@ export function TaskDetailPage({
   );
 
   const stepIds = new Set(snapshot?.graph.steps.map((step) => step.id) ?? []);
+  const selectedAttempt =
+    snapshot && selectedStep && !renderGoalStepDetails
+      ? stepAttemptEvidence(snapshot, selectedStep.id, selectedStep.attempt)
+      : undefined;
 
   return (
     <div
@@ -648,10 +644,19 @@ export function TaskDetailPage({
                             t("任务", "Task"),
                           ),
                         })}
-                        activities={focusedActivities}
-                        agentTrail={selectedEvidence?.status ?? snapshot.agentTrail}
+                        activities={
+                          selectedAttempt
+                            ? (selectedAttempt.current?.activities ?? [])
+                            : snapshot.activities
+                        }
+                        agentTrail={
+                          selectedAttempt
+                            ? selectedAttempt.current?.agentTrail
+                            : snapshot.agentTrail
+                        }
+                        attemptDetails={selectedAttempt}
                         stepIds={stepIds}
-                        focusedStepId={selectedStepId}
+                        focusedStepId={selectedStep?.id ?? null}
                         onJumpToStep={(stepId) => focusStep(selectedTaskId, stepId)}
                         onClearStepFocus={() => focusStep(selectedTaskId, null)}
                         onRetryAgentTrail={() => setSnapshotAttempt((attempt) => attempt + 1)}
@@ -664,7 +669,7 @@ export function TaskDetailPage({
                         () => focusStep(selectedTaskId, null),
                         (id) => focusStep(selectedTaskId, id),
                       )
-                    : selectedStep && <StepExecutionActivity activities={focusedActivities} />}
+                    : null}
                   {selectedStep?.kind === "humanReview" && (
                     <p className="py-2 text-sm text-[#C4D2DF]">
                       {t(

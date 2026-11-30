@@ -294,6 +294,7 @@ export function RootGoalTask({
               stepId={node.id}
               title={node.title}
               step={{ ...step, executor: node.agentName }}
+              snapshot={detail}
               onClose={close}
               onSelectStep={select}
             />

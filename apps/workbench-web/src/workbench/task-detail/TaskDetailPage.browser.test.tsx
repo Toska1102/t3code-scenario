@@ -292,31 +292,105 @@ describe("TaskDetailPage (04.01)", () => {
     await expect.element(screen.getByText("结果槽位内容")).toBeInTheDocument();
   });
 
-  it("filters the activity rail to the selected step and clears back to all activities", async () => {
-    await using setupResult = await setup();
+  it("keeps current and historical evidence scoped to the selected step and attempt", async () => {
+    await using setupResult = await setup((ports) => {
+      const snapshot = ports.snapshots.get("t25")!;
+      const stepId = "step-recheck";
+      const prior = {
+        ...snapshot.activities.find((activity) => activity.stepId === stepId)!,
+        attempt: 1,
+      };
+      const activity = {
+        id: "attempt-3",
+        kind: "agenttrail" as const,
+        title: "读取更新后的审核材料",
+        time: "2026-06-30T12:34:56Z",
+        actor: "HR 总管",
+        stepId,
+        attempt: 3,
+      };
+      const withEvidence = {
+        ...snapshot,
+        graph: {
+          ...snapshot.graph,
+          steps: snapshot.graph.steps.map((step) =>
+            step.id === stepId ? { ...step, attempt: 3 } : step,
+          ),
+        },
+        activities: [
+          ...snapshot.activities,
+          { ...prior, id: "attempt-1" },
+          {
+            id: "untagged",
+            title: "未标记尝试的活动",
+            kind: activity.kind,
+            time: activity.time,
+            actor: activity.actor,
+            stepId,
+          },
+        ],
+        attemptEvidence: [
+          {
+            stepId,
+            attempt: 3,
+            currentAction: "核实新材料",
+            waitReason: "approval",
+            lastActivityAt: activity.time,
+            agentTrail: { available: true },
+            activities: [activity],
+          },
+        ],
+      };
+      ports.snapshots.set("t25", withEvidence);
+    });
     const { screen } = setupResult;
     const user = userEvent.setup();
-    // Select the review step from the graph: the rail focuses that step's activity.
     await user.click(screen.getByText("复核审核建议"));
-    await expect.element(screen.getByText("已聚焦步骤活动")).toBeInTheDocument();
-    expect(screen.container.textContent).toContain("复核通过");
-    expect(screen.container.textContent).not.toContain("完成明确岗位审核标准");
-    // Clearing returns to the full feed.
+    const current = screen.getByRole("region", { name: "当前尝试" });
+    await expect.element(current.getByText("核实新材料")).toBeVisible();
+    await expect.element(current.getByText("批准", { exact: true })).toBeVisible();
+    await expect.element(current.getByText("AgentTrail 已关联此尝试。")).toBeVisible();
+    expect(current.element().querySelector("time")?.dateTime).toBe("2026-06-30T12:34:56Z");
+    await expect.element(screen.getByText(/AgentTrail · 2026-06-30/)).toBeVisible();
+    await expect.element(screen.getByText("复核通过")).not.toBeVisible();
+    await expect.element(screen.getByText("未标记尝试的活动")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("部分历史尝试的证据不可用。")).toBeVisible();
+    await user.click(screen.getByText("第 1 次尝试", { exact: true }));
+    await expect.element(screen.getByText("复核通过")).toBeVisible();
+    await expect.element(screen.getByText(/T3 · 16:24/)).toBeVisible();
     await user.click(screen.getByText("查看全部活动"));
-    await expect.element(screen.getByText("完成明确岗位审核标准")).toBeInTheDocument();
+    await expect.element(screen.getByText("完成明确岗位审核标准")).toBeVisible();
+    await expect.element(screen.getByText("未标记尝试的活动")).toBeVisible();
   });
 
-  it("shows a hint when the selected step has no linked activities", async () => {
-    await using setupResult = await setup(undefined, true);
+  it("does not reuse task-level availability or an earlier attempt's connection", async () => {
+    await using setupResult = await setup((ports) => {
+      const snapshot = ports.snapshots.get("t24")!;
+      const stepId = "step-recheck-24";
+      ports.snapshots.set("t24", {
+        ...snapshot,
+        agentTrail: { available: false, reason: "任务级连接状态" },
+        stepAgentTrail: {
+          [stepId]: { attempt: 1, status: { available: false, reason: "过期连接状态" } },
+        },
+        graph: {
+          ...snapshot.graph,
+          steps: snapshot.graph.steps.map((step) =>
+            step.id === stepId ? { ...step, attempt: 2 } : step,
+          ),
+        },
+      });
+    }, true);
     const { screen } = setupResult;
     const user = userEvent.setup();
-    // t24's pending 复核审核建议 step has no activity yet.
     await user.click(screen.getByTitle("t24", { exact: true }).first());
-    await expect.element(screen.getByText("待评审 · 2 / 4 步完成")).toBeInTheDocument();
+    await expect.element(screen.getByText("任务级连接状态")).toBeVisible();
     await user.click(screen.getByText("复核审核建议"));
-    await expect.element(screen.getByText("该步骤暂无活动")).toBeInTheDocument();
-    // The step graph stays visible alongside the hint.
-    await expect.element(screen.getByText("初审简历")).toBeInTheDocument();
+    await expect.element(screen.getByText("此尝试的 AgentTrail 状态未知。")).toBeVisible();
+    await expect.element(screen.getByText("历史尝试的证据不可用。")).toBeVisible();
+    await expect.element(screen.getByText("任务级连接状态")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("过期连接状态")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("初审简历")).toBeVisible();
   });
 
   it("jumps from a selected step to its step conversation", async () => {

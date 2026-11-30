@@ -80,6 +80,25 @@ it("opens selectable step history from the real project task entry", async () =>
             ],
           },
           activities: [],
+          attemptEvidence: [
+            {
+              stepId: "research",
+              attempt: 1,
+              currentAction: "核实初版来源",
+              lastActivityAt: "2026-06-29T12:34:56Z",
+              agentTrail: { available: true },
+              activities: [
+                {
+                  id: "research-attempt-1",
+                  kind: "agenttrail",
+                  title: "搜索初版来源",
+                  time: "2026-06-29T12:34:56Z",
+                  actor: "研究岗",
+                  stepId: "research",
+                },
+              ],
+            },
+          ],
           conversations: [
             {
               scope: { taskId: "goal-history", kind: "project-assistant", stepId: null },
@@ -145,6 +164,14 @@ it("opens selectable step history from the real project task entry", async () =>
   await userEvent.click(screen.getByRole("button", { name: "查看子任务 1" }));
   const detail = screen.getByRole("region", { name: "子任务 1 · 第 2 次尝试" });
   await expect.element(detail.getByText("历史来源与核实过程", { exact: true })).toBeVisible();
+  await expect.element(detail.getByText("AgentTrail 未连接", { exact: true })).toBeVisible();
+  await expect.element(detail.getByText("搜索初版来源", { exact: true })).not.toBeVisible();
+  (detail.getByText("第 1 次尝试", { exact: true }).element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(detail.getByText("搜索初版来源", { exact: true })).toBeVisible();
+  await expect
+    .element(detail.getByText("AgentTrail 已关联此尝试。", { exact: true }))
+    .toBeVisible();
   await expect.element(detail.getByText("完整执行输入", { exact: true })).not.toBeVisible();
   await userEvent.click(detail.getByText("查看执行输入", { exact: true }));
   await expect.element(detail.getByText("完整执行输入", { exact: true })).toBeVisible();
