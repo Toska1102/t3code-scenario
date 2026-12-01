@@ -1,0 +1,113 @@
+import { afterAll, beforeAll, expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
+
+import { render } from "../../test/render";
+import { rootGoalUploadBrowser } from "../../test/rootGoalUploadBrowser";
+import { RootGoalComposer } from "./RootGoalComposer";
+import { RootGoalTask } from "./RootGoalTask";
+import { parseProductRoute } from "./productRoutes";
+
+let fixture: Awaited<ReturnType<typeof rootGoalUploadBrowser>>;
+
+beforeAll(async () => {
+  fixture = await rootGoalUploadBrowser();
+});
+
+afterAll(async () => {
+  await fixture?.[Symbol.asyncDispose]();
+});
+
+async function downloadAttachments(container: HTMLElement) {
+  const downloads: Promise<{ name: string; text: string }>[] = [];
+  using click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    const name = this.download;
+    downloads.push(
+      fetch(this.href).then(async (response) => ({ name, text: await response.text() })),
+    );
+  });
+  const buttons = container.querySelectorAll<HTMLButtonElement>(
+    'ul[aria-label="已提交附件"] button',
+  );
+  for (const [index, button] of [...buttons].entries()) {
+    button.click();
+    await expect.poll(() => click.mock.calls.length).toBe(index + 1);
+  }
+  return Promise.all(downloads);
+}
+
+it("shows a direct answer in the task conversation without a formal deliverable", async () => {
+  await using screen = await render(<RootGoalComposer project={fixture.project} />);
+  await userEvent.fill(screen.getByRole("textbox", { name: "目标", exact: true }), "计算19+23");
+  await userEvent.click(screen.getByRole("button", { name: "提交目标" }));
+  await expect.element(screen.getByRole("link", { name: "最近提交的目标任务" })).toBeVisible();
+  const route = parseProductRoute(window.location.hash);
+  if (route.page !== "goal-task") throw new Error("Goal submission did not navigate to its task.");
+  await using task = await render(<RootGoalTask project={fixture.project} taskId={route.taskId} />);
+  await expect.element(task.getByText("42", { exact: true })).toBeVisible();
+  await expect.element(task.getByText("工作台 · workbench", { exact: true })).toBeVisible();
+  await expect.element(task.getByRole("link", { name: "打开正式交付物" })).not.toBeInTheDocument();
+});
+
+it("delivers browser-selected file bytes through real goal HTTP, file storage and agent threads", async () => {
+  sessionStorage.clear();
+  const originalBytes = "预算：100000\n原始证据，不能只传文件名。\n";
+  const clarificationBytes = "补充：预算包含税费。\n";
+  let taskId: string;
+  {
+    await using screen = await render(<RootGoalComposer project={fixture.project} />);
+    await userEvent.fill(screen.getByRole("textbox", { name: "目标", exact: true }), "核实预算");
+    await userEvent.upload(
+      screen.getByLabelText("目标附件"),
+      new File([originalBytes], "预算.txt", { type: "text/plain" }),
+    );
+    await expect.element(screen.getByText("已附上", { exact: true })).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "提交目标" }));
+    await expect.element(screen.getByRole("link", { name: "最近提交的目标任务" })).toBeVisible();
+    const route = parseProductRoute(window.location.hash);
+    expect(route.page).toBe("goal-task");
+    if (route.page !== "goal-task")
+      throw new Error("Goal submission did not navigate to its task.");
+    taskId = route.taskId;
+  }
+  const initialDeliveries = await fixture.readAgentBytes();
+  expect(initialDeliveries.map((delivery) => delivery.stage)).toEqual(
+    expect.arrayContaining(["plan", "leaf", "synthesis"]),
+  );
+  for (const delivery of initialDeliveries) {
+    expect(delivery.threadId).not.toBe("");
+    expect(delivery.bytes).toEqual([originalBytes]);
+  }
+  {
+    await using screen = await render(<RootGoalTask project={fixture.project} taskId={taskId} />);
+    await expect.element(screen.getByRole("textbox", { name: "发给根节点" })).toBeVisible();
+    expect(await downloadAttachments(screen.container)).toEqual([
+      { name: "预算.txt", text: originalBytes },
+    ]);
+    await userEvent.fill(screen.getByRole("textbox", { name: "发给根节点" }), "补充预算说明");
+    await userEvent.upload(
+      screen.getByLabelText("目标附件"),
+      new File([clarificationBytes], "补充.txt", { type: "text/plain" }),
+    );
+    await expect.element(screen.getByText("已附上", { exact: true })).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "发送给根节点" }));
+    await expect.element(screen.getByRole("textbox", { name: "发给根节点" })).toHaveValue("");
+    const deliveries = await fixture.readAgentBytes();
+    const followups = deliveries.slice(initialDeliveries.length);
+    expect(followups.length).toBeGreaterThan(0);
+    for (const delivery of followups) {
+      expect(delivery.bytes).toEqual(expect.arrayContaining([originalBytes, clarificationBytes]));
+    }
+  }
+  {
+    await using screen = await render(<RootGoalTask project={fixture.project} taskId={taskId} />);
+    await expect.element(screen.getByRole("textbox", { name: "发给根节点" })).toBeVisible();
+    expect(await downloadAttachments(screen.container)).toEqual([
+      { name: "预算.txt", text: originalBytes },
+      { name: "补充.txt", text: clarificationBytes },
+    ]);
+  }
+  window.history.replaceState({}, "", "/");
+  sessionStorage.clear();
+});

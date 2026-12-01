@@ -1,0 +1,21 @@
+[data-task-hint] {
+  position: relative;
+}
+[data-task-hint]:focus-visible::after,
+label[data-task-hint]:has(select:focus-visible)::after {
+  content: attr(data-task-hint);
+  position: absolute;
+  z-index: 5;
+  inset-inline-start: 0;
+  top: 100%;
+  width: max-content;
+  max-width: min(36ch, 100%, 85vw);
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: #162335;
+  color: #fff;
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}

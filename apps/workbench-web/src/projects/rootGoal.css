@@ -1,0 +1,33 @@
+.root-goal-section {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  min-width: 0;
+}
+.root-goal-copy {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.root-goal-fields {
+  display: grid;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.root-goal-fields > div {
+  display: grid;
+  grid-template-columns: minmax(85px, 1fr) minmax(0, 3fr);
+  gap: 16px;
+}
+.root-goal-fields dt {
+  color: var(--product-muted);
+}
+.root-goal-steps,
+.root-goal-values {
+  display: grid;
+  gap: 20px;
+  padding-inline-start: 24px;
+}
+.root-goal-steps > li {
+  border-top: 1px solid var(--product-border);
+  padding-top: 16px;
+}

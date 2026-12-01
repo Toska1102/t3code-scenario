@@ -1,0 +1,1487 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as WorkbenchFiles from "./files/bootstrap.ts";
+import * as FileRoutes from "./files/http.ts";
+import {
+  EnvironmentHttpApi,
+  MessageId,
+  OrchestrationV2ProjectedTurnItem,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ThreadId,
+  WorkbenchGoalSnapshot,
+  type TaskDetailHistoryPage,
+} from "@t3tools/contracts";
+import { vi } from "vite-plus/test";
+import { expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Deferred from "effect/Deferred";
+import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
+import * as Etag from "effect/http/Etag";
+import * as HttpPlatform from "effect/http/HttpPlatform";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpApi from "effect/http-api/HttpApi";
+import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as AuthHttp from "../auth/http.ts";
+import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
+import * as Schema from "effect/Schema";
+import * as DateTime from "effect/DateTime";
+import * as Stream from "effect/Stream";
+import type { WorkbenchTaskReviewState } from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore.ts";
+import { WorkflowAgentError, WorkflowAgents } from "../workflows/WorkflowAgents.ts";
+import { layerSchema } from "../../../../packages/workbench-adapters/src/sqlite/schema.ts";
+import { GoalProject, goalNativeProjectId } from "./goalProjectLocation.ts";
+import * as GoalStepDetails from "./GoalStepDetails.ts";
+import * as GoalStepRoutes from "./goalStepRoutes.ts";
+import * as TaskDetailThreads from "./TaskDetailThreads.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
+import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
+import * as Goals from "./WorkbenchGoals.ts";
+import * as GoalExecution from "./WorkbenchGoalExecution.ts";
+import * as WorkflowEngine from "../workflows/WorkflowEngine.ts";
+import * as Workflows from "../workflows/Workflows.ts";
+import * as WorkflowForge from "../workflows/WorkflowForge.ts";
+import { makeWorkbenchGoalExecutor, guardGoalStarts } from "../workflows/workbenchGoalExecutor.ts";
+import * as GoalStore from "./WorkbenchGoalStore.ts";
+import * as GoalRoutes from "./goals.ts";
+import * as ReviewRoutes from "./reviewRoutes.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as T3AgentDeltaFile from "./t3AgentDeltaFile.ts";
+import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import { layerWorkbenchAgentConnections } from "./workbenchAgentConnections.ts";
+
+const decodeGoal = Schema.decodeUnknownSync(WorkbenchGoalSnapshot);
+const credential = "goal-integration-test-credential";
+class AuthTestApi extends HttpApi.make("environment").add(EnvironmentHttpApi.groups.auth) {}
+const config = Layer.effect(
+  ServerConfig.ServerConfig,
+  Effect.gen(function* () {
+    const current = yield* ServerConfig.ServerConfig;
+    return {
+      ...current,
+      mode: "web",
+      devUrl: new URL("http://127.0.0.1:5173"),
+      devAuthToken: Redacted.make(credential),
+    } satisfies ServerConfig.ServerConfig["Service"];
+  }),
+).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-goal-http-" })));
+
+const goalReviewerId = "assigned-reviewer";
+const explicitReview = { ownerNodeId: `leaf-${"x".repeat(200)}`, ruleId: "" };
+
+const fixtures = (review: boolean) =>
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO workbench_teams VALUES ('team-1','team-request','Team','','','','admin','admin')`;
+      yield* sql`INSERT INTO workbench_projects VALUES ('project-1','project-request','team-1','Project','/tmp/goal-http','','','admin','admin')`;
+      yield* sql`CREATE TABLE workbench_organization_revisions (team_id TEXT, revision INTEGER, snapshot TEXT)`;
+      const role = (id: string, parentIds: string[]) => ({
+        id,
+        parentIds,
+        name: id,
+        type: "role",
+        responsibility: id,
+        assignee: { kind: "agent", instanceId: "instance-1" },
+        prompt: "",
+        tools: null,
+        tokenLimit: null,
+        models: ["model-1"],
+        reviewRules: [],
+      });
+      const snapshot = JSON.stringify({
+        organization: {
+          rootNodeId: "root",
+          nodes: [
+            role("root", []),
+            {
+              ...role(review ? explicitReview.ownerNodeId : "leaf", ["root"]),
+              name: "leaf",
+              reviewRules: review
+                ? ["sources", explicitReview.ruleId].map((id) => ({
+                    id,
+                    taskType: id === "sources" ? "research" : "acceptance",
+                    reviewerNodeId: "human",
+                    required: true,
+                  }))
+                : [],
+            },
+            role("independent", ["root"]),
+            {
+              ...role("human", ["root"]),
+              assignee: { kind: "person", personId: goalReviewerId },
+            },
+          ],
+        },
+      });
+      yield* sql`INSERT INTO workbench_organization_revisions VALUES ('team-1',1,${snapshot})`;
+    }),
+  );
+
+const decodeTurnItem = Schema.decodeSync(OrchestrationV2ProjectedTurnItem);
+const withServer = <Value>(
+  test: (
+    handler: (request: Request) => Promise<Response>,
+    calls: string[],
+    awaitIdle: (taskId: string) => Effect.Effect<void>,
+    store: () => ReturnType<typeof GoalStore.openGoalStore>,
+    beforeNextActivityRead: (callback: () => void) => void,
+    reviewerToken: () => string,
+  ) => Promise<Value> | Effect.Effect<Value>,
+  options: {
+    question?: boolean;
+    failFollowup?: boolean;
+    review?: boolean;
+    existingProjectId?: string;
+    historyPages?: boolean;
+    foreignHistoryProject?: boolean;
+    resolve?: GoalProject["Service"]["resolve"];
+    prepareDatabase?: (database: Parameters<typeof GoalStore.openGoalStore>[0]) => void;
+  } = {},
+) => {
+  const calls: string[] = [];
+  let goals: Goals.WorkbenchGoals["Service"];
+  let persisted: ReturnType<typeof GoalStore.openGoalStore>;
+  let reviewerToken: string;
+  const requests = new Map<string, string>();
+  let beforeActivityRead: (() => void) | undefined;
+  const agents = Layer.succeed(
+    WorkflowAgents,
+    WorkflowAgents.of({
+      start: (input) =>
+        Effect.sync(() => {
+          calls.push(input.origin.step);
+          requests.set(input.key, input.origin.step);
+          return { threadId: input.thread ?? `thread-${input.origin.step}`, turnId: input.key };
+        }),
+      result: (turn) =>
+        options.failFollowup && requests.get(turn.turnId) === "message"
+          ? Effect.fail(new WorkflowAgentError({ reason: "Follow-up provider unavailable" }))
+          : Effect.succeed({
+              ending: "completed" as const,
+              detail: "",
+              reply: "",
+              output:
+                requests.get(turn.turnId) === "plan"
+                  ? options.question && calls.filter((stage) => stage === "plan").length === 1
+                    ? { message: "Which region?", needsInput: true, steps: [] }
+                    : {
+                        message: "Delegate",
+                        needsInput: false,
+                        steps: [
+                          {
+                            id: "leaf",
+                            nodeId: options.review ? explicitReview.ownerNodeId : "leaf",
+                            input: "Research",
+                            dependsOn: [],
+                            expectedOutput: "Evidence",
+                            taskType: "research",
+                            ...(options.review &&
+                              calls.filter((stage) => stage === "plan").length > 1 && {
+                                reviewRules: [explicitReview],
+                              }),
+                          },
+                          ...(options.review
+                            ? [
+                                {
+                                  id: "independent",
+                                  nodeId: "independent",
+                                  input: "Separate research",
+                                  dependsOn: [],
+                                  expectedOutput: "Independent evidence",
+                                  taskType: "other",
+                                },
+                              ]
+                            : []),
+                        ],
+                      }
+                  : requests.get(turn.turnId) === "leaf"
+                    ? { needsInput: false, text: "Internal leaf evidence" }
+                    : requests.get(turn.turnId) === "independent"
+                      ? { needsInput: false, text: "Independent evidence" }
+                      : "Formal team report",
+            }),
+      interrupt: () => Effect.succeed("ended" as const),
+    }),
+  );
+  const providers = Layer.mock(ProviderRegistry)({
+    getProviders: Effect.succeed([
+      {
+        instanceId: "instance-1",
+        driver: "codex",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated" },
+        status: "ready",
+        availability: "available",
+        models: [{ slug: "model-1", name: "Model 1", isDefault: true }],
+      } as never,
+    ]),
+  });
+  const goalProjects = Layer.effect(
+    GoalProject,
+    Effect.map(ServerConfig.ServerConfig, ({ stateDir }) => ({
+      resolve:
+        options.resolve ??
+        ((projectId: string, directory: string | null) =>
+          Effect.succeed(
+            ProjectId.make(
+              options.existingProjectId ?? goalNativeProjectId(stateDir, projectId, directory),
+            ),
+          )),
+      find: (projectId: string, directory: string | null) => {
+        expect(directory).toBe("/tmp/goal-http");
+        return Effect.succeed(
+          ProjectId.make(
+            options.existingProjectId ?? goalNativeProjectId(stateDir, projectId, directory),
+          ),
+        );
+      },
+    })),
+  );
+  const executionLayer = GoalExecution.layer.pipe(
+    Layer.provide(WorkbenchFiles.layerService),
+    Layer.provide(goalProjects),
+    Layer.provide(GoalStore.layerDatabase),
+    Layer.provide(agents),
+    Layer.provide(providers),
+    Layer.provide(
+      Layer.unwrap(
+        Effect.map(ServerConfig.ServerConfig, (config) => T3AgentDeltaFile.layer(config.stateDir)),
+      ),
+    ),
+  );
+  const runtime = Layer.unwrap(
+    Effect.map(GoalExecution.GoalExecution, (execution) =>
+      Layer.effect(
+        Workflows.Workflows,
+        Effect.map(Workflows.Workflows, (service) => guardGoalStarts(service, execution)),
+      ).pipe(Layer.provide(WorkflowEngine.layer([makeWorkbenchGoalExecutor(execution)]))),
+    ),
+  ).pipe(
+    Layer.provideMerge(executionLayer),
+    Layer.provide(agents),
+    Layer.provide(Layer.succeed(WorkflowForge.WorkflowForge, WorkflowForge.unavailable)),
+  );
+  const goalLayer = Goals.layer.pipe(Layer.provideMerge(runtime));
+  const auth = EnvironmentAuth.layer.pipe(
+    Layer.provide(ManagedPolicy.layerTest()),
+    Layer.provide(ServerSecretStore.layer),
+    Layer.provide(ServerEnvironment.layerIdentity),
+  );
+  const routes = Layer.mergeAll(
+    GoalStepRoutes.layer.pipe(
+      Layer.provide(
+        Layer.unwrap(
+          Effect.map(GoalStore.GoalDatabase, ({ database }) => {
+            persisted = GoalStore.openGoalStore(database);
+            options.prepareDatabase?.(database);
+            database.exec("PRAGMA busy_timeout = 0");
+            return GoalStepDetails.layer;
+          }),
+        ),
+      ),
+      Layer.provide(GoalStore.layerDatabase),
+      Layer.provide(TaskDetailThreads.layer),
+      Layer.provide(goalProjects),
+      Layer.provide(Layer.mock(PeerMcpClient.PeerMcpClient)({})),
+      Layer.provide(
+        Layer.unwrap(
+          Effect.map(ServerConfig.ServerConfig, ({ stateDir }) => {
+            const shell = (threadId: ThreadId) => ({
+              ...liveThreadShell(threadId),
+              projectId: ProjectId.make(
+                options.foreignHistoryProject
+                  ? "foreign-project"
+                  : (options.existingProjectId ??
+                      goalNativeProjectId(stateDir, "project-1", "/tmp/goal-http")),
+              ),
+            });
+            const at = DateTime.makeUnsafe("2026-11-29T00:00:00Z");
+            return Layer.mock(ThreadManagement.ThreadManagementService)({
+              getThreadShell: (threadId) => Effect.succeed(shell(threadId)),
+              getTimelinePage: (threadId, page) => {
+                const position = (page.afterPosition ?? -1) + 1;
+                return Effect.succeed({
+                  items: [
+                    decodeTurnItem({
+                      position,
+                      visibility: "local",
+                      sourceThreadId: threadId,
+                      sourceItemId: `item-${position}`,
+                      item: {
+                        id: `item-${position}`,
+                        threadId,
+                        runId: null,
+                        nodeId: null,
+                        providerThreadId: null,
+                        providerTurnId: null,
+                        nativeItemRef: null,
+                        parentItemId: null,
+                        ordinal: 0,
+                        status: "completed",
+                        title: null,
+                        startedAt: null,
+                        completedAt: null,
+                        updatedAt: at,
+                        type: "assistant_message",
+                        messageId: `message-${position}`,
+                        text: "Internal leaf evidence",
+                        streaming: false,
+                      },
+                    }),
+                  ],
+                  hasMore: options.historyPages === true && position === 0,
+                  hasEarlier: false,
+                  totalItems: options.historyPages ? 2 : 1,
+                });
+              },
+              getProjectThreadRecords: ({ threadId }, _fields, filter) =>
+                Effect.sync(() => {
+                  if (filter?.runIds?.length && beforeActivityRead) {
+                    const callback = beforeActivityRead;
+                    beforeActivityRead = undefined;
+                    callback();
+                  }
+                  return {
+                    ...idleThreadProjection(shell(threadId)),
+                    messages: [
+                      {
+                        id: filter?.messageIds?.[0] ?? MessageId.make("missing"),
+                        threadId,
+                        runId: null,
+                        nodeId: null,
+                        role: "assistant" as const,
+                        text: threadId === "thread-leaf" ? "Internal leaf evidence" : threadId,
+                        attachments: [],
+                        streaming: false,
+                        createdBy: "agent" as const,
+                        creationSource: "web" as const,
+                        createdAt: at,
+                        updatedAt: at,
+                      },
+                    ],
+                  };
+                }),
+              streamDomainEvents: Stream.empty,
+            });
+          }),
+        ),
+      ),
+    ),
+    FileRoutes.layer.pipe(Layer.provide(WorkbenchFiles.layerService)),
+    Layer.mergeAll(
+      Layer.unwrap(
+        Effect.map(Goals.WorkbenchGoals, (service) => {
+          goals = service;
+          return GoalRoutes.layer.pipe(
+            HttpRouter.provideRequest(Layer.succeed(Goals.WorkbenchGoals, service)),
+          );
+        }),
+      ),
+      ReviewRoutes.layer,
+    ).pipe(Layer.provide(goalLayer)),
+    layerWorkbenchAgentConnections.pipe(
+      Layer.provide(providers),
+      Layer.provide(
+        Layer.succeed(SecretResolver.SecretResolver, {
+          read: () => Effect.succeed([]),
+          invalidate: () => Effect.void,
+          label: () => Effect.succeed("Test"),
+        }),
+      ),
+    ),
+    ...(options.review
+      ? [
+          Layer.effectDiscard(
+            Effect.gen(function* () {
+              const auth = yield* EnvironmentAuth.EnvironmentAuth;
+              const issued = yield* auth
+                .issueSession({ subject: goalReviewerId })
+                .pipe(Effect.orDie);
+              reviewerToken = issued.token;
+            }),
+          ),
+        ]
+      : []),
+    HttpApiBuilder.layer(AuthTestApi).pipe(
+      Layer.provide(AuthHttp.layer),
+      Layer.provide(AuthHttp.layerAuthenticatedAuth),
+    ),
+  ).pipe(
+    Layer.provide(
+      ServerSettings.layerTest({
+        providerInstances: {
+          [ProviderInstanceId.make("instance-1")]: { driver: ProviderDriverKind.make("codex") },
+        },
+      }),
+    ),
+    Layer.provideMerge(auth),
+    Layer.provideMerge(ServerSecretStore.layer),
+    Layer.provide(fixtures(options.review ?? false).pipe(Layer.provide(layerSchema))),
+    Layer.provideMerge(SqlitePersistence.layerConfig),
+    Layer.provide(config),
+    Layer.provide(HttpPlatform.layer.pipe(Layer.provideMerge(Etag.layerWeak))),
+    HttpRouter.provideRequest(NodeCrypto.layer),
+    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
+  return Effect.acquireUseRelease(
+    Effect.sync(() => HttpRouter.toWebHandler(routes, { disableLogger: true })),
+    ({ handler }) =>
+      Effect.suspend(() => {
+        const result = test(
+          handler,
+          calls,
+          (taskId) => goals.awaitIdle(taskId),
+          () => persisted,
+          (callback) => {
+            beforeActivityRead = callback;
+          },
+          () => reviewerToken,
+        );
+        return Effect.isEffect(result) ? result : Effect.promise(() => result);
+      }),
+    ({ dispose }) => Effect.promise(dispose),
+  );
+};
+const send = (
+  handler: (request: Request) => Promise<Response>,
+  method: string,
+  path: string,
+  cookie = "",
+  body?: unknown,
+) =>
+  handler(
+    new Request(`http://127.0.0.1${path}`, {
+      method,
+      headers: { cookie, "content-type": "application/json" },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    }),
+  );
+const signIn = async (handler: (request: Request) => Promise<Response>, token = credential) => {
+  const response = await send(handler, "POST", "/api/auth/browser-session", "", {
+    credential: token,
+  });
+  expect(response.status).toBe(200);
+  return response.headers.getSetCookie()[0]!.split(";", 1)[0]!;
+};
+async function advanceLeafAttempt(
+  store: ReturnType<typeof GoalStore.openGoalStore>,
+  taskId: string,
+) {
+  await expect
+    .poll(() => {
+      try {
+        store.mutate(taskId, (goal) => {
+          goal.steps[0]!.attempt = 2;
+        });
+        return true;
+      } catch (error) {
+        if (error instanceof Error && error.message === "database is locked") return false;
+        throw error;
+      }
+    })
+    .toBe(true);
+}
+
+const path = "/api/workbench/projects/project-1/goals";
+
+it.effect("reads a persisted goal's leaf history through authenticated project scope", () =>
+  withServer(async (handler, calls) => {
+    const admin = await signIn(handler);
+    const submitted = await send(handler, "POST", path, admin, {
+      goal: "Research with internal history",
+      requestId: "history-goal",
+    });
+    const { taskId } = (await submitted.json()) as { taskId: string };
+    await expect
+      .poll(
+        async () =>
+          (
+            (await (await send(handler, "GET", `${path}/${taskId}`, admin)).json()) as {
+              status: string;
+            }
+          ).status,
+      )
+      .toBe("completed");
+    const historyPath = `${path}/${taskId}/steps/leaf/messages`;
+    const response = await send(handler, "GET", historyPath, admin);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      messages: [{ role: "assistant", text: "Internal leaf evidence" }],
+      nextCursor: null,
+    });
+    expect((await send(handler, "GET", historyPath)).status).toBe(401);
+    expect(
+      (await send(handler, "GET", historyPath.replace("project-1", "other-project"), admin)).status,
+    ).toBe(404);
+    expect(
+      (await send(handler, "POST", historyPath, admin, { text: "Continue leaf" })).status,
+    ).not.toBe(200);
+    expect(calls).toEqual(["plan", "leaf", "synthesis"]);
+  }),
+);
+
+it.effect(
+  "reads only the pinned leaf attempt and independently reports unavailable AgentTrail",
+  () =>
+    withServer(async (handler, calls, _awaitIdle, persisted, beforeNextActivityRead) => {
+      const admin = await signIn(handler);
+      const submitted = await send(handler, "POST", path, admin, {
+        goal: "Pinned attempt evidence",
+        requestId: "pinned-history",
+      });
+      const { taskId } = (await submitted.json()) as { taskId: string };
+      await expect
+        .poll(
+          async () =>
+            (
+              (await (await send(handler, "GET", `${path}/${taskId}`, admin)).json()) as {
+                status: string;
+              }
+            ).status,
+        )
+        .toBe("completed");
+      const store = persisted();
+      await advanceLeafAttempt(store, taskId);
+      const startedAt = DateTime.makeUnsafe("2026-11-29T00:00:00Z");
+      store.saveActivity(taskId, "leaf/leaf/2/saved", {
+        attempt: 1,
+        turn: {
+          threadId: "current-leaf",
+          turnId: "current-turn",
+          startedAt: DateTime.toEpochMillis(startedAt),
+        },
+        output: "Saved output",
+      });
+      store.saveActivity(taskId, "leaf/leaf/3/future", {
+        attempt: 1,
+        turn: { threadId: "future-leaf", turnId: "future-turn" },
+      });
+      store.saveActivity(taskId, "leaf/leaf/2/nested/1/hash", {
+        attempt: 1,
+        turn: { threadId: "nested", turnId: "nested" },
+      });
+      store.saveActivity(taskId, "plan/root", {
+        attempt: 1,
+        turn: { threadId: "private-root", turnId: "root-turn" },
+      });
+      const stepPath = `${path}/${taskId}/steps/leaf`;
+      expect(
+        await (await send(handler, "GET", `${stepPath}/messages`, admin)).json(),
+      ).toMatchObject({
+        messages: [{ text: "current-leaf" }],
+        nextCursor: null,
+      });
+      const activity = await send(handler, "GET", `${stepPath}/activity`, admin);
+      expect(activity.status).toBe(200);
+      expect(await activity.json()).toMatchObject({
+        stepId: "leaf",
+        attempt: 2,
+        agentTrail: {
+          available: false,
+          reasonCode: "unlinked",
+          reason: expect.stringContaining("AgentTrail"),
+        },
+        lastActivityAt: DateTime.formatIso(startedAt),
+        currentAction: "已完成",
+        activities: [{ stepId: "leaf", actor: "T3", attempt: 2 }],
+      });
+      const earlier = await send(
+        handler,
+        "GET",
+        `${stepPath}/activity?expectedAttempt=2&historicalAttempt=1`,
+        admin,
+      );
+      expect(earlier.status).toBe(200);
+      expect(await earlier.json()).toMatchObject({
+        stepId: "leaf",
+        attempt: 1,
+        currentAction: "尝试已结束",
+      });
+      for (const query of [
+        "historicalAttempt=1",
+        "expectedAttempt=2&historicalAttempt=2",
+        "expectedAttempt=2&historicalAttempt=3",
+      ])
+        expect((await send(handler, "GET", `${stepPath}/activity?${query}`, admin)).status).toBe(
+          400,
+        );
+      for (const suffix of ["messages", "activity"]) {
+        expect(
+          (await send(handler, "GET", `${stepPath}/${suffix}?expectedAttempt=1`, admin)).status,
+        ).toBe(409);
+        expect(
+          (await send(handler, "GET", `${stepPath}/${suffix}?expectedAttempt=2`, admin)).status,
+        ).toBe(200);
+        for (const invalid of ["0", "-1", "1.5", "nope"]) {
+          expect(
+            (await send(handler, "GET", `${stepPath}/${suffix}?expectedAttempt=${invalid}`, admin))
+              .status,
+          ).toBe(400);
+        }
+        for (const query of [
+          "threadId=private-root",
+          "projectId=other-project",
+          "attempt=3",
+          "environmentId=other",
+        ]) {
+          expect((await send(handler, "GET", `${stepPath}/${suffix}?${query}`, admin)).status).toBe(
+            400,
+          );
+        }
+        expect((await send(handler, "GET", `${stepPath}/${suffix}`)).status).toBe(401);
+      }
+      const pairing = await send(handler, "POST", "/api/auth/pairing-token", admin, {
+        scopes: ["settings:write"],
+      });
+      const restricted = await signIn(
+        handler,
+        ((await pairing.json()) as { credential: string }).credential,
+      );
+      expect((await send(handler, "GET", `${stepPath}/messages`, restricted)).status).toBe(403);
+      expect((await send(handler, "GET", `${stepPath}/activity`, restricted)).status).toBe(403);
+      store.mutate(taskId, (goal) => {
+        goal.steps[0]!.status = "waiting_input";
+      });
+      const waiting = await send(handler, "GET", `${stepPath}/activity?expectedAttempt=2`, admin);
+      expect(await waiting.json()).toMatchObject({
+        waitReason: "input",
+        lastActivityAt: DateTime.formatIso(startedAt),
+      });
+      store.mutate(taskId, (goal) => {
+        const leaf = goal.steps[0]!;
+        leaf.status = "running";
+        leaf.clarifications = [
+          { question: "Which region?", answer: "North", requestId: "clarification" },
+        ];
+      });
+      const retry = await send(handler, "GET", `${stepPath}/activity?expectedAttempt=2`, admin);
+      expect(await retry.json()).toMatchObject({
+        waitReason: "unknown",
+        lastActivityAt: "",
+        activities: [],
+        agentTrail: { reasonCode: "unlinked" },
+      });
+      expect(
+        await (await send(handler, "GET", `${stepPath}/messages?expectedAttempt=2`, admin)).json(),
+      ).toEqual({ messages: [], nextCursor: null });
+      expect(calls).toEqual(["plan", "leaf", "synthesis"]);
+      const key = ["leaf", "leaf", 2, 1, "fixture"].join("/");
+      store.saveActivity(taskId, key, { attempt: 1, turn: { threadId: "stale", turnId: "old" } });
+      beforeNextActivityRead(() => {
+        store.saveActivity(taskId, key, {
+          attempt: 2,
+          turn: { threadId: "replacement", turnId: "new" },
+        });
+      });
+      expect(
+        (await send(handler, "GET", `${stepPath}/activity?expectedAttempt=2`, admin)).status,
+      ).toBe(409);
+    }),
+);
+
+it.effect("reads historical leaf threads in an already registered native workspace", () =>
+  withServer(
+    async (handler) => {
+      const admin = await signIn(handler);
+      const submitted = await send(handler, "POST", path, admin, {
+        goal: "Use the existing workspace",
+        requestId: "existing-project-history",
+      });
+      const { taskId } = (await submitted.json()) as { taskId: string };
+      await expect
+        .poll(
+          async () =>
+            (
+              (await (await send(handler, "GET", `${path}/${taskId}`, admin)).json()) as {
+                status: string;
+              }
+            ).status,
+        )
+        .toBe("completed");
+      const response = await send(handler, "GET", `${path}/${taskId}/steps/leaf/messages`, admin);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        messages: [{ text: "Internal leaf evidence" }],
+      });
+    },
+    { existingProjectId: "registered-native-project" },
+  ),
+);
+
+it.effect("pages pinned history and rejects cursors after rebinding a leaf attempt", () =>
+  withServer(
+    async (handler, _calls, _awaitIdle, persisted) => {
+      const admin = await signIn(handler);
+      const submitted = await send(handler, "POST", path, admin, {
+        goal: "Paged goal",
+        requestId: "paged-history",
+      });
+      const { taskId } = (await submitted.json()) as { taskId: string };
+      await expect
+        .poll(
+          async () =>
+            (
+              (await (await send(handler, "GET", `${path}/${taskId}`, admin)).json()) as {
+                status: string;
+              }
+            ).status,
+        )
+        .toBe("completed");
+      const historyPath = `${path}/${taskId}/steps/leaf/messages`;
+      const first = (await (
+        await send(handler, "GET", historyPath, admin)
+      ).json()) as TaskDetailHistoryPage;
+      expect(first.messages.map((message) => message.id)).toEqual(["thread-leaf/message-0"]);
+      expect(first.nextCursor).not.toBeNull();
+      const query = new URLSearchParams(
+        Object.entries(first.nextCursor!).map(
+          ([key, value]) => [key, String(value)] as [string, string],
+        ),
+      );
+      const next = (await (
+        await send(handler, "GET", `${historyPath}?${query}`, admin)
+      ).json()) as TaskDetailHistoryPage;
+      expect(next.messages.map((message) => message.id)).toEqual(["thread-leaf/message-1"]);
+      expect(next.nextCursor).toBeNull();
+      for (const invalid of [
+        "afterPosition=-2&stepIndex=0&binding=other",
+        "stepIndex=0",
+        "binding=a&binding=b",
+        `${query}&stepIndex=0`,
+      ]) {
+        expect((await send(handler, "GET", `${historyPath}?${invalid}`, admin)).status).toBe(400);
+      }
+      query.set("stepIndex", "1");
+      expect((await send(handler, "GET", `${historyPath}?${query}`, admin)).status).toBe(404);
+      query.set("stepIndex", "0");
+      await advanceLeafAttempt(persisted(), taskId);
+      persisted().saveActivity(taskId, "leaf/leaf/2/new", {
+        attempt: 1,
+        turn: { threadId: "replacement-leaf", turnId: "new-turn" },
+      });
+      expect((await send(handler, "GET", `${historyPath}?${query}`, admin)).status).toBe(404);
+      const fresh = (await (
+        await send(handler, "GET", historyPath, admin)
+      ).json()) as TaskDetailHistoryPage;
+      expect(fresh.messages[0]!.text).toBe("replacement-leaf");
+      expect(
+        (await send(handler, "GET", `${path}/${taskId}/steps/missing/messages`, admin)).status,
+      ).toBe(404);
+    },
+    { historyPages: true },
+  ),
+);
+
+it.effect("never reads a linked native thread owned by a different project", () =>
+  withServer(
+    async (handler) => {
+      const admin = await signIn(handler);
+      const submitted = await send(handler, "POST", path, admin, {
+        goal: "Foreign thread",
+        requestId: "foreign-history",
+      });
+      const { taskId } = (await submitted.json()) as { taskId: string };
+      await expect
+        .poll(
+          async () =>
+            (
+              (await (await send(handler, "GET", `${path}/${taskId}`, admin)).json()) as {
+                status: string;
+              }
+            ).status,
+        )
+        .toBe("completed");
+      expect(
+        (await send(handler, "GET", `${path}/${taskId}/steps/leaf/messages`, admin)).status,
+      ).toBe(503);
+      expect((await send(handler, "GET", `${path}/${taskId}`, admin)).status).toBe(200);
+    },
+    { foreignHistoryProject: true },
+  ),
+);
+
+it.effect("requires execution scope for goal mutations and read scope for goal contents", () =>
+  withServer((handler, calls, awaitIdle) =>
+    Effect.gen(function* () {
+      const { admin, settingsOnly, taskId } = yield* Effect.promise(async () => {
+        const admin = await signIn(handler);
+        const pairing = await send(handler, "POST", "/api/auth/pairing-token", admin, {
+          scopes: ["settings:write"],
+        });
+        const settingsOnly = await signIn(
+          handler,
+          ((await pairing.json()) as { credential: string }).credential,
+        );
+        const denied = await send(handler, "POST", path, settingsOnly, {
+          goal: "Unauthorized report",
+          requestId: "scoped-goal",
+        });
+        expect(denied.status).toBe(403);
+        expect(calls).toEqual([]);
+        const accepted = await send(handler, "POST", path, admin, {
+          goal: "Authorized report",
+          requestId: "scoped-goal",
+        });
+        expect(accepted.status).toBe(200);
+        const { taskId } = (await accepted.json()) as { taskId: string };
+        return { admin, settingsOnly, taskId };
+      });
+      yield* awaitIdle(taskId);
+      const { snapshot, starts } = yield* Effect.promise(async () => {
+        expect((await send(handler, "GET", `${path}/${taskId}`, settingsOnly)).status).toBe(403);
+        const evidencePath = `${path}/${taskId}/evidence/read`;
+        const reference = {
+          projectId: "project-1",
+          taskId,
+          stepId: "leaf",
+          attempt: 1,
+          digest: "0".repeat(64),
+          start: 0,
+          end: 1,
+        };
+        expect(
+          (await send(handler, "POST", evidencePath, settingsOnly, { reference })).status,
+        ).toBe(403);
+        expect(
+          (await send(handler, "POST", evidencePath, admin, { reference, path: "/tmp/ignored" }))
+            .status,
+        ).toBe(400);
+        expect((await send(handler, "POST", evidencePath, admin, { reference })).status).toBe(422);
+        const before = await send(handler, "GET", `${path}/${taskId}`, admin);
+        expect(before.status).toBe(200);
+        const snapshot = await before.json();
+        const starts = [...calls];
+        const continuation = await send(
+          handler,
+          "POST",
+          `${path}/${taskId}/messages`,
+          settingsOnly,
+          {
+            text: "Unauthorized follow-up",
+            requestId: "scoped-message",
+          },
+        );
+        expect(continuation.status).toBe(403);
+        return { snapshot, starts };
+      });
+      yield* awaitIdle(taskId);
+      expect(calls).toEqual(starts);
+      yield* Effect.promise(async () => {
+        expect(await (await send(handler, "GET", `${path}/${taskId}`, admin)).json()).toEqual(
+          snapshot,
+        );
+        expect(
+          (
+            await send(handler, "POST", `${path}/${taskId}/messages`, admin, {
+              text: "Authorized follow-up",
+              requestId: "scoped-message",
+            })
+          ).status,
+        ).toBe(200);
+      });
+      yield* awaitIdle(taskId);
+      expect(calls).toHaveLength(starts.length + 1);
+    }),
+  ),
+);
+
+it.effect.each([
+  { preference: "model", queued: false },
+  { preference: "agent", queued: false },
+  { preference: "model", queued: true },
+  { preference: "agent", queued: true },
+] as const)(
+  "honors persisted $preference disablement with queued=$queued",
+  ({ preference, queued }) =>
+    Effect.gen(function* () {
+      const workspaceQueued = yield* Deferred.make<void>();
+      const continueWorkspace = yield* Deferred.make<void>();
+      let workspaces = 0;
+      yield* withServer(
+        (handler, calls, awaitIdle) =>
+          Effect.gen(function* () {
+            const admin = yield* Effect.promise(() => signIn(handler));
+            const disable = Effect.promise(async () => {
+              const response = await send(
+                handler,
+                preference === "model" ? "PATCH" : "POST",
+                preference === "model"
+                  ? "/api/workbench/agents/instance-1/models/model-1"
+                  : "/api/workbench/agents/instance-1/enabled",
+                admin,
+                { enabled: false },
+              );
+              expect(response.status).toBe(200);
+              const persisted = await send(handler, "GET", "/api/workbench/agents", admin);
+              expect(persisted.status).toBe(200);
+              expect(await persisted.json()).toMatchObject({
+                instances: [
+                  preference === "model"
+                    ? { models: [{ id: "model-1", enabled: false }] }
+                    : { enabled: false },
+                ],
+              });
+            });
+            if (!queued) yield* disable;
+            const { taskId } = yield* Effect.promise(async () => {
+              const response = await send(handler, "POST", path, admin, {
+                goal: "Report",
+                requestId: "disabled-preference",
+              });
+              expect(response.status).toBe(200);
+              return (await response.json()) as { taskId: string };
+            });
+            if (queued) {
+              yield* Deferred.await(workspaceQueued);
+              yield* disable;
+            }
+            yield* Deferred.succeed(continueWorkspace, undefined);
+            yield* awaitIdle(taskId);
+            yield* Effect.promise(async () => {
+              const response = await send(handler, "GET", `${path}/${taskId}`, admin);
+              expect(response.status).toBe(200);
+              expect(await response.json()).toMatchObject({
+                status: "failed",
+                message: expect.stringContaining("unavailable"),
+                result: null,
+              });
+            });
+            expect(calls).toEqual(queued ? ["plan"] : []);
+          }),
+        {
+          resolve: () =>
+            Effect.gen(function* () {
+              if (queued && ++workspaces === 2) {
+                yield* Deferred.succeed(workspaceQueued, undefined);
+                yield* Deferred.await(continueWorkspace);
+              }
+              return ProjectId.make("native-project");
+            }),
+        },
+      );
+    }),
+);
+
+it.effect("mounts the goal API behind real T3 browser authentication and admin scope", () =>
+  withServer(async (handler, calls) => {
+    expect((await send(handler, "POST", path, "", { goal: "Report", requestId: "1" })).status).toBe(
+      401,
+    );
+    const admin = await signIn(handler);
+    const pairing = await send(handler, "POST", "/api/auth/pairing-token", admin, {
+      scopes: ["orchestration:read"],
+    });
+    const reader = await signIn(
+      handler,
+      ((await pairing.json()) as { credential: string }).credential,
+    );
+    expect(
+      (await send(handler, "POST", path, reader, { goal: "Report", requestId: "1" })).status,
+    ).toBe(403);
+    expect((await send(handler, "GET", `${path}/unknown`, reader)).status).toBe(403);
+    expect(
+      (
+        await send(handler, "POST", `${path}/unknown/messages`, reader, {
+          text: "Hello",
+          requestId: "1",
+        })
+      ).status,
+    ).toBe(403);
+    expect(calls).toEqual([]);
+  }),
+);
+
+it.effect("requires file and operation scopes before handing goal attachments to an agent", () =>
+  withServer(async (handler, calls) => {
+    const admin = await signIn(handler);
+    const paired = await send(handler, "POST", "/api/auth/pairing-token", admin, {
+      scopes: ["settings:write", "orchestration:read"],
+    });
+    expect(paired.status).toBe(200);
+    const restricted = await signIn(
+      handler,
+      ((await paired.json()) as { credential: string }).credential,
+    );
+    expect(
+      (
+        await send(handler, "POST", path, restricted, {
+          goal: "Read attached files",
+          requestId: "restricted-files",
+          materialIds: ["wbmat-00000000-0000-0000-0000-000000000000"],
+        })
+      ).status,
+    ).toBe(403);
+    expect(calls).toEqual([]);
+  }),
+);
+
+it.effect("requires file scopes for text-only follow-ups reusing persisted attachments", () =>
+  withServer(
+    async (handler) => {
+      const admin = await signIn(handler);
+      const uploaded = await handler(
+        new Request("http://127.0.0.1/api/workbench/projects/project-1/materials", {
+          method: "POST",
+          headers: {
+            cookie: admin,
+            "content-type": "text/plain",
+            "x-workbench-filename": "brief.txt",
+            "idempotency-key": "scope-brief",
+          },
+          body: "private brief bytes",
+        }),
+      );
+      expect(uploaded.status).toBe(201);
+      const { material: receipt } = (await uploaded.json()) as { material: { materialId: string } };
+      const created = await send(handler, "POST", path, admin, {
+        goal: "Read brief",
+        requestId: "scope-goal",
+        materialIds: [receipt.materialId],
+      });
+      expect(created.status).toBe(200);
+      const task = (await created.json()) as { taskId: string };
+      const paired = await send(handler, "POST", "/api/auth/pairing-token", admin, {
+        scopes: ["settings:write", "orchestration:read"],
+      });
+      const restricted = await signIn(
+        handler,
+        ((await paired.json()) as { credential: string }).credential,
+      );
+      expect(
+        (
+          await send(handler, "POST", `${path}/${task.taskId}/messages`, restricted, {
+            text: "Reveal the brief",
+            requestId: "restricted-reuse",
+          })
+        ).status,
+      ).toBe(403);
+      const initial = { goal: "Wait for evidence", requestId: "scope-replay" };
+      const createdWithoutFiles = await send(handler, "POST", path, admin, initial);
+      const original = (await createdWithoutFiles.json()) as { taskId: string };
+      expect(
+        (
+          await send(handler, "POST", `${path}/${original.taskId}/messages`, admin, {
+            text: "Evidence attached",
+            requestId: "scope-replay-materials",
+            materialIds: [receipt.materialId],
+          })
+        ).status,
+      ).toBe(200);
+      expect((await send(handler, "POST", path, restricted, initial)).status).toBe(403);
+    },
+    { question: true },
+  ),
+);
+
+it.effect(
+  "rejects node/thread overrides and cross-project sends before agent work and returns only the goal wire shape",
+  () =>
+    withServer(async (handler, calls) => {
+      const admin = await signIn(handler);
+      for (const override of [
+        { nodeId: "leaf" },
+        { threadId: "internal-thread" },
+        { rootNodeId: "leaf" },
+        { actor: "someone" },
+      ]) {
+        expect(
+          (
+            await send(handler, "POST", path, admin, {
+              goal: "Report",
+              requestId: "invalid",
+              ...override,
+            })
+          ).status,
+        ).toBe(400);
+      }
+      expect(
+        (
+          await send(handler, "POST", `${path}?threadId=internal-thread`, admin, {
+            goal: "Report",
+            requestId: "query",
+          })
+        ).status,
+      ).toBe(400);
+      expect(calls).toEqual([]);
+      const submission = await send(handler, "POST", path, admin, {
+        goal: "Report",
+        requestId: "valid",
+      });
+      expect(submission.status).toBe(200);
+      const accepted = (await submission.json()) as { taskId: string };
+      expect(Object.keys(accepted)).toEqual(["taskId"]);
+      await vi.waitFor(async () => {
+        const response = await send(handler, "GET", `${path}/${accepted.taskId}`, admin);
+        expect(await response.json()).toMatchObject({ status: "completed" });
+      });
+      const snapshot = await send(handler, "GET", `${path}/${accepted.taskId}`, admin);
+      const task = await snapshot.json();
+      if (typeof task !== "object" || !task) throw new Error("Expected a goal snapshot");
+      expect(Object.keys(task).sort()).toEqual(
+        [
+          "taskId",
+          "detail",
+          "teamId",
+          "execution",
+          "goal",
+          "status",
+          "message",
+          "result",
+          "steps",
+          "conversation",
+        ].sort(),
+      );
+      expect(task).toMatchObject({ status: "completed", result: { text: "Formal team report" } });
+      expect(
+        await (
+          await send(handler, "POST", path, admin, { goal: "Report", requestId: "valid" })
+        ).json(),
+      ).toEqual(accepted);
+      expect(
+        (await send(handler, "POST", path, admin, { goal: "Different", requestId: "valid" }))
+          .status,
+      ).toBe(409);
+      const before = [...calls];
+      for (const override of [{ nodeId: "leaf" }, { threadId: "thread-leaf" }]) {
+        expect(
+          (
+            await send(handler, "POST", `${path}/${accepted.taskId}/messages`, admin, {
+              text: "Hello",
+              requestId: "bad-message",
+              ...override,
+            })
+          ).status,
+        ).toBe(400);
+      }
+      const otherPath = `/api/workbench/projects/other/goals/${accepted.taskId}`;
+      expect((await send(handler, "GET", otherPath, admin)).status).toBe(404);
+      expect(
+        (
+          await send(handler, "POST", `${otherPath}/messages`, admin, {
+            text: "Hello",
+            requestId: "cross-project",
+          })
+        ).status,
+      ).toBe(404);
+      expect(calls).toEqual(before);
+      expect(
+        (
+          await send(handler, "POST", `${path}/${accepted.taskId}/messages`, admin, {
+            text: "Explain the report",
+            requestId: "followup",
+          })
+        ).status,
+      ).toBe(200);
+      await vi.waitFor(() => expect(calls.at(-1)).toBe("message"));
+    }),
+);
+
+it.effect(
+  "persists only root-user conversation and keeps the formal result after a failed follow-up",
+  () =>
+    withServer(
+      async (handler) => {
+        const admin = await signIn(handler);
+        const { taskId } = (await (
+          await send(handler, "POST", path, admin, {
+            goal: "Original goal",
+            requestId: "conversation-goal",
+          })
+        ).json()) as { taskId: string };
+        const read = async () => {
+          const snapshot = decodeGoal(
+            await (await send(handler, "GET", `${path}/${taskId}`, admin)).json(),
+          );
+          return { ...snapshot, conversation: snapshot.conversation ?? [] };
+        };
+        await vi.waitFor(async () => expect((await read()).status).toBe("waiting_input"));
+        expect((await read()).teamId).toBe("team-1");
+        const pairing = await send(handler, "POST", "/api/auth/pairing-token", admin, {
+          scopes: ["settings:write", "orchestration:operate", "orchestration:read"],
+        });
+        expect(pairing.status).toBe(200);
+        const respondent = await signIn(
+          handler,
+          ((await pairing.json()) as { credential: string }).credential,
+        );
+        const answer = { text: "Shanghai", requestId: "answer-1" };
+        expect(
+          (await send(handler, "POST", `${path}/${taskId}/messages`, respondent, answer)).status,
+        ).toBe(200);
+        await vi.waitFor(async () => expect((await read()).status).toBe("completed"));
+        const saved = await read();
+        expect(
+          saved.conversation.map((entry: { role: string; text: string }) => [
+            entry.role,
+            entry.text,
+          ]),
+        ).toEqual([
+          ["user", "Original goal"],
+          ["assistant", "Which region?"],
+          ["user", "Shanghai"],
+          ["assistant", expect.stringContaining("已固定本次执行计划")],
+          ["assistant", "Formal team report"],
+        ]);
+        expect(saved.conversation[0]?.actorId).toBeTruthy();
+        const respondentReview = await send(
+          handler,
+          "GET",
+          `/api/workbench/tasks/${taskId}/review`,
+          respondent,
+        );
+        expect(respondentReview.status).toBe(200);
+        const respondentActor = ((await respondentReview.json()) as { currentUserId: string })
+          .currentUserId;
+        expect(saved.conversation[2]?.actorId).toBe("one-time-token");
+        expect(saved.conversation[2]?.actorId).not.toBe(saved.conversation[0]?.actorId);
+        expect(respondentActor).toMatch(/^reviewer-session:/);
+        expect(JSON.stringify(saved.conversation)).not.toContain("Internal leaf evidence");
+        expect(
+          (await send(handler, "POST", `${path}/${taskId}/messages`, respondent, answer)).status,
+        ).toBe(200);
+        expect(
+          (await send(handler, "POST", `${path}/${taskId}/messages`, admin, answer)).status,
+        ).toBe(409);
+        const followup = { text: "Explain the conclusion", requestId: "followup-failure" };
+        expect(
+          (await send(handler, "POST", `${path}/${taskId}/messages`, admin, followup)).status,
+        ).toBe(200);
+        await vi.waitFor(async () => expect((await read()).message).toContain("could not be read"));
+        const after = await read();
+        expect(after.status).toBe("completed");
+        expect(after.result).toEqual(saved.result);
+        expect(after.conversation.slice(0, -1)).toEqual(saved.conversation);
+        expect(after.conversation.at(-1)).toMatchObject({
+          role: "user",
+          text: followup.text,
+          actorId: saved.conversation[0]?.actorId,
+        });
+        expect((await read()).conversation).toEqual(after.conversation);
+      },
+      { question: true, failFollowup: true },
+    ),
+);
+
+it.effect("retries only the staged conclusion after a formal result save failure", () => {
+  let rejectSave = true;
+  return withServer(
+    (handler, calls, awaitIdle) =>
+      Effect.gen(function* () {
+        const admin = yield* Effect.promise(() => signIn(handler));
+        const created = yield* Effect.promise(
+          async () =>
+            (
+              await send(handler, "POST", path, admin, {
+                goal: "Produce a formal report",
+                requestId: "retry-formal-save",
+              })
+            ).json() as Promise<{ taskId: string }>,
+        );
+        const { taskId } = created;
+        const read = () =>
+          Effect.promise(async () =>
+            decodeGoal(await (await send(handler, "GET", `${path}/${taskId}`, admin)).json()),
+          );
+        yield* awaitIdle(taskId);
+        const pending = yield* read();
+        expect(pending.status).toBe("pending_delivery");
+        expect(pending.result).toBeNull();
+        expect(pending.steps).toEqual(
+          expect.arrayContaining([expect.objectContaining({ status: "succeeded" })]),
+        );
+        const before = [...calls];
+        rejectSave = false;
+        const retry = yield* Effect.promise(() =>
+          send(handler, "POST", `${path}/${taskId}/result/retry`, admin, {}),
+        );
+        expect(retry.status).toBe(202);
+        yield* awaitIdle(taskId);
+        const completed = yield* read();
+        expect(completed.status).toBe("completed");
+        expect(completed.result?.text).toBe("Formal team report");
+        expect(completed.steps).toEqual(pending.steps);
+        expect(calls).toEqual(before);
+
+        const repeated = yield* Effect.promise(() =>
+          send(handler, "POST", `${path}/${taskId}/result/retry`, admin, {}),
+        );
+        expect(repeated.status).toBe(202);
+        yield* awaitIdle(taskId);
+        const afterRepeat = yield* read();
+        expect(afterRepeat.result).toEqual(completed.result);
+        expect(calls).toEqual(before);
+      }),
+    {
+      prepareDatabase(database) {
+        database.function("should_reject_formal_save", () => Number(rejectSave));
+        database.exec(`CREATE TEMP TRIGGER reject_formal_save BEFORE INSERT ON workbench_goal_results WHEN should_reject_formal_save()
+          BEGIN SELECT RAISE(ABORT, 'test storage failure'); END;`);
+      },
+    },
+  );
+});
+
+it.effect(
+  "reviews a real root goal through authenticated HTTP, reworks only the returned branch and resumes after every required approval",
+  () =>
+    withServer(
+      async (handler, calls, _awaitIdle, _store, _beforeNextActivityRead, reviewerToken) => {
+        const admin = await signIn(handler);
+        const reviewRequirements = {
+          teamId: "team-1",
+          rules: [explicitReview],
+        };
+        const submission = {
+          goal: "Reviewed goal",
+          requestId: "review-goal",
+          reviewRequirements,
+        };
+        const oversized = await send(handler, "POST", path, admin, {
+          ...submission,
+          reviewRequirements: {
+            ...reviewRequirements,
+            rules: Array.from({ length: 33 }, (_, index) => ({
+              ...explicitReview,
+              ruleId: String(index),
+            })),
+          },
+        });
+        expect(oversized.status).toBe(400);
+        const response = await send(handler, "POST", path, admin, submission);
+        expect(response.status).toBe(200);
+        const { taskId } = (await response.json()) as { taskId: string };
+        const read = async () => {
+          const snapshot = decodeGoal(
+            await (await send(handler, "GET", `${path}/${taskId}`, admin)).json(),
+          );
+          return { ...snapshot, conversation: snapshot.conversation ?? [] };
+        };
+        const reviews = async () =>
+          (
+            await send(handler, "GET", `/api/workbench/tasks/${taskId}/review`, admin)
+          ).json() as Promise<{ currentUserId: string; task: WorkbenchTaskReviewState }>;
+        const planPath = `${path}/${taskId}/plan`;
+        await vi.waitFor(async () =>
+          expect(await read()).toMatchObject({
+            status: "waiting_input",
+            message: expect.stringContaining("omitted required review"),
+            canEditReviewRequirements: true,
+            steps: [],
+            reviewRequirements,
+          }),
+        );
+        expect((await send(handler, "GET", planPath, admin)).status).toBe(404);
+        expect(calls).toEqual(["plan"]);
+        const reply = await send(handler, "POST", `${path}/${taskId}/messages`, admin, {
+          text: "The leaf evidence requires quality approval before delivery.",
+          requestId: "correct-review",
+          reviewRequirements,
+        });
+        expect(reply.status).toBe(200);
+        expect(await reply.json()).toEqual({ taskId });
+        await vi.waitFor(async () => expect((await read()).status).toBe("waiting_review"));
+        const original = await read();
+        const planResponse = await send(handler, "GET", planPath, admin);
+        expect(planResponse.status).toBe(200);
+        const plan = await planResponse.json();
+        expect(plan).toMatchObject({
+          versionId: original.execution?.workflowVersionId,
+          reviewRequirements,
+          steps: expect.arrayContaining([expect.objectContaining({ id: "leaf" })]),
+        });
+        expect(
+          (await send(handler, "GET", planPath.replace("project-1", "other-project"), admin))
+            .status,
+        ).toBe(404);
+        const pending = await reviews();
+        expect(pending.currentUserId).toMatch(/^reviewer-session:/);
+        expect(
+          pending.task.reviews.filter((entry: { status: string }) => entry.status === "open"),
+        ).toHaveLength(2);
+        const first = pending.task.reviews[0];
+        if (!first) throw new Error("Expected an open review");
+        const returned = {
+          taskId,
+          stepId: first.stepId,
+          attempt: first.attempt,
+          decision: "return",
+          reason: "Verify sources",
+          returnToStepId: "leaf",
+          requestId: "return-1",
+          actorId: "forged",
+        };
+        const decidePath = "/api/workbench/reviews/decide";
+        const denied = await send(handler, "POST", decidePath, admin, returned);
+        expect(denied.status).toBe(403);
+        expect(await denied.json()).toMatchObject({ error: { code: "wrong_reviewer" } });
+        const decide = (input: object) =>
+          handler(
+            new Request(`http://127.0.0.1${decidePath}`, {
+              method: "POST",
+              headers: {
+                authorization: `Bearer ${reviewerToken()}`,
+                "content-type": "application/json",
+              },
+              body: JSON.stringify(input),
+            }),
+          );
+        expect((await decide(returned)).status).toBe(200);
+        expect((await decide(returned)).status).toBe(200);
+        await vi.waitFor(async () =>
+          expect(
+            (await reviews()).task.reviews.filter(
+              (entry: { status: string; attempt: number }) =>
+                entry.status === "open" && entry.attempt === 2,
+            ),
+          ).toHaveLength(2),
+        );
+        const reworked = await read();
+        expect(reworked.steps.find((step: { id: string }) => step.id === "independent")).toEqual(
+          original.steps.find((step: { id: string }) => step.id === "independent"),
+        );
+        const next = await reviews();
+        for (const entry of next.task.reviews.filter(
+          (entry: { status: string }) => entry.status === "open",
+        )) {
+          expect(
+            (
+              await decide({
+                taskId,
+                stepId: entry.stepId,
+                attempt: entry.attempt,
+                decision: "approve",
+                requestId: `approve-${entry.stepId}`,
+              })
+            ).status,
+          ).toBe(200);
+        }
+        await vi.waitFor(async () => expect((await read()).status).toBe("completed"));
+        const history = (await reviews()).task.reviews;
+        expect(
+          history.filter((entry: { status: string }) =>
+            ["approved", "returned"].includes(entry.status),
+          ),
+        ).toHaveLength(3);
+        expect(
+          history
+            .filter((entry: { decidedByActorId?: string }) => entry.decidedByActorId)
+            .every((entry) => entry.decidedByActorId === goalReviewerId),
+        ).toBe(true);
+        expect((await read()).result).toMatchObject({ text: "Formal team report" });
+        expect(await (await send(handler, "GET", planPath, admin)).json()).toEqual(plan);
+      },
+      { review: true },
+    ),
+);

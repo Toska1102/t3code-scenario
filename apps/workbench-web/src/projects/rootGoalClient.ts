@@ -1,0 +1,189 @@
+import { workbenchFetch } from "../http";
+import { readResponse } from "./productClient";
+import {
+  WorkbenchGoalExecution,
+  WorkbenchGoalReviewRequirements,
+  WorkbenchPinnedGoalPlan,
+  type SendWorkbenchDirectGoalMessage,
+  type SubmitWorkbenchGoal,
+  type WorkbenchGoalMessage,
+  type TaskDetailSnapshot,
+  type WorkbenchGoalStepActivity,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { readTaskDetailSnapshot, readTaskHistory } from "../workbench/task-detail/httpAdapter";
+import type { ChatMessage } from "../workbench/task-detail/conversations";
+
+const isExecution = Schema.is(WorkbenchGoalExecution);
+const isReviewRequirements = Schema.is(WorkbenchGoalReviewRequirements);
+
+const decodePlan = Schema.decodeUnknownSync(WorkbenchPinnedGoalPlan);
+
+export interface RootGoalSnapshot {
+  taskId: string;
+  teamId?: string;
+  goal: string;
+  detail?: TaskDetailSnapshot;
+  execution?: typeof WorkbenchGoalExecution.Type;
+  status: string;
+  message: unknown;
+  result: unknown;
+  steps: Record<string, unknown>[];
+  materialIds?: readonly string[];
+  reviewRequirements?: WorkbenchGoalReviewRequirements;
+  canEditReviewRequirements?: boolean;
+  replyPending?: boolean;
+  directAnswer?: true;
+  conversation?: readonly WorkbenchGoalMessage[];
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function projectPath(projectId: string) {
+  return `/api/workbench/projects/${encodeURIComponent(projectId)}/goals`;
+}
+
+function taskPath(projectId: string, taskId: string) {
+  return `${projectPath(projectId)}/${encodeURIComponent(taskId)}`;
+}
+
+async function post(path: string, body: object, signal?: AbortSignal) {
+  return workbenchFetch(path, {
+    method: "POST",
+    credentials: "same-origin",
+    cache: "no-store",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+    ...(signal ? { signal } : {}),
+  });
+}
+
+export const rootGoalClient = {
+  async retryDelivery(projectId: string, taskId: string) {
+    await readResponse(await post(`${taskPath(projectId, taskId)}/result/retry`, {}));
+  },
+  async pinnedPlan(projectId: string, taskId: string, versionId: string, signal: AbortSignal) {
+    const value = await readResponse<unknown>(
+      await workbenchFetch(`${taskPath(projectId, taskId)}/plan`, {
+        credentials: "include",
+        cache: "no-store",
+        signal,
+      }),
+    );
+    const plan = decodePlan(value);
+    if (plan.versionId !== versionId) throw new Error("任务原版本已变化，请刷新任务。");
+    return plan;
+  },
+  stepHistory(
+    projectId: string,
+    taskId: string,
+    stepId: string,
+    attempt: number,
+    signal: AbortSignal,
+    onPage: (messages: readonly ChatMessage[]) => void,
+  ) {
+    return readTaskHistory(
+      `${taskPath(projectId, taskId)}/steps/${encodeURIComponent(stepId)}/messages?expectedAttempt=${attempt}`,
+      workbenchFetch,
+      signal,
+      onPage,
+    );
+  },
+  async stepActivity(
+    projectId: string,
+    taskId: string,
+    stepId: string,
+    attempt: number,
+    signal: AbortSignal,
+    historicalAttempt?: number,
+  ) {
+    const query = new URLSearchParams({ expectedAttempt: String(attempt) });
+    if (historicalAttempt !== undefined) query.set("historicalAttempt", String(historicalAttempt));
+    const value = await readResponse<WorkbenchGoalStepActivity>(
+      await workbenchFetch(
+        `${taskPath(projectId, taskId)}/steps/${encodeURIComponent(stepId)}/activity?${query}`,
+        { credentials: "same-origin", cache: "no-store", signal },
+      ),
+    );
+    if (
+      value.stepId !== stepId ||
+      value.attempt !== (historicalAttempt ?? attempt) ||
+      !Array.isArray(value.activities) ||
+      typeof value.agentTrail?.available !== "boolean"
+    )
+      throw new Error("步骤活动已变化或数据不完整，请刷新任务。");
+    return value;
+  },
+  async create(projectId: string, input: typeof SubmitWorkbenchGoal.Type, signal: AbortSignal) {
+    const result = await readResponse<unknown>(await post(projectPath(projectId), input, signal));
+    if (!isRecord(result) || typeof result.taskId !== "string" || !result.taskId.trim())
+      throw new Error("提交回执缺少任务编号。请重试以找回同一任务。");
+    return result.taskId;
+  },
+  async read(projectId: string, taskId: string, signal: AbortSignal): Promise<RootGoalSnapshot> {
+    const result = await readResponse<unknown>(
+      await workbenchFetch(taskPath(projectId, taskId), {
+        credentials: "same-origin",
+        cache: "no-store",
+        signal,
+      }),
+    );
+    if (
+      !isRecord(result) ||
+      result.taskId !== taskId ||
+      typeof result.goal !== "string" ||
+      typeof result.status !== "string" ||
+      !Array.isArray(result.steps) ||
+      !result.steps.every(isRecord) ||
+      !("message" in result) ||
+      !("result" in result)
+    )
+      throw new Error("任务数据不完整或不属于当前任务，请重新读取。");
+    return {
+      taskId: result.taskId,
+      ...(typeof result.teamId === "string" && { teamId: result.teamId }),
+      goal: result.goal,
+      ...(result.detail !== undefined && { detail: readTaskDetailSnapshot(result.detail, taskId) }),
+      status: result.status,
+      message: result.message,
+      result: result.result,
+      steps: result.steps,
+      ...(isExecution(result.execution) ? { execution: result.execution } : {}),
+      ...(Array.isArray(result.materialIds) &&
+      result.materialIds.every((id) => typeof id === "string")
+        ? { materialIds: result.materialIds as string[] }
+        : {}),
+      ...(result.canEditReviewRequirements === true && { canEditReviewRequirements: true }),
+      ...(isReviewRequirements(result.reviewRequirements) && {
+        reviewRequirements: result.reviewRequirements,
+      }),
+      ...(result.replyPending === true && { replyPending: true }),
+      ...(result.directAnswer === true && { directAnswer: true }),
+      ...(Array.isArray(result.conversation) &&
+      result.conversation.every(
+        (entry: unknown) =>
+          isRecord(entry) &&
+          typeof entry.id === "string" &&
+          (entry.role === "user" || entry.role === "assistant") &&
+          typeof entry.text === "string" &&
+          typeof entry.actorId === "string" &&
+          (entry.materialIds === undefined ||
+            (Array.isArray(entry.materialIds) &&
+              entry.materialIds.every((id) => typeof id === "string"))),
+      )
+        ? { conversation: result.conversation as WorkbenchGoalMessage[] }
+        : {}),
+    };
+  },
+  async message(
+    projectId: string,
+    taskId: string,
+    input: typeof SendWorkbenchDirectGoalMessage.Type,
+    signal: AbortSignal,
+  ) {
+    const response = await post(`${taskPath(projectId, taskId)}/messages`, input, signal);
+    if (!response.ok) await readResponse<unknown>(response);
+  },
+};

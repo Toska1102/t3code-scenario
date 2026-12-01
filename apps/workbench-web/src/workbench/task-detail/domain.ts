@@ -1,0 +1,71 @@
+/**
+ * Domain vocabulary for the 04.01 task-detail surface: step graph, AgentTrail
+ * activities and conversation scopes. Linking is always by explicit IDs; no
+ * cross-task or cross-step matching may be inferred from timestamps or actors.
+ */
+
+import type {
+  TaskDetailStatus,
+  TaskDetailStepStatus,
+  TaskDetailSnapshot as ContractTaskDetail,
+} from "@t3tools/contracts";
+
+export type StepStatus = TaskDetailStepStatus;
+export type TaskGraph = ContractTaskDetail["graph"];
+export type StepNode = TaskGraph["steps"][number];
+
+export type ActivityKind =
+  import("@t3tools/contracts").TaskDetailSnapshot["activities"][number]["kind"];
+
+export type ActivityItem = ContractTaskDetail["activities"][number];
+
+export type ConversationKind = "project-assistant" | "step-thread" | "observer";
+
+export interface ConversationScope {
+  readonly taskId: string;
+  readonly kind: ConversationKind;
+  readonly stepId: string | null;
+}
+
+export interface ConversationDescriptor {
+  readonly scope: ConversationScope;
+  readonly label: string;
+}
+
+export type TaskStatus = TaskDetailStatus;
+
+export type AgentTrailStatus = import("@t3tools/contracts").TaskDetailSnapshot["agentTrail"];
+
+export type TaskDetailSnapshot = ContractTaskDetail;
+
+const scopeKey = (taskId: string, kind: ConversationKind, stepId: string | null): string =>
+  `${taskId}::${kind}::${stepId ?? "-"}`;
+
+export function isRootConversation(scope: ConversationScope): boolean {
+  return scope.kind === "project-assistant" && scope.stepId === null;
+}
+
+export function conversationScopeKey(scope: ConversationScope): string {
+  return scopeKey(scope.taskId, scope.kind, scope.stepId);
+}
+
+export function sameConversationScope(a: ConversationScope, b: ConversationScope): boolean {
+  return conversationScopeKey(a) === conversationScopeKey(b);
+}
+
+/**
+ * Maps an activity to the step it belongs to, by explicit `stepId` only. An
+ * activity without a link — or linked to a step that is not part of this
+ * task's graph — is unlinked for this task, regardless of matching times or
+ * actors.
+ */
+export function activityStep(activity: ActivityItem, stepIds: ReadonlySet<string>): string | null {
+  return activity.stepId !== null && stepIds.has(activity.stepId) ? activity.stepId : null;
+}
+
+export function activitiesForStep(
+  activities: readonly ActivityItem[],
+  stepId: string,
+): readonly ActivityItem[] {
+  return activities.filter((activity) => activity.stepId === stepId);
+}

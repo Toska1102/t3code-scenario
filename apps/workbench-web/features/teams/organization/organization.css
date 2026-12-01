@@ -1,0 +1,155 @@
+.organization-content {
+  position: relative;
+}
+.organization-team-card {
+  border-radius: 14px;
+  outline: 1px solid #2a384b;
+  outline-offset: -1px;
+}
+.organization-team-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 15px;
+  padding: 24px 32px 25px;
+  border-bottom: 1px solid #2a384b;
+}
+.organization-team-fields .organization-team-hint {
+  margin: 6px 0 0;
+  color: #9aa8bc;
+  font-size: 15px;
+  line-height: 20px;
+}
+.organization-dialog [data-role="canvas"] {
+  background-image:
+    linear-gradient(#192536 1px, transparent 1px),
+    linear-gradient(90deg, #192536 1px, transparent 1px);
+  background-position: 32px 32px;
+  background-size: 48px 48px;
+  border-radius: 0 0 14px 14px;
+}
+.organization-dialog [data-node-id]:focus-visible {
+  outline: 2px solid #1addff !important;
+}
+.organization-node-port {
+  position: absolute;
+  left: calc(50% - 4px);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #52c7d9;
+  pointer-events: none;
+}
+.organization-node-port-in {
+  top: 0;
+}
+.organization-node-port-out {
+  bottom: -1px;
+}
+.organization-dialog [data-role="node-form"] > div:first-child h2 {
+  line-height: 43px;
+  overflow-wrap: anywhere;
+}
+.organization-dialog [data-role="node-form"] > div:first-child button {
+  flex-shrink: 0;
+  margin-inline-start: 12px;
+  white-space: nowrap;
+}
+.organization-dialog [data-role="node-form"] > h3 {
+  line-height: 31px;
+  margin: 24px 0 14px !important;
+}
+.organization-dialog [data-role="node-form"] > textarea {
+  display: block;
+  padding: 28px !important;
+  font-size: 21px !important;
+  line-height: 35px !important;
+}
+.organization-dialog [data-role="node-form"] details > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+}
+.organization-dialog [data-role="node-form"] details > summary::after {
+  content: "⌄";
+}
+.organization-dialog [data-role="node-form"] details[open] > summary::after {
+  transform: rotate(180deg);
+}
+.organization-dialog [data-role="node-form"] select[multiple] {
+  /* Keep the native listboxes and use the available height for their options. */
+  padding-block: 2px !important;
+}
+.organization-dialog [data-role="node-form"] > textarea + div > div {
+  min-width: 0;
+}
+.organization-dialog > footer {
+  z-index: 1;
+}
+.organization-role-fields {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 24px;
+}
+.organization-role-fields p {
+  line-height: 24px;
+}
+.organization-role-fields > div:nth-child(n + 5) {
+  grid-column: span 2;
+}
+@media (min-width: 1280px) {
+  .organization-tool-policy {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto auto auto;
+    grid-auto-flow: column;
+    column-gap: 16px;
+    align-content: start;
+  }
+  .organization-tool-policy > p {
+    grid-row: 3;
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 1100px) {
+  .organization-role-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 600px) {
+  .organization-dialog > header {
+    height: auto !important;
+    min-height: 80px;
+    padding: 12px 16px !important;
+    flex-wrap: wrap;
+  }
+  .organization-dialog > header > ol {
+    flex: 1 1 calc(100% - 48px);
+    min-width: 0;
+    flex-wrap: wrap;
+    overflow-wrap: anywhere;
+  }
+  .organization-dialog > header > :first-child {
+    flex-shrink: 0;
+  }
+  .organization-dialog > footer {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .organization-dialog > footer > :not(button, :empty) {
+    flex-basis: 100%;
+    overflow-wrap: anywhere;
+  }
+  .organization-dialog > footer > button {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+  .organization-role-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .organization-role-fields > div:nth-child(n + 5) {
+    grid-column: auto;
+  }
+}

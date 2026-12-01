@@ -1,0 +1,222 @@
+.workbench-session {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  background: #0a0f1a;
+  color: #f3f4f7;
+  font-family: Inter, system-ui, sans-serif;
+}
+.workbench-session form {
+  box-sizing: border-box;
+  display: grid;
+  gap: 1.25rem;
+  width: min(27rem, 92vw);
+  padding: 2rem;
+  background: #121d2e;
+  border: 1px solid #2a384b;
+  border-radius: 0.75rem;
+}
+.workbench-session h1,
+.workbench-session p {
+  margin: 0;
+}
+.workbench-session label {
+  display: grid;
+  gap: 0.5rem;
+}
+.workbench-session input {
+  background: #0a0f1a;
+  color: inherit;
+  border: 1px solid #526476;
+  padding: 0.75rem;
+  border-radius: 0.4rem;
+  font: inherit;
+}
+.workbench-session button {
+  justify-self: end;
+  color: #0a0f1a;
+  border: 0;
+  border-radius: 0.4rem;
+  background: #1addff;
+  padding: 0.625rem 1.25rem;
+  cursor: pointer;
+  font: inherit;
+}
+.workbench-language {
+  display: grid;
+  gap: 0.375rem;
+  font-size: 0.875rem;
+}
+.workbench-language label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.workbench-language label > span {
+  white-space: nowrap;
+}
+.workbench-session .workbench-language label {
+  display: grid;
+}
+.workbench-language select {
+  max-width: 10rem;
+  padding: 0.5rem;
+  border: 1px solid #526476;
+  border-radius: 0.4rem;
+  color: inherit;
+  background: #0a0f1a;
+  font: inherit;
+}
+.workbench-language select.workbench-language-picker {
+  inline-size: 10rem;
+  block-size: 45px;
+  padding-inline: 12px;
+  border-color: #2a384b;
+  border-radius: 12.5px;
+}
+@supports (appearance: base-select) {
+  .workbench-language-picker,
+  .workbench-language-picker::picker(select) {
+    appearance: base-select;
+  }
+  .workbench-language-picker::picker(select) {
+    box-sizing: border-box;
+    position-area: block-end span-inline-end;
+    justify-self: start;
+    align-self: start;
+    position-try-fallbacks: flip-block;
+    inline-size: anchor-size(inline);
+    min-inline-size: 0;
+    max-block-size: min(22rem, 45dvh);
+    overflow-y: auto;
+    margin-block: 4px;
+    padding: 4px;
+    background: #101927;
+    color: #f3f4f7;
+    border: 1px solid #2a384b;
+    border-radius: 12.5px;
+    box-shadow: 0 10px 24px #0006;
+  }
+  .workbench-language-picker option {
+    gap: 6px;
+    padding: 6px 8px;
+    border-radius: 8px;
+    overflow-wrap: anywhere;
+  }
+  .workbench-language-picker option:is(:hover, :focus, :checked) {
+    background: #1a2939;
+  }
+}
+.workbench-session [role="alert"] {
+  color: #ffbaad;
+}
+
+.product-project-detail .product-project-title {
+  gap: 18px;
+}
+@media (min-width: 721px) {
+  .product-project-detail > .product-title-row .product-button {
+    padding-block: 9px;
+    line-height: 25px;
+  }
+}
+.product-project-detail .product-project-task-card:has(> .product-project-tasks) {
+  padding-bottom: 14px;
+}
+.product-project-tasks > li {
+  min-height: 85px;
+  border-bottom: 0;
+  border-radius: 12.5px;
+  padding: 15px 0;
+}
+.product-project-tasks > li + li {
+  min-height: 87px;
+  border-top: 1px solid var(--product-border);
+  padding-top: 16.25px;
+}
+.product-project-tasks .product-title-row {
+  align-items: flex-start;
+  gap: 15px;
+}
+.product-project-task-link {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+  line-height: 25px;
+}
+.product-project-task-link small {
+  font-weight: 400;
+  line-height: 20px;
+}
+.product-project-tasks .product-task-action {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  font-weight: 500;
+  line-height: 20px;
+}
+.product-project-tasks .product-task-action[data-review] {
+  color: var(--product-accent);
+}
+.product-project-tasks .product-task-provenance {
+  display: block;
+  width: fit-content;
+  margin-top: 7.5px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+.product-project-detail .product-workflow-grid .product-project-workflow-description {
+  flex-basis: 100%;
+  margin: 0 0 20px;
+}
+.product-project-detail .product-workflow-grid .product-confirmed {
+  color: #1cca5b;
+  border-color: #1cca5b4d;
+}
+@media (min-width: 1201px) {
+  .product-project-detail .product-workflow-grid .product-title-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px 12px;
+  }
+  .product-project-detail .product-workflow-grid .product-project-workflow-description {
+    grid-column: 1;
+  }
+}
+
+.product-shell .product-task-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7.5px;
+  padding: 2.75px 11.25px;
+  max-width: 100%;
+  font-weight: 500;
+  line-height: 20px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.product-shell .product-task-status[data-status="completed"] {
+  color: #1cca5b;
+  background: #1cca5b1a;
+  border-color: #1cca5b4d;
+}
+.product-shell .product-task-status:is([data-status="waiting_review"], [data-review]) {
+  color: #ffcf66;
+  background: #ffcf661a;
+  border-color: #ffcf6666;
+}
+.product-task-status:is(
+    [data-status="completed"],
+    [data-status="waiting_review"],
+    [data-review]
+  )::before {
+  content: "";
+  flex: 0 0 7.5px;
+  height: 7.5px;
+  border-radius: 50%;
+  background: currentColor;
+}

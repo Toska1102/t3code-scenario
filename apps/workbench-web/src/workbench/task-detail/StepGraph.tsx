@@ -1,0 +1,203 @@
+import { useId } from "react";
+import { useCopy } from "../../i18n/LanguageProvider";
+import { graphLayout } from "./graph";
+import type { StepStatus, TaskGraph } from "./domain";
+import { cn } from "./cn";
+
+const NODE_W = 306;
+const NODE_H = 104;
+const GAP_X = 382;
+const GAP_Y = 120;
+const PAD = 56;
+const RIGHT_PAD = 53;
+
+const STATUS_STYLE: Record<StepStatus, string> = {
+  done: "border-emerald-400/70 text-white",
+  running: "border-cyan-300 text-white",
+  failed: "border-red-400/80 text-white",
+  blocked: "border-amber-400/70 text-white",
+  "waiting-input": "border-amber-400/70 text-white",
+  "waiting-review": "border-amber-400/70 text-white",
+  cancelled: "border-[#2A384B] text-[#9AA8BC]",
+  pending: "border-[#2A384B] text-[#9AA8BC]",
+};
+
+function StepNodeView({
+  step,
+  x,
+  y,
+  selected,
+  onSelect,
+  canvasWidth,
+}: {
+  step: TaskGraph["steps"][number];
+  x: number;
+  y: number;
+  selected: boolean;
+  onSelect: (stepId: string) => void;
+  canvasWidth: number;
+}) {
+  const t = useCopy();
+  const statuses: Record<StepStatus, string> = {
+    done: t("已完成", "Completed"),
+    running: t("进行中", "Running"),
+    failed: t("失败", "Failed"),
+    blocked: t("等待前置步骤", "Waiting for dependencies"),
+    pending: t("待开始", "Pending"),
+    "waiting-input": t("等待补充信息", "Waiting for input"),
+    "waiting-review": t("等待评审人决定", "Waiting for a review decision"),
+    cancelled: t("已取消", "Cancelled"),
+  };
+  const kind =
+    step.kind === "humanReview"
+      ? t("真人评审", "Human review")
+      : step.kind === "delivery"
+        ? t("正式交付", "Formal delivery")
+        : step.kind === "execution"
+          ? t("Agent 执行", "Agent execution")
+          : "";
+  return (
+    <button
+      type="button"
+      data-step-id={step.id}
+      aria-pressed={selected}
+      aria-label={t("查看{step}", "View {step}", { step: step.title })}
+      data-selected={selected ? "true" : "false"}
+      onClick={() => onSelect(step.id)}
+      style={{
+        left: `${(x / canvasWidth) * 100}%`,
+        top: y,
+        width: `${(NODE_W / canvasWidth) * 100}%`,
+        height: NODE_H,
+      }}
+      className={cn(
+        "task-step-node absolute rounded-xl border px-6 py-3 text-left transition-colors",
+        STATUS_STYLE[step.status],
+      )}
+    >
+      <span className="block truncate text-sm font-medium">{step.title}</span>
+      <span className="mt-1.5 block truncate text-xs text-[#9AA8BC]">
+        {[kind, step.agentName, statuses[step.status]].filter(Boolean).join(" · ")}
+      </span>
+      {step.expectedOutput && (
+        <span className="mt-1 block truncate text-xs text-[#9AA8BC]">{step.expectedOutput}</span>
+      )}
+    </button>
+  );
+}
+
+export function StepGraph({
+  graph,
+  selectedStepId,
+  onSelectStep,
+}: {
+  graph: TaskGraph;
+  selectedStepId: string | null;
+  onSelectStep: (stepId: string) => void;
+}) {
+  const arrowId = useId();
+  const layout = graphLayout(graph);
+  const lanesByLayer = new Map<number, number>();
+  for (const node of layout.nodes) {
+    lanesByLayer.set(node.layer, Math.max(lanesByLayer.get(node.layer) ?? 0, node.lane + 1));
+  }
+  const maxLanes = Math.max(1, ...lanesByLayer.values());
+  const blockHeight = (lanes: number) => lanes * NODE_H + Math.max(0, lanes - 1) * GAP_Y;
+  const totalHeight = Math.max(506, blockHeight(maxLanes) + PAD * 2);
+  const totalWidth = Math.max(
+    1791,
+    PAD + RIGHT_PAD + layout.layerCount * NODE_W + Math.max(0, layout.layerCount - 1) * GAP_X,
+  );
+
+  const positionOf = new Map(
+    layout.nodes.map((node) => {
+      const lanes = lanesByLayer.get(node.layer) ?? 1;
+      const x =
+        layout.layerCount === 1
+          ? (totalWidth - NODE_W) / 2
+          : PAD + (node.layer / (layout.layerCount - 1)) * (totalWidth - PAD - RIGHT_PAD - NODE_W);
+      const y =
+        PAD + (totalHeight - PAD * 2 - blockHeight(lanes)) / 2 + node.lane * (NODE_H + GAP_Y);
+      return [node.step.id, { x, y }] as const;
+    }),
+  );
+
+  return (
+    <div
+      className="task-step-graph relative flex-1 overflow-auto bg-[#0c1723]"
+      style={{ minHeight: Math.min(totalHeight, 760), maxHeight: 760 }}
+    >
+      <div
+        className="relative h-full w-full"
+        style={{ minWidth: Math.round((totalWidth * 1000) / 1791), height: totalHeight }}
+      >
+        <svg
+          className="absolute inset-0"
+          width="100%"
+          height={totalHeight}
+          viewBox={`0 0 ${totalWidth} ${totalHeight}`}
+          preserveAspectRatio="none"
+          aria-hidden
+        >
+          <defs>
+            <marker
+              id={arrowId}
+              viewBox="0 0 14 16"
+              refX="12"
+              refY="8"
+              markerWidth="14"
+              markerHeight="16"
+              markerUnits="userSpaceOnUse"
+              orient="auto"
+            >
+              <path
+                d="M2 2 12 8 2 14"
+                fill="none"
+                stroke="#4caf88"
+                strokeWidth="3"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </marker>
+          </defs>
+          {layout.edges.map(({ from, to }) => {
+            const source = positionOf.get(from.step.id);
+            const target = positionOf.get(to.step.id);
+            if (!source || !target) return null;
+            const x1 = source.x + NODE_W;
+            const y1 = source.y + NODE_H / 2;
+            const x2 = target.x - 8;
+            const y2 = target.y + NODE_H / 2;
+            const mid = (x1 + x2) / 2;
+            return (
+              <path
+                key={`${from.step.id}-${to.step.id}`}
+                d={`M ${x1} ${y1} C ${mid} ${y1}, ${mid} ${y2}, ${x2} ${y2}`}
+                fill="none"
+                stroke="#4caf88"
+                strokeWidth={3}
+                strokeLinecap="round"
+                markerEnd={`url(#${arrowId})`}
+                vectorEffect="non-scaling-stroke"
+              />
+            );
+          })}
+        </svg>
+        {layout.nodes.map((node) => {
+          const position = positionOf.get(node.step.id)!;
+          return (
+            <StepNodeView
+              key={node.step.id}
+              step={node.step}
+              x={position.x}
+              y={position.y}
+              canvasWidth={totalWidth}
+              selected={selectedStepId === node.step.id}
+              onSelect={onSelectStep}
+            />
+          );
+        })}
+      </div>
+    </div>
+  );
+}

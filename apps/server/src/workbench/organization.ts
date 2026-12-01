@@ -1,0 +1,129 @@
+import {
+  AuthAccessReadScope,
+  AuthSettingsWriteScope,
+  AuthOrchestrationReadScope,
+  AuthOrchestrationOperateScope,
+} from "@t3tools/contracts";
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import { WorkbenchActor } from "@t3tools/workbench-adapters";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+
+import {
+  ORGANIZATION_ROUTE,
+  SaveOrganizationRequest,
+} from "@t3tools/contracts/workbenchOrganization";
+import { layerAuthenticatedAdmin, WorkbenchAdminScopes } from "./auth.ts";
+import * as ServerHttp from "../http.ts";
+import * as OrganizationService from "./OrganizationService.ts";
+
+const json = (body: unknown, status = 200) =>
+  HttpServerResponse.jsonUnsafe(body, {
+    status,
+    headers: { "cache-control": "no-store" },
+  });
+
+const respond = (error: OrganizationService.OrganizationRequestError) =>
+  (error.status === 500
+    ? Effect.logError("Organization storage failed", error.cause)
+    : Effect.void
+  ).pipe(Effect.as(json({ error: error.error }, error.status)));
+
+const get = Effect.gen(function* () {
+  const { subject } = yield* WorkbenchActor.WorkbenchActor;
+  const { teamId } = yield* HttpRouter.params;
+  const service = yield* OrganizationService.OrganizationService;
+  return json(yield* service.load(teamId!, subject));
+}).pipe(Effect.catchTags({ OrganizationRequestError: respond }));
+
+const people = Effect.gen(function* () {
+  const actor = yield* WorkbenchActor.WorkbenchActor;
+  const { subject } = actor;
+  const reviewerId = actor.reviewerId ?? subject;
+  const { teamId } = yield* HttpRouter.params;
+  const service = yield* OrganizationService.OrganizationService;
+  const stored = yield* service.load(teamId!, subject);
+  const ids = new Set([reviewerId]);
+  const scopes = yield* WorkbenchAdminScopes;
+  if (scopes.includes(AuthAccessReadScope)) {
+    const auth = yield* EnvironmentAuth.EnvironmentAuth;
+    const sessions = yield* auth.listSessions().pipe(
+      Effect.mapError(
+        (cause) =>
+          new OrganizationService.OrganizationRequestError({
+            status: 503,
+            error: {
+              code: "internal_error",
+              message: "The reviewer directory could not be loaded.",
+            },
+            cause,
+          }),
+      ),
+    );
+    for (const session of sessions) {
+      if (
+        [AuthSettingsWriteScope, AuthOrchestrationReadScope, AuthOrchestrationOperateScope].every(
+          (scope) => session.scopes.includes(scope),
+        )
+      )
+        ids.add(yield* auth.workbenchReviewerId(session));
+    }
+  }
+  for (const { assignee } of stored.organization.nodes) {
+    if (assignee?.kind === "person") ids.add(assignee.personId);
+  }
+  return json({ people: [...ids].map((id) => ({ id, name: id === reviewerId ? "我" : id })) });
+}).pipe(Effect.catchTags({ OrganizationRequestError: respond }));
+
+const put = Effect.gen(function* () {
+  const { subject } = yield* WorkbenchActor.WorkbenchActor;
+  const { teamId } = yield* HttpRouter.params;
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  const input = yield* request.json.pipe(
+    Effect.flatMap(Schema.decodeUnknownEffect(SaveOrganizationRequest)),
+    Effect.mapError(
+      () =>
+        new OrganizationService.OrganizationRequestError({
+          status: 400,
+          error: { code: "invalid_request", message: "The organization request body is invalid." },
+        }),
+    ),
+  );
+  const service = yield* OrganizationService.OrganizationService;
+  return json(yield* service.save({ ...input, teamId: teamId! }, subject));
+}).pipe(Effect.catchTags({ OrganizationRequestError: respond }));
+
+const organizationImpact = Effect.gen(function* () {
+  const { subject } = yield* WorkbenchActor.WorkbenchActor;
+  const { teamId } = yield* HttpRouter.params;
+  const service = yield* OrganizationService.OrganizationService;
+  yield* service.load(teamId!, subject);
+  return json(yield* service.impact({ teamId: teamId! }));
+}).pipe(Effect.catchTags({ OrganizationRequestError: respond }));
+
+const agentImpact = Effect.gen(function* () {
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  const query = new URL(request.url, "http://workbench").searchParams;
+  const instanceId = query.get("instanceId");
+  const modelId = query.get("modelId");
+  if (!instanceId?.trim() || (modelId !== null && !modelId.trim()))
+    return json({ error: { code: "invalid_request", message: "An instance is required." } }, 400);
+  const service = yield* OrganizationService.OrganizationService;
+  return json(yield* service.impact({ instanceId, ...(modelId === null ? {} : { modelId }) }));
+}).pipe(Effect.catchTags({ OrganizationRequestError: respond }));
+
+export const layer = HttpRouter.addAll([
+  HttpRouter.route("GET", ORGANIZATION_ROUTE, get),
+  HttpRouter.route("GET", `${ORGANIZATION_ROUTE}/people`, people),
+  HttpRouter.route("GET", `${ORGANIZATION_ROUTE}/impact`, organizationImpact),
+  HttpRouter.route("GET", "/api/workbench/configuration-impact", agentImpact),
+  HttpRouter.route("PUT", ORGANIZATION_ROUTE, put),
+]).pipe(
+  Layer.provide(layerAuthenticatedAdmin),
+  HttpRouter.provideRequest(OrganizationService.layer),
+  Layer.provide(ServerHttp.layerApiBodyLimit),
+);

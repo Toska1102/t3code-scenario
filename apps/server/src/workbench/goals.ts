@@ -1,0 +1,150 @@
+import { WorkbenchActor } from "@t3tools/workbench-adapters";
+import {
+  AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
+  AuthOrchestrationReadScope,
+  AuthOrchestrationOperateScope,
+  SendWorkbenchDirectGoalMessage,
+  SubmitWorkbenchGoal,
+  WorkbenchGoalEvidenceRequest,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as ByteSize from "effect/ByteSize";
+import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as ServerHttp from "../http.ts";
+import {
+  layerAuthenticatedTaskReader,
+  layerAuthenticatedExecutionAdmin,
+  WorkbenchAdminScopes,
+} from "./auth.ts";
+import { failEnvironmentScopeRequired } from "../auth/http.ts";
+import { GoalError } from "./WorkbenchGoalStore.ts";
+import { WorkbenchGoals } from "./WorkbenchGoals.ts";
+
+const json = (body: unknown, status = 200) =>
+  HttpServerResponse.jsonUnsafe(body, { status, headers: { "cache-control": "no-store" } });
+const respond = (error: GoalError) =>
+  json({ error: { code: error.code, message: error.message } }, error.status);
+const authorizeMaterials = Effect.fn("WorkbenchGoalsHttp.authorizeMaterials")(function* (
+  materialIds: readonly string[] | undefined,
+) {
+  const scopes = yield* WorkbenchAdminScopes;
+  const missing = [
+    AuthFilesystemReadScope,
+    AuthFilesystemWriteScope,
+    AuthOrchestrationReadScope,
+    AuthOrchestrationOperateScope,
+  ].find((required) => !scopes.includes(required));
+  if (materialIds?.length && missing) return yield* failEnvironmentScopeRequired(missing);
+  return { allowMaterials: missing === undefined };
+});
+const body = Effect.fn("WorkbenchGoalsHttp.body")(function* <Value, Encoded>(
+  schema: Schema.Codec<Value, Encoded>,
+) {
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  if (new URL(request.url, "http://localhost").search)
+    return yield* new GoalError({
+      status: 400,
+      code: "invalid_request",
+      message: "Goal routes do not accept target overrides or query parameters.",
+    });
+  return yield* request.json.pipe(
+    Effect.provideService(
+      HttpIncomingMessage.MaxBodySize,
+      ByteSize.bytes(ServerHttp.API_MAX_BODY_BYTES),
+    ),
+    Effect.flatMap(Schema.decodeUnknownEffect(schema, { onExcessProperty: "error" })),
+    Effect.mapError(
+      () =>
+        new GoalError({
+          status: 400,
+          code: "invalid_request",
+          message: "Invalid goal request. Node and thread targets are resolved by the server only.",
+        }),
+    ),
+  );
+});
+
+const submit = Effect.gen(function* () {
+  const { subject } = yield* WorkbenchActor.WorkbenchActor;
+  const { projectId } = yield* HttpRouter.params;
+  const input = yield* body(SubmitWorkbenchGoal);
+  const access = yield* authorizeMaterials(input.materialIds);
+  return json(yield* (yield* WorkbenchGoals).submit(projectId!, subject, input, access));
+}).pipe(Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }));
+const read = Effect.fn("WorkbenchGoalsHttp.read")(
+  function* (kind: "goal" | "plan") {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    if (new URL(request.url, "http://localhost").search)
+      return yield* new GoalError({
+        status: 400,
+        code: "invalid_request",
+        message: "Goal routes do not accept target overrides or query parameters.",
+      });
+    const { projectId, taskId } = yield* HttpRouter.params;
+    const goals = yield* WorkbenchGoals;
+    return json(
+      kind === "plan"
+        ? yield* goals.pinnedPlan(projectId!, taskId!)
+        : yield* goals.get(projectId!, taskId!),
+    );
+  },
+  Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }),
+);
+const message = Effect.gen(function* () {
+  const { subject } = yield* WorkbenchActor.WorkbenchActor;
+  const { projectId, taskId } = yield* HttpRouter.params;
+  const input = yield* body(SendWorkbenchDirectGoalMessage);
+  const goals = yield* WorkbenchGoals;
+  const task = yield* goals.get(projectId!, taskId!);
+  const access = yield* authorizeMaterials([
+    ...(task.materialIds ?? []),
+    ...(input.materialIds ?? []),
+  ]);
+  return json(yield* goals.message(projectId!, taskId!, subject, input, access));
+}).pipe(Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }));
+
+const readEvidence = Effect.gen(function* () {
+  const { subject } = yield* WorkbenchActor.WorkbenchActor;
+  const { projectId, taskId } = yield* HttpRouter.params;
+  const request = yield* body(WorkbenchGoalEvidenceRequest);
+  const scopes = yield* WorkbenchAdminScopes;
+  const goals = yield* WorkbenchGoals;
+  return json(
+    yield* goals.readEvidence(projectId!, taskId!, subject, request, {
+      allowMaterials: scopes.includes(AuthFilesystemReadScope),
+    }),
+  );
+}).pipe(Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }));
+
+const retryDelivery = Effect.gen(function* () {
+  const { projectId, taskId } = yield* HttpRouter.params;
+  yield* (yield* WorkbenchGoals).retryDelivery(projectId!, taskId!);
+  return json({ taskId }, 202);
+}).pipe(Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }));
+
+export const layer = Layer.mergeAll(
+  HttpRouter.addAll([
+    HttpRouter.route("POST", "/api/workbench/projects/:projectId/goals", submit),
+    HttpRouter.route("POST", "/api/workbench/projects/:projectId/goals/:taskId/messages", message),
+    HttpRouter.route(
+      "POST",
+      "/api/workbench/projects/:projectId/goals/:taskId/result/retry",
+      retryDelivery,
+    ),
+  ]).pipe(Layer.provide(layerAuthenticatedExecutionAdmin)),
+  HttpRouter.addAll([
+    HttpRouter.route("GET", "/api/workbench/projects/:projectId/goals/:taskId", read("goal")),
+    HttpRouter.route("GET", "/api/workbench/projects/:projectId/goals/:taskId/plan", read("plan")),
+    HttpRouter.route(
+      "POST",
+      "/api/workbench/projects/:projectId/goals/:taskId/evidence/read",
+      readEvidence,
+    ),
+  ]).pipe(Layer.provide(layerAuthenticatedTaskReader)),
+);

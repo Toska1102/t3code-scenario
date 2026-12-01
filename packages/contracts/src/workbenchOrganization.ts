@@ -1,0 +1,113 @@
+import * as Schema from "effect/Schema";
+
+export const ORGANIZATION_ROUTE = "/api/workbench/teams/:teamId/organization";
+
+export const organizationPath = (teamId: string) =>
+  `/api/workbench/teams/${encodeURIComponent(teamId)}/organization`;
+
+export interface ConfigurationImpactTarget {
+  teamId?: string;
+  instanceId?: string;
+  modelId?: string;
+}
+
+export interface ConfigurationImpact {
+  nodes: { id: string; name: string; teamId: string }[];
+  workflows: {
+    id: string;
+    name: string;
+    projectId: string;
+    projectName: string;
+    nodeIds: string[];
+  }[];
+}
+
+const strings = Schema.mutable(Schema.Array(Schema.String));
+const revision = Schema.Int.check(
+  Schema.isGreaterThanOrEqualTo(0),
+  Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER),
+);
+
+const assignee = Schema.NullOr(
+  Schema.Union([
+    Schema.Struct({ kind: Schema.Literal("person"), personId: Schema.String }),
+    Schema.Struct({ kind: Schema.Literal("agent"), instanceId: Schema.String }),
+  ]),
+);
+
+const reviewRule = Schema.Struct({
+  id: Schema.String,
+  taskType: Schema.String,
+  reviewerNodeId: Schema.String,
+  required: Schema.Boolean,
+});
+
+export const OrganizationDraft = Schema.Struct({
+  rootNodeId: Schema.String,
+  nodes: Schema.mutable(
+    Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        name: Schema.String,
+        type: Schema.Literals(["role", "capability"]),
+        responsibility: Schema.String,
+        assignee,
+        parentIds: strings,
+        reviewRules: Schema.mutable(Schema.Array(reviewRule)),
+        prompt: Schema.String,
+        tools: Schema.NullOr(strings),
+        tokenLimit: Schema.NullOr(Schema.Int.check(Schema.isGreaterThan(0))),
+        models: strings,
+      }),
+    ),
+  ),
+});
+
+const TeamInfo = Schema.Struct({ name: Schema.String, description: Schema.String });
+
+export const SaveOrganizationRequest = Schema.Struct({
+  expectedRevision: revision,
+  team: TeamInfo,
+  organization: OrganizationDraft,
+});
+export type SaveOrganizationRequest = typeof SaveOrganizationRequest.Type;
+
+export const StoredOrganization = Schema.Struct({
+  revision,
+  team: TeamInfo,
+  organization: OrganizationDraft,
+});
+export type StoredOrganization = typeof StoredOrganization.Type;
+
+export const SavedOrganization = Schema.Struct({ revision });
+
+export const OrganizationIssue = Schema.Struct({
+  code: Schema.Literals([
+    "root_required",
+    "multiple_roots",
+    "duplicate_node_id",
+    "missing_parent",
+    "dangling_parent",
+    "duplicate_parent",
+    "self_parent",
+    "cross_layer_parent",
+    "cycle",
+    "layer_limit",
+    "name_required",
+    "invalid_review_rule",
+    "token_limit_invalid",
+  ]),
+  message: Schema.String,
+  nodeId: Schema.optionalKey(Schema.String),
+  parentId: Schema.optionalKey(Schema.String),
+});
+
+export const OrganizationFailure = Schema.Struct({
+  error: Schema.Struct({
+    code: Schema.String,
+    message: Schema.String,
+    issues: Schema.optionalKey(Schema.Array(OrganizationIssue)),
+    expectedRevision: Schema.optionalKey(revision),
+    currentRevision: Schema.optionalKey(revision),
+  }),
+});

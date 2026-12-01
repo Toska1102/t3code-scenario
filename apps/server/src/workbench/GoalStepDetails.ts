@@ -1,0 +1,282 @@
+import type {
+  TaskDetailHistoryCursor,
+  TaskDetailHistoryPage,
+  WorkbenchGoalStepActivity,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+
+import { GoalProject } from "./goalProjectLocation.ts";
+import { GoalDatabase, GoalError, goalKey, openGoalStore } from "./WorkbenchGoalStore.ts";
+import * as TaskDetailThreads from "./TaskDetailThreads.ts";
+import { WorkbenchRuntimeReviews } from "./WorkbenchRuntimeReviews.ts";
+import { attemptEvidence } from "./attemptEvidence.ts";
+
+export class GoalStepDetails extends Context.Service<
+  GoalStepDetails,
+  {
+    readonly activity: (
+      projectId: string,
+      taskId: string,
+      stepId: string,
+      expectedAttempt?: number,
+      historicalAttempt?: number,
+    ) => Effect.Effect<WorkbenchGoalStepActivity, GoalError>;
+    readonly history: (
+      projectId: string,
+      taskId: string,
+      stepId: string,
+      cursor?: TaskDetailHistoryCursor,
+      expectedAttempt?: number,
+    ) => Effect.Effect<TaskDetailHistoryPage, GoalError>;
+  }
+>()("t3/workbench/GoalStepDetails") {}
+
+const missing = () =>
+  new GoalError({
+    status: 404,
+    code: "not_found",
+    message: "Goal step not found in this project.",
+  });
+const unavailable = (cause?: unknown) =>
+  new GoalError({
+    status: 503,
+    code: "history_unavailable",
+    message: "内部线程记录暂不可用，请重试。",
+    cause,
+  });
+const stepChanged = () =>
+  new GoalError({
+    status: 409,
+    code: "step_changed",
+    message: "步骤尝试已变化，请刷新任务后重新查看。",
+  });
+const encodeBinding = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const isGoalError = Schema.is(GoalError);
+
+const make = Effect.gen(function* () {
+  const { database } = yield* GoalDatabase;
+  const projects = yield* GoalProject;
+  const threads = yield* TaskDetailThreads.TaskDetailThreads;
+  const runtimeReviews = yield* Effect.serviceOption(WorkbenchRuntimeReviews);
+  const store = yield* Effect.try({ try: () => openGoalStore(database), catch: unavailable });
+  const readStep = Effect.fn("GoalStepDetails.readStep")(function* (
+    projectId: string,
+    taskId: string,
+    stepId: string,
+    expectedAttempt?: number,
+  ) {
+    const goal = yield* Effect.try({
+      try: () => store.get(taskId),
+      catch: (cause) => (isGoalError(cause) ? cause : unavailable(cause)),
+    });
+    if (goal.projectId !== projectId) return yield* missing();
+    const step = goal.steps.find((entry) => entry.id === stepId);
+    if (!step) return yield* missing();
+    const reviews = yield* Effect.try({
+      try: () => Option.getOrUndefined(runtimeReviews)?.service.getTask(taskId),
+      catch: unavailable,
+    });
+    if (
+      (expectedAttempt !== undefined && expectedAttempt !== step.attempt) ||
+      (reviews?.stepRuns[stepId]?.attempt ?? step.attempt) > step.attempt
+    )
+      return yield* stepChanged();
+    const round = step.clarifications?.length ?? 0;
+    const saved = yield* Effect.try({
+      try: () => store.leafActivity(taskId, stepId, step.attempt, round),
+      catch: unavailable,
+    });
+    const binding = encodeBinding([
+      round,
+      saved?.key ?? null,
+      saved?.activity.attempt ?? null,
+      saved?.activity.turn ?? null,
+    ]);
+    return { goal, step, saved, binding, reviews };
+  });
+  return GoalStepDetails.of({
+    activity: Effect.fn("GoalStepDetails.activity")(
+      function* (projectId, taskId, stepId, expectedAttempt, historicalAttempt) {
+        const pinned = yield* readStep(projectId, taskId, stepId, expectedAttempt);
+        const older =
+          historicalAttempt === undefined
+            ? undefined
+            : yield* Effect.try({
+                try: () => store.leafActivity(taskId, stepId, historicalAttempt),
+                catch: unavailable,
+              });
+        if (historicalAttempt !== undefined && (historicalAttempt >= pinned.step.attempt || !older))
+          return yield* missing();
+        const savedActivity = older ?? pinned.saved;
+        const turn = savedActivity?.activity.turn;
+        const readActivity = threads.activity;
+        const thread =
+          turn?.threadId &&
+          turn.turnId &&
+          turn.environment === undefined &&
+          (older !== undefined ||
+            !(pinned.step.status === "running" && savedActivity?.activity.failed)) &&
+          pinned.goal.executionContext &&
+          readActivity
+            ? yield* projects.find(projectId, pinned.goal.executionContext.project).pipe(
+                Effect.flatMap((nativeProjectId) =>
+                  nativeProjectId
+                    ? readActivity({
+                        projectId: nativeProjectId,
+                        threadId: turn.threadId,
+                        turnId: turn.turnId,
+                        environmentId: null,
+                        stepId,
+                      })
+                    : Effect.undefined,
+                ),
+                Effect.orElseSucceed(() => undefined),
+              )
+            : undefined;
+        const latest = yield* readStep(projectId, taskId, stepId, pinned.step.attempt);
+        if (latest.binding !== pinned.binding) return yield* stepChanged();
+        if (older && historicalAttempt !== undefined) {
+          const recordedAt = Option.getOrUndefined(
+            Option.map(DateTime.make(turn?.startedAt ?? ""), DateTime.formatIso),
+          );
+          return attemptEvidence({
+            stepId,
+            attempt: historicalAttempt,
+            status: "superseded",
+            ...(thread && { thread }),
+            environmentId: turn?.environment ?? null,
+            journal: recordedAt
+              ? [
+                  {
+                    id: older.key,
+                    kind: "step",
+                    title: "历史执行记录",
+                    time: recordedAt,
+                    actor: "T3",
+                    stepId,
+                  },
+                ]
+              : [],
+          });
+        }
+        const { goal, step, saved, reviews } = latest;
+        const awaitingReview = reviews?.reviews.some(
+          (review) => review.status === "open" && review.outputAttempts?.[stepId] === step.attempt,
+        );
+        const waitingOnDependency = step.dependsOn.some(
+          (id) =>
+            goal.steps.find((entry) => entry.id === id)?.status !== "succeeded" ||
+            reviews?.task.steps.some(
+              (gate) =>
+                gate.reviewerId &&
+                gate.dependsOn.includes(id) &&
+                reviews?.stepRuns[gate.stepId]?.status !== "approved",
+            ),
+        );
+        const status =
+          step.status === "succeeded"
+            ? "done"
+            : goal.status === "cancelled"
+              ? "cancelled"
+              : step.status === "waiting_input"
+                ? "waiting-input"
+                : step.status === "waiting_review"
+                  ? "waiting-review"
+                  : step.status;
+        const waitReason =
+          status === "waiting-input"
+            ? "input"
+            : status === "waiting-review" ||
+                (awaitingReview && status === "done" && goal.status !== "cancelled")
+              ? "approval"
+              : status === "pending" && waitingOnDependency
+                ? "dependency"
+                : undefined;
+        const currentTurn = status === "running" && saved?.activity.failed ? undefined : turn;
+        const recordedAt = Option.map(
+          DateTime.make(currentTurn?.startedAt ?? ""),
+          DateTime.formatIso,
+        );
+        return attemptEvidence({
+          stepId,
+          attempt: step.attempt,
+          status,
+          ...(waitReason && { waitReason }),
+          ...(thread && currentTurn && { thread }),
+          environmentId: currentTurn?.environment ?? null,
+          journal:
+            saved && currentTurn?.threadId
+              ? [
+                  {
+                    id: `${saved.key}/${saved.activity.attempt}/${step.status}`,
+                    kind: "step",
+                    title: `内部线程运行 · ${step.status}`,
+                    time: Option.getOrElse(
+                      recordedAt,
+                      () => thread?.lastActivityAt ?? "时间未记录",
+                    ),
+                    actor: "T3",
+                    stepId,
+                  },
+                ]
+              : [],
+        });
+      },
+    ),
+    history: Effect.fn("GoalStepDetails.history")(
+      function* (projectId, taskId, stepId, cursor, expectedAttempt) {
+        const {
+          goal,
+          step,
+          saved,
+          binding: pinnedBinding,
+        } = yield* readStep(projectId, taskId, stepId, expectedAttempt);
+        if (!saved?.activity.turn?.threadId) {
+          if (cursor) return yield* missing();
+          return { messages: [], nextCursor: null };
+        }
+        if (!goal.executionContext) return yield* unavailable();
+        const nativeProjectId = yield* projects
+          .find(goal.projectId, goal.executionContext.project)
+          .pipe(Effect.mapError(unavailable));
+        if (!nativeProjectId) return yield* unavailable();
+        const target = {
+          projectId: nativeProjectId,
+          threadId: saved.activity.turn.threadId,
+          environmentId: saved.activity.turn.environment ?? null,
+        };
+        const binding = encodeBinding([
+          projectId,
+          taskId,
+          stepId,
+          step.attempt,
+          saved.key,
+          saved.activity.attempt,
+          goalKey(saved.activity.turn.turnId),
+          target,
+        ]);
+        if (cursor && (cursor.stepIndex !== 0 || cursor.binding !== binding))
+          return yield* missing();
+        const page = yield* threads
+          .history(target, cursor?.afterPosition)
+          .pipe(Effect.mapError(unavailable));
+        const latest = yield* readStep(projectId, taskId, stepId, step.attempt);
+        if (latest.binding !== pinnedBinding) return yield* stepChanged();
+        return {
+          messages: page.messages,
+          nextCursor:
+            page.nextPosition === null
+              ? null
+              : { stepIndex: 0, afterPosition: page.nextPosition, binding },
+        };
+      },
+    ),
+  });
+});
+
+export const layer = Layer.effect(GoalStepDetails, make);
