@@ -2,9 +2,28 @@
 
 ## 在另一台 Mac 上安装
 
-在 Apple Silicon Mac 上解压安装包，双击 `Install Workbench.command`。安装完成后会启动本机工作台并打开浏览器。安装脚本未经过 Apple 公证，macOS 阻止双击运行时，可以在终端进入解压后的目录，再运行 `sh './Install Workbench.command'`。目标电脑只需自行安装并登录想使用的 Pi、Codex 或 Claude Code，再在工作台的 Agent 连接里选择对应实例。
+在 Apple Silicon Mac 上解压安装包，双击 `Install Workbench.command`。安装完成后会启动本机工作台并打开浏览器。目标电脑只需自行安装并登录想使用的 Pi、Codex 或 Claude Code，再在工作台的 Agent 连接里选择对应实例。
 
 工作台的数据和设置保存在 `~/.t3-workbench/userdata`。以后可以双击 `~/.t3-workbench/Open Workbench.command` 启动，关闭启动它的终端会停止服务。
+
+## macOS 拦截原生组件时
+
+`0.1.0` 安装包尚未做 Apple 公证。macOS 可能拦截 `ffi-rs.darwin-arm64.node` 等随包附带的原生组件。如果 ZIP 已从本项目的 [GitHub Release](https://github.com/Toska1102/agent-workbench/releases/tag/workbench-v0.1.0) 下载到 `~/Downloads`，可在终端校验后重新解压安装。下面的命令只会清除这个已校验 ZIP 的临时解压目录上的下载隔离属性。
+
+```sh
+(
+  set -eu
+  zip="$HOME/Downloads/workbench-32be6060-20261201061954-darwin-arm64.zip"
+  printf '%s  %s\n' '4a82b15ca1a19d6d037f1656c3dbdafc9ce0131abe6a3d47cab684cd462b5442' "$zip" | shasum -a 256 -c
+  stage=$(mktemp -d)
+  trap 'rm -rf "$stage"' EXIT
+  ditto -x -k "$zip" "$stage"
+  xattr -dr com.apple.quarantine "$stage/Agent Workbench Installer"
+  sh "$stage/Agent Workbench Installer/Install Workbench.command"
+)
+```
+
+如果 ZIP 保存在其他位置，将 `zip` 改成实际路径。已安装 GitHub CLI 的用户也可用 `gh release download` 下载 ZIP 和 `SHA256SUMS.txt`，校验后在终端解压安装。
 
 ## 升级与回退
 
