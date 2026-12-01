@@ -317,6 +317,19 @@ export function RootGoalTask({
             >
               {error ? t("重新读取任务", "Retry loading task") : t("刷新任务", "Refresh task")}
             </button>
+            {snapshot?.status === "pending_delivery" && (
+              <button
+                type="button"
+                className="product-button"
+                disabled={retryingSave || settledRevision !== revision}
+                onClick={() => void retrySave()}
+              >
+                {retryingSave
+                  ? t("正在保存结果…", "Saving results…")
+                  : t("重试保存结果", "Retry saving results")}
+              </button>
+            )}
+            {saveError && <p role="alert">{saveError}</p>}
             {error ? (
               <p role="alert">{error}</p>
             ) : (
@@ -469,19 +482,6 @@ export function RootGoalTask({
                           ? rootStatus(snapshot.status, t)
                           : t("暂无结果", "No result yet")}
                   </span>
-                  {snapshot.status === "pending_delivery" && (
-                    <button
-                      type="button"
-                      className="product-button"
-                      disabled={retryingSave || settledRevision !== revision}
-                      onClick={() => void retrySave()}
-                    >
-                      {retryingSave
-                        ? t("正在保存结果…", "Saving results…")
-                        : t("重试保存结果", "Retry saving results")}
-                    </button>
-                  )}
-                  {saveError && <p role="alert">{saveError}</p>}
                 </>
               )}
             </TaskDestinationSection>
