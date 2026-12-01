@@ -8,22 +8,24 @@
 
 ## macOS 拦截原生组件时
 
-`0.1.0` 安装包尚未做 Apple 公证。macOS 可能拦截 `ffi-rs.darwin-arm64.node` 等随包附带的原生组件。如果 ZIP 已从本项目的 [GitHub Release](https://github.com/Toska1102/agent-workbench/releases/tag/workbench-v0.1.0) 下载到 `~/Downloads`，可在终端校验后重新解压安装。下面的命令只会清除这个已校验 ZIP 的临时解压目录上的下载隔离属性。
+安装包尚未做 Apple 公证。macOS 可能拦截 `ffi-rs.darwin-arm64.node` 等随包附带的原生组件。请从同一个 [GitHub Release](https://github.com/Toska1102/agent-workbench/releases/latest) 下载 ZIP 和 `SHA256SUMS.txt` 到 `~/Downloads`。下面的命令读取该发布的 ZIP 文件名与 SHA-256，校验后只清除临时解压目录上的下载隔离属性。
 
 ```sh
 (
   set -eu
-  zip="$HOME/Downloads/workbench-32be6060-20261201061954-darwin-arm64.zip"
-  printf '%s  %s\n' '4a82b15ca1a19d6d037f1656c3dbdafc9ce0131abe6a3d47cab684cd462b5442' "$zip" | shasum -a 256 -c
+  cd "$HOME/Downloads"
+  IFS=' ' read -r checksum archive < SHA256SUMS.txt
+  case "$archive" in workbench-*-darwin-arm64.zip) ;; *) exit 1 ;; esac
+  printf '%s  %s\n' "$checksum" "$archive" | shasum -a 256 -c
   stage=$(mktemp -d)
   trap 'rm -rf "$stage"' EXIT
-  ditto -x -k "$zip" "$stage"
+  ditto -x -k "$archive" "$stage"
   xattr -dr com.apple.quarantine "$stage/Agent Workbench Installer"
   sh "$stage/Agent Workbench Installer/Install Workbench.command"
 )
 ```
 
-如果 ZIP 保存在其他位置，将 `zip` 改成实际路径。已安装 GitHub CLI 的用户也可用 `gh release download` 下载 ZIP 和 `SHA256SUMS.txt`，校验后在终端解压安装。
+如果文件保存在其他位置，将 `cd` 指向实际下载目录。已安装 GitHub CLI 的用户也可用 `gh release download` 下载 ZIP 和 `SHA256SUMS.txt`，校验后在终端解压安装。
 
 ## 升级与回退
 
