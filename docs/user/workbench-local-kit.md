@@ -4,7 +4,7 @@
 
 在 Apple Silicon Mac 上解压安装包，双击 `Install Workbench.command`。安装完成后会启动本机工作台并打开浏览器。目标电脑只需自行安装并登录想使用的 Pi、Codex 或 Claude Code，再在工作台的 Agent 连接里选择对应实例。
 
-工作台的数据和设置保存在 `~/.t3-workbench/userdata`。以后可以双击 `~/.t3-workbench/Open Workbench.command` 启动，关闭启动它的终端会停止服务。
+工作台的数据和设置保存在 `~/.t3-workbench/userdata`。以后在 Finder 中按 `⌘⇧G` 前往 `~/.t3-workbench`，双击 `Agent Workbench.app`。工作台在后台运行，关闭浏览器后仍可继续执行任务。
 
 ## macOS 拦截原生组件时
 
@@ -31,9 +31,10 @@
 
 升级前先退出旧工作台。在相同目录安装新版时，安装程序会先把现有数据复制到 `~/.t3-workbench/runtime/backups/<旧版本>.<随机后缀>/home`，完成备份后才切换启动入口。屏幕会显示备份路径。若旧服务仍在运行或备份失败，安装程序会保留当前版本。备份包含数据库、设置、访问凭据和工作台管理的材料与交付文件，请留在本机的私有目录。
 
-如需手动制作一份副本，停止服务后运行以下命令。选择位于 `userdata` 之外、尚未创建的目标目录，并确保它的上级目录已存在。
+如需手动制作一份副本，先停止后台服务，再运行备份命令。选择位于 `userdata` 之外、尚未创建的目标目录，并确保它的上级目录已存在。
 
 ```sh
+"$HOME/.t3-workbench/Open Workbench.command" --stop-background
 "$HOME/.t3-workbench/Open Workbench.command" --backup-to "$HOME/workbench-before-upgrade"
 ```
 

@@ -77,6 +77,19 @@ export const languageCommands = {
     if (await page.evaluate(() => CSS.supports("appearance", "base-select"))) {
       for (const width of [1440, 390, 320]) {
         await page.setViewportSize({ width, height: viewport.height });
+        const alignment = await languagePicker.evaluate((select) => {
+          const trigger = select.getBoundingClientRect();
+          const label = select.parentElement!.querySelector("span")!.getBoundingClientRect();
+          const style = getComputedStyle(select);
+          return {
+            offset: Math.abs((trigger.top + trigger.bottom - label.top - label.bottom) / 2),
+            align: style.alignItems,
+            padding: style.paddingBlockStart,
+          };
+        });
+        NodeAssert.ok(alignment.offset < 1, JSON.stringify(alignment));
+        NodeAssert.equal(alignment.align, "center");
+        NodeAssert.equal(alignment.padding, "0px");
         await languagePicker.click();
         const bounds = await languagePicker.evaluate((select) => {
           const trigger = select.getBoundingClientRect();

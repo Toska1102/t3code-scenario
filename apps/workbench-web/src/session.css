@@ -70,6 +70,7 @@
 .workbench-language select.workbench-language-picker {
   inline-size: 10rem;
   block-size: 45px;
+  padding-block: 0;
   padding-inline: 12px;
   border-color: #2a384b;
   border-radius: 12.5px;
@@ -78,6 +79,9 @@
   .workbench-language-picker,
   .workbench-language-picker::picker(select) {
     appearance: base-select;
+  }
+  select.workbench-language-picker {
+    align-items: center;
   }
   .workbench-language-picker::picker(select) {
     box-sizing: border-box;

@@ -1,5 +1,6 @@
 import { taskHint } from "../tasks/taskIdentity";
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -24,6 +25,7 @@ import { productClient, type Project } from "./productClient";
 import { routeHref } from "./productRoutes";
 import { rootGoalClient } from "./rootGoalClient";
 import { manualRootClient } from "./manualRootClient";
+import { useResource } from "./useResource";
 import { TaskChatInput } from "../workbench/task-detail/TaskChatInput";
 
 interface Draft {
@@ -128,12 +130,14 @@ export function RootGoalComposer({
   project,
   taskId,
   onSent,
+  rootRoleName,
   manual = false,
   organizationRefresh = 0,
 }: {
   project: Project;
   taskId?: string;
   onSent?: () => void;
+  rootRoleName?: string;
   manual?: boolean;
   organizationRefresh?: number;
 }) {
@@ -146,6 +150,7 @@ export function RootGoalComposer({
       project={project}
       taskId={taskId}
       onSent={onSent}
+      rootRoleName={rootRoleName}
       manual={manual}
       organizationRefresh={organizationRefresh}
       storageKey={`workbench:root-draft:${scope}`}
@@ -157,6 +162,7 @@ function ScopedRootComposer({
   project,
   taskId,
   onSent,
+  rootRoleName,
   manual,
   organizationRefresh,
   storageKey,
@@ -164,30 +170,24 @@ function ScopedRootComposer({
   project: Project;
   taskId: string | undefined;
   onSent: (() => void) | undefined;
+  rootRoleName: string | undefined;
   manual: boolean;
   organizationRefresh: number;
   storageKey: string;
 }) {
   const t = useCopy();
   const [draft, setDraft] = useState(() => readDraft(storageKey));
-  const [leadRole, setLeadRole] = useState<{ teamId: string; name: string }>();
   const teamId = project.teamId;
-  useEffect(() => {
-    if (!teamId || taskId) return;
-    const controller = new AbortController();
-    void productClient
-      .organization(teamId, controller.signal)
-      .then(({ organization }) => {
-        if (controller.signal.aborted) return;
-        const lead = organization.nodes.find((node) => node.id === organization.rootNodeId);
-        setLeadRole(lead ? { teamId, name: lead.name } : undefined);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setLeadRole(undefined);
-      });
-    return () => controller.abort();
-  }, [teamId, taskId, organizationRefresh]);
-  const leadName = leadRole?.teamId === teamId ? leadRole?.name : undefined;
+  const loadLeadName = useCallback(
+    async (signal: AbortSignal) => {
+      if (!teamId || rootRoleName || (taskId && manual)) return undefined;
+      const { organization } = await productClient.organization(teamId, signal);
+      return organization.nodes.find((node) => node.id === organization.rootNodeId)?.name;
+    },
+    [teamId, taskId, manual, rootRoleName],
+  );
+  const { resource: leadRole } = useResource(loadLeadName, organizationRefresh);
+  const leadName = rootRoleName ?? (leadRole.status === "ready" ? leadRole.value : undefined);
   const currentDraft = useRef(draft);
   const [materialsController] = useState(createMaterialsDraftController);
   const materialsState = useSyncExternalStore(
@@ -380,8 +380,12 @@ function ScopedRootComposer({
       }
     }
   }
-  const messageLabel = t("发给根节点", "Message to the root agent");
-  const sendLabel = t("发送给根节点", "Send to the root agent");
+  const messageLabel = leadName
+    ? t("发给{role}", "Message to {role}", { role: leadName })
+    : t("发给根节点", "Message to the root agent");
+  const sendLabel = leadName
+    ? t("发送给{role}", "Send to {role}", { role: leadName })
+    : t("发送给根节点", "Send to the root agent");
   const submitDisabled =
     busy ||
     unsettledMaterials ||
@@ -399,10 +403,16 @@ function ScopedRootComposer({
     disabled: busy || (!taskId && !project.teamId),
     readOnly: Boolean(draft.pending),
     placeholder: taskId
-      ? t(
-          "补充材料、答复澄清，或请根节点恢复当前任务…",
-          "Add materials, answer a question, or ask the root agent to resume…",
-        )
+      ? leadName
+        ? t(
+            "补充材料、答复澄清，或请{role}恢复当前任务…",
+            "Add materials, answer a question, or ask {role} to resume…",
+            { role: leadName },
+          )
+        : t(
+            "补充材料、答复澄清，或请根节点恢复当前任务…",
+            "Add materials, answer a question, or ask the root agent to resume…",
+          )
       : t(
           "希望团队完成什么？说明目标、约束和预期交付物。",
           "Describe the goal, constraints, and expected deliverables.",
@@ -417,7 +427,9 @@ function ScopedRootComposer({
         label={
           manual
             ? t("补充材料（可选）", "Additional materials (optional)")
-            : t("目标附件", "Goal attachments")
+            : taskId
+              ? t("补充材料（可选）", "Additional materials (optional)")
+              : t("目标附件", "Goal attachments")
         }
         emptyText={
           taskId
@@ -610,10 +622,16 @@ function ScopedRootComposer({
       )}
       {sent && (
         <p role="status">
-          {t(
-            "消息已交给根节点，正在重新读取任务；进度和结果以服务端记录为准。",
-            "Message sent to the root agent. Reloading the task to show progress and results from the server.",
-          )}
+          {leadName
+            ? t(
+                "消息已交给{role}，正在重新读取任务。",
+                "Message sent to {role}. Reloading the task.",
+                { role: leadName },
+              )
+            : t(
+                "消息已交给根节点，正在重新读取任务；进度和结果以服务端记录为准。",
+                "Message sent to the root agent. Reloading the task to show progress and results from the server.",
+              )}
         </p>
       )}
     </>
@@ -639,7 +657,9 @@ function ScopedRootComposer({
       <div className="product-title-row">
         <h2>
           {taskId
-            ? t("补充给根节点", "Follow up with the root agent")
+            ? leadName
+              ? t("补充给{role}", "Follow up with {role}", { role: leadName })
+              : t("补充给根节点", "Follow up with the root agent")
             : t("项目助手", "Project assistant")}
         </h2>
         {!taskId && leadName && <span className="product-badge">{leadName}</span>}

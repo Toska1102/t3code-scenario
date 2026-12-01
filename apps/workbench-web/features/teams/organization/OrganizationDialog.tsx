@@ -1,3 +1,4 @@
+import { ProductModal } from "../../../src/product-shell/ProductModal";
 // 组织架构弹窗（画板 01.02）。仅依赖 React；团队、人员、Agent 实例与保存
 // 行为全部经 props 注入，保存权威校验在服务端。挂载入口见 ./index.ts。
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -176,6 +177,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
   }));
   const [layerHint, setLayerHint] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [exportText, setExportText] = useState<string>();
   const [importText, setImportText] = useState("");
   const [importIssues, setImportIssues] = useState<Array<{ field: string; message: string }>>([]);
   const [importPreview, setImportPreview] = useState<{
@@ -462,6 +464,10 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
       name: teamName.trim(),
       description: teamDescription,
     });
+    setExportText(yaml);
+  };
+
+  const downloadYaml = (yaml: string) => {
     if (onExportYaml) {
       onExportYaml(yaml);
     } else {
@@ -474,6 +480,12 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
       URL.revokeObjectURL(url);
     }
   };
+
+  function closeImport() {
+    setImportOpen(false);
+    setImportIssues([]);
+    setImportPreview(null);
+  }
 
   const selectedLayer = selected
     ? (layers.get(selected.id) ?? parentLayerHints.get(selected.id))
@@ -991,100 +1003,6 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
           </div>
         </section>
 
-        {/* 导入 YAML 面板 */}
-        {importOpen && (
-          <section
-            aria-label={t("导入 YAML", "Import YAML")}
-            style={{
-              background: COLORS.card,
-              border: `1px solid ${COLORS.border}`,
-              borderRadius: 14,
-              padding: 24,
-              marginTop: 16,
-            }}
-          >
-            <h3 style={{ margin: "0 0 12px", fontSize: 23, fontWeight: 600 }}>
-              {t("导入 YAML", "Import YAML")}
-            </h3>
-            <input
-              type="file"
-              aria-label={t("选择 YAML 文件", "Choose a YAML file")}
-              accept=".yaml,.yml,.txt"
-              onChange={async (e) => {
-                const file = e.target.files?.[0];
-                if (file) setImportText(await file.text());
-              }}
-              style={{ color: COLORS.muted, marginBottom: 12, display: "block" }}
-            />
-            <textarea
-              aria-label={t("导入 YAML 内容", "YAML to import")}
-              rows={6}
-              value={importText}
-              onChange={(e) => setImportText(e.target.value)}
-              style={{ ...inputStyle, font: "400 15px ui-monospace, monospace", borderRadius: 10 }}
-            />
-            {importIssues.length > 0 && (
-              <ul
-                aria-label={t("导入错误", "Import errors")}
-                style={{ color: COLORS.danger, fontSize: 15, margin: "12px 0 0", paddingLeft: 20 }}
-              >
-                {importIssues.map((issue) => (
-                  <li key={`${issue.field}-${issue.message}`}>
-                    {issue.field}：{issue.message}
-                  </li>
-                ))}
-              </ul>
-            )}
-            <div style={{ display: "flex", gap: 12, marginTop: 12 }}>
-              <button
-                type="button"
-                onClick={() => {
-                  // 解析与校验复用服务端同构适配器逻辑；失败保留原草稿。
-                  const parsed = parseImportedOrganization(importText, agentInstances);
-                  if (parsed.ok) {
-                    setImportIssues([]);
-                    setImportPreview({ organization: parsed.organization, team: parsed.team });
-                  } else {
-                    setImportPreview(null);
-                    setImportIssues(parsed.issues);
-                  }
-                }}
-                style={{
-                  background: COLORS.page,
-                  border: `1px solid ${COLORS.border}`,
-                  borderRadius: 12.5,
-                  color: COLORS.text,
-                  height: 45,
-                  padding: "0 17px",
-                  fontSize: 17.5,
-                  fontWeight: 500,
-                }}
-              >
-                {t("解析并预览", "Parse and preview")}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setImportOpen(false);
-                  setImportPreview(null);
-                  setImportIssues([]);
-                }}
-                style={{
-                  background: COLORS.page,
-                  border: `1px solid ${COLORS.border}`,
-                  borderRadius: 12.5,
-                  color: COLORS.text,
-                  height: 45,
-                  padding: "0 17px",
-                  fontSize: 17.5,
-                }}
-              >
-                {t("取消", "Cancel")}
-              </button>
-            </div>
-          </section>
-        )}
-
         {/* 所选岗位配置 */}
         <section
           data-role="node-form"
@@ -1443,98 +1361,165 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
         </div>
       )}
 
-      {/* 导入预览差异 */}
-      {importPreview && (
-        <div
-          role="dialog"
-          aria-label={t("导入预览", "Import preview")}
-          style={{
-            position: "fixed",
-            inset: 0,
-            background: "rgba(4, 10, 18, 0.7)",
-            display: "grid",
-            placeItems: "center",
-            zIndex: 60,
-          }}
-        >
-          <div
-            style={{
-              background: COLORS.card,
-              border: `1px solid ${COLORS.border}`,
-              borderRadius: 14,
-              padding: 32,
-              width: 560,
-              maxHeight: "80vh",
-              overflow: "auto",
+      {importOpen && !importPreview && (
+        <ProductModal title={t("导入 YAML", "Import YAML")} onClose={closeImport}>
+          <input
+            type="file"
+            aria-label={t("选择 YAML 文件", "Choose a YAML file")}
+            accept=".yaml,.yml,.txt"
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              if (file) setImportText(await file.text());
             }}
-          >
-            <h3 style={{ margin: "0 0 12px", fontSize: 23, fontWeight: 600 }}>
-              {t("导入预览", "Import preview")}
-            </h3>
-            <ul style={{ margin: 0, paddingLeft: 20, fontSize: 17.5 }}>
-              <li>
-                {t("团队名称：{name}", "Team name: {name}", { name: importPreview.team.name })}
-              </li>
-              <li>
-                {t("节点数：{before} → {after}", "Nodes: {before} → {after}", {
-                  before: draft.nodes.length,
-                  after: importPreview.organization.nodes.length,
-                })}
-              </li>
-              <li>
-                {t(
-                  "需重新绑定人员或 Agent 的节点：{count} 个",
-                  "Nodes that need people or agents rebound: {count}",
-                  {
-                    count: importPreview.organization.nodes.filter((node) => !node.assignee).length,
-                  },
-                )}
-              </li>
+            style={{ color: COLORS.muted, marginBottom: 12, display: "block" }}
+          />
+          <textarea
+            aria-label={t("导入 YAML 内容", "YAML to import")}
+            rows={6}
+            value={importText}
+            onChange={(e) => setImportText(e.target.value)}
+            style={{ ...inputStyle, font: "400 15px ui-monospace, monospace", borderRadius: 10 }}
+          />
+          {importIssues.length > 0 && (
+            <ul
+              aria-label={t("导入错误", "Import errors")}
+              style={{ color: COLORS.danger, fontSize: 15, margin: "12px 0 0", paddingLeft: 20 }}
+            >
+              {importIssues.map((issue) => (
+                <li key={`${issue.field}-${issue.message}`}>
+                  {issue.field}：{issue.message}
+                </li>
+              ))}
             </ul>
-            <div style={{ display: "flex", gap: 12, justifyContent: "flex-end", marginTop: 20 }}>
-              <button
-                type="button"
-                onClick={() => setImportPreview(null)}
-                style={{
-                  background: COLORS.page,
-                  border: `1px solid ${COLORS.border}`,
-                  borderRadius: 12.5,
-                  color: COLORS.text,
-                  height: 45,
-                  padding: "0 17px",
-                  fontSize: 17.5,
-                }}
-              >
-                {t("取消", "Cancel")}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setDraft(importPreview.organization);
-                  setParentLayerHints(organizationLayers(importPreview.organization));
-                  setRuleDrafts({});
-                  setTeamName(importPreview.team.name);
-                  setTeamDescription(importPreview.team.description);
-                  setSelectedId(null);
+          )}
+          <div style={{ display: "flex", gap: 12, marginTop: 12 }}>
+            <button
+              type="button"
+              onClick={() => {
+                // 解析与校验复用服务端同构适配器逻辑；失败保留原草稿。
+                const parsed = parseImportedOrganization(importText, agentInstances);
+                if (parsed.ok) {
+                  setImportIssues([]);
+                  setImportPreview({ organization: parsed.organization, team: parsed.team });
+                } else {
                   setImportPreview(null);
-                  setImportOpen(false);
-                  setIssues([]);
-                }}
-                style={{
-                  background: COLORS.accent,
-                  borderRadius: 12.5,
-                  color: "rgb(4, 12, 20)",
-                  height: 45,
-                  padding: "0 17px",
-                  fontSize: 17.5,
-                  fontWeight: 600,
-                }}
-              >
-                {t("应用到草稿", "Apply to draft")}
-              </button>
-            </div>
+                  setImportIssues(parsed.issues);
+                }
+              }}
+              style={{
+                background: COLORS.page,
+                border: `1px solid ${COLORS.border}`,
+                borderRadius: 12.5,
+                color: COLORS.text,
+                height: 45,
+                padding: "0 17px",
+                fontSize: 17.5,
+                fontWeight: 500,
+              }}
+            >
+              {t("解析并预览", "Parse and preview")}
+            </button>
+            <button
+              type="button"
+              onClick={closeImport}
+              style={{
+                background: COLORS.page,
+                border: `1px solid ${COLORS.border}`,
+                borderRadius: 12.5,
+                color: COLORS.text,
+                height: 45,
+                padding: "0 17px",
+                fontSize: 17.5,
+              }}
+            >
+              {t("取消", "Cancel")}
+            </button>
           </div>
-        </div>
+        </ProductModal>
+      )}
+      {importPreview && (
+        <ProductModal
+          title={t("导入预览", "Import preview")}
+          onClose={() => setImportPreview(null)}
+        >
+          <ul style={{ margin: 0, paddingLeft: 20, fontSize: 17.5 }}>
+            <li>{t("团队名称：{name}", "Team name: {name}", { name: importPreview.team.name })}</li>
+            <li>
+              {t("节点数：{before} → {after}", "Nodes: {before} → {after}", {
+                before: draft.nodes.length,
+                after: importPreview.organization.nodes.length,
+              })}
+            </li>
+            <li>
+              {t(
+                "需重新绑定人员或 Agent 的节点：{count} 个",
+                "Nodes that need people or agents rebound: {count}",
+                {
+                  count: importPreview.organization.nodes.filter((node) => !node.assignee).length,
+                },
+              )}
+            </li>
+          </ul>
+          <div style={{ display: "flex", gap: 12, justifyContent: "flex-end", marginTop: 20 }}>
+            <button
+              type="button"
+              onClick={() => setImportPreview(null)}
+              style={{
+                background: COLORS.page,
+                border: `1px solid ${COLORS.border}`,
+                borderRadius: 12.5,
+                color: COLORS.text,
+                height: 45,
+                padding: "0 17px",
+                fontSize: 17.5,
+              }}
+            >
+              {t("取消", "Cancel")}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDraft(importPreview.organization);
+                setParentLayerHints(organizationLayers(importPreview.organization));
+                setRuleDrafts({});
+                setTeamName(importPreview.team.name);
+                setTeamDescription(importPreview.team.description);
+                setSelectedId(null);
+                setImportPreview(null);
+                setImportOpen(false);
+                setIssues([]);
+              }}
+              style={{
+                background: COLORS.accent,
+                borderRadius: 12.5,
+                color: "rgb(4, 12, 20)",
+                height: 45,
+                padding: "0 17px",
+                fontSize: 17.5,
+                fontWeight: 600,
+              }}
+            >
+              {t("应用到草稿", "Apply to draft")}
+            </button>
+          </div>
+        </ProductModal>
+      )}
+      {exportText !== undefined && (
+        <ProductModal
+          title={t("导出 YAML", "Export YAML")}
+          onClose={() => setExportText(undefined)}
+        >
+          <textarea
+            aria-label={t("导出 YAML", "Export YAML")}
+            rows={10}
+            value={exportText}
+            readOnly
+            style={inputStyle}
+          />
+          <button type="button" className="product-button" onClick={() => downloadYaml(exportText)}>
+            {t("下载 YAML", "Download YAML")}
+          </button>
+        </ProductModal>
       )}
 
       {/* 退出守卫 */}

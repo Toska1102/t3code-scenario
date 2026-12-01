@@ -547,6 +547,8 @@ nodes:
       },
     });
     await userEvent.click(getByRole(container, "button", { name: "导出 YAML" }));
+    const exportDialog = getByRole(container, "dialog", { name: "导出 YAML" });
+    await userEvent.click(within(exportDialog).getByRole("button", { name: "下载 YAML" }));
     expect(capturedExport).toContain("formatVersion: 1");
     expect(capturedExport).not.toContain("codex-1");
   });

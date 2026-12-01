@@ -240,6 +240,7 @@ const goalStepName = (cycle: number, key: string) => `${cycle}/${key}`;
 const goalActivityKey = (key: string, node: OrgNode, prompt: string) =>
   `${key}/${goalKey([node, prompt])}`;
 const jsonText = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const decodePlanReply = Schema.decodeUnknownEffect(Schema.fromJsonString(WorkbenchGoalPlan));
 const readText = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200_000));
 const outputVersion = (task: GoalState) =>
   goalKey(
@@ -739,6 +740,12 @@ const make = Effect.gen(function* () {
       ended.output === undefined && stage === "message" && ended.reply.trim()
         ? ended.reply
         : ended.output;
+    if (output === undefined && stage === "plan" && ended.reply.trim()) {
+      const reply = ended.reply
+        .trim()
+        .replace(/^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/iu, "$1");
+      output = yield* decodePlanReply(reply).pipe(Effect.catch(() => Effect.undefined));
+    }
     const decodeOutput = Schema.decodeUnknownEffect(returns, { onExcessProperty: "error" });
     const decoded = yield* decodeOutput(output).pipe(
       Effect.tapError(() => failReceipt("invalid_agent_output")),
@@ -1730,6 +1737,9 @@ const make = Effect.gen(function* () {
       const reviewState = yield* io(() => review.get(taskId));
       const recordedGates = reviewState?.task.steps.filter((step) => step.reviewerId) ?? [];
       const roles = task.executionContext?.organization.nodes ?? [];
+      const rootRoleName = roles.find(
+        (role) => role.id === task.executionContext?.organization.rootNodeId,
+      )?.name;
       const graph: TaskDetailSnapshot["graph"] = {
         steps: [
           ...steps.map((step): TaskDetailSnapshot["graph"]["steps"][number] => ({
@@ -1855,6 +1865,7 @@ const make = Effect.gen(function* () {
         detail,
         ...(execution && { execution }),
         ...(teamId && { teamId }),
+        ...(rootRoleName && { rootRoleName }),
         goal,
         status,
         message,

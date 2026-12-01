@@ -1740,6 +1740,63 @@ it.effect(
     }),
 );
 
+it.effect(
+  "recovers a JSON plan reply with an extra annotation and rejects invalid dependencies",
+  () =>
+    Effect.gen(function* () {
+      const db = database();
+      const scripted = scriptedAgents(() => Effect.succeed("Verified output"));
+      const agents = WorkflowAgents.of({
+        ...scripted.service,
+        result: (turn) => {
+          if (!turn.turnId.includes("/plan/")) return scripted.service.result(turn);
+          const dependsOn = scripted.calls
+            .find((call) => call.key === turn.turnId)
+            ?.title.endsWith("Invalid plan")
+            ? ["missing"]
+            : [];
+          return Effect.succeed({
+            ending: "completed" as const,
+            detail: "",
+            reply: JSON.stringify({
+              message: "Draft",
+              needsInput: false,
+              steps: [{ ...plannedStep("draft", dependsOn), dependsOn_note: null }],
+            }),
+          });
+        },
+      });
+      yield* withGoals(
+        db,
+        agents,
+        Effect.gen(function* () {
+          const goals = yield* WorkbenchGoals;
+          const first = yield* goals.submit("project-1", "admin", {
+            goal: "Valid plan",
+            requestId: "extra-plan-field",
+          });
+          yield* goals.awaitIdle(first.taskId);
+          expect(yield* goals.get("project-1", first.taskId)).toMatchObject({
+            status: "completed",
+            rootRoleName: "root",
+          });
+          const pinned = yield* goals.pinnedPlan("project-1", first.taskId);
+          expect(pinned.steps[0]).not.toHaveProperty("dependsOn_note");
+          const second = yield* goals.submit("project-1", "admin", {
+            goal: "Invalid plan",
+            requestId: "bad-plan-dependency",
+          });
+          yield* goals.awaitIdle(second.taskId);
+          expect(yield* goals.get("project-1", second.taskId)).toMatchObject({
+            status: "failed",
+            steps: [],
+          });
+          expect(scripted.calls.filter((call) => call.origin.step === "draft")).toHaveLength(1);
+        }),
+      ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+    }),
+);
+
 it.effect("pins an immutable business plan and a real versioned T3 executor run", () =>
   Effect.gen(function* () {
     const db = database();

@@ -22,6 +22,7 @@ const decodePlan = Schema.decodeUnknownSync(WorkbenchPinnedGoalPlan);
 export interface RootGoalSnapshot {
   taskId: string;
   teamId?: string;
+  rootRoleName?: string;
   goal: string;
   detail?: TaskDetailSnapshot;
   execution?: typeof WorkbenchGoalExecution.Type;
@@ -144,6 +145,7 @@ export const rootGoalClient = {
     return {
       taskId: result.taskId,
       ...(typeof result.teamId === "string" && { teamId: result.teamId }),
+      ...(typeof result.rootRoleName === "string" && { rootRoleName: result.rootRoleName }),
       goal: result.goal,
       ...(result.detail !== undefined && { detail: readTaskDetailSnapshot(result.detail, taskId) }),
       status: result.status,

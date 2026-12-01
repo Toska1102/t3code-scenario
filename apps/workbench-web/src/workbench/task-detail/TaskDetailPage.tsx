@@ -1,5 +1,5 @@
 import { taskDisplayTitle, taskHint } from "../../tasks/taskIdentity";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import type { TaskDetailHistoryCursor } from "@t3tools/contracts";
 import { useCopy } from "../../i18n/LanguageProvider";
 
@@ -89,6 +89,12 @@ export function TaskDetailPage({
   onOpenProjectSettings,
 }: TaskDetailPageProps) {
   const t = useCopy();
+  const compact = () => window.matchMedia?.("(max-width: 1023px)").matches ?? false;
+  const [navigationCollapsed, setNavigationCollapsed] = useState(compact);
+  const [conversationCollapsed, setConversationCollapsed] = useState(compact);
+  const navigationId = useId();
+  const conversationId = useId();
+  const sideConversation = Boolean(renderGoalStepDetails && rootConversation);
   const statusLabels = {
     running: t("执行中", "Running"),
     paused: t("已暂停", "Paused"),
@@ -373,8 +379,14 @@ export function TaskDetailPage({
           </div>
         </header>
       )}
-      <div className="flex min-h-0 flex-1">
-        <aside className="task-sidebar hidden w-[361px] shrink-0 flex-col border-r border-[#2A384B] bg-[#101A29] lg:flex">
+      <div
+        className={cn("flex min-h-0 flex-1", renderGoalStepDetails && "task-detail-side-layout")}
+      >
+        <aside
+          id={navigationId}
+          hidden={Boolean(renderGoalStepDetails && navigationCollapsed)}
+          className="task-sidebar hidden w-[361px] shrink-0 flex-col border-r border-[#2A384B] bg-[#101A29] lg:flex"
+        >
           <section className="border-b border-[#2A384B] p-5">
             <h2 className="text-sm font-semibold">{t("团队管理", "Team management")}</h2>
             <dl className="mt-4 space-y-2 text-sm">
@@ -468,45 +480,79 @@ export function TaskDetailPage({
           </section>
         </aside>
         <main className="task-main min-h-0 min-w-0 flex-1 overflow-y-auto">
-          <label
-            {...taskHint(selectedTaskId)}
-            className="task-mobile-picker flex items-center gap-2 py-2 text-sm lg:hidden"
-          >
-            <span className="shrink-0">{t("项目任务", "Project tasks")}</span>
-            <select
-              aria-label={t("项目任务", "Project tasks")}
-              value={selectedTaskId}
-              onChange={(event) => selectTask(event.target.value)}
-            >
-              {tasks.map((task) => (
-                <option key={task.taskId} value={task.taskId}>
-                  {taskDisplayTitle(task.title, task.taskId, t("任务", "Task"))}
-                </option>
-              ))}
-            </select>
-          </label>
-          {taskListNotice && <div className="lg:hidden">{taskListNotice}</div>}
-          {(onOpenOrganization || (!showNavigation && onOpenProjectSettings)) && (
-            <div className="flex flex-wrap gap-x-4 lg:hidden">
-              {onOpenOrganization && (
+          {renderGoalStepDetails && (
+            <div className="task-side-controls">
+              <button
+                type="button"
+                className="product-button"
+                aria-expanded={!navigationCollapsed}
+                aria-controls={navigationId}
+                onClick={() => {
+                  setNavigationCollapsed(!navigationCollapsed);
+                  if (navigationCollapsed && compact()) setConversationCollapsed(true);
+                }}
+              >
+                {t("团队与项目任务", "Team and project tasks")}
+              </button>
+              {sideConversation && (
                 <button
                   type="button"
-                  className="task-project-settings"
-                  onClick={onOpenOrganization}
+                  className="product-button"
+                  aria-expanded={!conversationCollapsed}
+                  aria-controls={conversationId}
+                  onClick={() => {
+                    setConversationCollapsed(!conversationCollapsed);
+                    if (conversationCollapsed && compact()) setNavigationCollapsed(true);
+                  }}
                 >
-                  {t("组织架构", "Organization")}
-                </button>
-              )}
-              {!showNavigation && onOpenProjectSettings && (
-                <button
-                  type="button"
-                  className="task-project-settings"
-                  onClick={onOpenProjectSettings}
-                >
-                  {t("项目设置", "Project settings")}
+                  {t("任务会话", "Task conversation")}
                 </button>
               )}
             </div>
+          )}
+          {!renderGoalStepDetails && (
+            <>
+              <label
+                {...taskHint(selectedTaskId)}
+                className="task-mobile-picker flex items-center gap-2 py-2 text-sm lg:hidden"
+              >
+                <span className="shrink-0">{t("项目任务", "Project tasks")}</span>
+                <select
+                  aria-label={t("项目任务", "Project tasks")}
+                  value={selectedTaskId}
+                  onChange={(event) => selectTask(event.target.value)}
+                >
+                  {tasks.map((task) => (
+                    <option key={task.taskId} value={task.taskId}>
+                      {taskDisplayTitle(task.title, task.taskId, t("任务", "Task"))}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {taskListNotice && <div className="lg:hidden">{taskListNotice}</div>}
+              {(onOpenOrganization || (!showNavigation && onOpenProjectSettings)) && (
+                <div className="flex flex-wrap gap-x-4 lg:hidden">
+                  {onOpenOrganization && (
+                    <button
+                      type="button"
+                      className="task-project-settings"
+                      onClick={onOpenOrganization}
+                    >
+                      {t("组织架构", "Organization")}
+                    </button>
+                  )}
+                  {!showNavigation && onOpenProjectSettings && (
+                    <button
+                      type="button"
+                      className="task-project-settings"
+                      onClick={onOpenProjectSettings}
+                    >
+                      {t("项目设置", "Project settings")}
+                    </button>
+                  )}
+                </div>
+              )}
+            </>
           )}
           <div className="task-toolbar flex flex-wrap items-center justify-between gap-3 border-b border-[#2A384B] py-4">
             <h2 className="border-b-2 border-cyan-300 pb-4 text-sm font-medium text-cyan-300">
@@ -686,9 +732,7 @@ export function TaskDetailPage({
                       </button>
                     </div>
                   ) : null}
-                  {renderGoalStepDetails ? (
-                    rootConversation
-                  ) : (
+                  {!renderGoalStepDetails && (
                     <ConversationPanel
                       rootConversation={showRoot ? rootConversation : undefined}
                       readOnly={readOnly}
@@ -814,6 +858,16 @@ export function TaskDetailPage({
             </div>
           ) : null}
         </main>
+        {sideConversation && (
+          <aside
+            id={conversationId}
+            hidden={conversationCollapsed}
+            className="task-followup"
+            aria-label={t("任务会话", "Task conversation")}
+          >
+            {rootConversation}
+          </aside>
+        )}
       </div>
     </div>
   );

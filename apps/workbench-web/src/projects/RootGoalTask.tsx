@@ -227,6 +227,10 @@ export function RootGoalTask({
   const { resource: teamResource } = useResource(loadTeam);
   const team = teamResource.status === "ready" ? teamResource.value : undefined;
   const detail = snapshot ? (snapshot.detail ?? legacyGoalDetail(snapshot, t)) : undefined;
+  const roleName = snapshot?.rootRoleName;
+  const conversationLabel = roleName
+    ? t("与{role}的会话", "Conversation with {role}", { role: roleName })
+    : t("根节点会话", "Root agent conversation");
   const tasks = projectTasks.map((task) => ({
     taskId: task.id,
     title: task.title,
@@ -305,11 +309,8 @@ export function RootGoalTask({
         rootConversation={
           snapshot && (
             <div className="root-goal-section">
-              <section
-                className="product-card root-goal-section"
-                aria-label={t("根节点会话", "Root agent conversation")}
-              >
-                <h2>{t("根节点会话", "Root agent conversation")}</h2>
+              <section className="product-card root-goal-section" aria-label={conversationLabel}>
+                <h2>{conversationLabel}</h2>
                 {snapshot.conversation?.length ? (
                   <ol
                     className="root-goal-steps"
@@ -322,7 +323,7 @@ export function RootGoalTask({
                             ? t("用户", "User")
                             : entry.actorId === "workbench"
                               ? t("工作台", "Workbench")
-                              : t("根节点", "Root agent")}{" "}
+                              : (roleName ?? t("根节点", "Root agent"))}{" "}
                           · {entry.actorId}
                         </p>
                         <p className="root-goal-copy">{entry.text}</p>
@@ -360,14 +361,19 @@ export function RootGoalTask({
                 {snapshot.status !== "cancelled" && (
                   <p className="product-muted">
                     {t(
-                      "缺材料、岗位不可执行、分支失败或保存失败时，请在下方向根节点补充信息或请求恢复当前任务，复用仍有效的产出。人工评审须由指定评审人在评审面板处理，对话消息不能代替评审记录。",
-                      "If materials are missing, a role is unavailable, or a branch or save fails, add information below or ask the root agent to resume and reuse valid outputs. The assigned reviewer must record their decision in the review panel; chat messages do not count as reviews.",
+                      "缺材料、岗位不可执行、分支失败或保存失败时，请在会话栏补充信息或请求恢复当前任务，复用仍有效的产出。人工评审须由指定评审人在评审面板处理，对话消息不能代替评审记录。",
+                      "If materials are missing, a role is unavailable, or a branch or save fails, add information in the conversation panel or ask to resume and reuse valid outputs. The assigned reviewer must record their decision in the review panel; chat messages do not count as reviews.",
                     )}
                   </p>
                 )}
               </section>
               {!error && snapshot.status !== "cancelled" && (
-                <RootGoalComposer project={project} taskId={taskId} onSent={refresh} />
+                <RootGoalComposer
+                  project={project}
+                  taskId={taskId}
+                  onSent={refresh}
+                  {...(roleName && { rootRoleName: roleName })}
+                />
               )}
             </div>
           )

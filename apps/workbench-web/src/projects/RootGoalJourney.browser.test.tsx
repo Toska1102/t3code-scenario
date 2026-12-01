@@ -1,8 +1,10 @@
-import { afterEach, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { afterEach, beforeAll, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
 import { ProductApp } from "./ProductApp";
+
+beforeAll(() => page.viewport(1440, 900));
 
 const project = { id: "project-a", name: "研究项目", teamId: "team-a", workDirectory: null };
 

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
 import { rootGoalUploadBrowser } from "../../test/rootGoalUploadBrowser";
@@ -10,6 +10,7 @@ import { parseProductRoute } from "./productRoutes";
 let fixture: Awaited<ReturnType<typeof rootGoalUploadBrowser>>;
 
 beforeAll(async () => {
+  await page.viewport(1440, 900);
   fixture = await rootGoalUploadBrowser();
 });
 
@@ -81,18 +82,33 @@ it("delivers browser-selected file bytes through real goal HTTP, file storage an
   }
   {
     await using screen = await render(<RootGoalTask project={fixture.project} taskId={taskId} />);
-    await expect.element(screen.getByRole("textbox", { name: "发给根节点" })).toBeVisible();
+    await expect.element(screen.getByRole("textbox", { name: "发给root" })).toBeVisible();
     expect(await downloadAttachments(screen.container)).toEqual([
       { name: "预算.txt", text: originalBytes },
     ]);
-    await userEvent.fill(screen.getByRole("textbox", { name: "发给根节点" }), "补充预算说明");
+    const composer = screen.getByRole("textbox", { name: "发给root" });
+    const card = await screen.getByRole("complementary", { name: "任务会话" }).element();
+    const main = await screen.getByRole("main").element();
+    expect(card.getBoundingClientRect().left).toBeGreaterThanOrEqual(
+      main.getBoundingClientRect().right - 1,
+    );
+    const conversation = screen.getByRole("button", { name: "任务会话" });
+    const navigation = screen.getByRole("button", { name: "团队与项目任务" });
+    await userEvent.click(navigation);
+    await expect.element(screen.getByRole("heading", { name: "团队管理" })).not.toBeInTheDocument();
+    await userEvent.fill(composer, "补充预算说明");
+    await userEvent.click(conversation);
+    await expect.element(composer).not.toBeInTheDocument();
+    await userEvent.click(conversation);
+    await expect.element(composer).toHaveValue("补充预算说明");
+    await userEvent.fill(screen.getByRole("textbox", { name: "发给root" }), "补充预算说明");
     await userEvent.upload(
-      screen.getByLabelText("目标附件"),
+      screen.getByLabelText("补充材料（可选）"),
       new File([clarificationBytes], "补充.txt", { type: "text/plain" }),
     );
     await expect.element(screen.getByText("已附上", { exact: true })).toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: "发送给根节点" }));
-    await expect.element(screen.getByRole("textbox", { name: "发给根节点" })).toHaveValue("");
+    await userEvent.click(screen.getByRole("button", { name: "发送给root" }));
+    await expect.element(screen.getByRole("textbox", { name: "发给root" })).toHaveValue("");
     const deliveries = await fixture.readAgentBytes();
     const followups = deliveries.slice(initialDeliveries.length);
     expect(followups.length).toBeGreaterThan(0);
@@ -102,7 +118,7 @@ it("delivers browser-selected file bytes through real goal HTTP, file storage an
   }
   {
     await using screen = await render(<RootGoalTask project={fixture.project} taskId={taskId} />);
-    await expect.element(screen.getByRole("textbox", { name: "发给根节点" })).toBeVisible();
+    await expect.element(screen.getByRole("textbox", { name: "发给root" })).toBeVisible();
     expect(await downloadAttachments(screen.container)).toEqual([
       { name: "预算.txt", text: originalBytes },
       { name: "补充.txt", text: clarificationBytes },
