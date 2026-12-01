@@ -568,17 +568,23 @@
   height: calc(100dvh - 80px);
   min-height: 0;
 }
-.product-shell:has(> .goal-task-workspace) {
+.product-shell:has(.goal-task-workspace) {
   display: flex;
   flex-direction: column;
   height: 100dvh;
   overflow: hidden;
 }
-.product-shell > .goal-task-workspace {
+.product-route-content:has(> .goal-task-workspace) {
+  display: flex;
   flex: 1;
+  min-height: 0;
+}
+.product-route-content > .goal-task-workspace {
+  flex: 1;
+  min-width: 0;
   height: auto;
 }
-.product-shell:has(> .goal-task-workspace) > .product-nav {
+.product-shell:has(.goal-task-workspace) > .product-nav {
   flex-shrink: 0;
 }
 .task-side-controls {

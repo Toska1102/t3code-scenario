@@ -145,7 +145,7 @@ export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: Pro
           : t("Agent 团队工作台 / 项目", "Agent Team Workbench / Projects")
       }
     >
-      <div key={hash}>
+      <div className="product-route-content" key={hash}>
         {contentRoute.page === "home" ? (
           <TeamHome
             onOrganization={organization}
