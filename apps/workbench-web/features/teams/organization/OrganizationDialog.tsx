@@ -521,6 +521,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
       className="organization-dialog"
       aria-label={t("组织架构", "Organization")}
       onCancel={(event) => {
+        if (event.target !== event.currentTarget) return;
         event.preventDefault();
         requestClose();
       }}

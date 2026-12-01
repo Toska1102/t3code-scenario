@@ -546,11 +546,17 @@ nodes:
         capturedExport = yaml;
       },
     });
+    await userEvent.type(getByRole(container, "textbox", { name: "团队名称" }), " draft");
     await userEvent.click(getByRole(container, "button", { name: "导出 YAML" }));
     const exportDialog = getByRole(container, "dialog", { name: "导出 YAML" });
     await userEvent.click(within(exportDialog).getByRole("button", { name: "下载 YAML" }));
     expect(capturedExport).toContain("formatVersion: 1");
     expect(capturedExport).not.toContain("codex-1");
+    await act(() => {
+      fireEvent(exportDialog, new Event("cancel", { bubbles: true, cancelable: true }));
+    });
+    expect(within(container).queryByRole("dialog", { name: "导出 YAML" })).toBeNull();
+    expect(within(container).queryByRole("alertdialog", { name: "未保存的修改" })).toBeNull();
   });
 
   it("disables save while submitting, keeps the draft on failure and locates issues", async () => {
