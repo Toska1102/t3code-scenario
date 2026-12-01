@@ -30,6 +30,9 @@ export interface AgentInstanceRef {
   id: string;
   name: string;
   available: boolean;
+  provider?: string;
+  models?: readonly string[];
+  preferred?: boolean;
 }
 
 export interface SaveOrganizationPayload {
@@ -1037,7 +1040,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
                 type="button"
                 onClick={() => {
                   // 解析与校验复用服务端同构适配器逻辑；失败保留原草稿。
-                  const parsed = parseImportedOrganization(importText);
+                  const parsed = parseImportedOrganization(importText, agentInstances);
                   if (parsed.ok) {
                     setImportIssues([]);
                     setImportPreview({ organization: parsed.organization, team: parsed.team });
@@ -1482,7 +1485,9 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
                 {t(
                   "需重新绑定人员或 Agent 的节点：{count} 个",
                   "Nodes that need people or agents rebound: {count}",
-                  { count: importPreview.organization.nodes.length },
+                  {
+                    count: importPreview.organization.nodes.filter((node) => !node.assignee).length,
+                  },
                 )}
               </li>
             </ul>

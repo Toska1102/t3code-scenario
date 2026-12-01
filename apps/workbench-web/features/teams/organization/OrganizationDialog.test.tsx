@@ -478,6 +478,67 @@ describe("OrganizationDialog (画板 01.02)", () => {
     expect(within(container).getByText("1 个节点 · 0 个绑定 Agent")).toBeTruthy();
   });
 
+  it.each([true, false])(
+    "resolves portable Pi hints only to usable local instances (%s)",
+    async (available) => {
+      const user = userEvent.setup();
+      const props = await renderDialog({
+        agentInstances: [
+          { id: "local-pi", name: "Pi", provider: "pi", available, models: ["default"] },
+        ],
+      });
+      await user.click(getByRole(container, "button", { name: "导入 YAML" }));
+      const input = getByRole(container, "textbox", { name: "导入 YAML 内容" });
+      await act(async () => {
+        fireEvent.change(input, {
+          target: {
+            value: `formatVersion: 1
+team: {name: ReArc}
+rootNodeId: lead
+nodes:
+  - id: lead
+    name: Lead
+    type: role
+    parentIds: []
+    binding: {kind: agent, provider: pi}
+    assignee: {kind: agent, instanceId: other-machine}
+  - id: human
+    name: Reviewer
+    type: role
+    parentIds: [lead]
+    binding: {kind: person}
+    assignee: {kind: person, personId: other-person}
+`,
+          },
+        });
+      });
+      await user.click(getByRole(container, "button", { name: "解析并预览" }));
+      const preview = getByRole(container, "dialog", { name: "导入预览" });
+      expect(
+        within(preview).getByText(`需重新绑定人员或 Agent 的节点：${available ? 1 : 2} 个`),
+      ).toBeTruthy();
+      await user.click(getByRole(preview, "button", { name: "应用到草稿" }));
+      expect(
+        within(container).getByText(`2 个节点 · ${available ? 1 : 0} 个绑定 Agent`),
+      ).toBeTruthy();
+      await act(() => user.click(getByRole(container, "button", { name: "保存团队" })));
+      expect(props.onSave).toHaveBeenCalledWith(
+        expect.objectContaining({
+          organization: expect.objectContaining({
+            nodes: [
+              expect.objectContaining({
+                id: "lead",
+                assignee: available ? { kind: "agent", instanceId: "local-pi" } : null,
+                models: available ? ["default"] : [],
+              }),
+              expect.objectContaining({ id: "human", assignee: null }),
+            ],
+          }),
+        }),
+      );
+    },
+  );
+
   it("exports YAML without private bindings", async () => {
     let capturedExport = "";
     await renderDialog({

@@ -1,6 +1,6 @@
 // 团队组织 YAML 适配器：导出带格式版本的结构、规则与约束；
 // 导入校验格式版本、节点、汇报与评审引用。凭据、设备实例私有绑定
-// 与设备路径不随文件导出（故事 13），导入后节点一律未绑定。
+// 与设备路径不随文件导出。可移植的 Provider 提示由导入界面在本机解析。
 import { parse, stringify } from "yaml";
 import type {
   OrganizationDraft,
@@ -33,6 +33,7 @@ interface OrganizationYamlFile {
     tools?: string[] | null;
     tokenLimit?: number | null;
     models?: string[];
+    binding?: { kind: "agent"; provider: string } | { kind: "person" };
   }>;
 }
 
@@ -62,6 +63,7 @@ export type ParseOrganizationYamlResult =
       ok: true;
       organization: OrganizationDraft;
       team: TeamInfo;
+      agentProviderHints: ReadonlyMap<string, string>;
       /** 需要重新绑定人员或 Agent 的节点。 */ rebindNodeIds: string[];
     }
   | { ok: false; issues: Array<{ field: string; message: string }> };
@@ -78,7 +80,20 @@ function isOrgNodeFile(value: unknown): value is OrganizationYamlFile["nodes"][n
     (v.tools === null || isStringList(v.tools)) &&
     isStringList(v.models) &&
     isReviewRuleList(v.reviewRules) &&
+    isBindingHint(v.binding) &&
     (v.tokenLimit === undefined || v.tokenLimit === null || typeof v.tokenLimit === "number")
+  );
+}
+
+function isBindingHint(value: unknown) {
+  if (value === undefined) return true;
+  if (typeof value !== "object" || value === null) return false;
+  const binding = value as Record<string, unknown>;
+  return (
+    binding.kind === "person" ||
+    (binding.kind === "agent" &&
+      typeof binding.provider === "string" &&
+      binding.provider.trim() !== "")
   );
 }
 
@@ -166,5 +181,18 @@ export function parseOrganizationYaml(text: string): ParseOrganizationYamlResult
     };
   }
   const team: TeamInfo = { name: teamField.name, description: teamField.description ?? "" };
-  return { ok: true, organization, team, rebindNodeIds: nodes.map((n) => n.id) };
+  const agentProviderHints = new Map(
+    f.nodes.flatMap((node) =>
+      node.type === "role" && node.binding?.kind === "agent"
+        ? [[node.id, node.binding.provider] as const]
+        : [],
+    ),
+  );
+  return {
+    ok: true,
+    organization,
+    team,
+    agentProviderHints,
+    rebindNodeIds: nodes.map((n) => n.id),
+  };
 }

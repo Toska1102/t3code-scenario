@@ -39,6 +39,13 @@ export function OrganizationMount({
           id: instance.instanceId,
           name: instance.displayName,
           available: instance.available,
+          provider: instance.provider,
+          models: instance.enabled
+            ? instance.models
+                .filter((model) => model.enabled && model.verified)
+                .map((model) => model.id)
+            : [],
+          preferred: catalog.defaultInstanceId === instance.instanceId,
         })),
         availableModels: [
           ...new Set(
