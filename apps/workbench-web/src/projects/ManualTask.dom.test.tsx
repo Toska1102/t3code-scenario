@@ -232,13 +232,9 @@ it("mounts the real task detail with scoped reads, read-only history and event r
       ),
     );
     await act(() => getByRole(screen.container, "button", { name: "取消" }).click());
-    await act(() => {
-      const select = getByRole(screen.container, "combobox", {
-        name: "项目任务",
-      }) as HTMLSelectElement;
-      select.value = "manual-2";
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    await act(() =>
+      screen.container.querySelector<HTMLButtonElement>('[data-task-id="manual-2"]')!.click(),
+    );
     await vi.waitFor(() =>
       expect(screen.container.querySelector("h1")?.textContent).toBe("审核简历"),
     );
