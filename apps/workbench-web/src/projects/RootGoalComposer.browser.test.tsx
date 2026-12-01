@@ -47,8 +47,8 @@ it("shows a direct answer in the task conversation without a formal deliverable"
   if (route.page !== "goal-task") throw new Error("Goal submission did not navigate to its task.");
   await using task = await render(<RootGoalTask project={fixture.project} taskId={route.taskId} />);
   await expect.element(task.getByText("42", { exact: true })).toBeVisible();
-  await expect.element(task.getByText("工作台 · workbench", { exact: true })).toBeVisible();
-  await expect.element(task.getByRole("link", { name: "打开正式交付物" })).not.toBeInTheDocument();
+  await expect.element(task.getByText("工作台", { exact: true })).toBeVisible();
+  await expect.element(task.getByRole("link", { name: "预览结果" })).not.toBeInTheDocument();
 });
 
 it("delivers browser-selected file bytes through real goal HTTP, file storage and agent threads", async () => {
@@ -92,8 +92,8 @@ it("delivers browser-selected file bytes through real goal HTTP, file storage an
     expect(card.getBoundingClientRect().left).toBeGreaterThanOrEqual(
       main.getBoundingClientRect().right - 1,
     );
-    const conversation = screen.getByRole("button", { name: "任务会话" });
-    const navigation = screen.getByRole("button", { name: "团队与项目任务" });
+    const conversation = screen.getByRole("button", { name: /[收展].*右栏/ });
+    const navigation = screen.getByRole("button", { name: "收起左栏" });
     await userEvent.click(navigation);
     await expect.element(screen.getByRole("heading", { name: "团队管理" })).not.toBeInTheDocument();
     await userEvent.fill(composer, "补充预算说明");

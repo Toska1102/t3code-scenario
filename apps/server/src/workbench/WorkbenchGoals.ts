@@ -48,6 +48,10 @@ export class WorkbenchGoals extends Context.Service<
       access?: { readonly allowMaterials: boolean },
     ) => Effect.Effect<WorkbenchGoalEvidenceRead, GoalError>;
     readonly retryDelivery: (projectId: string, taskId: string) => Effect.Effect<void, GoalError>;
+    readonly cancelWaiting: (
+      projectId: string,
+      taskId: string,
+    ) => Effect.Effect<boolean, GoalError>;
     readonly wakePending: Effect.Effect<void>;
     readonly awaitIdle: (taskId: string) => Effect.Effect<void>;
   }
@@ -169,6 +173,40 @@ const make = Effect.gen(function* () {
   yield* wakePending;
   return WorkbenchGoals.of({
     get: execution.get,
+    cancelWaiting: Effect.fn("WorkbenchGoals.cancelWaiting")(function* (projectId, taskId) {
+      const task = yield* execution.state(taskId);
+      const runId = task.execution?.runId;
+      if (task.projectId !== projectId || !runId || active.has(taskId)) return false;
+      if (task.status !== "waiting_input" && task.status !== "cancelled") return false;
+      const key = Object.keys(task.runIntents ?? {}).find((key) => task.runIds?.[key] === runId);
+      if (!key) return false;
+      const { run } = yield* workflows.get(runId).pipe(
+        Effect.mapError(
+          (cause) =>
+            new GoalError({
+              status: 503,
+              code: "unavailable",
+              message: "无法读取任务的执行状态。",
+              cause,
+            }),
+        ),
+      );
+      if (run.status !== "waiting" && run.status !== "cancelled") return false;
+      yield* execution.cancel(taskId, key, runId, true);
+      if (run.status === "waiting")
+        yield* workflows.cancel(runId, "The user deleted the waiting Workbench task.").pipe(
+          Effect.mapError(
+            (cause) =>
+              new GoalError({
+                status: 503,
+                code: "unavailable",
+                message: "无法结束等待中的任务。请重试删除。",
+                cause,
+              }),
+          ),
+        );
+      return true;
+    }),
     readEvidence: execution.readEvidence,
     pinnedPlan: execution.pinnedPlan,
     submit: Effect.fn("WorkbenchGoals.submit")(function* (projectId, actor, input, access) {

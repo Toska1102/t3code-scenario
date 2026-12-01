@@ -167,7 +167,12 @@ export class GoalExecution extends Context.Service<
       runId?: string,
     ) => Effect.Effect<void, GoalError>;
     readonly fail: (taskId: string, message: string) => Effect.Effect<void, GoalError>;
-    readonly cancel: (taskId: string, key: string, runId: string) => Effect.Effect<void, GoalError>;
+    readonly cancel: (
+      taskId: string,
+      key: string,
+      runId: string,
+      parkedOnly?: boolean,
+    ) => Effect.Effect<void, GoalError>;
     readonly changed: (taskId: string, reviewVersion: number) => Effect.Effect<boolean, GoalError>;
     readonly advance: (
       payload: typeof WorkbenchGoalRunPayload.Type,
@@ -1618,10 +1623,23 @@ const make = Effect.gen(function* () {
     taskId: string,
     key: string,
     runId: string,
+    parkedOnly = false,
   ) {
     yield* io(() =>
       store.mutate(taskId, (state) => {
         if (state.status === "cancelled") return;
+        if (
+          parkedOnly &&
+          (state.status !== "waiting_input" ||
+            state.retryDelivery ||
+            state.messages.some((entry) => !entry.handled))
+        ) {
+          throw new GoalError({
+            status: 409,
+            code: "active_execution",
+            message: "任务仍有待处理的执行。请等待本次执行结束后删除。",
+          });
+        }
         if (!state.runIntents?.[key] || (state.runIds?.[key] && state.runIds[key] !== runId))
           throw invalid("The registered goal run identity changed.");
         (state.runIds ??= {})[key] = runId;

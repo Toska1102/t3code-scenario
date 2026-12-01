@@ -29,6 +29,8 @@ function StepNodeView({
   selected,
   onSelect,
   canvasWidth,
+  nodeWidth,
+  nodeHeight,
 }: {
   step: TaskGraph["steps"][number];
   x: number;
@@ -36,6 +38,8 @@ function StepNodeView({
   selected: boolean;
   onSelect: (stepId: string) => void;
   canvasWidth: number;
+  nodeWidth: number;
+  nodeHeight: number;
 }) {
   const t = useCopy();
   const statuses: Record<StepStatus, string> = {
@@ -67,8 +71,8 @@ function StepNodeView({
       style={{
         left: `${(x / canvasWidth) * 100}%`,
         top: y,
-        width: `${(NODE_W / canvasWidth) * 100}%`,
-        height: NODE_H,
+        width: `${(nodeWidth / canvasWidth) * 100}%`,
+        height: nodeHeight,
       }}
       className={cn(
         "task-step-node absolute rounded-xl border px-6 py-3 text-left transition-colors",
@@ -90,11 +94,19 @@ export function StepGraph({
   graph,
   selectedStepId,
   onSelectStep,
+  compact = false,
 }: {
   graph: TaskGraph;
   selectedStepId: string | null;
   onSelectStep: (stepId: string) => void;
+  compact?: boolean;
 }) {
+  const nodeWidth = compact ? 164 : NODE_W;
+  const nodeHeight = compact ? 70 : NODE_H;
+  const gapX = compact ? 52 : GAP_X;
+  const gapY = compact ? 26 : GAP_Y;
+  const pad = compact ? 24 : PAD;
+  const rightPad = compact ? 24 : RIGHT_PAD;
   const arrowId = useId();
   const layout = graphLayout(graph);
   const lanesByLayer = new Map<number, number>();
@@ -102,11 +114,11 @@ export function StepGraph({
     lanesByLayer.set(node.layer, Math.max(lanesByLayer.get(node.layer) ?? 0, node.lane + 1));
   }
   const maxLanes = Math.max(1, ...lanesByLayer.values());
-  const blockHeight = (lanes: number) => lanes * NODE_H + Math.max(0, lanes - 1) * GAP_Y;
-  const totalHeight = Math.max(506, blockHeight(maxLanes) + PAD * 2);
+  const blockHeight = (lanes: number) => lanes * nodeHeight + Math.max(0, lanes - 1) * gapY;
+  const totalHeight = Math.max(compact ? 168 : 506, blockHeight(maxLanes) + pad * 2);
   const totalWidth = Math.max(
-    1791,
-    PAD + RIGHT_PAD + layout.layerCount * NODE_W + Math.max(0, layout.layerCount - 1) * GAP_X,
+    compact ? 320 : 1791,
+    pad + rightPad + layout.layerCount * nodeWidth + Math.max(0, layout.layerCount - 1) * gapX,
   );
 
   const positionOf = new Map(
@@ -114,22 +126,32 @@ export function StepGraph({
       const lanes = lanesByLayer.get(node.layer) ?? 1;
       const x =
         layout.layerCount === 1
-          ? (totalWidth - NODE_W) / 2
-          : PAD + (node.layer / (layout.layerCount - 1)) * (totalWidth - PAD - RIGHT_PAD - NODE_W);
+          ? (totalWidth - nodeWidth) / 2
+          : pad +
+            (node.layer / (layout.layerCount - 1)) * (totalWidth - pad - rightPad - nodeWidth);
       const y =
-        PAD + (totalHeight - PAD * 2 - blockHeight(lanes)) / 2 + node.lane * (NODE_H + GAP_Y);
+        pad + (totalHeight - pad * 2 - blockHeight(lanes)) / 2 + node.lane * (nodeHeight + gapY);
       return [node.step.id, { x, y }] as const;
     }),
   );
 
   return (
     <div
-      className="task-step-graph relative flex-1 overflow-auto bg-[#0c1723]"
-      style={{ minHeight: Math.min(totalHeight, 760), maxHeight: 760 }}
+      className={cn(
+        "task-step-graph relative flex-1 overflow-auto bg-[#0c1723]",
+        compact && "task-step-graph-compact",
+      )}
+      style={{
+        minHeight: Math.min(totalHeight, compact ? 320 : 760),
+        maxHeight: compact ? 320 : 760,
+      }}
     >
       <div
         className="relative h-full w-full"
-        style={{ minWidth: Math.round((totalWidth * 1000) / 1791), height: totalHeight }}
+        style={{
+          minWidth: compact ? totalWidth : Math.round((totalWidth * 1000) / 1791),
+          height: totalHeight,
+        }}
       >
         <svg
           className="absolute inset-0"
@@ -164,10 +186,10 @@ export function StepGraph({
             const source = positionOf.get(from.step.id);
             const target = positionOf.get(to.step.id);
             if (!source || !target) return null;
-            const x1 = source.x + NODE_W;
-            const y1 = source.y + NODE_H / 2;
+            const x1 = source.x + nodeWidth;
+            const y1 = source.y + nodeHeight / 2;
             const x2 = target.x - 8;
-            const y2 = target.y + NODE_H / 2;
+            const y2 = target.y + nodeHeight / 2;
             const mid = (x1 + x2) / 2;
             return (
               <path
@@ -192,6 +214,8 @@ export function StepGraph({
               x={position.x}
               y={position.y}
               canvasWidth={totalWidth}
+              nodeWidth={nodeWidth}
+              nodeHeight={nodeHeight}
               selected={selectedStepId === node.step.id}
               onSelect={onSelectStep}
             />

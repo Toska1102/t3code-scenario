@@ -169,11 +169,11 @@ it("handles exact open root reviews and reloads only persisted root-user convers
   }
   await using screen = await renderDom(<ProductApp />);
   await vi.waitFor(() =>
-    expect(
-      screen.container.querySelector('[aria-label="根节点与用户对话历史"]')?.textContent,
-    ).toContain("上海"),
+    expect(screen.container.querySelector('[aria-label="任务会话记录"]')?.textContent).toContain(
+      "上海",
+    ),
   );
-  const transcript = screen.container.querySelector('[aria-label="根节点与用户对话历史"]')!;
+  const transcript = screen.container.querySelector('[aria-label="任务会话记录"]')!;
   expect(transcript.textContent).toContain("请补充地区");
   expect(transcript.textContent).toContain("original-author");
   expect(transcript.textContent).toContain("answer-author");
@@ -395,7 +395,7 @@ it("keeps an uncertain goal submission across remounts and retries the same scop
   );
   expect(screen.container.querySelector<HTMLTextAreaElement>("textarea")!.value).toBe("保留的目标");
   await act(() => screen.container.querySelector("form")!.requestSubmit());
-  await vi.waitFor(() => expect(screen.container.textContent).toContain("根节点会话"));
+  await vi.waitFor(() => expect(screen.container.textContent).toContain("任务会话"));
   expect(attempts).toHaveLength(2);
   expect(attempts[0]).toEqual(attempts[1]);
   expect(attempts[0]).toEqual({ goal: "保留的目标", requestId: expect.any(String) });
@@ -539,7 +539,10 @@ it.each(["completed", "succeeded"])(
     await vi.waitFor(() =>
       expect(screen.container.querySelector('[aria-label="任务状态"]')?.textContent).toBe("已完成"),
     );
-    expect(screen.container.textContent).toContain("正式研究结论");
+    expect(screen.container.querySelector('[aria-label="任务结果"]')?.textContent).toContain(
+      "下载结果",
+    );
+    expect(screen.container.textContent).not.toContain("正式研究结论");
     expect(writes).toEqual([
       { text: "请重试保存正式结果，保留有效产出", requestId: expect.any(String) },
     ]);
@@ -570,7 +573,7 @@ it("preserves a confirmed task receipt when returning to its project", async () 
   await vi.waitFor(() => expect(screen.container.querySelector("textarea")).not.toBeNull());
   await fillGoal(screen.container, "分析市场");
   await act(() => screen.container.querySelector("form")!.requestSubmit());
-  await vi.waitFor(() => expect(screen.container.textContent).toContain("根节点会话"));
+  await vi.waitFor(() => expect(screen.container.textContent).toContain("任务会话"));
   await act(() => {
     window.location.hash = "#/projects/project-a/assistant";
   });

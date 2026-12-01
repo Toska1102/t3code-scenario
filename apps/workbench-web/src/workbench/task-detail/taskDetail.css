@@ -588,7 +588,7 @@
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
-  width: clamp(224px, 20vw, 320px);
+  width: clamp(260px, 23vw, 350px);
   overflow-y: auto;
   background: #101a29;
   border-inline-end: 1px solid #2a384b;
@@ -598,20 +598,13 @@
 }
 .task-followup {
   min-width: 0;
-  width: clamp(300px, 28vw, 440px);
+  width: clamp(330px, 31vw, 500px);
   flex-shrink: 0;
-  overflow-y: auto;
+  display: flex;
+  overflow: hidden;
   overflow-wrap: anywhere;
-  padding: 16px;
   border-inline-start: 1px solid #2a384b;
   background: #101a29;
-}
-.task-followup .product-card {
-  padding: 16px;
-}
-.task-followup .root-goal-steps {
-  max-block-size: 36dvh;
-  overflow-y: auto;
 }
 @media (max-width: 1023px) {
   .task-followup,
@@ -627,4 +620,186 @@
     inset-inline: 0 auto;
     box-shadow: 8px 0 24px #0005;
   }
+}
+
+.task-results-sticky {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  background: #0a0f1a;
+}
+.goal-result-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  min-height: 52px;
+  padding-block: 8px;
+  border-block-end: 1px solid #2a384b;
+  font-size: 14px;
+}
+.goal-result-bar h2,
+.goal-thread-header h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.4;
+}
+.goal-result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+.goal-result-bar .product-button,
+.goal-thread .product-button,
+.task-side-controls .product-button {
+  min-height: 34px;
+  padding: 6px 10px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.task-step-graph-compact .task-step-node {
+  padding: 8px 12px;
+}
+.task-step-graph-compact .task-step-node > span:first-child {
+  font-size: 14px;
+  line-height: 18px;
+}
+.task-step-graph-compact .task-step-node > span:not(:first-child) {
+  margin-top: 3px;
+  font-size: 11px;
+  line-height: 14px;
+}
+.task-step-details {
+  margin-block-start: 12px;
+  scroll-margin-block-start: 72px;
+  border: 1px solid #2a384b;
+  border-radius: 10px;
+}
+.task-gate-details {
+  padding: 16px;
+  font-size: 14px;
+}
+.goal-thread {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 0;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.goal-thread-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  padding: 12px 16px;
+  border-block-end: 1px solid #2a384b;
+}
+.goal-thread-header span,
+.goal-thread-speaker,
+.goal-thread-status {
+  color: #9aa8bc;
+  font-size: 12px;
+}
+.goal-thread-history {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px;
+}
+.goal-thread-messages {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.goal-thread-messages > li {
+  justify-self: start;
+  max-width: 94%;
+  min-width: 0;
+  border: 1px solid #2a384b;
+  border-radius: 10px;
+  background: #151f30;
+  padding: 8px 10px;
+}
+.goal-thread-messages > li[data-role="user"] {
+  justify-self: end;
+  background: #142938;
+}
+.goal-thread-speaker {
+  margin: 0 0 4px;
+}
+.task-markdown {
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.task-markdown :where(p, ul, ol, pre, table, blockquote, h1, h2, h3, h4, h5, h6) {
+  margin: 0 0 0.55em;
+}
+.task-markdown > :last-child {
+  margin-block-end: 0;
+}
+.task-markdown :where(h1, h2, h3, h4, h5, h6) {
+  font-size: 1.12em;
+  font-weight: 650;
+}
+.task-markdown :where(ul, ol) {
+  padding-inline-start: 1.5em;
+  list-style: revert;
+}
+.task-markdown :where(pre, table) {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.task-markdown :where(pre, code) {
+  border-radius: 4px;
+  background: #0b1421;
+  font-family: ui-monospace, monospace;
+}
+.task-markdown pre,
+.task-markdown td,
+.task-markdown th {
+  padding: 4px 6px;
+}
+.task-markdown :where(th, td, blockquote) {
+  border: 1px solid #2a384b;
+}
+.task-markdown blockquote {
+  padding: 4px 8px;
+}
+.task-markdown a {
+  color: #77d7eb;
+  text-decoration: underline;
+}
+.goal-thread-status {
+  margin-block-start: 10px;
+}
+.goal-thread .goal-thread-composer {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 50%;
+  overflow-y: auto;
+  padding: 10px 12px;
+  border-radius: 0;
+  border-inline: 0;
+  border-block-end: 0;
+}
+.goal-thread-composer :where(h2, label, textarea) {
+  font-size: 13px;
+  line-height: 1.5;
+}
+.goal-thread .goal-thread-composer textarea {
+  min-height: 64px;
+  padding: 8px 10px;
+}
+.goal-thread .goal-thread-composer footer {
+  margin: 0;
+  gap: 6px;
 }

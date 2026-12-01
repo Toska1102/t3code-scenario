@@ -650,7 +650,11 @@ function ScopedRootComposer({
   }
   return (
     <form
-      className="product-card product-composer"
+      className={
+        taskId
+          ? "product-card product-composer goal-thread-composer"
+          : "product-card product-composer"
+      }
       aria-label={taskId ? t("根节点消息", "Root agent message") : t("项目目标", "Project goal")}
       onSubmit={submit}
     >

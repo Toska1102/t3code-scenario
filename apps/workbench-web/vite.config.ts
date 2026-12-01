@@ -34,7 +34,7 @@ const domTestProject = {
 const browserTestProject = {
   extends: true,
   optimizeDeps: {
-    include: ["vite-plus/test/browser", "@t3tools/contracts"],
+    include: ["vite-plus/test/browser", "@t3tools/contracts", "@t3tools/shared/messageMarkdown"],
   },
   test: {
     name: "browser",

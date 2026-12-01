@@ -1740,6 +1740,39 @@ it.effect(
     }),
 );
 
+it.effect("ends an idle clarification run before deleting the task", () =>
+  Effect.gen(function* () {
+    const db = database();
+    const agents = scriptedAgents(() =>
+      Effect.succeed({ message: "Please provide the audience", needsInput: true, steps: [] }),
+    );
+    yield* withGoals(
+      db,
+      agents.service,
+      Effect.gen(function* () {
+        const goals = yield* WorkbenchGoals;
+        const workflows = yield* Workflows.Workflows;
+        const { taskId } = yield* goals.submit("project-1", "admin", {
+          goal: "Draft a report",
+          requestId: "delete-waiting",
+        });
+        yield* goals.awaitIdle(taskId);
+        const task = yield* goals.get("project-1", taskId);
+        expect(task.status).toBe("waiting_input");
+        expect(yield* goals.cancelWaiting("other-project", taskId)).toBe(false);
+        expect(yield* goals.cancelWaiting("project-1", taskId)).toBe(true);
+        expect((yield* workflows.get(task.execution!.runId)).run.status).toBe("cancelled");
+        expect(yield* goals.get("project-1", taskId)).toMatchObject({
+          status: "cancelled",
+          conversation: expect.arrayContaining([
+            expect.objectContaining({ text: "Please provide the audience" }),
+          ]),
+        });
+      }),
+    ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+  }),
+);
+
 it.effect(
   "recovers a JSON plan reply with an extra annotation and rejects invalid dependencies",
   () =>
@@ -1912,6 +1945,7 @@ it.effect.each(["starting", "plan", "leaves"] as const)(
           const workflows = yield* Workflows.Workflows;
           const { taskId } = yield* goals.submit("project-1", "admin", submit);
           const runId = yield* Deferred.await(ready);
+          expect(yield* goals.cancelWaiting("project-1", taskId)).toBe(false);
           if (stage === "starting") {
             const cancelling = yield* Effect.forkChild(workflows.cancel(runId));
             yield* workflows.waitFor(runId, (run) => run.status === "cancelled");

@@ -25,6 +25,7 @@ import {
 import { failEnvironmentScopeRequired } from "../auth/http.ts";
 import { GoalError } from "./WorkbenchGoalStore.ts";
 import { WorkbenchGoals } from "./WorkbenchGoals.ts";
+import { goalLayer as goalDeletion } from "./deletionRoutes.ts";
 
 const json = (body: unknown, status = 200) =>
   HttpServerResponse.jsonUnsafe(body, { status, headers: { "cache-control": "no-store" } });
@@ -129,6 +130,7 @@ const retryDelivery = Effect.gen(function* () {
 }).pipe(Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }));
 
 export const layer = Layer.mergeAll(
+  goalDeletion,
   HttpRouter.addAll([
     HttpRouter.route("POST", "/api/workbench/projects/:projectId/goals", submit),
     HttpRouter.route("POST", "/api/workbench/projects/:projectId/goals/:taskId/messages", message),

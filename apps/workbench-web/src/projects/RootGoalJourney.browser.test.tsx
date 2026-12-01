@@ -63,7 +63,7 @@ it("submits a project goal once and opens its scoped root conversation and saved
   await userEvent.fill(screen.getByRole("textbox", { name: "目标", exact: true }), "研究招聘方案");
   await userEvent.fill(screen.getByRole("textbox", { name: "补充材料（可选）" }), "预算为十万元");
   await userEvent.click(screen.getByRole("button", { name: "提交目标" }));
-  await expect.element(screen.getByRole("heading", { name: "根节点会话" })).toBeVisible();
+  await expect.element(screen.getByRole("heading", { name: "任务会话" })).toBeVisible();
   expect(window.location.hash).toBe("#/projects/project-a/goals/root-task");
   await expect.element(screen.getByText("请补充招聘地区。", { exact: true })).toBeVisible();
   await expect.element(screen.getByRole("region", { name: "子任务进度（只读）" })).toBeVisible();
@@ -73,8 +73,15 @@ it("submits a project goal once and opens its scoped root conversation and saved
   await expect
     .element(screen.getByText("正式结论：优先在上海招聘。", { exact: true }))
     .toBeVisible();
-  await userEvent.click(screen.getByRole("link", { name: "打开正式交付物" }));
+  await userEvent.click(screen.getByRole("link", { name: "预览结果" }));
   await expect.element(screen.getByRole("dialog", { name: "正式交付物" })).toBeVisible();
+  await expect
+    .element(
+      screen
+        .getByRole("dialog", { name: "正式交付物" })
+        .getByText("正式结论：优先在上海招聘。", { exact: true }),
+    )
+    .toBeVisible();
   await userEvent.keyboard("{Escape}");
   await expect.element(screen.getByRole("dialog", { name: "正式交付物" })).not.toBeInTheDocument();
   expect(writes).toEqual([
@@ -121,7 +128,7 @@ it("recovers a task read and retries a failed root message without changing its 
   await expect.element(screen.getByText("任务读取中断", { exact: true })).toBeVisible();
   expect(screen.container.querySelector("textarea")).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "重新读取任务" }));
-  await expect.element(screen.getByRole("heading", { name: "根节点会话" })).toBeVisible();
+  await expect.element(screen.getByRole("heading", { name: "任务会话" })).toBeVisible();
   await userEvent.fill(
     screen.getByRole("textbox", { name: "发给根节点" }),
     "补充数据，请复用已完成分支恢复任务",
@@ -252,7 +259,7 @@ it("reviews the current root goal with authenticated identity, exact requests, r
     expect(decisions.every((entry) => !("actorId" in entry))).toBe(true);
   }
   await using screen = await render(<ProductApp />);
-  const rootConversation = screen.getByRole("region", { name: "根节点会话" });
+  const rootConversation = screen.getByRole("region", { name: "任务会话" });
   await expect
     .element(rootConversation.getByText("请补充招聘地区。", { exact: true }))
     .toBeVisible();

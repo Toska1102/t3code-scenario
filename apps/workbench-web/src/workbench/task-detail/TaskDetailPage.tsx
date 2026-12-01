@@ -1,5 +1,14 @@
 import { taskDisplayTitle, taskHint } from "../../tasks/taskIdentity";
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import type { TaskDetailHistoryCursor } from "@t3tools/contracts";
 import { useCopy } from "../../i18n/LanguageProvider";
 
@@ -328,6 +337,10 @@ export function TaskDetailPage({
   );
 
   const stepIds = new Set(snapshot?.graph.steps.map((step) => step.id) ?? []);
+  const selectedDetails = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (selectedStepId) selectedDetails.current?.scrollIntoView?.({ block: "nearest" });
+  }, [selectedStepId]);
   const selectedAttempt =
     snapshot && selectedStep && (!renderGoalStepDetails || selectedStep.kind === "humanReview")
       ? stepAttemptEvidence(snapshot, selectedStep.id, selectedStep.attempt)
@@ -391,7 +404,10 @@ export function TaskDetailPage({
               if (navigationCollapsed && compact()) setConversationCollapsed(true);
             }}
           >
-            {t("团队与项目任务", "Team and project tasks")}
+            <span aria-hidden="true">{navigationCollapsed ? "▸" : "◂"}</span>{" "}
+            {navigationCollapsed
+              ? t("展开左栏", "Expand left sidebar")
+              : t("收起左栏", "Collapse left sidebar")}
           </button>
           {sideConversation && (
             <button
@@ -404,7 +420,10 @@ export function TaskDetailPage({
                 if (conversationCollapsed && compact()) setNavigationCollapsed(true);
               }}
             >
-              {t("任务会话", "Task conversation")}
+              <span aria-hidden="true">{conversationCollapsed ? "◂" : "▸"}</span>{" "}
+              {conversationCollapsed
+                ? t("展开右栏", "Expand right sidebar")
+                : t("收起右栏", "Collapse right sidebar")}
             </button>
           )}
         </div>
@@ -554,6 +573,7 @@ export function TaskDetailPage({
               )}
             </>
           )}
+          {resultsSlot && <div className="task-results-sticky">{resultsSlot}</div>}
           <div className="task-toolbar flex flex-wrap items-center justify-between gap-3 border-b border-[#2A384B] py-4">
             <h2 className="border-b-2 border-cyan-300 pb-4 text-sm font-medium text-cyan-300">
               {t("运行进度", "Run progress")}
@@ -635,6 +655,7 @@ export function TaskDetailPage({
                       </p>
                       <StepGraph
                         graph={snapshot.graph}
+                        compact={renderGoalStepDetails !== undefined}
                         selectedStepId={selectedStepId}
                         onSelectStep={(stepId) => focusStep(selectedTaskId, stepId)}
                       />
@@ -667,30 +688,45 @@ export function TaskDetailPage({
                       />
                     )}
                   </section>
-                  {renderGoalStepDetails && selectedStep
-                    ? renderGoalStepDetails(
+                  {renderGoalStepDetails && selectedStep && (
+                    <section
+                      ref={selectedDetails}
+                      className="task-step-details"
+                      aria-label={t("节点运行详情", "Node execution details")}
+                    >
+                      {renderGoalStepDetails(
                         selectedStep,
                         () => focusStep(selectedTaskId, null),
                         (id) => focusStep(selectedTaskId, id),
-                      )
-                    : null}
-                  {renderGoalStepDetails &&
-                    selectedStep?.kind === "humanReview" &&
-                    selectedAttempt?.current && (
-                      <AttemptExecution evidence={selectedAttempt.current} />
-                    )}
-                  {selectedStep?.kind === "humanReview" && (
-                    <p className="py-2 text-sm text-[#C4D2DF]">
-                      {t(
-                        "此关口由指定评审人作出决定。",
-                        "The assigned reviewer makes the decision at this gate.",
+                      ) ?? (
+                        <div className="task-gate-details">
+                          <div className="product-title-row">
+                            <h3>{selectedStep.title}</h3>
+                            <button
+                              type="button"
+                              className="product-button"
+                              onClick={() => focusStep(selectedTaskId, null)}
+                            >
+                              {t("收起运行详情", "Close execution details")}
+                            </button>
+                          </div>
+                          <p>
+                            {selectedStep.agentName} ·{" "}
+                            {selectedStep.status === "done"
+                              ? t("已完成", "Completed")
+                              : selectedStep.status === "waiting-review"
+                                ? t("等待评审", "Waiting for review")
+                                : t("待开始", "Pending")}
+                          </p>
+                          {selectedAttempt?.current && (
+                            <AttemptExecution evidence={selectedAttempt.current} />
+                          )}
+                          {selectedStep.kind === "humanReview" && reviewHref && (
+                            <a href={reviewHref}>{t("查看评审", "View reviews")}</a>
+                          )}
+                        </div>
                       )}
-                      {reviewHref && (
-                        <a className="ml-2 underline" href={reviewHref}>
-                          {t("查看评审", "View reviews")}
-                        </a>
-                      )}
-                    </p>
+                    </section>
                   )}
                   {!renderGoalStepDetails &&
                   selectedStepId &&
@@ -851,11 +887,8 @@ export function TaskDetailPage({
           ) : runtime.phase === "loading" || runtime.phase === "idle" ? (
             <p className="py-10 text-sm text-[#9AA8BC]">{t("正在加载任务…", "Loading…")}</p>
           ) : null}
-          {snapshot && (reviewSlot || resultsSlot) ? (
-            <div className="task-output-grid grid gap-3 py-3">
-              {reviewSlot}
-              {resultsSlot}
-            </div>
+          {snapshot && reviewSlot ? (
+            <div className="task-output-grid grid gap-3 py-3">{reviewSlot}</div>
           ) : null}
         </main>
         {sideConversation && (
