@@ -150,6 +150,8 @@ export function StepGraph({
         className="relative h-full w-full"
         style={{
           minWidth: compact ? totalWidth : Math.round((totalWidth * 1000) / 1791),
+          width: compact ? totalWidth : undefined,
+          marginInline: compact ? "auto" : undefined,
           height: totalHeight,
         }}
       >

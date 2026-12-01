@@ -347,7 +347,9 @@ export function RootGoalTask({
               <header className="goal-thread-header">
                 <h2>{conversationLabel}</h2>
                 {roleName && (
-                  <span>{t("与 {role} 对话中", "Talking to {role}", { role: roleName })}</span>
+                  <span>
+                    {t("（与 {role} 对话中）", "(Talking to {role})", { role: roleName })}
+                  </span>
                 )}
               </header>
               <div
@@ -366,7 +368,7 @@ export function RootGoalTask({
                   >
                     {snapshot.conversation.map((entry) => (
                       <li key={entry.id} data-role={entry.role}>
-                        <p className="goal-thread-speaker">
+                        <p className="goal-thread-speaker" title={entry.actorId}>
                           {entry.role === "user"
                             ? t("用户", "User")
                             : entry.actorId === "workbench"

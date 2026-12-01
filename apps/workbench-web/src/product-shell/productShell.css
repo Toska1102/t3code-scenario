@@ -541,6 +541,11 @@
 .product-shell .root-goal-reviews fieldset > .product-button {
   justify-self: start;
 }
+.product-composer .product-button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .product-composer footer {
   display: flex;
   justify-content: flex-end;

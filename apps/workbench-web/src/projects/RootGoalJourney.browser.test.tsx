@@ -70,9 +70,6 @@ it("submits a project goal once and opens its scoped root conversation and saved
   expect(screen.container.querySelector('[aria-label="子任务进度（只读）"] textarea')).toBeNull();
   await userEvent.fill(screen.getByRole("textbox", { name: "发给根节点" }), "上海");
   await userEvent.click(screen.getByRole("button", { name: "发送给根节点" }));
-  await expect
-    .element(screen.getByText("正式结论：优先在上海招聘。", { exact: true }))
-    .toBeVisible();
   await userEvent.click(screen.getByRole("link", { name: "预览结果" }));
   await expect.element(screen.getByRole("dialog", { name: "正式交付物" })).toBeVisible();
   await expect

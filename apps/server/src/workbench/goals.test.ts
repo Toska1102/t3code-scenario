@@ -1139,6 +1139,7 @@ it.effect(
           "status",
           "message",
           "result",
+          "rootRoleName",
           "steps",
           "conversation",
         ].sort(),

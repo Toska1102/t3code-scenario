@@ -175,8 +175,8 @@ it("handles exact open root reviews and reloads only persisted root-user convers
   );
   const transcript = screen.container.querySelector('[aria-label="任务会话记录"]')!;
   expect(transcript.textContent).toContain("请补充地区");
-  expect(transcript.textContent).toContain("original-author");
-  expect(transcript.textContent).toContain("answer-author");
+  expect(transcript.querySelector('[title="original-author"]')).not.toBeNull();
+  expect(transcript.querySelector('[title="answer-author"]')).not.toBeNull();
   expect(transcript.textContent).not.toContain("Internal leaf output");
   const downloads = transcript.querySelectorAll('ul[aria-label="已提交附件"] button');
   expect([...downloads].map((button) => button.textContent)).toEqual([

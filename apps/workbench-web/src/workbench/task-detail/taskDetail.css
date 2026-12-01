@@ -659,6 +659,14 @@
   font-size: 13px;
   line-height: 1.4;
 }
+.task-detail-side-layout .task-progress-panel {
+  min-height: 0;
+}
+.task-detail-side-layout .task-step-canvas > p {
+  min-height: 40px;
+  padding: 8px 12px;
+  font-size: 13px;
+}
 .task-step-graph-compact .task-step-node {
   padding: 8px 12px;
 }
@@ -798,6 +806,7 @@
 .goal-thread .goal-thread-composer textarea {
   min-height: 64px;
   padding: 8px 10px;
+  font-size: 14px;
 }
 .goal-thread .goal-thread-composer footer {
   margin: 0;
