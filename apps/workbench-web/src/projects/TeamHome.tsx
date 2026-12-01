@@ -27,6 +27,10 @@ export function TeamHome({
     return { teams: teams.teams, projects: projects.projects, summary };
   }, []);
   const { resource, retry } = useResource(load, refresh);
+  const initialSetup =
+    resource.status === "ready" &&
+    resource.value.teams.length === 0 &&
+    resource.value.projects.length === 0;
   return (
     <main className="product-home">
       <div className="product-title-row">
@@ -38,7 +42,12 @@ export function TeamHome({
         </button>
       </div>
       <ResourceMessage resource={resource} retry={retry} />
-      {resource.status === "ready" && (
+      {initialSetup && (
+        <section className="product-card product-empty">
+          <h2>{t("还没有团队", "No teams yet")}</h2>
+        </section>
+      )}
+      {resource.status === "ready" && !initialSetup && (
         <>
           <dl className="product-stats">
             <div>
@@ -112,23 +121,6 @@ export function TeamHome({
               );
             })}
           </section>
-          {resource.value.teams.length === 0 && (
-            <section className="product-card product-empty">
-              <h2>{t("还没有团队", "No teams yet")}</h2>
-              <p>
-                {t(
-                  "创建团队来组织项目，也可以先创建项目，稍后再选择团队。",
-                  "Create a team to organize projects, or create a project and choose a team later.",
-                )}
-              </p>
-              <a
-                className="product-button product-primary"
-                href={routeHref({ page: "create", teamId: null, fromHome: true })}
-              >
-                {t("新建项目", "New project")}
-              </a>
-            </section>
-          )}
           {resource.value.projects.some((project) => project.teamId === null) && (
             <section className="product-card product-unassigned">
               <h2>{t("未分配团队的项目", "Projects without a team")}</h2>

@@ -1008,6 +1008,9 @@ if (values["audit-only"]) {
       await page.route("**/api/workbench/teams", (request) =>
         request.fulfill({ json: { teams: [] } }),
       );
+      await page.route("**/api/workbench/projects", (request) =>
+        request.fulfill({ json: { projects: [] } }),
+      );
       await page.reload();
       await page.getByRole("heading", { name: "还没有团队" }).waitFor();
       await page.route("**/api/workbench/projects/recruiting", (request) =>
