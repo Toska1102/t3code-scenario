@@ -309,6 +309,14 @@ export function RootGoalTask({
         rootConversation={
           snapshot && (
             <div className="root-goal-section">
+              {!error && snapshot.status !== "cancelled" && (
+                <RootGoalComposer
+                  project={project}
+                  taskId={taskId}
+                  onSent={refresh}
+                  {...(roleName && { rootRoleName: roleName })}
+                />
+              )}
               <section className="product-card root-goal-section" aria-label={conversationLabel}>
                 <h2>{conversationLabel}</h2>
                 {snapshot.conversation?.length ? (
@@ -367,14 +375,6 @@ export function RootGoalTask({
                   </p>
                 )}
               </section>
-              {!error && snapshot.status !== "cancelled" && (
-                <RootGoalComposer
-                  project={project}
-                  taskId={taskId}
-                  onSent={refresh}
-                  {...(roleName && { rootRoleName: roleName })}
-                />
-              )}
             </div>
           )
         }

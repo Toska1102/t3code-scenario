@@ -568,7 +568,10 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  padding-block: 12px;
+  flex-shrink: 0;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-block-end: 1px solid #2a384b;
 }
 .task-detail-side-layout {
   position: relative;
@@ -614,7 +617,7 @@
   .task-followup,
   .task-detail-side-layout > .task-sidebar {
     position: absolute;
-    inset-block: 84px 0;
+    inset-block: 0;
     inset-inline-end: 0;
     width: min(400px, 90vw);
     z-index: 5;

@@ -379,6 +379,36 @@ export function TaskDetailPage({
           </div>
         </header>
       )}
+      {renderGoalStepDetails && (
+        <div className="task-side-controls">
+          <button
+            type="button"
+            className="product-button"
+            aria-expanded={!navigationCollapsed}
+            aria-controls={navigationId}
+            onClick={() => {
+              setNavigationCollapsed(!navigationCollapsed);
+              if (navigationCollapsed && compact()) setConversationCollapsed(true);
+            }}
+          >
+            {t("团队与项目任务", "Team and project tasks")}
+          </button>
+          {sideConversation && (
+            <button
+              type="button"
+              className="product-button"
+              aria-expanded={!conversationCollapsed}
+              aria-controls={conversationId}
+              onClick={() => {
+                setConversationCollapsed(!conversationCollapsed);
+                if (conversationCollapsed && compact()) setNavigationCollapsed(true);
+              }}
+            >
+              {t("任务会话", "Task conversation")}
+            </button>
+          )}
+        </div>
+      )}
       <div
         className={cn("flex min-h-0 flex-1", renderGoalStepDetails && "task-detail-side-layout")}
       >
@@ -480,36 +510,6 @@ export function TaskDetailPage({
           </section>
         </aside>
         <main className="task-main min-h-0 min-w-0 flex-1 overflow-y-auto">
-          {renderGoalStepDetails && (
-            <div className="task-side-controls">
-              <button
-                type="button"
-                className="product-button"
-                aria-expanded={!navigationCollapsed}
-                aria-controls={navigationId}
-                onClick={() => {
-                  setNavigationCollapsed(!navigationCollapsed);
-                  if (navigationCollapsed && compact()) setConversationCollapsed(true);
-                }}
-              >
-                {t("团队与项目任务", "Team and project tasks")}
-              </button>
-              {sideConversation && (
-                <button
-                  type="button"
-                  className="product-button"
-                  aria-expanded={!conversationCollapsed}
-                  aria-controls={conversationId}
-                  onClick={() => {
-                    setConversationCollapsed(!conversationCollapsed);
-                    if (conversationCollapsed && compact()) setNavigationCollapsed(true);
-                  }}
-                >
-                  {t("任务会话", "Task conversation")}
-                </button>
-              )}
-            </div>
-          )}
           {!renderGoalStepDetails && (
             <>
               <label
