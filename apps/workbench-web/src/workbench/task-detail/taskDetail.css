@@ -564,6 +564,23 @@
   }
 }
 
+.goal-task-workspace {
+  height: calc(100dvh - 80px);
+  min-height: 0;
+}
+.product-shell:has(> .goal-task-workspace) {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  overflow: hidden;
+}
+.product-shell > .goal-task-workspace {
+  flex: 1;
+  height: auto;
+}
+.product-shell:has(> .goal-task-workspace) > .product-nav {
+  flex-shrink: 0;
+}
 .task-side-controls {
   display: flex;
   flex-wrap: wrap;
@@ -607,6 +624,10 @@
   background: #101a29;
 }
 @media (max-width: 1023px) {
+  .task-side-controls .product-button {
+    max-width: calc(50% - 4px);
+    white-space: normal;
+  }
   .task-followup,
   .task-detail-side-layout > .task-sidebar {
     position: absolute;

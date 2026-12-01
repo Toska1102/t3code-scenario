@@ -274,7 +274,7 @@ export function RootGoalTask({
   if (detail && !tasks.some((task) => task.taskId === taskId)) tasks.unshift(detail);
   const taskRoute = { page: "goal-task" as const, projectId: project.id, taskId };
   return (
-    <div className="h-[calc(100dvh-80px)] min-h-0">
+    <div className="goal-task-workspace">
       <TaskDetailPage
         projectName={project.name}
         team={{ name: team?.name ?? "", description: team?.description ?? "" }}
