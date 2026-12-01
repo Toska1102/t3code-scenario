@@ -596,6 +596,13 @@
   padding: 8px 12px;
   border-block-end: 1px solid #2a384b;
 }
+.task-side-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-inline-start: auto;
+}
 .task-detail-side-layout {
   position: relative;
   display: flex;
@@ -630,7 +637,7 @@
   background: #101a29;
 }
 @media (max-width: 1023px) {
-  .task-side-controls .product-button {
+  .task-side-controls > .product-button {
     max-width: calc(50% - 4px);
     white-space: normal;
   }

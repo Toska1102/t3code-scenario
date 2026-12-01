@@ -54,7 +54,7 @@ export interface TaskDetailPageProps {
   readonly refreshToken?: number;
   readonly onSnapshot?: (snapshot: import("./domain").TaskDetailSnapshot) => void;
   readonly onOpenOrganization?: () => void;
-  readonly onDescribeGoal?: () => void;
+  readonly onNewTask?: () => void;
   readonly onOpenProjectSettings?: () => void;
 }
 
@@ -94,7 +94,7 @@ export function TaskDetailPage({
   refreshToken = 0,
   onSnapshot,
   onOpenOrganization,
-  onDescribeGoal,
+  onNewTask,
   onOpenProjectSettings,
 }: TaskDetailPageProps) {
   const t = useCopy();
@@ -392,40 +392,49 @@ export function TaskDetailPage({
           </div>
         </header>
       )}
-      {renderGoalStepDetails && (
+      {(renderGoalStepDetails || onNewTask) && (
         <div className="task-side-controls">
-          <button
-            type="button"
-            className="product-button"
-            aria-expanded={!navigationCollapsed}
-            aria-controls={navigationId}
-            onClick={() => {
-              setNavigationCollapsed(!navigationCollapsed);
-              if (navigationCollapsed && compact()) setConversationCollapsed(true);
-            }}
-          >
-            <span aria-hidden="true">{navigationCollapsed ? "▸" : "◂"}</span>{" "}
-            {navigationCollapsed
-              ? t("展开左栏", "Expand left sidebar")
-              : t("收起左栏", "Collapse left sidebar")}
-          </button>
-          {sideConversation && (
+          {renderGoalStepDetails && (
             <button
               type="button"
               className="product-button"
-              aria-expanded={!conversationCollapsed}
-              aria-controls={conversationId}
+              aria-expanded={!navigationCollapsed}
+              aria-controls={navigationId}
               onClick={() => {
-                setConversationCollapsed(!conversationCollapsed);
-                if (conversationCollapsed && compact()) setNavigationCollapsed(true);
+                setNavigationCollapsed(!navigationCollapsed);
+                if (navigationCollapsed && compact()) setConversationCollapsed(true);
               }}
             >
-              <span aria-hidden="true">{conversationCollapsed ? "◂" : "▸"}</span>{" "}
-              {conversationCollapsed
-                ? t("展开右栏", "Expand right sidebar")
-                : t("收起右栏", "Collapse right sidebar")}
+              <span aria-hidden="true">{navigationCollapsed ? "▸" : "◂"}</span>{" "}
+              {navigationCollapsed
+                ? t("展开左栏", "Expand left sidebar")
+                : t("收起左栏", "Collapse left sidebar")}
             </button>
           )}
+          <div className="task-side-actions">
+            {sideConversation && (
+              <button
+                type="button"
+                className="product-button"
+                aria-expanded={!conversationCollapsed}
+                aria-controls={conversationId}
+                onClick={() => {
+                  setConversationCollapsed(!conversationCollapsed);
+                  if (conversationCollapsed && compact()) setNavigationCollapsed(true);
+                }}
+              >
+                <span aria-hidden="true">{conversationCollapsed ? "◂" : "▸"}</span>{" "}
+                {conversationCollapsed
+                  ? t("展开右栏", "Expand right sidebar")
+                  : t("收起右栏", "Collapse right sidebar")}
+              </button>
+            )}
+            {onNewTask && (
+              <button type="button" className="product-button" onClick={onNewTask}>
+                {t("新建任务", "New task")}
+              </button>
+            )}
+          </div>
         </div>
       )}
       <div
@@ -482,17 +491,7 @@ export function TaskDetailPage({
             )}
           </section>
           <section className="flex min-h-0 flex-1 flex-col p-5">
-            <div className="flex flex-wrap items-center justify-between gap-x-2">
-              <h2 className="text-sm font-semibold">{t("项目任务", "Project tasks")}</h2>
-              <button
-                type="button"
-                onClick={onDescribeGoal}
-                disabled={!onDescribeGoal}
-                className="text-xs text-cyan-300"
-              >
-                + {t("描述要做的事", "Describe what to do")}
-              </button>
-            </div>
+            <h2 className="text-sm font-semibold">{t("项目任务", "Project tasks")}</h2>
             {taskListNotice}
             <ul className="m-0 mt-3 list-none space-y-2 overflow-auto p-0">
               {tasks.map((summary) => {

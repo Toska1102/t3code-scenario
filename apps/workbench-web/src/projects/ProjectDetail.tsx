@@ -9,6 +9,7 @@ import type { ProductMounts, ProjectTask } from "./productMounts";
 import { routeHref, type TaskDestination } from "./productRoutes";
 import { useResource } from "./useResource";
 import { RootGoalComposer } from "./RootGoalComposer";
+import { TaskDestinationSection } from "./TaskDestinationSection";
 import { rootStatus } from "./RootGoalContent";
 import { projectTaskRoute, useProjectTasks } from "./useProjectTasks";
 
@@ -43,11 +44,13 @@ export function ProjectDetail({
   onOrganization,
   onSettings,
   focusTasks,
+  focusAssistant,
   focusTaskId,
   refresh,
 }: {
   projectId: string;
   focusTasks?: boolean;
+  focusAssistant?: boolean;
   focusTaskId?: string | undefined;
   refresh: number;
   mounts: ProductMounts;
@@ -273,22 +276,16 @@ export function ProjectDetail({
                 activity.resource.value.tasks.length === 0 && (
                   <div className="product-list-empty">
                     <p className="product-muted">{t("暂无项目任务。", "No project tasks yet.")}</p>
-                    {resource.value.project.teamId ? (
-                      <a
-                        className="product-button"
-                        href={routeHref({ page: "assistant", projectId })}
-                      >
-                        {t("描述要做的事", "Describe what to do")}
-                      </a>
-                    ) : (
-                      <button className="product-button" onClick={onSettings}>
-                        {t("项目设置", "Project settings")}
-                      </button>
-                    )}
                   </div>
                 )}
             </section>
-            <RootGoalComposer project={resource.value.project} organizationRefresh={refresh} />
+            <TaskDestinationSection
+              active={focusAssistant === true}
+              className="min-w-0"
+              label={t("项目助手", "Project assistant")}
+            >
+              <RootGoalComposer project={resource.value.project} organizationRefresh={refresh} />
+            </TaskDestinationSection>
           </div>
         </>
       )}

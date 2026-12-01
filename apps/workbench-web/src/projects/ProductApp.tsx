@@ -162,6 +162,7 @@ export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: Pro
           <ProjectDetail
             projectId={contentRoute.projectId}
             focusTasks={contentRoute.section === "tasks"}
+            focusAssistant={contentRoute.section === "assistant"}
             focusTaskId={contentRoute.focusTaskId}
             refresh={revision}
             mounts={mounts}

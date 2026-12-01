@@ -45,6 +45,8 @@ it("submits a project goal once and opens its scoped root conversation and saved
           },
         ],
       });
+    if (path === "/api/workbench/projects/project-a/activity")
+      return Response.json({ tasks: [], workflows: [] });
     if (path === "/api/workbench/projects/project-a") return Response.json(project);
     if (path === "/api/workbench/projects" || path.startsWith("/api/workbench/projects?"))
       return Response.json({ projects: [project] });
@@ -60,6 +62,9 @@ it("submits a project goal once and opens its scoped root conversation and saved
   await expect
     .element(screen.getByRole("heading", { name: "项目助手", exact: true }))
     .toBeVisible();
+  const list = screen.getByRole("region", { name: "项目任务", exact: true });
+  await expect.element(list.getByText("暂无项目任务。", { exact: true })).toBeVisible();
+  await expect.element(list.getByRole("link", { name: "描述要做的事" })).not.toBeInTheDocument();
   await userEvent.fill(screen.getByRole("textbox", { name: "目标", exact: true }), "研究招聘方案");
   await userEvent.fill(screen.getByRole("textbox", { name: "补充材料（可选）" }), "预算为十万元");
   await userEvent.click(screen.getByRole("button", { name: "提交目标" }));
@@ -91,6 +96,12 @@ it("submits a project goal once and opens its scoped root conversation and saved
       body: { text: "上海", requestId: expect.any(String) },
     },
   ]);
+  await expect.element(screen.getByText("描述要做的事", { exact: false })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "新建任务", exact: true }));
+  expect(window.location.hash).toBe("#/projects/project-a?section=assistant");
+  const assistant = screen.getByRole("region", { name: "项目助手", exact: true });
+  await expect.element(assistant).toHaveFocus();
+  await expect.element(assistant.getByRole("textbox", { name: "目标", exact: true })).toBeVisible();
 });
 
 it("recovers a task read and retries a failed root message without changing its request or exposing leaf chat", async () => {

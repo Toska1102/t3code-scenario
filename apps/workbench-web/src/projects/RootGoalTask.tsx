@@ -294,7 +294,8 @@ export function RootGoalTask({
         }}
         {...(openAgents && { onOpenAgentConnections: openAgents })}
         {...(navigate && {
-          onDescribeGoal: () => navigate({ page: "assistant", projectId: project.id }),
+          onNewTask: () =>
+            navigate({ page: "project", projectId: project.id, section: "assistant" }),
           onOpenProjectSettings: () => navigate({ page: "settings", projectId: project.id }),
         })}
         {...(teamId && openOrganization && { onOpenOrganization: () => openOrganization(teamId) })}

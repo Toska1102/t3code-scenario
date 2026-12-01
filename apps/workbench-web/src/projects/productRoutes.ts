@@ -12,7 +12,7 @@ export type ProductRoute =
       page: "project";
       projectId: string;
       sourceScope?: ProjectScope;
-      section?: "tasks";
+      section?: "tasks" | "assistant";
       focusTaskId?: string;
     }
   | { page: "settings"; projectId: string }
@@ -80,11 +80,12 @@ export function parseProductRoute(hash: string): ProductRoute {
       if (segments.length === 2) {
         const teamId = params.get("teamId");
         const focusTaskId = params.get("task");
+        const section = params.get("section");
         return {
           page: "project",
           projectId,
           ...(teamId || unassigned.unassigned ? { sourceScope: { teamId, ...unassigned } } : {}),
-          ...(params.get("section") === "tasks" ? { section: "tasks" } : {}),
+          ...(section === "tasks" || section === "assistant" ? { section } : {}),
           ...(focusTaskId ? { focusTaskId } : {}),
         };
       }

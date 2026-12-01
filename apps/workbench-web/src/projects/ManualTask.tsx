@@ -117,7 +117,7 @@ export function ManualTask({
         onOpenAgentConnections={openAgents}
         onOpenProjectSettings={() => navigate({ page: "settings", projectId: project.id })}
         {...(version.teamId ? { onOpenOrganization: () => openOrganization(version.teamId) } : {})}
-        onDescribeGoal={() => navigate({ page: "assistant", projectId: project.id })}
+        onNewTask={() => navigate({ page: "project", projectId: project.id, section: "assistant" })}
         reviewSlot={
           <RootGoalReview
             projectId={project.id}
