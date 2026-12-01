@@ -222,7 +222,7 @@ it("mounts the real task detail with scoped reads, read-only history and event r
     await act(() =>
       screen.container.querySelector<HTMLButtonElement>('[data-task-id="goal-other"]')!.click(),
     );
-    await vi.waitFor(() => expect(screen.container.textContent).toContain("目标结果"));
+    await vi.waitFor(() => expect(screen.container.textContent).toContain("预览结果"));
     const goalOrganization = getAllByRole(screen.container, "button", { name: "组织架构" })[0]!;
     await act(() => goalOrganization.click());
     await vi.waitFor(() =>
