@@ -55,19 +55,23 @@ target="$home/runtime/versions/$version"
 get_file "$archive" "$stage/$archive" || fail "Could not download or copy $archive."
 actual=$(shasum -a 256 < "$stage/$archive" | cut -d ' ' -f 1)
 [ "$actual" = "$expected" ] || fail 'Bundle checksum mismatch. The previous installation was kept.'
+runtime="$target"
 if [ -d "$target" ]; then
   [ -f "$target/.install-complete" ] && [ "$(cat "$target/.install-complete")" = "$expected" ] ||
     fail 'This version already exists with a different or incomplete installation.'
 else
   printf 'Installing Workbench %s…\n' "$version"
-  mkdir "$stage/runtime"
-  tar -xzf "$stage/$archive" -C "$stage/runtime"
-  [ -f "$stage/runtime/dist/client/index.html" ] || fail 'The bundle is missing the Workbench UI.'
-  [ -f "$stage/runtime/dependencies.json" ] || fail 'The bundle is missing its runtime inventory.'
-  "$stage/runtime/node/bin/node" "$stage/runtime/dist/bin.mjs" --check-install --base-dir "$stage/preflight" ||
-    fail 'The staged Workbench runtime failed its startup check. The installed version was kept.'
-  printf '%s\n' "$expected" > "$stage/runtime/.install-complete"
-  mv "$stage/runtime" "$target"
+  runtime="$stage/runtime"
+  mkdir "$runtime"
+  tar -xzf "$stage/$archive" -C "$runtime"
+fi
+[ -f "$runtime/dist/client/index.html" ] || fail 'The bundle is missing the Workbench UI.'
+[ -f "$runtime/dependencies.json" ] || fail 'The bundle is missing its runtime inventory.'
+"$runtime/node/bin/node" "$runtime/dist/bin.mjs" --check-install --base-dir "$stage/preflight" ||
+  fail 'The staged Workbench runtime failed its startup check. The installed version was kept.'
+if [ "$runtime" != "$target" ]; then
+  printf '%s\n' "$expected" > "$runtime/.install-complete"
+  mv "$runtime" "$target"
 fi
 
 previous=legacy

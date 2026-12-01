@@ -47,7 +47,7 @@ sh scripts/build-workbench-local-bundle.sh /absolute/output/directory
 
 ## 维护下载地址
 
-可以用现有 HTTPS 静态站点或对象存储做下载源。上传 `install-workbench.sh` 和版本化的 `.tar.gz`，验证下载可用后最后替换 `darwin-arm64.txt`。保留旧版 `.tar.gz` 可以避免发布切换时中途下载失败。给用户 ZIP 链接，或给下面的终端命令。把示例 URL 换成实际下载目录。
+可以用现有 HTTPS 静态站点或对象存储做下载源。把安装脚本、版本清单和归档放在同一个版本目录，验证整套文件可下载后再分享该目录的 URL。每个目录保留该版安装脚本对应的归档和清单。给用户 ZIP 链接，或给下面的终端命令。把示例 URL 换成实际版本目录。
 
 ```sh
 base=https://downloads.example.com/workbench

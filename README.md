@@ -2,6 +2,8 @@
 
 Agent 工作台在 Apple Silicon Mac 上运行。它为团队和项目配置 Agent 岗位，从项目助手发起任务，记录执行尝试、人工评审与正式交付。服务默认监听 `127.0.0.1:3773`。任务数据和 Provider 登录凭据保留在本机。
 
+本项目是基于 T3 Code 源码的非官方衍生项目，与 T3 Tools, Inc. 无隶属、支持或维护关系。
+
 ## 在 Mac 上安装
 
 1. 登录有权访问本仓库的 GitHub 账户，从 [Releases](https://github.com/Toska1102/agent-workbench/releases) 下载 `workbench-…-darwin-arm64.zip`。
