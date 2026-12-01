@@ -180,11 +180,11 @@ function ScopedRootComposer({
   const teamId = project.teamId;
   const loadLeadName = useCallback(
     async (signal: AbortSignal) => {
-      if (!teamId || rootRoleName || (taskId && manual)) return undefined;
+      if (!teamId || taskId || rootRoleName) return undefined;
       const { organization } = await productClient.organization(teamId, signal);
       return organization.nodes.find((node) => node.id === organization.rootNodeId)?.name;
     },
-    [teamId, taskId, manual, rootRoleName],
+    [teamId, taskId, rootRoleName],
   );
   const { resource: leadRole } = useResource(loadLeadName, organizationRefresh);
   const leadName = rootRoleName ?? (leadRole.status === "ready" ? leadRole.value : undefined);
