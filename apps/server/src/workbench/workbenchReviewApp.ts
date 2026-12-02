@@ -90,7 +90,7 @@ export function createWorkbenchReviewApp(deps: {
     handleTaskSnapshot(request) {
       const denied = requireActor(request);
       if (denied) return denied;
-      const state = service.getTask(request.taskId);
+      const state = service.getReviewSnapshot(request.taskId);
       if (!state) {
         return {
           status: 404,

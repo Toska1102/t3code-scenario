@@ -13,6 +13,7 @@ import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
 import * as HttpRouter from "effect/http/HttpRouter";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import { LocalWorkbenchUser } from "./LocalWorkbenchUser.ts";
 import {
   failEnvironmentAuthInvalid,
   failEnvironmentInternal,
@@ -26,6 +27,7 @@ export class WorkbenchAdminScopes extends Context.Service<
 
 const authenticateAdmin = Effect.fn("WorkbenchAuth.authenticateAdmin")(function* (
   scopes: ReadonlyArray<AuthEnvironmentScope>,
+  localReviewerId: string | undefined,
 ) {
   const request = yield* HttpServerRequest.HttpServerRequest;
   const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
@@ -47,6 +49,7 @@ const authenticateAdmin = Effect.fn("WorkbenchAuth.authenticateAdmin")(function*
     actor: WorkbenchActor.WorkbenchActor.of({
       subject: session.subject,
       reviewerId: yield* serverAuth.workbenchReviewerId(session),
+      localReviewerId,
     }),
     scopes: session.scopes,
   };
@@ -56,10 +59,11 @@ const layerAuthenticated = (scopes: ReadonlyArray<AuthEnvironmentScope>) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const auth = yield* EnvironmentAuth.EnvironmentAuth;
+      const localReviewerId = yield* LocalWorkbenchUser;
       return HttpRouter.middleware<{
         provides: WorkbenchActor.WorkbenchActor | WorkbenchAdminScopes;
       }>()((httpEffect) =>
-        authenticateAdmin(scopes).pipe(
+        authenticateAdmin(scopes, localReviewerId).pipe(
           Effect.provideService(EnvironmentAuth.EnvironmentAuth, auth),
           Effect.flatMap(({ actor, scopes }) =>
             httpEffect.pipe(

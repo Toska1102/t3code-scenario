@@ -61,6 +61,24 @@ export interface OrganizationIssue {
   parentId?: NodeId;
 }
 
+export function assignLocalReviewers(
+  organization: OrganizationDraft,
+  localReviewerId: string | undefined,
+): OrganizationDraft {
+  if (localReviewerId === undefined) return organization;
+  const reviewSeats = new Set(
+    organization.nodes.flatMap((node) => node.reviewRules.map((rule) => rule.reviewerNodeId)),
+  );
+  return {
+    ...organization,
+    nodes: organization.nodes.map((node) =>
+      node.assignee?.kind === "person" || (node.assignee === null && reviewSeats.has(node.id))
+        ? { ...node, assignee: { kind: "person", personId: localReviewerId } }
+        : node,
+    ),
+  };
+}
+
 export const MAX_LAYERS = 3;
 
 export function findNode(org: OrganizationDraft, nodeId: NodeId): OrgNode | undefined {

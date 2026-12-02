@@ -8,6 +8,9 @@ export interface WorkbenchReviewStep {
   readonly assignedReviewerOnly?: boolean;
 }
 
+export const reviewerForSeat = (assignedReviewerId: string, localReviewerId?: string) =>
+  localReviewerId ?? assignedReviewerId;
+
 export interface WorkbenchReviewTask {
   readonly taskId: string;
   readonly steps: readonly WorkbenchReviewStep[];

@@ -58,6 +58,7 @@ import {
   PEER_LINK_PAIRING_SUBJECT_PREFIX,
 } from "../persistence/AuthPairingLinks.ts";
 import { requestUrl } from "../requestUrl.ts";
+import { LocalWorkbenchUser } from "../workbench/LocalWorkbenchUser.ts";
 
 const DEFAULT_SESSION_SUBJECT = "cli-issued-session";
 export const INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT = "administrative-bootstrap";
@@ -866,8 +867,10 @@ export const make = Effect.gen(function* () {
   );
   const requestReplayScope: EnvironmentAuth["Service"]["requestReplayScope"] = (session) =>
     replaySigner.sign(JSON.stringify(requestReplayIdentity(session)));
+  const localWorkbenchUser = yield* LocalWorkbenchUser;
   const workbenchReviewerId: EnvironmentAuth["Service"]["workbenchReviewerId"] = Effect.fnUntraced(
     function* (session) {
+      if (localWorkbenchUser !== undefined) return localWorkbenchUser;
       const identity = requestReplayIdentity(session);
       if (identity[0] === "subject") return identity[1];
       const signature = yield* replaySigner.sign(

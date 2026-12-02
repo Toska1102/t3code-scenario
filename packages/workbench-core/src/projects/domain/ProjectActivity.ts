@@ -1,4 +1,5 @@
 import type { ProjectActivity } from "../../../../workbench-contracts/src/projectActivity.ts";
+import { reviewerForSeat } from "../../tasks/workbenchReview.ts";
 
 export interface ActivitySources {
   readonly goals: ReadonlyArray<{
@@ -25,7 +26,7 @@ export interface ActivitySources {
     readonly taskId: string;
     readonly stepId: string;
     readonly attempt: number;
-    readonly assignedToActor: number;
+    readonly assignedReviewerId: string;
   }>;
 }
 
@@ -43,7 +44,11 @@ const statusLabels: Readonly<Record<string, string>> = {
   launched: "执行中",
 };
 
-export function buildProjectActivity(sources: ActivitySources): ProjectActivity {
+export function buildProjectActivity(
+  sources: ActivitySources,
+  reviewerId: string,
+  localReviewerId?: string,
+): ProjectActivity {
   const versions = new Map(
     sources.workflows
       .filter((workflow) => workflow.state === "confirmed")
@@ -60,7 +65,9 @@ export function buildProjectActivity(sources: ActivitySources): ProjectActivity 
     return {
       hasOpenReview: reviews.length > 0,
       pendingReviews: reviews
-        .filter((review) => review.assignedToActor === 1)
+        .filter(
+          (review) => reviewerForSeat(review.assignedReviewerId, localReviewerId) === reviewerId,
+        )
         .map(({ stepId, attempt }) => ({ stepId, attempt })),
     };
   }

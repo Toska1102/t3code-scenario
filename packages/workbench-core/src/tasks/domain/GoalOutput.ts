@@ -1,4 +1,8 @@
-import type { WorkbenchReviewStep, WorkbenchTaskReviewState } from "../workbenchReview.ts";
+import {
+  reviewerForSeat,
+  type WorkbenchReviewStep,
+  type WorkbenchTaskReviewState,
+} from "../workbenchReview.ts";
 
 export interface GoalOutput {
   readonly id: string;
@@ -14,12 +18,14 @@ export function goalDependenciesCurrent(
   outputs: readonly GoalOutput[],
   reviewed: WorkbenchTaskReviewState,
   gates: GoalReviewGates,
+  localReviewerId?: string,
 ): boolean {
   return dependencies.every((id) =>
     goalOutputCurrent(
       outputs.find((output) => output.id === id),
       reviewed,
       gates.get(id) ?? [],
+      localReviewerId,
     ),
   );
 }
@@ -28,6 +34,7 @@ export function goalOutputCurrent(
   output: GoalOutput | undefined,
   reviewed: WorkbenchTaskReviewState | undefined,
   gates: readonly WorkbenchReviewStep[],
+  localReviewerId?: string,
 ): boolean {
   if (!output || output.status !== "succeeded" || !output.output || !reviewed) return false;
   const run = reviewed.stepRuns[output.id];
@@ -52,7 +59,9 @@ export function goalOutputCurrent(
       decision.status === "approved" &&
       decision.assignedReviewerId === definition.reviewerId &&
       (definition.assignedReviewerOnly
-        ? decision.decidedByActorId === definition.reviewerId &&
+        ? (decision.decidedByActorId === definition.reviewerId ||
+            decision.decidedByActorId ===
+              reviewerForSeat(decision.assignedReviewerId, localReviewerId)) &&
           decision.outputAttempts?.[output.id] === output.attempt
         : (decision.outputAttempts?.[output.id] ?? decision.attempt) === output.attempt)
     );

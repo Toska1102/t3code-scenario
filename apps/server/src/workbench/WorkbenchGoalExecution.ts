@@ -39,6 +39,7 @@ import {
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import {
+  assignLocalReviewers,
   validateOrganization,
   type OrgNode,
 } from "../../../../packages/workbench-core/src/teams/organization/Organization.ts";
@@ -69,6 +70,7 @@ import { WorkbenchFiles, type WorkbenchFilesError } from "./files/WorkbenchFiles
 import { agentTrailAvailability } from "./agentTrailAvailability.ts";
 import { attemptEvidence } from "./attemptEvidence.ts";
 import { isSqliteBusy } from "./workbenchSqlite.ts";
+import { LocalWorkbenchUser } from "./LocalWorkbenchUser.ts";
 import {
   goalLeafSections,
   goalAnswerPrompt,
@@ -311,9 +313,11 @@ const evidenceCoverage = ({
 
 const make = Effect.gen(function* () {
   const { database } = yield* GoalDatabase;
+  const localReviewerId = yield* LocalWorkbenchUser;
   const store = yield* Effect.try({ try: () => openGoalStore(database), catch: storageFailure });
   const review = createGoalReviews(
     createWorkbenchReviewSqliteStore(database, { busyTimeoutMs: 0, joinTransaction: true }),
+    localReviewerId,
   );
   const workspaces = yield* GoalProject;
   const agents = yield* WorkflowAgents;
@@ -791,7 +795,13 @@ const make = Effect.gen(function* () {
           if (
             !state.steps.length ||
             state.steps.some(
-              (item) => !goalOutputCurrent(item, reviewed, policy.gates.get(item.id) ?? []),
+              (item) =>
+                !goalOutputCurrent(
+                  item,
+                  reviewed,
+                  policy.gates.get(item.id) ?? [],
+                  localReviewerId,
+                ),
             ) ||
             checkedVersion !== outputVersion(state) ||
             (state.pendingResult?.outputVersion !== undefined &&
@@ -891,7 +901,15 @@ const make = Effect.gen(function* () {
     }
     yield* capture(task);
     if (task.planSaved) yield* io(() => store.verifyPlan(task));
-    const context = task.executionContext ?? (yield* io(() => store.context(task.projectId)));
+    const context =
+      task.executionContext ??
+      (yield* io(() => {
+        const current = store.context(task.projectId);
+        return {
+          ...current,
+          organization: assignLocalReviewers(current.organization, localReviewerId),
+        };
+      }));
     if (task.planSaved && validateOrganization(context.organization).length > 0)
       return yield* invalid(
         "The organization is invalid. Save a valid organization and reply here to retry.",
@@ -1334,7 +1352,12 @@ const make = Effect.gen(function* () {
                     latest.steps.some(
                       (step) =>
                         item.dependsOn.includes(step.id) &&
-                        !goalOutputCurrent(step, latestReviews, policy.gates.get(step.id) ?? []),
+                        !goalOutputCurrent(
+                          step,
+                          latestReviews,
+                          policy.gates.get(step.id) ?? [],
+                          localReviewerId,
+                        ),
                     )
                   ) {
                     return yield* invalidEvidence();
@@ -1437,7 +1460,7 @@ const make = Effect.gen(function* () {
     let reviewed: ReturnType<typeof review.get>;
     task = yield* change(taskId, (state) => {
       reviewed = review.get(taskId);
-      if (!reviewed || !hasReadyGoalStep(state.steps, reviewed, policy.gates)) {
+      if (!reviewed || !hasReadyGoalStep(state.steps, reviewed, policy.gates, localReviewerId)) {
         state.reviewVersion = reviewed?.version ?? 0;
       }
     });
@@ -1470,7 +1493,10 @@ const make = Effect.gen(function* () {
           .join("\n"),
       );
     if (
-      task.steps.some((item) => !goalOutputCurrent(item, reviewed, policy.gates.get(item.id) ?? []))
+      task.steps.some(
+        (item) =>
+          !goalOutputCurrent(item, reviewed, policy.gates.get(item.id) ?? [], localReviewerId),
+      )
     ) {
       yield* change(taskId, (state) => {
         state.status = "waiting_review";

@@ -103,7 +103,7 @@ export const layer = Layer.effect(
     const sql = yield* SqlClient.SqlClient;
     return ProjectActivityRepository.ProjectActivityRepository.of({
       read: Effect.fn("SqliteProjectActivity.read")(
-        function* (projectId, actor) {
+        function* (projectId) {
           return yield* sql
             .withTransaction(
               Effect.gen(function* () {
@@ -152,10 +152,10 @@ export const layer = Layer.effect(
                         taskId: string;
                         stepId: string;
                         attempt: number;
-                        assignedToActor: number;
+                        assignedReviewerId: string;
                       }>`
           SELECT task_id AS "taskId", step_id AS "stepId", attempt,
-                 COALESCE(json_extract(snapshot, '$.assignedReviewerId') = ${actor}, 0) AS "assignedToActor"
+                 json_extract(snapshot, '$.assignedReviewerId') AS "assignedReviewerId"
           FROM workbench_reviews WHERE ${sql.in("task_id", taskIds)}
             AND json_extract(snapshot, '$.status') = 'open'
           ORDER BY task_id, step_id, attempt`

@@ -4,6 +4,7 @@ import {
   downstreamStepIds,
   invalidateApprovalsForReturn,
   isReviewReady,
+  reviewerForSeat,
   findStep,
   type WorkbenchReviewTask,
   type WorkbenchReviewRecord,
@@ -51,6 +52,7 @@ export type WorkbenchReviewEvent = {
 
 export interface CreateWorkbenchReviewServiceOptions {
   store: WorkbenchReviewStore;
+  localReviewerId?: string | undefined;
   now?: () => string;
   onEvent?: (event: WorkbenchReviewEvent) => void;
 }
@@ -71,7 +73,7 @@ export interface DecideReviewActor {
 }
 
 export function createWorkbenchReviewService(options: CreateWorkbenchReviewServiceOptions) {
-  const { store } = options;
+  const { store, localReviewerId } = options;
   // @effect-diagnostics-next-line globalDate:off -- The clock can be supplied by the caller.
   const now = options.now ?? (() => new Date().toISOString());
 
@@ -180,12 +182,15 @@ export function createWorkbenchReviewService(options: CreateWorkbenchReviewServi
         const byStep = new Map(state.task.steps.map((step) => [step.stepId, step]));
         for (const record of state.reviews) {
           if (record.status !== "open") continue;
-          if (query.reviewerId && record.assignedReviewerId !== query.reviewerId) continue;
+          const assignedReviewerId = query.reviewerId
+            ? reviewerForSeat(record.assignedReviewerId, localReviewerId)
+            : record.assignedReviewerId;
+          if (query.reviewerId && assignedReviewerId !== query.reviewerId) continue;
           entries.push({
             taskId: record.taskId,
             stepId: record.stepId,
             attempt: record.attempt,
-            assignedReviewerId: record.assignedReviewerId,
+            assignedReviewerId,
             executor: byStep.get(record.stepId)?.executor ?? "",
           });
         }
@@ -195,6 +200,17 @@ export function createWorkbenchReviewService(options: CreateWorkbenchReviewServi
 
     getTask(taskId: string): WorkbenchTaskReviewState | undefined {
       return store.getTask(taskId);
+    },
+
+    getReviewSnapshot(taskId: string): WorkbenchTaskReviewState | undefined {
+      const state = store.getTask(taskId);
+      if (!state || localReviewerId === undefined) return state;
+      return {
+        ...state,
+        reviews: state.reviews.map((record) =>
+          record.status === "open" ? { ...record, assignedReviewerId: localReviewerId } : record,
+        ),
+      };
     },
 
     getReviewHistory(query: { taskId: string; stepId: string }): WorkbenchReviewRecord[] {
@@ -252,7 +268,10 @@ export function createWorkbenchReviewService(options: CreateWorkbenchReviewServi
             `Review ${input.stepId} attempt ${input.attempt} is not open`,
           );
         }
-        if ((step.assignedReviewerOnly || state.legacyGoal) && actor.actorId !== step.reviewerId) {
+        if (
+          (step.assignedReviewerOnly || state.legacyGoal) &&
+          actor.actorId !== (localReviewerId ?? step.reviewerId)
+        ) {
           throw new WorkbenchReviewError(
             "wrong_reviewer",
             "Only the assigned reviewer can decide this review.",

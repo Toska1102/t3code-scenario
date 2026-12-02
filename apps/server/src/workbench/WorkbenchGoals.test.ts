@@ -54,6 +54,7 @@ import { ProjectRepository } from "@t3tools/workbench-core";
 import { createWorkbenchReviewSqliteStore } from "../../../../packages/workbench-adapters/src/sqlite/workbenchReviewSqliteStore.ts";
 import { createWorkbenchReviewService } from "../../../../packages/workbench-core/src/tasks/workbenchReviewService.ts";
 import { createWorkbenchReviewApp } from "./workbenchReviewApp.ts";
+import { LocalWorkbenchUser } from "./LocalWorkbenchUser.ts";
 
 const node = (id: string, parentIds: string[]) => ({
   id,
@@ -413,6 +414,110 @@ it.effect(
             });
           }),
         );
+      }),
+    ),
+);
+
+it.effect(
+  "a standalone goal assigns configured review seats to the local user and delivers after both decisions",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const db = yield* Effect.acquireRelease(
+          Effect.sync(() => database()),
+          (db) => Effect.sync(() => db.close()),
+        );
+        const localReviewerId = "local-reviewer";
+        const rules = [
+          { id: "quality", taskType: "*", reviewerNodeId: "editor", required: true },
+          { id: "release", taskType: "*", reviewerNodeId: "publisher", required: true },
+        ];
+        db.prepare("UPDATE workbench_organization_revisions SET snapshot = ?").run(
+          JSON.stringify({
+            organization: {
+              rootNodeId: "root",
+              nodes: [
+                node("root", []),
+                { ...node("research", ["root"]), reviewRules: rules },
+                node("draft", ["root"]),
+                { ...node("editor", ["root"]), assignee: null },
+                {
+                  ...node("publisher", ["root"]),
+                  assignee: { kind: "person", personId: "old-pairing" },
+                },
+              ],
+            },
+          }),
+        );
+        const agents = scriptedAgents((input) =>
+          Effect.succeed(
+            input.origin.step === "plan"
+              ? {
+                  message: "Research then draft",
+                  needsInput: false,
+                  steps: [plannedStep("research"), plannedStep("draft", ["research"])],
+                }
+              : `${input.origin.step} output`,
+          ),
+        );
+        const reviewApp = createWorkbenchReviewApp({
+          service: createWorkbenchReviewService({
+            store: createWorkbenchReviewSqliteStore(db),
+            localReviewerId,
+          }),
+        });
+        yield* withGoals(
+          db,
+          agents.service,
+          Effect.gen(function* () {
+            const goals = yield* WorkbenchGoals;
+            const { taskId } = yield* goals.submit("project-1", "admin", {
+              goal: "Deliver a reviewed report",
+              requestId: "local-review-seats",
+              reviewRequirements: {
+                teamId: "team-1",
+                rules: rules.map(({ id }) => ({ ownerNodeId: "research", ruleId: id })),
+              },
+            });
+            yield* goals.awaitIdle(taskId);
+            expect(yield* goals.get("project-1", taskId)).toMatchObject({
+              status: "waiting_review",
+            });
+            for (const [ruleId, status] of [
+              ["quality", "waiting_review"],
+              ["release", "completed"],
+            ]) {
+              const stepId = `review/research/research/${ruleId}`;
+              expect(
+                reviewApp.handleDecide({
+                  authenticatedUserId: localReviewerId,
+                  body: {
+                    taskId,
+                    stepId,
+                    attempt: 1,
+                    decision: "approve",
+                    requestId: `approve-${ruleId}`,
+                  },
+                }),
+              ).toMatchObject({
+                status: 200,
+                body: {
+                  review: {
+                    stepId,
+                    assignedReviewerId: localReviewerId,
+                    decidedByActorId: localReviewerId,
+                  },
+                },
+              });
+              yield* goals.wakePending;
+              yield* goals.awaitIdle(taskId);
+              expect(yield* goals.get("project-1", taskId)).toMatchObject({ status });
+            }
+            expect(yield* goals.get("project-1", taskId)).toMatchObject({
+              result: { text: "synthesis output" },
+            });
+          }),
+        ).pipe(Effect.provideService(LocalWorkbenchUser, localReviewerId));
       }),
     ),
 );
