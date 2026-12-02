@@ -542,24 +542,21 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
         return true;
       });
     },
-    complete(taskId: string, validate: (state: GoalState) => void) {
+    complete(
+      taskId: string,
+      prepare: (state: GoalState) => { readonly resultId: string; readonly replace: boolean },
+    ) {
       return transaction(() => {
         const state = get(taskId);
         if (state.status === "cancelled" || state.result || !state.pendingResult) return state;
-        validate(state);
+        const { resultId, replace } = prepare(state);
         const previous = { ...state };
         const { text, actorId } = state.pendingResult;
-        const lastConfirmation = state.messages.findLast(
-          (entry) => entry.adjustment?.outcome?.kind === "confirmed",
-        );
-        const resultId = lastConfirmation
-          ? `goal-result-${taskId}-${goalKey(lastConfirmation.requestId)}`
-          : `goal-result-${taskId}`;
         database
           .prepare(`INSERT INTO workbench_goal_results VALUES (?, ?, ?)
           ON CONFLICT(task_id) DO UPDATE SET result_id = excluded.result_id, text = excluded.text
           WHERE ? = 1`)
-          .run(taskId, resultId, text, lastConfirmation ? 1 : 0);
+          .run(taskId, resultId, text, replace ? 1 : 0);
         const saved = database
           .prepare("SELECT result_id, text FROM workbench_goal_results WHERE task_id = ?")
           .get(taskId) as { result_id: string; text: string };

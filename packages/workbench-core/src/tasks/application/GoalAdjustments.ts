@@ -53,7 +53,10 @@ export class GoalAdjustmentRejection extends Schema.TaggedError<GoalAdjustmentRe
 const staleAdjustment =
   "The target attempt or plan changed. Select the current step and submit again.";
 
-export function createGoalAdjustments<State extends AdjustmentGoal, E>(ports: {
+export function createGoalAdjustments<
+  State extends AdjustmentGoal,
+  E extends { readonly message: string },
+>(ports: {
   mutate: (taskId: string, action: (state: State) => void) => Effect.Effect<State, E>;
   requireOpen: (state: State) => void;
   authorizeMaterials: (state: State, actor: string, allowMaterials: boolean) => void;
@@ -151,39 +154,52 @@ export function createGoalAdjustments<State extends AdjustmentGoal, E>(ports: {
         ),
       );
       let confirmed = false;
-      const state = yield* ports.mutate(task.taskId, (state) => {
-        confirmed = false;
-        ports.requireOpen(state);
-        const command = state.messages.find((entry) => entry.requestId === request.requestId)!;
-        if (command.handled) return;
-        command.handled = true;
-        const pending = command.adjustment!;
-        const target = currentAdjustmentStep(request, state, ports.readReview(task.taskId));
-        if (!target) {
-          fail(state, pending, staleAdjustment);
-          return;
-        }
-        const { outcome, replacement } = decideGoalAdjustment(pending, target, decision);
-        if (replacement) {
-          Object.assign(target, replacement);
-          pending.outcome = { ...outcome, resultingPlanVersionId: pinPlan(state) };
-        } else {
-          pending.outcome = outcome;
-        }
-        ports.recordAdjustment(
-          state,
-          pending,
-          outcome.kind === "failed" ? { id: "workbench" } : root,
+      const state = yield* ports
+        .mutate(task.taskId, (state) => {
+          confirmed = false;
+          ports.requireOpen(state);
+          const command = state.messages.find((entry) => entry.requestId === request.requestId)!;
+          if (command.handled) return;
+          command.handled = true;
+          const pending = command.adjustment!;
+          const target = currentAdjustmentStep(request, state, ports.readReview(task.taskId));
+          if (!target) {
+            fail(state, pending, staleAdjustment);
+            return;
+          }
+          const { outcome, replacement } = decideGoalAdjustment(pending, target, decision);
+          if (replacement) {
+            Object.assign(target, replacement);
+            pending.outcome = { ...outcome, resultingPlanVersionId: pinPlan(state) };
+          } else {
+            pending.outcome = outcome;
+          }
+          ports.recordAdjustment(
+            state,
+            pending,
+            outcome.kind === "failed" ? { id: "workbench" } : root,
+          );
+          if (outcome.kind !== "confirmed") return;
+          ports.redo(task.taskId, pending.scope.affectedStepIds);
+          state.adjustmentRunKey = key;
+          state.result = null;
+          delete state.pendingResult;
+          delete state.retryDelivery;
+          state.status = "running";
+          confirmed = true;
+        })
+        .pipe(
+          Effect.catch((error) =>
+            ports.mutate(task.taskId, (state) => {
+              confirmed = false;
+              ports.requireOpen(state);
+              const command = state.messages.find((entry) => entry.requestId === request.requestId);
+              if (!command?.adjustment || command.handled) return;
+              command.handled = true;
+              fail(state, command.adjustment, error.message);
+            }),
+          ),
         );
-        if (outcome.kind !== "confirmed") return;
-        ports.redo(task.taskId, pending.scope.affectedStepIds);
-        state.adjustmentRunKey = key;
-        state.result = null;
-        delete state.pendingResult;
-        delete state.retryDelivery;
-        state.status = "running";
-        confirmed = true;
-      });
       return { state, confirmed };
     }),
   };

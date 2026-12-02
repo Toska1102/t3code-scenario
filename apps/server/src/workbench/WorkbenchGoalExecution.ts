@@ -51,6 +51,7 @@ import {
 import {
   adjustmentConversation,
   currentAdjustmentStep,
+  goalDeliveryIdentity,
 } from "../../../../packages/workbench-core/src/tasks/domain/GoalAdjustment.ts";
 import { layersOf } from "../../../../packages/workbench-core/src/tasks/domain/ExecutionLayers.ts";
 import {
@@ -146,7 +147,7 @@ export class GoalExecution extends Context.Service<
       actor: string,
       input: RequestWorkbenchGoalAdjustment,
       access: { readonly allowMaterials: boolean },
-    ) => Effect.Effect<{ taskId: string; requestId: string }, GoalError>;
+    ) => Effect.Effect<{ taskId: string; requestId: string }, GoalError | GoalAdjustmentRejection>;
     readonly readEvidence: (
       projectId: string,
       taskId: string,
@@ -331,28 +332,20 @@ const make = Effect.gen(function* () {
   const workspaces = yield* GoalProject;
   const agents = yield* WorkflowAgents;
   const files = yield* WorkbenchFiles;
+  const sqliteRetry = {
+    while: (error: GoalError | GoalAdjustmentRejection) =>
+      isGoalError(error) && isSqliteBusy(error.cause),
+    schedule: Schedule.spaced("25 millis"),
+    times: 200,
+  };
   const io = <Value>(action: () => Value) =>
-    Effect.try({ try: action, catch: storageFailure }).pipe(
-      Effect.retry({
-        while: ({ cause }) => isSqliteBusy(cause),
-        schedule: Schedule.spaced("25 millis"),
-        times: 200,
-      }),
-    );
+    Effect.try({ try: action, catch: storageFailure }).pipe(Effect.retry(sqliteRetry));
   const adjustments = createGoalAdjustments({
     mutate: (taskId, action) =>
-      io(() => {
-        try {
-          return store.mutate(taskId, action);
-        } catch (cause) {
-          if (!isAdjustmentRejection(cause)) throw cause;
-          throw new GoalError({
-            status: cause.code === "not_executable" ? 422 : 409,
-            code: cause.code,
-            message: cause.message,
-          });
-        }
-      }),
+      Effect.try({
+        try: () => store.mutate(taskId, action),
+        catch: (cause) => (isAdjustmentRejection(cause) ? cause : storageFailure(cause)),
+      }).pipe(Effect.retry(sqliteRetry)),
     requireOpen,
     authorizeMaterials: (state, actor, allowMaterials) =>
       authorizeMessageMaterials(state, actor, [], allowMaterials),
@@ -362,11 +355,11 @@ const make = Effect.gen(function* () {
     recordAdjustment: store.recordAdjustment,
     redo: review.redo,
   });
-  const failPendingAdjustment = (state: GoalState, reason: string) => {
+  const cancelPendingAdjustment = (state: GoalState) => {
     const command = state.messages.find((entry) => !entry.handled && entry.adjustment);
     if (!command?.adjustment) return;
     command.handled = true;
-    adjustments.fail(state, command.adjustment, reason);
+    adjustments.fail(state, command.adjustment, state.message);
   };
   const evidence = makeGoalEvidence(files);
   const providers = yield* ProviderRegistry;
@@ -844,6 +837,7 @@ const make = Effect.gen(function* () {
               "The saved conclusion needs current subtask outputs and approvals before it can be delivered.",
             );
           }
+          return goalDeliveryIdentity(taskId, state.messages, goalKey);
         }),
       );
     });
@@ -1818,7 +1812,7 @@ const make = Effect.gen(function* () {
         state.status = "cancelled";
         state.message = cancelled().message;
         delete state.retryDelivery;
-        failPendingAdjustment(state, state.message);
+        cancelPendingAdjustment(state);
         for (const message of state.messages) message.handled = true;
         for (const step of state.steps) {
           if (step.status !== "succeeded" && step.status !== "failed") step.status = "cancelled";
@@ -2282,7 +2276,6 @@ const make = Effect.gen(function* () {
     cancel: cancelGoal,
     fail: Effect.fn("GoalExecution.fail")((taskId: string, message: string) =>
       change(taskId, (state) => {
-        failPendingAdjustment(state, message);
         state.status =
           state.status === "completed"
             ? "completed"
@@ -2311,7 +2304,6 @@ const make = Effect.gen(function* () {
             const needsPlan = yield* io(() => !review.get(taskId));
             yield* change(taskId, (state) => {
               if (state.status === "completed" && !pendingFollowup(state, key)) return;
-              failPendingAdjustment(state, error.message);
               state.status =
                 state.status === "completed"
                   ? "completed"
