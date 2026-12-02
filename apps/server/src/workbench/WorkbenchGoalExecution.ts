@@ -1221,7 +1221,7 @@ const make = Effect.gen(function* () {
         `message/${message.requestId}`,
         "message",
         root,
-        `Reply as the root role to this user message in the original goal conversation.\nOriginal goal: ${task.goal}\nTask status: ${task.status}\nUser: ${message.text}`,
+        `Reply as the root role to this user message in the original goal conversation.\nOriginal goal: ${task.goal}\nTask status: ${task.status}${message.focus ? `\nFocused step: ${jsonText(message.focus)}` : ""}\nUser: ${message.text}`,
         readText,
         true,
         [message],
@@ -2335,6 +2335,13 @@ const make = Effect.gen(function* () {
         );
         const previous = task.messages.find((item) => item.requestId === input.requestId);
         if (!previous) {
+          if (input.focus) {
+            const target = task.steps.find((item) => item.id === input.focus!.stepId);
+            if (!target || target.attempt !== input.focus.attempt)
+              return yield* invalid(
+                "The focused step is not part of this task. Select the current step and try again.",
+              );
+          }
           if (input.reviewRequirements && !canEditReviewRequirements(task))
             return yield* invalid(
               "Review requirements can only change while the root goal awaits planning clarification.",

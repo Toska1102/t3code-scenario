@@ -76,6 +76,7 @@ export function ProjectDetail({
   const { resource, retry } = useResource(load, refresh);
   const activity = useProjectTasks(projectId, mounts.loadProjectActivity);
   const [reviewsOnly, setReviewsOnly] = useState(false);
+  const [taskComposerOpen, setTaskComposerOpen] = useState(false);
   const taskSection = useRef<HTMLElement>(null);
   const taskToFocus = useRef<HTMLAnchorElement>(null);
   const pendingList = useRef<HTMLUListElement>(null);
@@ -289,8 +290,17 @@ export function ProjectDetail({
               className="min-w-0"
               label={t("项目群聊", "Project chat")}
             >
-              <ProjectChat>
-                <RootGoalComposer project={resource.value.project} organizationRefresh={refresh} />
+              <ProjectChat
+                project={resource.value.project}
+                onNewTask={() => setTaskComposerOpen((open) => !open)}
+                onNewTaskOpen={taskComposerOpen}
+              >
+                {taskComposerOpen && (
+                  <RootGoalComposer
+                    project={resource.value.project}
+                    organizationRefresh={refresh}
+                  />
+                )}
               </ProjectChat>
             </TaskDestinationSection>
           </div>

@@ -25,7 +25,6 @@ import { productClient, type Project } from "./productClient";
 import { routeHref } from "./productRoutes";
 import { rootGoalClient } from "./rootGoalClient";
 import { manualRootClient } from "./manualRootClient";
-import { useRouterDraft } from "./ProjectChat";
 import { useResource } from "./useResource";
 import { TaskChatInput } from "../workbench/task-detail/TaskChatInput";
 
@@ -162,9 +161,6 @@ export function RootGoalComposer({
       organizationRefresh={organizationRefresh}
       step={step}
       storageKey={`workbench:root-draft:${scope}`}
-      fallbackKey={
-        step && taskId ? `workbench:root-draft:${JSON.stringify(context)}` : undefined
-      }
     />
   );
 }
@@ -178,7 +174,6 @@ function ScopedRootComposer({
   organizationRefresh,
   step,
   storageKey,
-  fallbackKey,
 }: {
   project: Project;
   taskId: string | undefined;
@@ -188,14 +183,9 @@ function ScopedRootComposer({
   organizationRefresh: number;
   step: { readonly stepId: string; readonly attempt: number } | undefined;
   storageKey: string;
-  fallbackKey?: string | undefined;
 }) {
   const t = useCopy();
-  const [memoryDraft, setMemoryDraft] = useRouterDraft(storageKey, [fallbackKey ?? ""]);
-  const [draft, setDraft] = useState(() => {
-    const stored = readDraft(storageKey);
-    return memoryDraft === undefined ? stored : { ...stored, text: memoryDraft };
-  });
+  const [draft, setDraft] = useState(() => readDraft(storageKey));
   const teamId = project.teamId;
   const loadLeadName = useCallback(
     async (signal: AbortSignal) => {
@@ -232,7 +222,6 @@ function ScopedRootComposer({
   function update(next: Draft) {
     currentDraft.current = next;
     storeDraft(storageKey, next);
-    setMemoryDraft(next.text);
     setDraft(next);
     setSent(false);
   }

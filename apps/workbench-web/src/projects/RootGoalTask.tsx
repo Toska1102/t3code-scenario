@@ -290,6 +290,21 @@ export function RootGoalTask({
       : destination?.section === "step"
         ? { stepId: destination.stepId, attempt: destination.attempt }
         : undefined;
+  const stepScopes = snapshot?.steps
+    .filter(
+      (step) =>
+        step.status !== "cancelled" &&
+        typeof step.id === "string" &&
+        step.id.trim() !== "" &&
+        Number.isSafeInteger(Number(step.attempt)) &&
+        Number(step.attempt) > 0,
+    )
+    .map((step) => ({
+      taskId,
+      stepId: String(step.id),
+      attempt: Number(step.attempt),
+      label: `${step.id} · #${step.attempt}`,
+    }));
   const taskRoute = { page: "goal-task" as const, projectId: project.id, taskId };
   const resultId = destination?.section === "results" ? destination.resultId : undefined;
   const currentResult = snapshot?.result;
@@ -411,16 +426,7 @@ export function RootGoalTask({
         projectChat={
           <ProjectChat
             {...(snapshot && { task: { taskId } })}
-            {...(destination?.section === "step" && {
-              stepScopes: [
-                {
-                  taskId,
-                  stepId: destination.stepId,
-                  attempt: destination.attempt,
-                  label: `${destination.stepId} · #${destination.attempt}`,
-                },
-              ],
-            })}
+            {...(stepScopes?.length ? { stepScopes } : {})}
             {...(detail && { taskTitle: detail.title })}
             taskActions={
               snapshot &&

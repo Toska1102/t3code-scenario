@@ -4130,3 +4130,68 @@ it.effect("anchors a step-scoped ordinary question and its reply to the selected
     }),
   ),
 );
+
+it.effect("rejects an unknown step focus and sends a real one into the root prompt", () => {
+  const taskPrompts: { stage: string; prompt: string }[] = [];
+  return withServer(
+    (handler, _calls, awaitIdle) =>
+      Effect.gen(function* () {
+        const admin = yield* Effect.promise(() => signIn(handler));
+        const created = yield* Effect.promise(async () => {
+          const response = await send(handler, "POST", path, admin, {
+            goal: "Investigate the outage",
+            requestId: "focus-validation",
+          });
+          expect(response.status).toBe(200);
+          return ((await response.json()) as { taskId: string }).taskId;
+        });
+        yield* awaitIdle(created);
+        const before = yield* Effect.promise(() => readProjectChat(handler, admin));
+        const rejected = yield* Effect.promise(() =>
+          send(handler, "POST", `${path}/${created}/messages`, admin, {
+            text: "这一步的情况？",
+            requestId: "ghost-focus",
+            focus: { stepId: "ghost", attempt: 1 },
+          }),
+        );
+        expect(rejected.status).toBe(422);
+        const staleAttempt = yield* Effect.promise(() =>
+          send(handler, "POST", `${path}/${created}/messages`, admin, {
+            text: "这一步的情况？",
+            requestId: "stale-focus",
+            focus: { stepId: "leaf", attempt: 9 },
+          }),
+        );
+        expect(staleAttempt.status).toBe(422);
+        expect(yield* Effect.promise(() => readProjectChat(handler, admin))).toEqual(before);
+        yield* Effect.promise(() =>
+          send(handler, "POST", `${path}/${created}/messages`, admin, {
+            text: "这一步用了哪些数据？",
+            requestId: "real-focus",
+            focus: { stepId: "leaf", attempt: 1 },
+          }),
+        );
+        yield* awaitIdle(created);
+        const prompts = taskPrompts.filter((entry) => entry.stage === "message");
+        expect(prompts).toHaveLength(1);
+        expect(prompts[0]!.prompt).toContain('"stepId":"leaf"');
+        expect(prompts[0]!.prompt).toContain("这一步用了哪些数据？");
+        const messages = yield* Effect.promise(() => readProjectChat(handler, admin));
+        const anchored = messages.filter((message) => message.taskId === created);
+        expect(anchored).toContainEqual(
+          expect.objectContaining({
+            kind: "user",
+            text: "这一步用了哪些数据？",
+            step: { id: "leaf", attempt: 1 },
+          }),
+        );
+        expect(anchored).toContainEqual(
+          expect.objectContaining({
+            kind: "root_reply",
+            step: { id: "leaf", attempt: 1 },
+          }),
+        );
+      }),
+    { taskPrompts },
+  );
+});

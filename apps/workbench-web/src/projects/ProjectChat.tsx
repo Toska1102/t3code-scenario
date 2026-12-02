@@ -1,4 +1,5 @@
 import type { SubmitWorkbenchRoleChat, WorkbenchProjectChat } from "@t3tools/contracts";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import {
   createContext,
   useCallback,
@@ -7,13 +8,14 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type FormEvent,
   type ReactNode,
 } from "react";
 import { useCopy } from "../i18n/LanguageProvider";
 import { ResourceMessage } from "../product-shell/ProductShell";
 import { GoalMarkdown } from "./GoalMarkdown";
 import { RoleChatComposer } from "./RoleChatComposer";
-import { productClient } from "./productClient";
+import { productClient, type Project } from "./productClient";
 import { routeHref } from "./productRoutes";
 import { adjustmentActionLabel } from "./RootGoalAdjustment";
 import { useResource } from "./useResource";
@@ -93,32 +95,13 @@ const ProjectChatContext = createContext<ReturnType<typeof useProjectChat> | nul
 const stepScopeKey = (taskId: string, stepId: string, attempt: number) =>
   `step:${taskId}:${stepId}:${attempt}`;
 
+type StepPin = { taskId: string; stepId: string; attempt: number };
+
 function useProjectRouterState() {
-  const [drafts, setDrafts] = useState<ReadonlyMap<string, string>>(new Map());
-  const [lastKey, setLastKey] = useState<string>();
-  const [pinnedStep, setPinnedStep] = useState<
-    { taskId: string; stepId: string; attempt: number } | undefined
-  >();
+  const [pinnedStep, setPinnedStep] = useState<StepPin | undefined>();
   return {
-    // The composer resumes the most recent unsent draft of the same object when
-    // the page-derived scope has none: drafts keep their original scope (story 7)
-    // without leaking across tasks.
-    draft(...keys: (string | undefined)[]) {
-      const primary = keys.find((key) => key !== undefined);
-      const prefix = primary ? primary.slice(0, -1) : "";
-      const candidates = [
-        ...(lastKey && lastKey.startsWith(prefix) ? [lastKey] : []),
-        ...keys.filter((key) => key !== undefined && key !== lastKey),
-      ];
-      for (const key of candidates) if (drafts.get(key)) return drafts.get(key);
-      return undefined;
-    },
-    setDraft(key: string, text: string) {
-      setLastKey(key);
-      setDrafts((prev) => new Map(prev).set(key, text));
-    },
     pinnedStep,
-    pinStep(scope: { taskId: string; stepId: string; attempt: number } | undefined) {
+    pinStep(scope: StepPin | undefined) {
       setPinnedStep(scope);
     },
   };
@@ -126,23 +109,144 @@ function useProjectRouterState() {
 
 const ProjectRouterContext = createContext<ReturnType<typeof useProjectRouterState> | null>(null);
 
-export function useRouterDraft(key: string, fallbackKeys: readonly string[] = []) {
-  const router = useContext(ProjectRouterContext);
-  return [
-    router?.draft(key, ...fallbackKeys),
-    useCallback(
-      (text: string) => router?.setDraft(key, text),
-      [router, key],
-    ),
-  ] as const;
-}
-
 export function usePinnedStepScope() {
   return useContext(ProjectRouterContext)?.pinnedStep;
 }
 
 export function usePinStepScope() {
   return useContext(ProjectRouterContext)?.pinStep;
+}
+
+function readStoredDraft(key: string): string {
+  try {
+    const value: unknown = JSON.parse(sessionStorage.getItem(key) ?? "null");
+    return typeof value === "string" ? value : "";
+  } catch {
+    return "";
+  }
+}
+
+function storeStoredDraft(key: string, text: string) {
+  try {
+    sessionStorage.setItem(key, JSON.stringify(text));
+  } catch {}
+}
+
+/**
+ * Ordinary project-scope chat: a question addressed to the organization's
+ * actual root node through the existing project-role question queue. No goal
+ * or task is created; replies keep their project anchors.
+ */
+function RouterOrdinaryComposer({
+  projectId,
+  teamId,
+  onSent,
+}: {
+  projectId: string;
+  teamId: string | null;
+  onSent: () => void;
+}) {
+  const t = useCopy();
+  const storageKey = `workbench:router-draft:${projectId}`;
+  const [text, setText] = useState(() => readStoredDraft(storageKey));
+  const [requestId, setRequestId] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const load = useCallback(
+    async (signal: AbortSignal) => {
+      if (!teamId) return undefined;
+      const { organization } = await productClient.organization(teamId, signal);
+      const root = organization.nodes.find((node) => node.id === organization.rootNodeId);
+      return root ? { id: root.id, name: root.name } : undefined;
+    },
+    [teamId],
+  );
+  const { resource, retry } = useResource(load, projectId);
+  const root = resource.status === "ready" ? resource.value : undefined;
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || !root || !text.trim()) return;
+    const pending = requestId ?? SecureRandom.uuidV4Unsafe();
+    setRequestId(pending);
+    setBusy(true);
+    setError(undefined);
+    try {
+      await productClient.submitRoleChat(projectId, {
+        kind: "question",
+        requestId: pending,
+        roleId: root.id,
+        text: text.trim(),
+      });
+      setText("");
+      storeStoredDraft(storageKey, "");
+      setRequestId(undefined);
+      onSent();
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : t("发送失败，请重试。", "Could not send. Try again."),
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+  const label = root
+    ? t("发给{role}", "Message to {role}", { role: root.name })
+    : t("发给根节点", "Message to the root agent");
+  return (
+    <form
+      className="product-card product-composer goal-thread-composer"
+      aria-label={label}
+      onSubmit={submit}
+    >
+      {resource.status === "failed" && <ResourceMessage resource={resource} retry={retry} />}
+      {root && (
+        <p className="product-muted">
+          {t("当前由{role}承接项目讨论。", "{role} receives this project's discussion.", {
+            role: root.name,
+          })}
+        </p>
+      )}
+      <label className="product-composer-label">
+        {label}
+        <textarea
+          required
+          value={text}
+          maxLength={100_000}
+          disabled={busy || !root}
+          onChange={(event) => {
+            setText(event.target.value);
+            storeStoredDraft(storageKey, event.target.value);
+            setRequestId(undefined);
+            setError(undefined);
+          }}
+        />
+      </label>
+      {error && (
+        <p className="product-error" role="alert">
+          {error}
+        </p>
+      )}
+      {requestId && (
+        <p role="status">
+          {t(
+            "发送结果尚未确认。重试沿用原内容、范围和请求编号。",
+            "Sending is unconfirmed. Retrying reuses the original content, scope, and request ID.",
+          )}
+        </p>
+      )}
+      <footer>
+        <button className="product-button product-primary" type="submit" disabled={busy || !root}>
+          {busy
+            ? t("发送中…", "Sending…")
+            : root
+              ? t("发送给{role}", "Send to {role}", { role: root.name })
+              : t("发送给根节点", "Send to the root agent")}
+        </button>
+      </footer>
+    </form>
+  );
 }
 
 export function ProjectChatScope({
@@ -164,16 +268,20 @@ export function ProjectChatScope({
 }
 
 export function ProjectChat({
+  project,
   task,
   taskTitle,
   onNewTask,
+  onNewTaskOpen,
   taskActions,
   stepScopes,
   children,
 }: {
+  project?: Project;
   task?: SubmitWorkbenchRoleChat["task"];
   taskTitle?: string;
   onNewTask?: () => void;
+  onNewTaskOpen?: boolean;
   taskActions?: ReactNode;
   stepScopes?: readonly {
     taskId: string;
@@ -209,7 +317,10 @@ export function ProjectChat({
         )}
         {taskActions}
         {stepScopes?.map((scope) => {
-          const active = pinnedStep?.taskId === scope.taskId && pinnedStep.stepId === scope.stepId;
+          const active =
+            pinnedStep?.taskId === scope.taskId &&
+            pinnedStep.stepId === scope.stepId &&
+            pinnedStep.attempt === scope.attempt;
           return (
             <button
               key={stepScopeKey(scope.taskId, scope.stepId, scope.attempt)}
@@ -229,7 +340,12 @@ export function ProjectChat({
           );
         })}
         {onNewTask && (
-          <button type="button" className="product-button" onClick={onNewTask}>
+          <button
+            type="button"
+            className="product-button"
+            aria-expanded={onNewTaskOpen}
+            onClick={onNewTask}
+          >
             {t("新建任务", "New task")}
           </button>
         )}
@@ -299,6 +415,13 @@ export function ProjectChat({
               return (
                 <li key={message.id} data-role={user ? "user" : "assistant"}>
                   <p className="goal-thread-speaker">{speaker}</p>
+                  {message.step && (
+                    <p className="product-muted">
+                      {t("范围 {step}", "Scope {step}", {
+                        step: `${message.step.id} · #${message.step.attempt}`,
+                      })}
+                    </p>
+                  )}
                   {message.kind === "role_question" && !answered.has(message.id) && (
                     <p role="status">{t("正在回答…", "Answering…")}</p>
                   )}
@@ -378,6 +501,13 @@ export function ProjectChat({
         />
       )}
       {children}
+      {project && (
+        <RouterOrdinaryComposer
+          projectId={project.id}
+          teamId={project.teamId}
+          onSent={refresh}
+        />
+      )}
     </div>
   );
 }
