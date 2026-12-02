@@ -122,12 +122,12 @@ export interface TranscriptionPostProcessingResult {
 export interface ProviderTextGeneration {
   /** `answerProjectQuestion` and `generateRoleMemory` both enforce an empty tool allowlist. */
   readonly supportsToolFreeRoleOperations?: boolean;
-  /** Bounded, non-interactive generation for Workbench role chat. */
+  /** Bounded, non-interactive generation for Workbench role chat; may carry a structured action. */
   readonly answerProjectQuestion?: (input: {
     cwd: string;
     prompt: string;
     modelSelection: ModelSelection;
-  }) => Effect.Effect<string, TextGenerationError>;
+  }) => Effect.Effect<{ answer: string; action?: Schema.Json }, TextGenerationError>;
   /** Bounded, non-interactive structured generation with provider-specific tool restrictions. */
   readonly generateRoleMemory?: <S extends Schema.Top>(input: {
     cwd: string;

@@ -15,6 +15,7 @@ import {
   ProjectRoleChatError,
   RoleChatAnswerFailed,
   RoleChatNotFound,
+  RoleChatRequestConflict,
   RoleChatStorageFailed,
   RoleChatUnavailable,
   type RoleQuestion,
@@ -22,6 +23,8 @@ import {
 import type {
   ProjectChatTaskAnchor,
   ProjectRoleChatInput,
+  RoleChatMessage,
+  RoleChatReplyAction,
 } from "../../../../packages/workbench-core/src/projects/domain/ProjectRoleChat.ts";
 import type { OrgNode } from "../../../../packages/workbench-core/src/teams/organization/Organization.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
@@ -29,6 +32,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as WorkflowStore from "../workflows/WorkflowStore.ts";
 import * as WorkbenchDispatchStore from "./WorkbenchDispatchStore.ts";
 import * as WorkbenchGoalStore from "./WorkbenchGoalStore.ts";
+import * as WorkbenchGoals from "./WorkbenchGoals.ts";
 import { makeRoleBinding } from "./workbenchRoleBinding.ts";
 import { makeRoleMemoryWorker } from "./workbenchRoleMemoryWorker.ts";
 import { isSqliteBusy } from "./workbenchSqlite.ts";
@@ -41,6 +45,40 @@ export class WorkbenchRoleChat extends Context.Service<
 
 const isGoalError = Schema.is(WorkbenchGoalStore.GoalError);
 const isRoleChatError = Schema.is(ProjectRoleChatError);
+
+/** The exact confirmation commands a preview card accepts; anything else stays ordinary discussion. */
+const startCommands = new Set(["按这一版启动", "确认启动", "start this version"]);
+
+/** Only a reply to an exact current preview card anchors a start; other replies stay discussion. */
+const parsePreviewCard = (
+  replyTo: string,
+): { taskId: string; planVersionId: string } | undefined => {
+  try {
+    const parsed: unknown = JSON.parse(replyTo);
+    if (
+      !Array.isArray(parsed) ||
+      parsed.length !== 3 ||
+      typeof parsed[0] !== "string" ||
+      parsed[1] !== "conversation" ||
+      typeof parsed[2] !== "string"
+    )
+      return undefined;
+    const id = parsed[2];
+    return id.startsWith("preview/")
+      ? { taskId: parsed[0], planVersionId: id.slice("preview/".length) }
+      : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const workbenchRouterActions = [
+  "工作台约定：回复必须是 JSON 对象，包含 answer 字符串，可选 action 对象。",
+  '只有当用户明确提出新的正式委托（有明确目标和交付）时，才加 action：{"kind":"draft","goal":"…","deliverable":"…","acceptance":"…"}，工作台会建立任务草稿；确认拆分预览前不会派发任何岗位。',
+  '当用户要求调整多个现有任务的步骤时，才加 action：{"kind":"suggestions","items":[{"taskId":"…","stepId":"…","target":"…","source":"…"}]}，逐任务列出目标与待核查来源，来源不明写“待核查”；每项由用户单独确认后才会执行。',
+  "探索性讨论、进度问答不加 action，也不会启动任何执行。",
+].join("\n");
+
 const missingTask = (cause?: unknown) =>
   new RoleChatNotFound({
     message: "The task was not found in this project.",
@@ -72,6 +110,7 @@ const make = Effect.gen(function* () {
   const manual = yield* WorkbenchDispatchStore.WorkbenchDispatchStore;
   const workflows = yield* WorkflowStore.WorkflowStore;
   const settings = yield* ServerSettings.ServerSettingsService;
+  const goalsService = yield* WorkbenchGoals.WorkbenchGoals;
   const { resolve } = yield* makeRoleBinding;
   const { store: goals } = yield* WorkbenchGoalStore.GoalPersistence;
   const context = (projectId: string) => {
@@ -166,16 +205,23 @@ const make = Effect.gen(function* () {
     directory,
     taskContext,
     history,
+    router: routerRole,
   }: RoleQuestion) {
+    // Only the organization's configured root role (Router) may propose actions; other roles
+    // answer questions even if their output carries an action payload.
+    const router = message.taskId === undefined && routerRole === true;
     const instructions = [
       rolePrompt,
       `Answer the user's project chat question as ${message.roleName}. Reply in the user's language. Only answer the question. Do not start work, change plans or files, or record decisions.`,
+      ...(router ? [workbenchRouterActions] : []),
       taskContext,
     ]
       .filter(Boolean)
       .join("\n\n");
     const question = `Question: ${message.text}`;
-    const format = 'Return a JSON object with a single "answer" string containing your reply.';
+    const format = router
+      ? 'Return a JSON object with an "answer" string and, only when the workbench rules above apply, an optional "action" object.'
+      : 'Return a JSON object with a single "answer" string containing your reply.';
     const heading = "Recent project chat:\n";
     const basePrompt = `${instructions}\n\n${question}\n\n${format}`;
     if (basePrompt.length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS)
@@ -198,7 +244,7 @@ const make = Effect.gen(function* () {
     const instance = yield* providers.getInstance(instanceId);
     const answer = instance?.textGeneration.answerProjectQuestion;
     if (!answer) return yield* unavailable();
-    return yield* Effect.gen(function* () {
+    const outcome = yield* Effect.gen(function* () {
       const cwd =
         directory ?? (yield* fs.makeTempDirectoryScoped({ prefix: "workbench-question-" }));
       return yield* answer({ cwd, prompt, modelSelection: { ...model, instanceId } });
@@ -212,6 +258,82 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+    if (!router) return { text: outcome.answer };
+    return yield* applyRouterAction(message, outcome);
+  });
+
+  const applyRouterAction = Effect.fn("WorkbenchRoleChat.routerAction")(function* (
+    message: RoleChatMessage,
+    outcome: { answer: string; action?: unknown },
+  ) {
+    const action = outcome.action;
+    if (!action || typeof action !== "object") return { text: outcome.answer };
+    const kind = (action as { kind?: unknown }).kind;
+    if (kind === "draft" && typeof (action as { goal?: unknown }).goal === "string") {
+      const draft = action as {
+        goal: string;
+        audience?: unknown;
+        materialScope?: unknown;
+        deliverable?: unknown;
+        acceptance?: unknown;
+      };
+      const field = (value: unknown) => (typeof value === "string" ? value : undefined);
+      const created = yield* goalsService
+        .createDraft(
+          message.projectId,
+          message.actorId,
+          {
+            requestId: `${message.id}/draft`,
+            goal: draft.goal,
+            ...(field(draft.audience) && { audience: field(draft.audience) }),
+            ...(field(draft.materialScope) && { materialScope: field(draft.materialScope) }),
+            ...(field(draft.deliverable) && { deliverable: field(draft.deliverable) }),
+            ...(field(draft.acceptance) && { acceptance: field(draft.acceptance) }),
+          },
+          { allowMaterials: false },
+        )
+        .pipe(Effect.result);
+      if (created._tag === "Failure")
+        return {
+          text: `${outcome.answer}\n\n任务草稿未能建立：${created.failure.message}`,
+        };
+      return {
+        text: `${outcome.answer}\n\n已建立任务草稿。继续讨论会更新草稿；确认拆分预览前不会派发任何岗位。`,
+        taskId: created.success.taskId,
+        action: { kind: "draft" } satisfies RoleChatReplyAction,
+      };
+    }
+    if (kind === "suggestions" && Array.isArray((action as { items?: unknown }).items)) {
+      const items = (action as { items: unknown[] }).items.flatMap((item) => {
+        if (!item || typeof item !== "object") return [];
+        const entry = item as {
+          taskId?: unknown;
+          stepId?: unknown;
+          target?: unknown;
+          source?: unknown;
+        };
+        if (
+          typeof entry.taskId !== "string" ||
+          typeof entry.target !== "string" ||
+          !entry.target.trim()
+        )
+          return [];
+        return [
+          {
+            taskId: entry.taskId,
+            target: entry.target,
+            ...(typeof entry.stepId === "string" && { stepId: entry.stepId }),
+            ...(typeof entry.source === "string" && { source: entry.source }),
+          },
+        ];
+      });
+      if (items.length)
+        return {
+          text: outcome.answer,
+          action: { kind: "suggestions", items } satisfies RoleChatReplyAction,
+        };
+    }
+    return { text: outcome.answer };
   });
   const bindQuestion = Effect.fn("WorkbenchRoleChat.bindQuestion")(function* (role: OrgNode) {
     const model = yield* resolve(role).pipe(
@@ -242,6 +364,8 @@ const make = Effect.gen(function* () {
         times: 200,
       }),
     );
+  const chatMessageId = (projectId: string, requestId: string) =>
+    `workbench-role-chat/${hashTelemetryId(JSON.stringify([projectId, requestId]))}`;
   const chat = createProjectRoleChat({
     store: {
       ...store,
@@ -253,8 +377,7 @@ const make = Effect.gen(function* () {
     task,
     bind: bindQuestion,
     reply,
-    messageId: (projectId, requestId) =>
-      `workbench-role-chat/${hashTelemetryId(JSON.stringify([projectId, requestId]))}`,
+    messageId: chatMessageId,
   });
   const active = yield* FiberMap.make<string, void, never>();
   const run = (messageId: string) =>
@@ -299,11 +422,101 @@ const make = Effect.gen(function* () {
     ),
     Effect.forkScoped,
   );
+  const confirmCardStart = Effect.fn("WorkbenchRoleChat.confirmCardStart")(function* (
+    projectId: string,
+    actorId: string,
+    input: Extract<ProjectRoleChatInput, { kind: "question" }>,
+    card: { taskId: string; planVersionId: string },
+  ) {
+    const context = yield* readContext(projectId);
+    const role = context?.organization.nodes.find(
+      (node) => node.id === input.roleId && node.type === "role" && node.assignee?.kind === "agent",
+    );
+    if (!context || !role) return yield* chat.submit(projectId, actorId, input);
+    const id = chatMessageId(projectId, input.requestId);
+    const previous = yield* chat.receipt(projectId, input.requestId);
+    if (previous) {
+      if (
+        previous.actorId !== actorId ||
+        previous.input.kind !== input.kind ||
+        previous.input.roleId !== input.roleId ||
+        previous.input.text !== input.text
+      )
+        return yield* new RoleChatRequestConflict({
+          message: "This request ID already belongs to another chat message.",
+        });
+      return previous;
+    }
+    const message: RoleChatMessage = {
+      id,
+      projectId,
+      actorId,
+      roleId: role.id,
+      roleName: role.name,
+      text: input.text,
+      kind: "role_question",
+      taskId: card.taskId,
+    };
+    yield* retryWrite(
+      chat.accept({
+        receipt: { actorId, input, messageId: id },
+        message,
+        teamId: context.teamId,
+        revision: context.revision,
+      }),
+    );
+    const confirmed = yield* goalsService
+      .start(projectId, card.taskId, actorId, {
+        requestId: `${input.requestId}/start`,
+        planVersionId: card.planVersionId,
+      })
+      .pipe(Effect.result);
+    const action: RoleChatReplyAction = {
+      kind: "start",
+      planVersionId: card.planVersionId,
+    };
+    yield* retryWrite(
+      chat.record(
+        confirmed._tag === "Success"
+          ? {
+              ...message,
+              id: `${id}/answer`,
+              questionId: id,
+              actorId: role.id,
+              kind: "role_reply",
+              text: "已确认启动。任务在等待调度后将按这一版派发。",
+              taskId: card.taskId,
+              action,
+            }
+          : {
+              ...message,
+              id: `${id}/answer`,
+              questionId: id,
+              actorId: "workbench",
+              kind: "role_failed",
+              text: `${confirmed.failure.message}${
+                confirmed.failure.currentPlanVersionId
+                  ? ` 当前预览版本是 ${confirmed.failure.currentPlanVersionId}，请回复最新的预览卡。`
+                  : ""
+              }`,
+            },
+      ),
+    );
+    return { actorId, input, messageId: id };
+  });
   const submit = Effect.fn("WorkbenchRoleChat.submit")(function* (
     projectId: string,
     actorId: string,
     input: ProjectRoleChatInput,
   ) {
+    if (
+      input.kind === "question" &&
+      input.replyTo &&
+      startCommands.has(input.text.trim().toLowerCase())
+    ) {
+      const card = parsePreviewCard(input.replyTo);
+      if (card) return yield* confirmCardStart(projectId, actorId, input, card);
+    }
     const receipt = yield* chat.submit(projectId, actorId, input);
     if (input.kind === "question") yield* run(receipt.messageId);
     else yield* runMemory(receipt.messageId);

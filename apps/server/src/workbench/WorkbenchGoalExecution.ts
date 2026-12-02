@@ -316,6 +316,20 @@ const adjustmentDecision = Schema.Struct({
   ),
 });
 const sameAdjustmentRequest = Schema.toEquivalence(RequestWorkbenchGoalAdjustment);
+// A task chat reply may carry an explicit redo action; without one it stays read-only discussion.
+const rootMessageReply = Schema.Union([
+  readText,
+  Schema.Struct({
+    reply: readText,
+    action: Schema.optional(
+      Schema.Struct({
+        kind: Schema.Literals(["redo"]),
+        stepId: Schema.String,
+        requirement: Schema.optional(Schema.String),
+      }),
+    ),
+  }),
+]);
 const isAdjustmentRejection = Schema.is(GoalAdjustmentRejection);
 const outputVersion = (task: GoalState) =>
   goalKey(
@@ -1287,7 +1301,7 @@ const make = Effect.gen(function* () {
         "message",
         root,
         `Reply as the root role to this user message in the original goal conversation.\nOriginal goal: ${task.goal}\nTask status: ${task.status}${message.focus ? `\nFocused step: ${jsonText(message.focus)}` : ""}\nUser: ${message.text}`,
-        readText,
+        rootMessageReply,
         true,
         [message],
         task.status === "completed" ? { followupRunKey: key } : undefined,
@@ -1299,6 +1313,35 @@ const make = Effect.gen(function* () {
         });
         continue;
       }
+      const reply = typeof response === "string" ? { reply: response } : response;
+      let adjustmentNote = "";
+      if (reply.action) {
+        const step = task.steps.find((item) => item.id === reply.action!.stepId);
+        if (!step) {
+          adjustmentNote = "\n\n没有找到要重做的步骤，请指明当前计划中的步骤后再试。";
+        } else {
+          const submitted = yield* adjustments
+            .submit(
+              taskId,
+              task.actor,
+              {
+                requestId: `chat/${message.requestId}`,
+                action: "redo",
+                stepId: step.id,
+                attempt: step.attempt,
+                nodeId: step.nodeId,
+                planVersionId: task.execution?.workflowVersionId ?? "",
+                text: reply.action.requirement?.trim() || message.text,
+              },
+              message.allowMaterials === true,
+            )
+            .pipe(Effect.result);
+          adjustmentNote =
+            submitted._tag === "Success"
+              ? `\n\n已记录对 ${step.id} 的重做请求，确认后进入下一次执行。`
+              : `\n\n重做请求未能执行：${submitted.failure.message}`;
+        }
+      }
       task = yield* change(taskId, (state) => {
         const pending = state.messages.find((item) => item.requestId === message.requestId);
         if (
@@ -1308,11 +1351,11 @@ const make = Effect.gen(function* () {
         )
           return;
         pending.handled = true;
-        state.message = response;
+        state.message = reply.reply;
         recordGoalMessage(state, {
           id: `reply/${message.requestId}`,
           role: "assistant",
-          text: response,
+          text: reply.reply + adjustmentNote,
           actorId: root.id,
           ...(message.focus && {
             step: { id: message.focus.stepId, attempt: message.focus.attempt },
@@ -1528,6 +1571,8 @@ const make = Effect.gen(function* () {
           role: "assistant",
           text: summary,
           actorId: "workbench",
+          // The awaiting-start card is the only anchor a natural-language start confirmation accepts.
+          ...(state.draft && { preview: { planVersionId: versionId } }),
         });
         state.planSaved = true;
         state.status = state.draft ? "awaiting_start" : "running";
@@ -2647,8 +2692,7 @@ const make = Effect.gen(function* () {
               JSON.stringify(existing.materialIds ?? []) !==
                 JSON.stringify(input.materialIds ?? []) ||
               !sameGoalReviewRequirements(existing.reviewRequirements, input.reviewRequirements) ||
-              JSON.stringify(existing.focus ?? null) !==
-                JSON.stringify(input.focus ?? null) ||
+              JSON.stringify(existing.focus ?? null) !== JSON.stringify(input.focus ?? null) ||
               (existing.actorId !== undefined && existing.actorId !== actor))
           )
             throw new GoalError({

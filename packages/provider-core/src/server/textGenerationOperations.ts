@@ -58,14 +58,21 @@ export type Runner<O extends string = Operation> = <S extends Schema.Top>(
   request: Request<S, O>,
 ) => Effect.Effect<S["Type"], TextGenerationError, S["DecodingServices"]>;
 
-const projectAnswer = Schema.Struct({ answer: Schema.Trim.check(Schema.isNonEmpty()) });
+const projectAnswer = Schema.Struct({
+  answer: Schema.Trim.check(Schema.isNonEmpty()),
+  // An optional structured directive (e.g. a draft request); applications interpret their own kinds.
+  action: Schema.optional(Schema.Json),
+});
 
 export const projectAnswerFromRunner = (
   run: Runner<ProjectAnswerOperation>,
 ): NonNullable<ProviderTextGeneration["answerProjectQuestion"]> =>
   Effect.fn("ProviderTextGeneration.answerProjectQuestion")((input) =>
     run({ ...input, operation: "answerProjectQuestion", outputSchema: projectAnswer }).pipe(
-      Effect.map(({ answer }) => answer),
+      Effect.map(({ answer, action }) => ({
+        answer,
+        ...(action !== undefined && { action }),
+      })),
     ),
   );
 

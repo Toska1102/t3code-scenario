@@ -1059,6 +1059,188 @@ it("sends project-level ordinary chat through the root role queue without creati
   sessionStorage.clear();
 });
 
+it("confirms a preview card, applies one suggestion item and links the chat draft", async () => {
+  window.history.replaceState({}, "", "/#/projects/project-a");
+  const previewCardId = JSON.stringify(["root-task", "conversation", "preview/v2"]);
+  const chatWrites: Record<string, unknown>[] = [];
+  const adjustmentWrites: { path: string; body: unknown }[] = [];
+  const chat = {
+    version: 1 as const,
+    after: 4,
+    messages: [
+      {
+        id: "delegate-question",
+        projectId: project.id,
+        actorId: "admin",
+        roleId: "root",
+        roleName: "root",
+        createdAt: "2025-12-01T12:00:00.000Z",
+        kind: "role_question",
+        text: "整理年报要点。",
+      },
+      {
+        id: "delegate-reply",
+        projectId: project.id,
+        actorId: "root",
+        roleId: "root",
+        roleName: "root",
+        createdAt: "2025-12-01T12:00:01.000Z",
+        kind: "role_reply",
+        questionId: "delegate-question",
+        text: "已建立任务草稿。",
+        taskId: "root-task",
+        action: { kind: "draft" },
+      },
+      {
+        id: previewCardId,
+        projectId: project.id,
+        taskId: "root-task",
+        actorId: "workbench",
+        createdAt: "2025-12-01T12:00:02.000Z",
+        kind: "workbench",
+        text: "已生成拆分预览。确认启动前不会派发任何岗位。",
+        action: { kind: "preview", planVersionId: "v2" },
+      },
+      {
+        id: "suggestion-reply",
+        projectId: project.id,
+        actorId: "root",
+        roleId: "root",
+        roleName: "root",
+        createdAt: "2025-12-01T12:00:03.000Z",
+        kind: "role_reply",
+        questionId: "suggestion-question",
+        text: "逐任务建议，请逐项确认。",
+        action: {
+          kind: "suggestions",
+          items: [
+            {
+              taskId: "root-task",
+              stepId: "research",
+              target: "改用公开年报",
+              source: "本次讨论",
+            },
+            { taskId: "other-task", target: "同样改用公开年报", source: "待核查" },
+          ],
+        },
+      },
+    ],
+  };
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (init?.method === "POST") {
+      if (path.endsWith("/chat")) {
+        chatWrites.push(JSON.parse(String(init.body)));
+        return Response.json({ messageId: "m1" }, { status: 202 });
+      }
+      adjustmentWrites.push({ path, body: JSON.parse(String(init.body)) });
+      return Response.json({ taskId: "root-task" }, { status: 202 });
+    }
+    if (path === "/api/workbench/teams/team-a/organization")
+      return Response.json({
+        organization: {
+          rootNodeId: "root",
+          nodes: [
+            {
+              id: "root",
+              name: "root",
+              type: "role",
+              parentIds: [],
+              responsibility: "",
+              assignee: { kind: "agent", instanceId: "instance-1" },
+              prompt: "",
+              tools: null,
+              tokenLimit: null,
+              models: ["model-1"],
+              reviewRules: [],
+            },
+          ],
+        },
+      });
+    if (path === "/api/workbench/projects/project-a/goals/root-task")
+      return Response.json({
+        taskId: "root-task",
+        projectId: project.id,
+        goal: "整理年报要点",
+        status: "awaiting_start",
+        message: "",
+        result: null,
+        steps: [
+          {
+            id: "research",
+            nodeId: "leaf",
+            input: "Research",
+            dependsOn: [],
+            expectedOutput: "Evidence",
+            attempt: 2,
+            status: "failed",
+          },
+        ],
+        execution: {
+          executorName: "workbench-root-goal",
+          executorVersion: 1,
+          workflowVersionId: "v2",
+        },
+      });
+    if (path === "/api/workbench/projects/project-a/chat") return Response.json(chat);
+    if (path === "/api/workbench/projects/project-a/chat?after=0")
+      return Response.json({ version: 1, messages: [] });
+    if (path === "/api/workbench/projects/project-a/activity")
+      return Response.json({ tasks: [], workflows: [] });
+    if (path === "/api/workbench/projects/project-a") return Response.json(project);
+    if (path === "/api/workbench/projects") return Response.json({ projects: [project] });
+    if (path === "/api/workbench/summary")
+      return Response.json({ teams: 1, projects: 1, tasks: 0 });
+    if (path === "/api/workbench/teams")
+      return Response.json({ teams: [{ id: "team-a", name: "研究团队" }] });
+    throw new Error(`Unexpected request ${path}`);
+  });
+  await using screen = await render(<ProductApp />);
+  // The chat-created draft links back to its task (story 12).
+  const draftLink = screen
+    .getByRole("listitem")
+    .filter({ hasText: "已建立任务草稿" })
+    .getByRole("link", { name: "查看任务" })
+    .element() as HTMLAnchorElement;
+  expect(draftLink.hash).toBe("#/projects/project-a/goals/root-task");
+  // The current preview card confirms through the root queue with the card's own version.
+  const composer = screen.getByRole("textbox", { name: "发给root" });
+  await expect.element(composer).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "确认启动" }));
+  await expect.poll(() => chatWrites).toHaveLength(1);
+  expect(chatWrites[0]).toMatchObject({
+    kind: "question",
+    roleId: "root",
+    text: "按这一版启动",
+    replyTo: previewCardId,
+  });
+  // Suggestions list per-task targets and sources; only the anchored item is confirmable.
+  const suggestions = page
+    .getByRole("list", { name: "项目群聊记录" })
+    .getByRole("list")
+    .filter({ hasText: "待核查" });
+  await expect.element(suggestions).toBeVisible();
+  // Only the anchored suggestion gets a confirm button.
+  expect(suggestions.getByRole("button", { name: "确认修改" }).elements()).toHaveLength(1);
+  await userEvent.click(screen.getByRole("button", { name: "确认修改" }));
+  await expect.poll(() => adjustmentWrites).toHaveLength(1);
+  expect(adjustmentWrites[0]!.path).toBe(
+    "/api/workbench/projects/project-a/goals/root-task/adjustments",
+  );
+  expect(adjustmentWrites[0]!.body).toMatchObject({
+    requestId: "suggestion-reply/0",
+    action: "redo",
+    stepId: "research",
+    attempt: 2,
+    nodeId: "leaf",
+    planVersionId: "v2",
+    text: "改用公开年报",
+  });
+  expect(chatWrites).toHaveLength(1);
+  window.history.replaceState({}, "", "/");
+  sessionStorage.clear();
+});
+
 it("reaches project scope from a task page through the shared router composer", async () => {
   window.history.replaceState({}, "", "/#/projects/project-a/goals/root-task");
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -1158,16 +1340,12 @@ it("offers an unsent draft from another scope instead of dropping it when the pa
   await expect.element(screen.getByText("任务乙的问题", { exact: true })).toBeVisible();
   const composer = screen.getByRole("textbox", { name: "发给根节点" });
   await expect.element(composer).toHaveValue("");
-  await expect
-    .element(screen.getByText(/有一条来自其他范围的未发送草稿/))
-    .toBeVisible();
+  await expect.element(screen.getByText(/有一条来自其他范围的未发送草稿/)).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "移到当前页面" }));
   await expect.element(composer).toHaveValue("A 的草稿");
   // The original scope keeps its copy until the user moves it; after moving it
   // the stale prompt is gone.
-  await expect
-    .element(screen.getByText(/有一条来自其他范围的未发送草稿/))
-    .not.toBeInTheDocument();
+  await expect.element(screen.getByText(/有一条来自其他范围的未发送草稿/)).not.toBeInTheDocument();
   window.history.replaceState({}, "", "/");
   sessionStorage.clear();
 });

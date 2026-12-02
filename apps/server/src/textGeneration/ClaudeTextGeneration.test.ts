@@ -151,7 +151,7 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
             prompt: "What did you find?",
             modelSelection: reviewGuideInput.modelSelection,
           });
-          expect(answer).toBe("The source was verified.");
+          expect(answer).toEqual({ answer: "The source was verified." });
         }),
     ),
   );

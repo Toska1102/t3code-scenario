@@ -127,27 +127,34 @@ const make = Effect.gen(function* () {
           yield* workflows.resume(runId);
           settled = yield* wait;
         }
-        if (settled.status === "waiting") {
+        let continues = 0;
+        while (settled.status === "waiting" && continues < 8) {
           const question = (yield* workflows.questions).find(
             (entry) => entry.runId === runId && entry.name.startsWith("goal-control/"),
           );
-          if (question && Schema.is(controlRequest)(question.request)) {
-            const changed = yield* execution.changed(taskId, question.request.data.reviewVersion);
-            if (changed) {
-              yield* workflows.answer(
-                runId,
-                question.name,
-                { choice: "continue" },
-                { label: intent.payload.ownerId },
-              );
-              settled = yield* workflows.waitFor(
-                runId,
-                (run) =>
-                  (run.status === "waiting" && run.detail !== question.name) ||
-                  run.status === "paused" ||
-                  run.endedAt !== null,
-              );
-            }
+          if (!question || !Schema.is(controlRequest)(question.request)) break;
+          const changed = yield* execution.changed(taskId, question.request.data.reviewVersion);
+          if (!changed) break;
+          const state = yield* execution.state(taskId).pipe(Effect.option);
+          const queuedCommand =
+            state._tag === "Some" &&
+            state.value.messages.some((message) => !message.handled && message.adjustment);
+          if (continues > 0 && !queuedCommand) break;
+          {
+            yield* workflows.answer(
+              runId,
+              question.name,
+              { choice: "continue" },
+              { label: intent.payload.ownerId },
+            );
+            settled = yield* workflows.waitFor(
+              runId,
+              (run) =>
+                (run.status === "waiting" && run.detail !== question.name) ||
+                run.status === "paused" ||
+                run.endedAt !== null,
+            );
+            continues += 1;
           }
         }
         if (settled.status === "cancelled")
