@@ -3,7 +3,7 @@ import { Component, useCallback, type ReactNode } from "react";
 
 import { ProjectBreadcrumb, ResourceMessage } from "../product-shell/ProductShell";
 import { useCopy } from "../i18n/LanguageProvider";
-import type { Translate } from "../i18n/runtime";
+import type { Translate } from "../i18n/copy";
 import { productClient } from "./productClient";
 import type { ProductIdentity, ProductMountContext, ProductMounts } from "./productMounts";
 import { routeHref, type ProductRoute } from "./productRoutes";

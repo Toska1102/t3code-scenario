@@ -1,43 +1,27 @@
-import type { Translate } from "./copy";
-export type { Translate } from "./copy";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts";
 import { readDesktopClientSettings, updateDesktopClientSettings } from "../clientSettings";
-import { readGTLocale, formatGTMessage } from "../../../web/src/i18n/clientCatalog";
 import {
   readBrowserLanguageSettings,
   subscribeBrowserClientSettingsWrites,
   writeBrowserClientLanguage,
 } from "../../../web/src/browserClientLanguage";
-import {
-  DEFAULT_LOCALE,
-  SUPPORTED_LOCALES,
-  resolveWebLocaleSelection,
-} from "../../../web/src/i18n/locales";
+import type { Translate } from "./copy";
 
-import { catalogs } from "./catalog";
-
-export { DEFAULT_LOCALE, SUPPORTED_LOCALES };
-
-export function translator(
-  locale: string,
-  upstream?: Readonly<Record<string, unknown>>,
-): Translate {
-  return (chinese, english, values) =>
-    formatGTMessage(
-      english,
-      locale,
-      values,
-      upstream,
-      locale === "zh" ? chinese : catalogs[locale]?.[english],
-    );
+interface LanguageSelection {
+  language: string;
+  locale: string;
+  t: Translate;
 }
 
-export async function loadTranslator(locale: string): Promise<Translate> {
-  const upstream =
-    locale === "zh" || locale === DEFAULT_LOCALE
-      ? undefined
-      : await readGTLocale(locale).catch(() => undefined);
-  return translator(locale, upstream);
+export interface LanguageOption {
+  value: string;
+  label: string;
+  lang?: string;
+}
+
+export interface WorkbenchLanguages {
+  options: (t: Translate) => readonly LanguageOption[];
+  load: (preference: string) => LanguageSelection | Promise<LanguageSelection>;
 }
 
 export async function readLanguage(): Promise<string> {
@@ -47,16 +31,16 @@ export async function readLanguage(): Promise<string> {
   return settings?.language ?? DEFAULT_CLIENT_SETTINGS.language;
 }
 
+export async function initialLanguage(languages: WorkbenchLanguages) {
+  return languages.load(await readLanguage().catch(() => DEFAULT_CLIENT_SETTINGS.language));
+}
+
 export async function saveLanguage(language: string): Promise<void> {
   if (window.desktopBridge) {
     await updateDesktopClientSettings({ language });
   } else {
     writeBrowserClientLanguage(language);
   }
-}
-
-export function resolveLanguage(language: string) {
-  return resolveWebLocaleSelection(language, navigator.languages).catalogLocale;
 }
 
 export function subscribeLanguage(onChange: () => void): () => void {

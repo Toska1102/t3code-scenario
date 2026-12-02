@@ -8,38 +8,32 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { nativeLanguageName, SYSTEM_LANGUAGE } from "../../../web/src/i18n/locales";
-
+import { nativeCopy, type Translate } from "./copy";
 import {
-  DEFAULT_LOCALE,
-  SUPPORTED_LOCALES,
-  loadTranslator,
   readLanguage,
-  resolveLanguage,
   saveLanguage,
   subscribeLanguage,
-  translator,
+  type initialLanguage,
+  type LanguageOption,
+  type WorkbenchLanguages,
 } from "./runtime";
 
-const pencilCopy = translator("zh");
 const LanguageContext = createContext<{
+  options: readonly LanguageOption[];
   language: string;
-  t: ReturnType<typeof translator>;
+  t: Translate;
   save: typeof saveLanguage;
 } | null>(null);
 
-export const useCopy = () => useContext(LanguageContext)?.t ?? pencilCopy;
-
-async function loadSelection(language: string) {
-  const locale = resolveLanguage(language);
-  return { language, locale, t: await loadTranslator(locale) };
-}
+export const useCopy = () => useContext(LanguageContext)?.t ?? nativeCopy;
 
 export function LanguageProvider({
   initial,
+  languages,
   children,
 }: {
-  initial: Awaited<ReturnType<typeof loadSelection>>;
+  initial: Awaited<ReturnType<typeof initialLanguage>>;
+  languages: WorkbenchLanguages;
   children: ReactNode;
 }) {
   const [{ language, locale, t }, setSelection] = useState(initial);
@@ -53,12 +47,12 @@ export function LanguageProvider({
     }
     const request = ++generation.current;
     void readLanguage()
-      .then(loadSelection)
+      .then((preference) => languages.load(preference))
       .then((selection) => {
         if (request === generation.current) setSelection(selection);
       })
       .catch(() => undefined);
-  }, []);
+  }, [languages]);
   useEffect(() => {
     const unsubscribe = subscribeLanguage(refresh);
     refresh();
@@ -75,6 +69,7 @@ export function LanguageProvider({
   return (
     <LanguageContext
       value={{
+        options: languages.options(t),
         language,
         t,
         async save(value) {
@@ -82,7 +77,7 @@ export function LanguageProvider({
           saving.current = true;
           try {
             await saveLanguage(value);
-            const selection = await loadSelection(value);
+            const selection = await languages.load(value);
             if (request === generation.current) setSelection(selection);
           } finally {
             saving.current = false;
@@ -105,7 +100,7 @@ export function LanguageSelect() {
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
   if (!preference) return null;
-  const { language, t, save } = preference;
+  const { options, language, t, save } = preference;
   async function change(value: string) {
     setSaving(true);
     setFailed(false);
@@ -124,14 +119,13 @@ export function LanguageSelect() {
         <select
           className="workbench-language-picker"
           aria-labelledby={labelId}
-          value={SUPPORTED_LOCALES.includes(language) ? language : SYSTEM_LANGUAGE}
+          value={language}
           disabled={saving}
           onChange={(event) => void change(event.currentTarget.value)}
         >
-          <option value={SYSTEM_LANGUAGE}>{t("系统默认", "System default")}</option>
-          {SUPPORTED_LOCALES.map((locale) => (
-            <option key={locale} value={locale} lang={locale}>
-              {nativeLanguageName(locale)}
+          {options.map(({ value, label, lang }) => (
+            <option key={value} value={value} lang={lang}>
+              {label}
             </option>
           ))}
         </select>
@@ -143,8 +137,4 @@ export function LanguageSelect() {
       )}
     </div>
   );
-}
-
-export async function initialLanguage() {
-  return loadSelection(await readLanguage().catch(() => DEFAULT_LOCALE));
 }

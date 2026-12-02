@@ -1,7 +1,8 @@
 import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { updateDesktopClientSettings } from "../clientSettings";
-import { loadTranslator, readLanguage, resolveLanguage, saveLanguage } from "./runtime";
+import { hostedLanguages } from "./hosted";
+import { readLanguage, saveLanguage } from "./runtime";
 
 const key = "t3code:client-settings:v1";
 
@@ -19,16 +20,16 @@ it.each([
   ["system", ["zh-Hant-TW", "fr-FR"], "fr"],
   ["system", ["zh-TW"], "en"],
 ] as const)(
-  "resolves %s through the upstream web locale list",
-  (preference, languages, expected) => {
+  "resolves hosted workbench preference %s through the upstream web locale list",
+  async (preference, languages, expected) => {
     vi.spyOn(navigator, "languages", "get").mockReturnValue(languages);
-    expect(resolveLanguage(preference)).toBe(expected);
+    expect((await hostedLanguages.load(preference)).locale).toBe(expected);
   },
 );
 
 it("reuses an upstream translation and keeps Pencil copy for Simplified Chinese", async () => {
-  const es = await loadTranslator("es");
-  const zh = await loadTranslator("zh");
+  const { t: es } = await hostedLanguages.load("es");
+  const { t: zh } = await hostedLanguages.load("zh");
   expect(es("下载", "Download")).toBe("Descargar");
   expect(zh("Agent 团队工作台 / 项目", "Agent Team Workbench / Projects")).toBe(
     "Agent 团队工作台 / 项目",
@@ -36,8 +37,8 @@ it("reuses an upstream translation and keeps Pencil copy for Simplified Chinese"
 });
 
 it("localizes workbench-specific copy without translating its interpolated value", async () => {
-  const fr = await loadTranslator("fr");
-  const zh = await loadTranslator("zh");
+  const { t: fr } = await hostedLanguages.load("fr");
+  const { t: zh } = await hostedLanguages.load("zh");
   const values = { time: "02:15 PM" };
   expect(fr("上次检查 {time}", "Last checked {time}", values)).toBe(
     "Dernière vérification : 02:15 PM",
