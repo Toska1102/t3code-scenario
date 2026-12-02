@@ -1,6 +1,7 @@
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import type { RoleMemorySourceEvent } from "../../teams/application/RoleMemoryLearning.ts";
 import type { OrgNode } from "../../teams/organization/Organization.ts";
 import type {
   ProjectChatTaskAnchor,
@@ -53,6 +54,7 @@ export interface RoleChatStore {
     revision: number;
     question?: RoleQuestion;
     feedback?: ProjectRoleFeedback;
+    learning?: RoleMemorySourceEvent;
   }) => Result<RoleChatReceipt>;
   readonly pending: Result<readonly string[]>;
   readonly question: (messageId: string) => Result<RoleQuestion | undefined>;
@@ -155,6 +157,23 @@ export function createProjectRoleChat(ports: {
               text: input.text,
               createdAt: DateTime.formatIso(yield* DateTime.now),
             },
+            ...(task?.taskTeamId === context.teamId && {
+              learning: {
+                source: {
+                  kind: "feedback",
+                  id,
+                  actor: actorId,
+                  projectId,
+                  taskId: input.task.taskId,
+                  ...(input.task.taskKind && { taskKind: input.task.taskKind }),
+                },
+                teamId: context.teamId,
+                nodeId: role.id,
+                roleName: role.name,
+                text: input.text,
+                ...(task.taskType && { taskType: task.taskType }),
+              },
+            }),
           }
         : {
             question: {

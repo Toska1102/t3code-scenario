@@ -1,5 +1,6 @@
 import {
   learnRoleMemory,
+  rankRoleMemory,
   reviseRoleMemory,
   type LearnedMemorySource,
   type MemoryOperation,
@@ -61,6 +62,19 @@ export function loadRoleMemory(repository: RoleMemoryRepository, key: RoleMemory
   return repository.readRoleMemory(key, (store) =>
     hasRole(store, key.nodeId) ? { current: store.loadCurrentRevision() ?? null } : null,
   );
+}
+
+export interface RankedRoleMemory {
+  readonly revision: number;
+  readonly entries: readonly { readonly id: string; readonly content: string }[];
+}
+
+export function selectRoleMemory(
+  current: RoleMemoryRevision | undefined,
+  taskType: string | undefined,
+): RankedRoleMemory | undefined {
+  if (!current) return undefined;
+  return { revision: current.revision, entries: rankRoleMemory(current, taskType) };
 }
 
 const learningRequestId = (id: string) => `learn/${id}`;

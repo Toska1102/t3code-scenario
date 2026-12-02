@@ -93,7 +93,7 @@ export function openProjectRoleChatStore(
     receipt: (projectId, requestId) => io(() => receipt(projectId, requestId)),
     accept: (entry) =>
       transaction(() => {
-        const { message, question, feedback, receipt: saved } = entry;
+        const { message, question, feedback, learning: event, receipt: saved } = entry;
         const { projectId } = message;
         const previous = receipt(projectId, saved.input.requestId);
         if (previous) return previous;
@@ -123,23 +123,7 @@ export function openProjectRoleChatStore(
           feedback ? JSON.stringify(feedback) : null,
         );
         chat.append(message, feedback?.createdAt);
-        if (feedback && feedback.taskTeamId === feedback.teamId) {
-          learning.enqueue({
-            source: {
-              kind: "feedback",
-              id: feedback.id,
-              actor: feedback.actorId,
-              projectId: feedback.projectId,
-              taskId: feedback.task.taskId,
-              ...(feedback.task.taskKind && { taskKind: feedback.task.taskKind }),
-            },
-            teamId: feedback.teamId,
-            nodeId: feedback.roleId,
-            roleName: message.roleName,
-            text: feedback.text,
-            ...(feedback.taskType && { taskType: feedback.taskType }),
-          });
-        }
+        if (event) learning.enqueue(event);
         return saved;
       }),
     pending: io(() => (pending.all() as { message_id: string }[]).map((row) => row.message_id)),

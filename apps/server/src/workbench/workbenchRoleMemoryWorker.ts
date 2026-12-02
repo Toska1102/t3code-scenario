@@ -5,6 +5,8 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { openOrganizationRepository } from "../../../../packages/workbench-adapters/src/sqlite/organizationRepository.ts";
 import { openRoleMemoryLearningStore } from "../../../../packages/workbench-adapters/src/sqlite/roleMemoryLearningStore.ts";
+import { assembleContext } from "../../../../packages/workbench-core/src/tasks/application/ContextBudget.ts";
+import { outputRanges } from "../../../../packages/workbench-core/src/tasks/application/DeliveryContext.ts";
 import {
   applyLearnedMemory,
   loadLearningBase,
@@ -33,22 +35,35 @@ const turnJson = Schema.fromJsonString(AgentTurn);
 const encodeTurn = Schema.encodeSync(turnJson);
 const decodeTurn = Schema.decodeUnknownSync(turnJson);
 const outputSchema = jsonSchemaOf(RoleMemoryOutput, true);
-const inputLimit =
-  PROVIDER_SEND_TURN_MAX_INPUT_CHARS - `\n\n${outputInstructions(outputSchema)}`.length;
-const fits = (text: string) =>
-  text.length <= inputLimit &&
-  projectComposerContextForProvider({ text, records: [] }).length <= inputLimit;
+const reservedChars = `\n\n${outputInstructions(outputSchema)}`.length;
 
 function learningPrompt(
   instructions: string,
   text: string,
   entries: readonly { id: string; content: string }[],
 ) {
-  let prompt = `${instructions}\n\nRecorded source:\n${JSON.stringify(text)}`;
-  if (!fits(prompt)) return null;
+  const source = (body: string) => `${instructions}\n\nRecorded source:\n${JSON.stringify(body)}`;
+  const remaining = (text: string) =>
+    assembleContext({
+      sections: [{ source: "role_memory_learning", text }],
+      omitted: [],
+      limit: PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+      reservedChars,
+      expand: (text) => projectComposerContextForProvider({ text, records: [] }),
+    }).budget.remainingChars;
+  let prompt = source(text);
+  if (remaining(prompt) < 0) {
+    // A JSON-escaped UTF-16 code unit can take up to six characters.
+    const maxChars = Math.floor(remaining(source("")) / 6);
+    if (maxChars <= 0) return null;
+    const range = outputRanges(text, maxChars).next().value;
+    if (!range) return null;
+    prompt = source(text.slice(range.start, range.end));
+    if (remaining(prompt) < 0) return null;
+  }
   for (const entry of entries) {
     const extended = `${prompt}\nExisting role memory entry: ${JSON.stringify(entry)}`;
-    if (fits(extended)) prompt = extended;
+    if (remaining(extended) >= 0) prompt = extended;
   }
   return prompt;
 }

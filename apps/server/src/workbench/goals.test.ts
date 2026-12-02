@@ -227,6 +227,7 @@ const withServer = <Value>(
     memoryOutput?: (prompt: string) => unknown;
     onMemoryResult?: (prompt: string) => Effect.Effect<void>;
     taskPrompts?: { stage: string; prompt: string }[];
+    goalOutput?: (stage: string, prompt: string) => unknown;
     beforeRoleResult?: Effect.Effect<void>;
     failRoleAnswer?: boolean;
     roleStarts?: Map<string, { model: string | undefined; prompt: string }>;
@@ -251,6 +252,7 @@ const withServer = <Value>(
   let reviewerToken: string;
   const requests = options.agentRequests ?? new Map<string, string>();
   const memoryPrompts = new Map<string, string>();
+  const goalOutputs = new Map<string, unknown>();
   let beforeActivityRead: (() => void) | undefined;
   const agents = Layer.succeed(
     WorkflowAgents,
@@ -259,6 +261,8 @@ const withServer = <Value>(
         Effect.sync(() => {
           if (input.origin.step === "role-memory") memoryPrompts.set(input.key, input.prompt);
           else calls.push(input.origin.step);
+          if (options.goalOutput)
+            goalOutputs.set(input.key, options.goalOutput(input.origin.step, input.prompt));
           options.taskPrompts?.push({ stage: input.origin.step, prompt: input.prompt });
           if (input.origin.step === "role-question") {
             options.roleStarts?.set(input.key, { model: input.model?.model, prompt: input.prompt });
@@ -308,7 +312,8 @@ const withServer = <Value>(
                   detail: "",
                   reply: "",
                   output:
-                    requests.get(turn.turnId) === "plan"
+                    goalOutputs.get(turn.turnId) ??
+                    (requests.get(turn.turnId) === "plan"
                       ? options.question && calls.filter((stage) => stage === "plan").length === 1
                         ? { message: "Which region?", needsInput: true, steps: [] }
                         : {
@@ -349,7 +354,7 @@ const withServer = <Value>(
                             ? "Please review the current output."
                             : requests.get(turn.turnId) === "proactive-blocker"
                               ? "The research branch is blocked. Reconnect its provider to retry."
-                              : "Formal team report",
+                              : "Formal team report"),
                 });
       },
       interrupt: () => Effect.succeed("ended" as const),
@@ -671,12 +676,13 @@ const signIn = async (handler: (request: Request) => Promise<Response>, token = 
 async function advanceLeafAttempt(
   store: ReturnType<typeof GoalStore.openGoalStore>,
   taskId: string,
+  stepId = "leaf",
 ) {
   await expect
     .poll(() => {
       try {
         store.mutate(taskId, (goal) => {
-          goal.steps[0]!.attempt = 2;
+          goal.steps.find((step) => step.id === stepId)!.attempt = 2;
         });
         return true;
       } catch (error) {
@@ -978,7 +984,7 @@ it.effect("retries recorded feedback once and honors withdrawal and manual saves
           requestId: "memory-feedback",
           roleId: "leaf",
           task: { taskId },
-          text: "For Cedar, cite the original report before citing a summary.",
+          text: `For Cedar, cite the original report before citing a summary.\n${"\\".repeat(80_000)}\nEnd of the recorded feedback.`,
         };
         const submit = () => send(handler, "POST", chatPath, admin, feedback);
         const accepted = yield* Effect.promise(async () => {
@@ -1049,6 +1055,9 @@ it.effect("retries recorded feedback once and honors withdrawal and manual saves
       roleChat: true,
       memoryOutput: (prompt) => {
         if (!prompt.includes("cite the original report")) return { kind: "skip" };
+        expect(prompt).toContain("Recorded source:");
+        expect(prompt).not.toContain("End of the recorded feedback.");
+        expect(prompt.length).toBeLessThan(PROVIDER_SEND_TURN_MAX_INPUT_CHARS);
         extractionAttempts++;
         return extractionAttempts === 1
           ? null
@@ -1186,6 +1195,115 @@ it.effect(
           prompt.includes("latest edition")
             ? { kind: "add", content: "Check the edition of a primary source before quoting it." }
             : { kind: "skip" },
+      },
+    );
+  },
+);
+
+it.effect(
+  "reads memory sent before an evidence continuation on the exact historical attempt",
+  () => {
+    const guidance = `Keep the research scope explicit. ${"x".repeat(110_000)}`;
+    const evidence = `Published meter readings. ${"a".repeat(2_000)}`;
+    const taskPrompts: { stage: string; prompt: string }[] = [];
+    return withServer(
+      (handler, _calls, awaitGoal, persisted) =>
+        Effect.gen(function* () {
+          const admin = yield* Effect.promise(() => signIn(handler));
+          const taskId = yield* Effect.promise(async () => {
+            const saved = await send(handler, "PUT", roleMemoryPath("team-1", "leaf"), admin, {
+              requestId: "continuation-memory",
+              expectedRevision: 0,
+              content: guidance,
+            });
+            expect(saved.status).toBe(200);
+            const response = await send(handler, "POST", path, admin, {
+              requestId: "continuation-goal",
+              goal: "Report the measured usage",
+            });
+            expect(response.status).toBe(200);
+            return ((await response.json()) as { taskId: string }).taskId;
+          });
+          yield* awaitGoal(taskId);
+          yield* Effect.promise(async () => {
+            const task = decodeGoal(
+              await (await send(handler, "GET", `${path}/${taskId}`, admin)).json(),
+            );
+            expect(task.status).toBe("completed");
+            const leaf = taskPrompts.filter(({ stage }) => stage === "leaf");
+            expect(leaf).toHaveLength(2);
+            expect(leaf[0]?.prompt).toContain(guidance);
+            expect(leaf[1]?.prompt).toContain("Authorized excerpts:");
+            expect(leaf[1]?.prompt).not.toContain(guidance);
+            const activityPath = `${path}/${taskId}/steps/leaf/activity`;
+            const current = await send(handler, "GET", activityPath, admin);
+            expect(current.status).toBe(200);
+            expect(await current.json()).toMatchObject({
+              attempt: 1,
+              roleMemory: { revision: 1, entryIds: ["manual/1"] },
+            });
+            await advanceLeafAttempt(persisted(), taskId, "leaf");
+            const newer = await send(handler, "GET", `${activityPath}?expectedAttempt=2`, admin);
+            expect(newer.status).toBe(200);
+            expect(await newer.json()).not.toHaveProperty("roleMemory");
+            const historical = await send(
+              handler,
+              "GET",
+              `${activityPath}?expectedAttempt=2&historicalAttempt=1`,
+              admin,
+            );
+            expect(historical.status).toBe(200);
+            expect(await historical.json()).toMatchObject({
+              attempt: 1,
+              roleMemory: { revision: 1, entryIds: ["manual/1"] },
+            });
+          });
+        }),
+      {
+        roleChat: true,
+        taskPrompts,
+        goalOutput: (stage, prompt) => {
+          if (stage === "plan") {
+            return {
+              message: "Delegate",
+              needsInput: false,
+              steps: ["source", "leaf"].map((id) => ({
+                id,
+                nodeId: "leaf",
+                input: "Research",
+                dependsOn: id === "leaf" ? ["source"] : [],
+                expectedOutput: "Evidence",
+                taskType: "research",
+              })),
+            };
+          }
+          if (stage === "source") {
+            return {
+              needsInput: false,
+              text: evidence,
+              handoff: {
+                conclusions: ["Published figures are available"],
+                measurements: [],
+                unresolved: [],
+                evidence: [
+                  { kind: "own-output", stance: "supports", quote: "Published meter readings." },
+                ],
+              },
+            };
+          }
+          if (stage === "leaf" && !prompt.includes("Authorized excerpts:")) {
+            const upstream = JSON.parse(prompt.split("Upstream outputs: ")[1]!.split("\n")[0]!);
+            return {
+              needsInput: false,
+              text: "Read the measurements in full",
+              evidenceRequests: Array.from({ length: 4 }, (_, start) => ({
+                reference: upstream[0].handoff.evidence[0].reference,
+                range: { start, end: start + 2_000 },
+              })),
+            };
+          }
+          return undefined;
+        },
       },
     );
   },

@@ -1,7 +1,6 @@
 export const deliveryContextVersion = 1;
 
-export function* outputRanges(text: string) {
-  const batchChars = 24_000;
+export function* outputRanges(text: string, batchChars = 24_000) {
   let start = 0;
   while (start < text.length) {
     let end = Math.min(start + batchChars, text.length);

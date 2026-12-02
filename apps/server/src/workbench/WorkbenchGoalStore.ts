@@ -32,6 +32,7 @@ import { ServerConfig } from "../config.ts";
 import type { AgentModel, AgentTurn } from "../workflows/WorkflowAgents.ts";
 import type { WorkbenchReviewRecord } from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore.ts";
 import type { WorkbenchContextReceipt } from "../../../../packages/workbench-core/src/tasks/application/ContextBudget.ts";
+import type { RoleMemorySourceEvent } from "../../../../packages/workbench-core/src/teams/application/RoleMemoryLearning.ts";
 
 export class GoalError extends Schema.TaggedError<GoalError>()("GoalError", {
   status: Schema.Number,
@@ -504,12 +505,22 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
           SET receipt = json_set(receipt, '$.usage', json(?)) WHERE task_id = ? AND activity_key = ? AND attempt = ?`)
         .run(JSON.stringify(usage), taskId, key, attempt);
     },
-    contextReceipt(taskId: string, key: string, attempt: number) {
-      const row = database
-        .prepare(`SELECT receipt FROM workbench_goal_context_receipts
-        WHERE task_id = ? AND activity_key = ? AND attempt = ?`)
-        .get(taskId, key, attempt) as { receipt: string } | undefined;
-      return row && (JSON.parse(row.receipt) as WorkbenchContextReceipt);
+    leafRoleMemory(taskId: string, stepId: string, attempt: number) {
+      const prefix = `leaf/${stepId}/${attempt}/`;
+      const rows = database
+        .prepare(`SELECT json_extract(receipt, '$.roleMemory') AS memory
+          FROM workbench_goal_context_receipts
+          WHERE task_id = ? AND activity_key >= ? AND activity_key < ?
+            AND memory IS NOT NULL ORDER BY rowid`)
+        .all(taskId, prefix, `${prefix.slice(0, -1)}0`) as { memory: string }[];
+      if (!rows.length) return undefined;
+      const receipts = rows.map(
+        ({ memory }) => JSON.parse(memory) as NonNullable<WorkbenchContextReceipt["roleMemory"]>,
+      );
+      return {
+        revision: receipts[0]!.revision,
+        entryIds: [...new Set(receipts.flatMap(({ entryIds }) => entryIds))],
+      };
     },
     contextReceipts(taskId: string) {
       get(taskId);
@@ -569,11 +580,11 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
         return true;
       });
     },
-    complete(taskId: string, validate: (state: GoalState) => void) {
+    complete(taskId: string, prepare: (state: GoalState) => readonly RoleMemorySourceEvent[]) {
       return transaction(() => {
         const state = get(taskId);
         if (state.status === "cancelled" || state.result || !state.pendingResult) return [];
-        validate(state);
+        const events = prepare(state);
         const previous = { ...state };
         const { text, actorId } = state.pendingResult;
         const proposed = { id: `goal-result-${taskId}`, text };
@@ -594,32 +605,9 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
         recordGoalMessage(state, { id: result.id, role: "assistant", text: result.text, actorId });
         chat.recordGoalChange(previous, state);
         write(state);
-        const context = state.executionContext!;
-        return state.steps.map((step) => {
-          const id = `goal-retrospective/${taskId}/${step.id}/${step.attempt}`;
-          learning.enqueue({
-            source: {
-              kind: "retrospective",
-              id,
-              actor: step.nodeId,
-              projectId: state.projectId,
-              taskId,
-              stepId: step.id,
-              attempt: step.attempt,
-            },
-            teamId: context.teamId,
-            nodeId: step.nodeId,
-            roleName: context.organization.nodes.find((node) => node.id === step.nodeId)!.name,
-            text: JSON.stringify({
-              taskType: step.taskType,
-              attempt: step.attempt,
-              expectedOutput: step.expectedOutput,
-              outcome: step.handoff ?? step.output,
-              reviewFeedback: state.rework?.[step.id]?.review.reason,
-            }),
-            taskType: step.taskType,
-          });
-          return id;
+        return events.map((event) => {
+          learning.enqueue(event);
+          return event.source.id;
         });
       });
     },

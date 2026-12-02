@@ -150,14 +150,10 @@ const make = Effect.gen(function* () {
             : undefined;
         const latest = yield* readStep(projectId, taskId, stepId, pinned.step.attempt);
         if (latest.binding !== pinned.binding) return yield* stepChanged();
-        const roleMemory =
-          savedActivity &&
-          (yield* Effect.try({
-            try: () =>
-              store.contextReceipt(taskId, savedActivity.key, savedActivity.activity.attempt)
-                ?.roleMemory,
-            catch: unavailable,
-          }));
+        const roleMemory = yield* Effect.try({
+          try: () => store.leafRoleMemory(taskId, stepId, historicalAttempt ?? pinned.step.attempt),
+          catch: unavailable,
+        });
         const details = (
           input: Parameters<typeof attemptEvidence>[0],
         ): WorkbenchGoalStepActivity => ({

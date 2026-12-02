@@ -1,4 +1,4 @@
-import { rankRoleMemory, type RoleMemoryRevision } from "../../teams/domain/RoleMemory.ts";
+import type { RankedRoleMemory } from "../../teams/application/RoleMemory.ts";
 
 interface ContextSection {
   readonly source: string;
@@ -90,11 +90,10 @@ export function assembleContext(input: {
 
 export function includeRoleMemory(
   base: ReturnType<typeof assembleContext>,
-  current: RoleMemoryRevision | undefined,
-  taskType: string | undefined,
+  memory: RankedRoleMemory | undefined,
   expand: (text: string) => string,
 ) {
-  if (!current?.content) return { ...base, roleMemory: undefined };
+  if (!memory?.entries.length) return { ...base, roleMemory: undefined };
   const heading =
     "Reusable role guidance (apply where consistent with task instructions, decisions, and evidence):";
   const source = "role_memory";
@@ -102,7 +101,7 @@ export function includeRoleMemory(
   const entryIds: string[] = [];
   let guidance = "";
   let context = base;
-  for (const entry of rankRoleMemory(current, taskType)) {
+  for (const entry of memory.entries) {
     const addition = `\n${entry.content}`;
     const next = guidance ? guidance + addition : heading + addition;
     if (next.length + 1 <= base.budget.limitChars - base.budget.assembledChars) {
@@ -129,6 +128,6 @@ export function includeRoleMemory(
     ...context,
     sources: entryIds.length ? [...base.sources, { source, chars: guidance.length }] : base.sources,
     omitted,
-    roleMemory: entryIds.length ? { revision: current.revision, entryIds } : undefined,
+    roleMemory: entryIds.length ? { revision: memory.revision, entryIds } : undefined,
   };
 }

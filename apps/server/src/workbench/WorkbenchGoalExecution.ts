@@ -37,6 +37,8 @@ import {
 } from "../../../../packages/workbench-core/src/tasks/application/DeliveryContext.ts";
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import { selectRoleMemory } from "../../../../packages/workbench-core/src/teams/application/RoleMemory.ts";
+import type { RoleMemorySourceEvent } from "../../../../packages/workbench-core/src/teams/application/RoleMemoryLearning.ts";
 import {
   validateOrganization,
   type OrgNode,
@@ -524,8 +526,7 @@ const make = Effect.gen(function* () {
             activity = { ...activity, memoryRevision: memory?.revision ?? 0 };
           return includeRoleMemory(
             baseContext,
-            memory,
-            task.steps.find((item) => item.id === step?.id)?.taskType,
+            selectRoleMemory(memory, task.steps.find((item) => item.id === step?.id)?.taskType),
             (text) => projectComposerContextForProvider({ text, records: [] }),
           );
         }));
@@ -744,8 +745,9 @@ const make = Effect.gen(function* () {
       const recorded = yield* io(() =>
         store.complete(taskId, (state) => {
           store.verifyPlan(state);
-          const nodes = state.executionContext?.organization.nodes;
-          if (!nodes) throw invalid("The organization pinned for delivery is missing.");
+          const context = state.executionContext;
+          if (!context) throw invalid("The organization pinned for delivery is missing.");
+          const { nodes } = context.organization;
           const policy = goalReviewGates(state.steps, nodes, state.reviewRequirements);
           if (typeof policy === "string") throw invalid(policy);
           const reviewed = review.get(taskId);
@@ -762,6 +764,28 @@ const make = Effect.gen(function* () {
               "The saved conclusion needs current subtask outputs and approvals before it can be delivered.",
             );
           }
+          return state.steps.map((step): RoleMemorySourceEvent => ({
+            source: {
+              kind: "retrospective",
+              id: `goal-retrospective/${taskId}/${step.id}/${step.attempt}`,
+              actor: step.nodeId,
+              projectId: state.projectId,
+              taskId,
+              stepId: step.id,
+              attempt: step.attempt,
+            },
+            teamId: context.teamId,
+            nodeId: step.nodeId,
+            roleName: nodes.find((node) => node.id === step.nodeId)!.name,
+            text: JSON.stringify({
+              taskType: step.taskType,
+              attempt: step.attempt,
+              expectedOutput: step.expectedOutput,
+              outcome: step.handoff ?? step.output,
+              reviewFeedback: state.rework?.[step.id]?.review.reason,
+            }),
+            taskType: step.taskType,
+          }));
         }),
       );
       yield* PubSub.publishAll(roleMemoryEvents, recorded);
