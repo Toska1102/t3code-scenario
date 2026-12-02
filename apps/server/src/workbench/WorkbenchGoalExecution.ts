@@ -384,6 +384,12 @@ const make = Effect.gen(function* () {
         action(state);
       }),
     );
+  const resetUnregisteredPlan = (state: GoalState) => {
+    if (state.status !== "completed" && !state.pendingResult && !review.get(state.taskId)) {
+      state.planSaved = false;
+      delete state.executionContext;
+    }
+  };
   const fileFailure = (cause: WorkbenchFilesError) =>
     new GoalError({
       status:
@@ -1037,6 +1043,7 @@ const make = Effect.gen(function* () {
   const execute = Effect.fn("WorkbenchGoals.execute")(function* (
     { taskId, key }: typeof WorkbenchGoalRunPayload.Type,
     { call, publish }: ReturnType<typeof goalTurns>,
+    initialTask: GoalState,
   ) {
     const run = yield* RunContext;
     const saveDelivery = Effect.fnUntraced(function* () {
@@ -1047,7 +1054,7 @@ const make = Effect.gen(function* () {
       const root = organization?.nodes.find((node) => node.id === organization.rootNodeId);
       yield* publish(pending, root, { kind: "blocked", eventId, text: pending.message });
     });
-    let task = yield* io(() => store.get(taskId));
+    let task = initialTask;
     if (task.status === "completed" && !pendingFollowup(task, key)) return;
     if (task.pendingResult && !task.messages.some((message) => !message.handled)) {
       yield* saveDelivery();
@@ -1997,6 +2004,11 @@ const make = Effect.gen(function* () {
           return;
         }
         if (state.execution) state.execution = { ...state.execution, runId };
+        const blocker = state.goalBlocker;
+        if (blocker?.runId === runId && blocker.notice) {
+          store.recordGoalNotice(state, blocker.notice);
+          delete blocker.notice;
+        }
         state.status = "cancelled";
         state.message = cancelled().message;
         delete state.retryDelivery;
@@ -2510,61 +2522,63 @@ const make = Effect.gen(function* () {
         });
       }
       const turns = goalTurns(taskId, cycle, run);
-      yield* execute(payload, turns).pipe(
-        Effect.catch((error) =>
-          Effect.gen(function* () {
-            if ((yield* run.store.run(run.runId))?.status === "cancelled") return;
-            const task = yield* io(() => store.get(taskId));
-            const blocker =
-              !task.pendingResult &&
-              task.status !== "completed" &&
-              goalBlockerNotice(task, { ...task, status: "failed", message: error.message });
-            const organization =
-              blocker && error.code !== "workspace_unavailable"
-                ? (
-                    task.executionContext ??
-                    (yield* io(() => store.context(task.projectId)).pipe(
-                      Effect.catch(() => Effect.undefined),
-                    ))
-                  )?.organization
-                : undefined;
-            const root = organization?.nodes.find((node) => node.id === organization.rootNodeId);
-            const reply =
-              blocker && root ? yield* turns.composeNotice(task, root, blocker) : undefined;
-            if ((yield* run.store.run(run.runId))?.status === "cancelled") return;
-            const needsPlan = yield* io(() => !review.get(taskId));
-            yield* change(taskId, (state) => {
-              if (
-                state.status === "cancelled" ||
-                (state.status === "completed" && !pendingFollowup(state, key))
-              )
-                return;
-              const previous = { ...state };
-              state.status =
-                state.status === "completed"
-                  ? "completed"
-                  : state.pendingResult
-                    ? "pending_delivery"
-                    : "failed";
-              state.message = error.message;
-              const notice = goalBlockerNotice(previous, state);
-              if (
-                notice &&
-                blocker &&
-                reply !== undefined &&
-                goalKey(notice.eventId) === goalKey(blocker.eventId)
-              ) {
-                // The status projection uses this same notice ID when no root reply was written.
-                store.recordGoalNotice(state, { ...notice, text: reply, actor: root });
-              }
-              if (needsPlan && state.status !== "completed" && !state.pendingResult) {
-                state.planSaved = false;
-                delete state.executionContext;
-              }
-            });
-          }),
-        ),
-      );
+      const current = yield* io(() => store.get(taskId));
+      // The snapshot can commit before advance's workflow checkpoint does.
+      const failed =
+        current.goalBlocker?.runId === run.runId && current.goalBlocker.cycle === cycle
+          ? current
+          : yield* execute(payload, turns, current).pipe(
+              Effect.as(undefined),
+              Effect.catch(
+                Effect.fnUntraced(function* (error) {
+                  if ((yield* run.store.run(run.runId))?.status === "cancelled") return;
+                  return yield* change(taskId, (state) => {
+                    if (state.status === "completed" && !pendingFollowup(state, key)) return;
+                    const previous = { ...state };
+                    state.status =
+                      state.status === "completed"
+                        ? "completed"
+                        : state.pendingResult
+                          ? "pending_delivery"
+                          : "failed";
+                    state.message = error.message;
+                    const notice = goalBlockerNotice(previous, state);
+                    if (notice) {
+                      state.goalBlocker = {
+                        runId: run.runId,
+                        cycle,
+                        ...(error.code !== "workspace_unavailable" && { notice }),
+                      };
+                    }
+                    if (!state.goalBlocker?.notice) resetUnregisteredPlan(state);
+                  });
+                }),
+              ),
+            );
+      if (failed?.goalBlocker?.notice) {
+        const { notice } = failed.goalBlocker;
+        const context =
+          failed.executionContext ??
+          (yield* io(() => store.context(failed.projectId)).pipe(
+            Effect.catch(() => Effect.undefined),
+          ));
+        const root = context?.organization.nodes.find(
+          (node) => node.id === context.organization.rootNodeId,
+        );
+        const reply = root && (yield* turns.composeNotice(failed, root, notice));
+        if ((yield* run.store.run(run.runId))?.status !== "cancelled") {
+          yield* change(taskId, (state) => {
+            const blocker = state.goalBlocker;
+            if (!blocker?.notice || blocker.runId !== run.runId || blocker.cycle !== cycle) return;
+            store.recordGoalNotice(
+              state,
+              reply === undefined ? notice : { ...notice, text: reply, actor: root },
+            );
+            delete blocker.notice;
+            resetUnregisteredPlan(state);
+          });
+        }
+      }
       const runCancelled = (yield* run.store.run(run.runId))?.status === "cancelled";
       return yield* io(() => {
         const task = store.get(taskId);

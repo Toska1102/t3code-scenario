@@ -26,6 +26,7 @@ import { createWorkbenchReviewSqliteStore } from "../../../../packages/workbench
 import { locateGoalBlocks } from "../../../../packages/workbench-core/src/tasks/domain/GoalEvidence.ts";
 import { createGoalReviews } from "../../../../packages/workbench-core/src/tasks/application/GoalReviews.ts";
 import { createProjectChat } from "../../../../packages/workbench-core/src/projects/application/ProjectChat.ts";
+import type { goalBlockerNotice } from "../../../../packages/workbench-core/src/projects/domain/ProjectChat.ts";
 import { layerSchema } from "../../../../packages/workbench-adapters/src/sqlite/schema.ts";
 import {
   isWorkbenchHidden,
@@ -117,6 +118,11 @@ export interface GoalState extends Omit<Mutable<WorkbenchGoalSnapshot>, "steps">
   runIds?: Record<string, string>;
   runIntents?: Record<string, typeof WorkbenchGoalRunPayload.Type>;
   adjustmentRunKey?: string;
+  goalBlocker?: {
+    readonly runId: string;
+    readonly cycle: number;
+    notice?: NonNullable<ReturnType<typeof goalBlockerNotice>>;
+  };
   messages: Array<{
     requestId: string;
     text: string;
@@ -525,7 +531,7 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
         const state = get(taskId);
         const previous = { ...state };
         change(state);
-        chat.recordGoalChange(previous, state);
+        chat.recordGoalChange(previous, state, !state.goalBlocker?.notice);
         return write(state);
       });
     },
@@ -541,6 +547,7 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
                AND (json_extract(snapshot, '$.status') NOT IN ('completed', 'failed', 'waiting_input')
                  OR (json_extract(snapshot, '$.status') IN ('failed', 'waiting_input')
                      AND r.version > COALESCE(json_extract(snapshot, '$.reviewVersion'), 0))
+                 OR json_type(snapshot, '$.goalBlocker.notice') IS NOT NULL
                  OR EXISTS (SELECT 1 FROM json_each(json_extract(snapshot, '$.messages'))
                             WHERE json_extract(value, '$.handled') = 0))`,
           )

@@ -2050,7 +2050,7 @@ it.effect("pins an immutable business plan and a real versioned T3 executor run"
   }),
 );
 
-it.effect.each(["starting", "plan", "leaves"] as const)(
+it.effect.each(["starting", "plan", "leaves", "blocker"] as const)(
   "cancels native turns during %s and keeps the task terminal after restart",
   (stage) =>
     Effect.gen(function* () {
@@ -2067,7 +2067,7 @@ it.effect.each(["starting", "plan", "leaves"] as const)(
         Effect.succeed({
           message: "Plan",
           needsInput: false,
-          steps: [plannedStep("draft"), plannedStep("research")],
+          steps: stage === "blocker" ? [] : [plannedStep("draft"), plannedStep("research")],
         }),
       );
       const service = WorkflowAgents.of({
@@ -2084,12 +2084,15 @@ it.effect.each(["starting", "plan", "leaves"] as const)(
             return Deferred.await(stoppedAtStart).pipe(
               Effect.as({ ending: "stopped", detail: "Cancelled", reply: "" } as const),
             );
-          if (stage === "leaves" && turn.threadId === "thread-plan")
+          if (
+            (stage === "leaves" && turn.threadId === "thread-plan") ||
+            (stage === "blocker" && agents.calls[0]?.key === turn.turnId)
+          )
             return agents.service.result(turn);
           return Effect.gen(function* () {
             const stopped = yield* Deferred.make<void>();
             blocked.set(turn.turnId, stopped);
-            if (blocked.size === (stage === "plan" ? 1 : 2)) {
+            if (blocked.size === (stage === "leaves" ? 2 : 1)) {
               yield* Deferred.succeed(ready, agents.calls[0]!.origin.runId);
             }
             yield* Deferred.await(stopped);
@@ -2115,6 +2118,8 @@ it.effect.each(["starting", "plan", "leaves"] as const)(
           const workflows = yield* Workflows.Workflows;
           const { taskId } = yield* goals.submit("project-1", "admin", submit);
           const runId = yield* Deferred.await(ready);
+          const beforeCancel = yield* goals.get("project-1", taskId);
+          if (stage === "blocker") expect(beforeCancel.status).toBe("failed");
           expect(yield* goals.cancelWaiting("project-1", taskId)).toBe(false);
           if (stage === "starting") {
             const cancelling = yield* Effect.forkChild(workflows.cancel(runId));
@@ -2144,6 +2149,15 @@ it.effect.each(["starting", "plan", "leaves"] as const)(
                   ]
                 : [],
           });
+          if (stage === "blocker") {
+            const notices = db
+              .prepare(`SELECT snapshot FROM workbench_project_chat_messages
+              WHERE json_extract(snapshot, '$.taskId') = ? AND json_extract(snapshot, '$.kind') = 'blocked'`)
+              .all(taskId);
+            expect(notices.map(({ snapshot }) => JSON.parse(String(snapshot)))).toEqual([
+              expect.objectContaining({ actorId: "workbench", text: beforeCancel.message }),
+            ]);
+          }
           return { taskId, runId, calls: agents.calls.length };
         }).pipe(
           Effect.ensuring(
