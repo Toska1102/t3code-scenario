@@ -15,7 +15,9 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import {
   ORGANIZATION_ROUTE,
+  ROLE_PROMPT_ROUTE,
   SaveOrganizationRequest,
+  SaveRolePromptRequest,
 } from "@t3tools/contracts/workbenchOrganization";
 import { layerAuthenticatedAdmin, WorkbenchAdminScopes } from "./auth.ts";
 import * as ServerHttp from "../http.ts";
@@ -79,12 +81,12 @@ const people = Effect.gen(function* () {
   return json({ people: [...ids].map((id) => ({ id, name: id === reviewerId ? "我" : id })) });
 }).pipe(Effect.catchTags({ OrganizationRequestError: respond }));
 
-const put = Effect.gen(function* () {
-  const { subject } = yield* WorkbenchActor.WorkbenchActor;
-  const { teamId } = yield* HttpRouter.params;
-  const request = yield* HttpServerRequest.HttpServerRequest;
-  const input = yield* request.json.pipe(
-    Effect.flatMap(Schema.decodeUnknownEffect(SaveOrganizationRequest)),
+function decodeBody<Value, DecodeError>(
+  request: HttpServerRequest.HttpServerRequest,
+  decode: (value: unknown) => Effect.Effect<Value, DecodeError>,
+) {
+  return request.json.pipe(
+    Effect.flatMap(decode),
     Effect.mapError(
       () =>
         new OrganizationService.OrganizationRequestError({
@@ -93,9 +95,75 @@ const put = Effect.gen(function* () {
         }),
     ),
   );
+}
+
+const put = Effect.gen(function* () {
+  const { subject } = yield* WorkbenchActor.WorkbenchActor;
+  const { teamId } = yield* HttpRouter.params;
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  const input = yield* decodeBody(request, Schema.decodeUnknownEffect(SaveOrganizationRequest));
   const service = yield* OrganizationService.OrganizationService;
   return json(yield* service.save({ ...input, teamId: teamId! }, subject));
 }).pipe(Effect.catchTags({ OrganizationRequestError: respond }));
+
+const putPrompt = Effect.gen(function* () {
+  const { subject } = yield* WorkbenchActor.WorkbenchActor;
+  const { teamId, nodeId } = yield* HttpRouter.params;
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  const input = yield* decodeBody(request, Schema.decodeUnknownEffect(SaveRolePromptRequest));
+  const service = yield* OrganizationService.OrganizationService;
+  const result = yield* service.saveRolePrompt(
+    { ...input, teamId: teamId!, nodeId: nodeId! },
+    subject,
+  );
+  switch (result.kind) {
+    case "saved":
+      return json(result.stored);
+    case "promptChanged":
+      return json(
+        {
+          error: {
+            code: "prompt_conflict",
+            message: "The role prompt changed since you opened this revision.",
+            currentRevision: result.currentRevision,
+            currentPrompt: result.currentPrompt,
+          },
+        },
+        409,
+      );
+    case "requestReused":
+      return json(
+        {
+          error: {
+            code: "request_conflict",
+            message: "This prompt save request ID was already used with different content.",
+          },
+        },
+        409,
+      );
+    case "teamMissing":
+      return json({ error: { code: "not_found", message: "The team was not found." } }, 404);
+  }
+}).pipe(
+  Effect.catchTags({
+    OrganizationRequestError: respond,
+    RolePromptStorageError: ({ teamId, nodeId }) =>
+      Effect.logError("Role prompt storage failed").pipe(
+        Effect.annotateLogs({ teamId, nodeId }),
+        Effect.as(
+          json(
+            {
+              error: {
+                code: "internal_error",
+                message: "The organization could not be read or saved.",
+              },
+            },
+            500,
+          ),
+        ),
+      ),
+  }),
+);
 
 const organizationImpact = Effect.gen(function* () {
   const { subject } = yield* WorkbenchActor.WorkbenchActor;
@@ -122,6 +190,7 @@ export const layer = HttpRouter.addAll([
   HttpRouter.route("GET", `${ORGANIZATION_ROUTE}/impact`, organizationImpact),
   HttpRouter.route("GET", "/api/workbench/configuration-impact", agentImpact),
   HttpRouter.route("PUT", ORGANIZATION_ROUTE, put),
+  HttpRouter.route("PUT", ROLE_PROMPT_ROUTE, putPrompt),
 ]).pipe(
   Layer.provide(layerAuthenticatedAdmin),
   HttpRouter.provideRequest(OrganizationService.layer),

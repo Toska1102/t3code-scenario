@@ -2,8 +2,10 @@ import {
   OrganizationFailure,
   SavedOrganization,
   SaveOrganizationRequest,
+  SaveRolePromptRequest,
   StoredOrganization,
   organizationPath,
+  rolePromptPath,
 } from "@t3tools/contracts/workbenchOrganization";
 import * as Schema from "effect/Schema";
 
@@ -13,8 +15,9 @@ export class OrganizationHttpError extends Schema.TaggedError<OrganizationHttpEr
 ) {}
 
 const isOrganizationFailure = Schema.is(OrganizationFailure);
-const isOrganizationHttpError = Schema.is(OrganizationHttpError);
+export const isOrganizationHttpError = Schema.is(OrganizationHttpError);
 const encodeSaveOrganization = Schema.encodeSync(SaveOrganizationRequest);
+const encodeSaveRolePrompt = Schema.encodeSync(SaveRolePromptRequest);
 const decodeStoredOrganization = Schema.decodeUnknownSync(StoredOrganization);
 const decodeSavedOrganization = Schema.decodeUnknownSync(SavedOrganization);
 
@@ -36,6 +39,17 @@ export function createOrganizationClient(fetcher: typeof fetch = fetch) {
         await fetcher(organizationPath(teamId), {
           credentials: "include",
           cache: "no-store",
+        }),
+        decodeStoredOrganization,
+      );
+    },
+    async saveRolePrompt(teamId: string, nodeId: string, input: SaveRolePromptRequest) {
+      return readResponse(
+        await fetcher(rolePromptPath(teamId, nodeId), {
+          method: "PUT",
+          credentials: "include",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(encodeSaveRolePrompt(input)),
         }),
         decodeStoredOrganization,
       );

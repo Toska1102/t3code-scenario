@@ -470,6 +470,66 @@ it.effect("publishes immutable revisions and team edits atomically, taking the a
   }),
 );
 
+it.effect("saves a role prompt on the latest organization and reports same-field conflicts", () =>
+  withServer(async (handler, databasePath) => {
+    const admin = await signIn(handler);
+    const initial = (await (await send(handler, "GET", path, admin)).json()) as StoredOrganization;
+    const [root] = initial.organization.nodes;
+    const team = { name: "Updated HR", description: "Published separately" };
+    const organization = {
+      ...initial.organization,
+      nodes: [{ ...root!, responsibility: "Published duty" }],
+    };
+    expect(
+      (await send(handler, "PUT", path, admin, { expectedRevision: 0, team, organization })).status,
+    ).toBe(200);
+    const promptPath = `${path}/nodes/${encodeURIComponent(root!.id)}/prompt`;
+    const update = { requestId: "prompt-1", expectedRevision: 0, prompt: "## Saved prompt" };
+    const db = new NodeSqlite.DatabaseSync(databasePath());
+    try {
+      db.exec(`CREATE TRIGGER reject_prompt_receipt BEFORE INSERT ON workbench_role_prompt_receipts
+        BEGIN SELECT RAISE(ABORT, 'test receipt failure'); END`);
+      expect((await send(handler, "PUT", promptPath, admin, update)).status).toBe(500);
+      expect(await (await send(handler, "GET", path, admin)).json()).toEqual({
+        revision: 1,
+        team,
+        organization,
+      });
+      db.exec("DROP TRIGGER reject_prompt_receipt");
+    } finally {
+      db.close();
+    }
+    const saved = await send(handler, "PUT", promptPath, admin, update);
+    expect(saved.status).toBe(200);
+    const expected = {
+      revision: 2,
+      team,
+      organization: {
+        ...organization,
+        nodes: [{ ...organization.nodes[0]!, prompt: update.prompt }],
+      },
+    };
+    expect(await saved.json()).toEqual(expected);
+    expect(await (await send(handler, "PUT", promptPath, admin, update)).json()).toEqual(expected);
+    const reused = await send(handler, "PUT", promptPath, admin, {
+      ...update,
+      prompt: "Different content",
+    });
+    expect(reused.status).toBe(409);
+    expect(await reused.json()).toMatchObject({ error: { code: "request_conflict" } });
+    const stale = await send(handler, "PUT", promptPath, admin, {
+      ...update,
+      requestId: "prompt-2",
+      prompt: "Local draft",
+    });
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({
+      error: { code: "prompt_conflict", currentRevision: 2, currentPrompt: update.prompt },
+    });
+    expect(await (await send(handler, "GET", path, admin)).json()).toEqual(expected);
+  }),
+);
+
 it.effect("rejects malformed and invalid drafts without publishing a revision", () =>
   withServer(async (handler) => {
     const admin = await signIn(handler);

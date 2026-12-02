@@ -22,27 +22,35 @@ export function ProductModal({
   title,
   onClose,
   children,
+  headerActions,
   className,
   descriptionId,
   initialFocus,
+  returnFocus,
   dismissDisabled = false,
 }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
+  headerActions?: ReactNode;
   className?: string;
   descriptionId?: string;
   initialFocus?: RefObject<HTMLElement | null>;
+  returnFocus?: RefObject<HTMLElement | null>;
   dismissDisabled?: boolean;
 }) {
   const t = useCopy();
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const element = dialog.current!;
+    const opener = returnFocus?.current;
     element.showModal();
     initialFocus?.current?.focus();
-    return () => element.close();
-  }, [initialFocus]);
+    return () => {
+      element.close();
+      opener?.focus();
+    };
+  }, [initialFocus, returnFocus]);
   return (
     <dialog
       className={["product-modal", className].filter(Boolean).join(" ")}
@@ -57,6 +65,7 @@ export function ProductModal({
     >
       <header className="flex flex-nowrap items-start justify-between gap-3 sm:items-center">
         <h2 className="min-w-0 wrap-anywhere">{title}</h2>
+        {headerActions}
         <button
           className="product-button shrink-0"
           type="button"

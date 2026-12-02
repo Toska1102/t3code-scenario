@@ -72,6 +72,17 @@ export const SaveOrganizationRequest = Schema.Struct({
 });
 export type SaveOrganizationRequest = typeof SaveOrganizationRequest.Type;
 
+export const SaveRolePromptRequest = Schema.Struct({
+  requestId: Schema.String,
+  expectedRevision: revision,
+  prompt: Schema.String,
+});
+export type SaveRolePromptRequest = typeof SaveRolePromptRequest.Type;
+
+export const ROLE_PROMPT_ROUTE = `${ORGANIZATION_ROUTE}/nodes/:nodeId/prompt`;
+export const rolePromptPath = (teamId: string, nodeId: string) =>
+  `${organizationPath(teamId)}/nodes/${encodeURIComponent(nodeId)}/prompt`;
+
 export const StoredOrganization = Schema.Struct({
   revision,
   team: TeamInfo,
@@ -109,5 +120,6 @@ export const OrganizationFailure = Schema.Struct({
     issues: Schema.optionalKey(Schema.Array(OrganizationIssue)),
     expectedRevision: Schema.optionalKey(revision),
     currentRevision: Schema.optionalKey(revision),
+    currentPrompt: Schema.optionalKey(Schema.String),
   }),
 });
