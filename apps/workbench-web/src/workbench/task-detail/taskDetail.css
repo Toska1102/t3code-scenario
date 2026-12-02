@@ -789,49 +789,6 @@
 .goal-thread-speaker {
   margin: 0 0 4px;
 }
-.task-markdown {
-  overflow-wrap: anywhere;
-  line-height: 1.55;
-}
-.task-markdown :where(p, ul, ol, pre, table, blockquote, h1, h2, h3, h4, h5, h6) {
-  margin: 0 0 0.55em;
-}
-.task-markdown > :last-child {
-  margin-block-end: 0;
-}
-.task-markdown :where(h1, h2, h3, h4, h5, h6) {
-  font-size: 1.12em;
-  font-weight: 650;
-}
-.task-markdown :where(ul, ol) {
-  padding-inline-start: 1.5em;
-  list-style: revert;
-}
-.task-markdown :where(pre, table) {
-  display: block;
-  max-width: 100%;
-  overflow-x: auto;
-}
-.task-markdown :where(pre, code) {
-  border-radius: 4px;
-  background: #0b1421;
-  font-family: ui-monospace, monospace;
-}
-.task-markdown pre,
-.task-markdown td,
-.task-markdown th {
-  padding: 4px 6px;
-}
-.task-markdown :where(th, td, blockquote) {
-  border: 1px solid #2a384b;
-}
-.task-markdown blockquote {
-  padding: 4px 8px;
-}
-.task-markdown a {
-  color: #77d7eb;
-  text-decoration: underline;
-}
 .goal-thread-status {
   margin-block-start: 10px;
 }

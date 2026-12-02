@@ -18,6 +18,7 @@ function layerOf(file: string) {
   }
   if (
     (file.startsWith(core) && file.includes("/application/")) ||
+    file === `${core}teams/organization/SaveOrganization.ts` ||
     file === `${core}tasks/workbenchReviewService.ts`
   ) {
     return "application";

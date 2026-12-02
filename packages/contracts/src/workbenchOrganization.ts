@@ -72,12 +72,62 @@ export const SaveOrganizationRequest = Schema.Struct({
 });
 export type SaveOrganizationRequest = typeof SaveOrganizationRequest.Type;
 
+export const SaveRolePromptRequest = Schema.Struct({
+  requestId: Schema.String,
+  expectedRevision: revision,
+  prompt: Schema.String,
+});
+export type SaveRolePromptRequest = typeof SaveRolePromptRequest.Type;
+
+export const ROLE_PROMPT_ROUTE = `${ORGANIZATION_ROUTE}/nodes/:nodeId/prompt`;
+export const rolePromptPath = (teamId: string, nodeId: string) =>
+  `${organizationPath(teamId)}/nodes/${encodeURIComponent(nodeId)}/prompt`;
+
 export const StoredOrganization = Schema.Struct({
   revision,
   team: TeamInfo,
   organization: OrganizationDraft,
 });
 export type StoredOrganization = typeof StoredOrganization.Type;
+
+export const ROLE_MEMORY_ROUTE = `${ORGANIZATION_ROUTE}/nodes/:nodeId/memory`;
+export const roleMemoryPath = (teamId: string, nodeId: string) =>
+  `${organizationPath(teamId)}/nodes/${encodeURIComponent(nodeId)}/memory`;
+
+export const SaveRoleMemoryRequest = Schema.Struct({
+  requestId: Schema.String,
+  expectedRevision: revision,
+  content: Schema.NullOr(Schema.String),
+});
+export type SaveRoleMemoryRequest = typeof SaveRoleMemoryRequest.Type;
+
+const roleMemoryRevision = Schema.Struct({
+  revision,
+  organizationRevision: revision,
+  content: Schema.NullOr(Schema.String),
+  source: Schema.Struct({ kind: Schema.Literal("manual"), actor: Schema.String }),
+  withdrawsRevision: Schema.NullOr(revision),
+});
+export type RoleMemoryRevision = typeof roleMemoryRevision.Type;
+
+export const RoleMemory = Schema.Struct({ current: Schema.NullOr(roleMemoryRevision) });
+export type RoleMemory = typeof RoleMemory.Type;
+
+export const RoleMemoryHistory = Schema.Struct({
+  revisions: Schema.Array(roleMemoryRevision),
+  nextCursor: Schema.NullOr(revision),
+});
+export type RoleMemoryHistory = typeof RoleMemoryHistory.Type;
+
+export const OrganizationRevisionDetails = Schema.Struct({
+  ...StoredOrganization.fields,
+  memoryChanges: Schema.Array(
+    Schema.Struct({ ...roleMemoryRevision.fields, nodeId: Schema.String }),
+  ),
+});
+export type OrganizationRevisionDetails = typeof OrganizationRevisionDetails.Type;
+
+export const SavedRoleMemory = Schema.Struct({ stored: StoredOrganization, memory: RoleMemory });
 
 export const SavedOrganization = Schema.Struct({ revision });
 
@@ -109,5 +159,7 @@ export const OrganizationFailure = Schema.Struct({
     issues: Schema.optionalKey(Schema.Array(OrganizationIssue)),
     expectedRevision: Schema.optionalKey(revision),
     currentRevision: Schema.optionalKey(revision),
+    currentPrompt: Schema.optionalKey(Schema.String),
+    currentMemory: Schema.optionalKey(Schema.NullOr(Schema.String)),
   }),
 });

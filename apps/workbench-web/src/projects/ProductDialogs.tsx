@@ -3,12 +3,16 @@ import { useCopy } from "../i18n/LanguageProvider";
 
 import { AgentConnectionsDialog } from "../../features/agents";
 import { OrganizationDialog } from "../../features/teams/organization";
+import { createOrganizationClient } from "../../features/teams/organization/organizationClient";
+import { workbenchFetch } from "../http";
 import { ProductModal } from "../product-shell/ProductModal";
 import { ResourceMessage } from "../product-shell/ProductShell";
 import { productClient } from "./productClient";
 import { browserAgentGateway } from "./agentClient";
 import type { ProductMounts } from "./productMounts";
 import { useResource } from "./useResource";
+
+const organizationClient = createOrganizationClient(workbenchFetch);
 
 export function OrganizationMount({
   teamId,
@@ -77,6 +81,12 @@ export function OrganizationMount({
       {...resource.value.references}
       onClose={onClose}
       onLoadLatest={() => productClient.organization(teamId)}
+      onSaveRolePrompt={(nodeId, input) => organizationClient.saveRolePrompt(teamId, nodeId, input)}
+      loadRoleMemory={(nodeId, signal) => organizationClient.getRoleMemory(teamId, nodeId, signal)}
+      loadRoleMemoryHistory={(nodeId, beforeRevision, signal) =>
+        organizationClient.getRoleMemoryHistory(teamId, nodeId, beforeRevision, signal)
+      }
+      onSaveRoleMemory={(nodeId, input) => organizationClient.saveRoleMemory(teamId, nodeId, input)}
       onSave={async (input) => {
         try {
           const result = await productClient.saveOrganization(teamId, input);

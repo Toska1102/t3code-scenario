@@ -24,6 +24,10 @@ async function renderDialog(overrides: Partial<OrganizationDialogProps> = {}) {
     ],
     agentSummary: { available: 2, total: 3 },
     onSave: vi.fn(async () => ({ ok: true, revision: 2 })),
+    onSaveRolePrompt: vi.fn(),
+    loadRoleMemory: async () => ({ current: null }),
+    loadRoleMemoryHistory: async () => ({ revisions: [], nextCursor: null }),
+    onSaveRoleMemory: vi.fn(),
     onClose: vi.fn(),
     ...overrides,
   };

@@ -13,6 +13,7 @@ import { readConfigurationImpact } from "../../../../packages/workbench-adapters
 import type {
   ConfigurationImpact,
   ConfigurationImpactTarget,
+  OrganizationRevisionDetails,
 } from "@t3tools/contracts/workbenchOrganization";
 import {
   createOrganizationService,
@@ -21,6 +22,17 @@ import {
   type SaveOrganizationCommand,
   type StoredOrganization,
 } from "../../../../packages/workbench-core/src/teams/organization/SaveOrganization.ts";
+import {
+  saveRolePrompt,
+  type SaveRolePromptCommand,
+  type SaveRolePromptResult,
+} from "../../../../packages/workbench-core/src/teams/application/SaveRolePrompt.ts";
+import {
+  loadRoleMemory,
+  loadRoleMemoryHistory,
+  saveRoleMemory,
+  type SaveRoleMemoryCommand,
+} from "../../../../packages/workbench-core/src/teams/application/RoleMemory.ts";
 import * as ServerConfig from "../config.ts";
 import { isSqliteBusy } from "./workbenchSqlite.ts";
 
@@ -31,6 +43,16 @@ export class OrganizationRequestError extends Schema.TaggedError<OrganizationReq
     error: OrganizationFailure.fields.error,
     cause: Schema.optional(Schema.Defect()),
   },
+) {}
+
+export class RolePromptStorageError extends Schema.TaggedError<RolePromptStorageError>()(
+  "RolePromptStorageError",
+  { teamId: Schema.String, nodeId: Schema.String, cause: Schema.Defect() },
+) {}
+
+export class RoleMemoryStorageError extends Schema.TaggedError<RoleMemoryStorageError>()(
+  "RoleMemoryStorageError",
+  { teamId: Schema.String, nodeId: Schema.optionalKey(Schema.String), cause: Schema.Defect() },
 ) {}
 
 export class OrganizationService extends Context.Service<
@@ -44,6 +66,29 @@ export class OrganizationService extends Context.Service<
       command: SaveOrganizationCommand,
       actor: string,
     ) => Effect.Effect<{ revision: number }, OrganizationRequestError>;
+    readonly saveRolePrompt: (
+      command: SaveRolePromptCommand,
+      actor: string,
+    ) => Effect.Effect<SaveRolePromptResult, RolePromptStorageError>;
+    readonly loadRevision: (
+      teamId: string,
+      revision: number,
+      actor: string,
+    ) => Effect.Effect<OrganizationRevisionDetails | null, RoleMemoryStorageError>;
+    readonly loadRoleMemory: (
+      teamId: string,
+      nodeId: string,
+      actor: string,
+    ) => Effect.Effect<Awaited<ReturnType<typeof loadRoleMemory>>, RoleMemoryStorageError>;
+    readonly loadRoleMemoryHistory: (
+      teamId: string,
+      nodeId: string,
+      actor: string,
+      beforeRevision: number,
+    ) => Effect.Effect<Awaited<ReturnType<typeof loadRoleMemoryHistory>>, RoleMemoryStorageError>;
+    readonly saveRoleMemory: (
+      command: SaveRoleMemoryCommand,
+    ) => Effect.Effect<Awaited<ReturnType<typeof saveRoleMemory>>, RoleMemoryStorageError>;
     readonly impact: (
       target: ConfigurationImpactTarget,
     ) => Effect.Effect<ConfigurationImpact, OrganizationRequestError>;
@@ -98,7 +143,7 @@ const make = Effect.gen(function* () {
   const service = (actor: string) =>
     createOrganizationService({ repository: openOrganizationRepository(db, actor) });
   const busyRetry = {
-    while: (error: OrganizationRequestError) => isSqliteBusy(error.cause),
+    while: (error: { readonly cause?: unknown }) => isSqliteBusy(error.cause),
     schedule: Schedule.spaced("25 millis"),
     times: 200,
   };
@@ -128,12 +173,63 @@ const make = Effect.gen(function* () {
         catch: failure,
       }).pipe(Effect.retry(busyRetry)),
   );
+  const publishPrompt = Effect.fn("OrganizationService.saveRolePrompt")(
+    (command: SaveRolePromptCommand, actor: string) =>
+      Effect.tryPromise({
+        try: () => saveRolePrompt(openOrganizationRepository(db, actor), command),
+        catch: (cause) =>
+          new RolePromptStorageError({ teamId: command.teamId, nodeId: command.nodeId, cause }),
+      }).pipe(Effect.retry(busyRetry)),
+  );
+  const loadRevision = Effect.fn("OrganizationService.loadRevision")(
+    (teamId: string, revision: number, actor: string) =>
+      Effect.tryPromise({
+        try: () => openOrganizationRepository(db, actor).readOrganizationRevision(teamId, revision),
+        catch: (cause) => new RoleMemoryStorageError({ teamId, cause }),
+      }).pipe(Effect.retry(busyRetry)),
+  );
+  const readMemory = Effect.fn("OrganizationService.loadRoleMemory")(
+    (teamId: string, nodeId: string, actor: string) =>
+      Effect.tryPromise({
+        try: () => loadRoleMemory(openOrganizationRepository(db, actor), { teamId, nodeId }),
+        catch: (cause) => new RoleMemoryStorageError({ teamId, nodeId, cause }),
+      }).pipe(Effect.retry(busyRetry)),
+  );
+  const readMemoryHistory = Effect.fn("OrganizationService.loadRoleMemoryHistory")(
+    (teamId: string, nodeId: string, actor: string, beforeRevision: number) =>
+      Effect.tryPromise({
+        try: () =>
+          loadRoleMemoryHistory(
+            openOrganizationRepository(db, actor),
+            { teamId, nodeId },
+            beforeRevision,
+          ),
+        catch: (cause) => new RoleMemoryStorageError({ teamId, nodeId, cause }),
+      }).pipe(Effect.retry(busyRetry)),
+  );
+  const publishMemory = Effect.fn("OrganizationService.saveRoleMemory")(
+    (command: SaveRoleMemoryCommand) =>
+      Effect.tryPromise({
+        try: () => saveRoleMemory(openOrganizationRepository(db, command.actor), command),
+        catch: (cause) =>
+          new RoleMemoryStorageError({ teamId: command.teamId, nodeId: command.nodeId, cause }),
+      }).pipe(Effect.retry(busyRetry)),
+  );
   const impact = Effect.fn("OrganizationService.impact")((target: ConfigurationImpactTarget) =>
     Effect.try({ try: () => readConfigurationImpact(db, target), catch: failure }).pipe(
       Effect.retry(busyRetry),
     ),
   );
-  return OrganizationService.of({ load, save, impact });
+  return OrganizationService.of({
+    load,
+    save,
+    saveRolePrompt: publishPrompt,
+    loadRevision,
+    loadRoleMemory: readMemory,
+    loadRoleMemoryHistory: readMemoryHistory,
+    saveRoleMemory: publishMemory,
+    impact,
+  });
 });
 
 export const layer = Layer.effect(OrganizationService, make);
