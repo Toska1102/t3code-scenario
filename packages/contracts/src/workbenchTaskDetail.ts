@@ -1,4 +1,6 @@
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { NonNegativeInt } from "./baseSchemas.ts";
 
 const taskDetailScopeFields = {
   taskId: Schema.String,
@@ -146,11 +148,14 @@ export interface TaskDetailAttemptEvidence {
   readonly lastActivityAt: string;
 }
 
-export interface WorkbenchTaskReviewSummary {
-  readonly currentUserId: string;
-  readonly canOperate: boolean;
-  readonly actionableReviewCount: number;
-}
+export const WorkbenchTaskReviewSnapshot = Schema.Struct({
+  currentUserId: Schema.String.check(Schema.isMinLength(1)),
+  task: Schema.Unknown,
+  // Older servers omit these fields. Preserve their review controls and hide the count badge.
+  canOperate: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
+  actionableReviewCount: NonNegativeInt.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
+});
+export type WorkbenchTaskReviewSummary = Omit<typeof WorkbenchTaskReviewSnapshot.Type, "task">;
 
 export interface TaskDetailSnapshot {
   readonly taskId: string;

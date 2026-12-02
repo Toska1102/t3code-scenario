@@ -2,6 +2,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthSettingsWriteScope,
+  WorkbenchTaskReviewSnapshot,
   type EnvironmentInternalError,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -67,12 +68,18 @@ const ERROR_STATUS: Record<WorkbenchReviewErrorCode, 403 | 404 | 409 | 422> = {
 const json = (body: unknown, status = 200) =>
   HttpServerResponse.jsonUnsafe(body, { status, headers: { "cache-control": "no-store" } });
 
-const respond = (
-  action: Effect.Effect<unknown, Effect.Error<ReturnType<ReviewOperations["decideReview"]>>>,
+const snapshotJson = HttpServerResponse.schemaJson(WorkbenchTaskReviewSnapshot);
+
+const respond = <A>(
+  action: Effect.Effect<A, Effect.Error<ReturnType<ReviewOperations["decideReview"]>>>,
+  onSuccess: (
+    body: A,
+  ) => Effect.Effect<HttpServerResponse.HttpServerResponse, EnvironmentInternalError> = (body) =>
+    Effect.succeed(json(body)),
 ) =>
   action.pipe(
     Effect.matchEffect({
-      onSuccess: (body) => Effect.succeed(json(body)),
+      onSuccess,
       onFailure: (error) =>
         "code" in error
           ? Effect.succeed(
@@ -144,7 +151,11 @@ export function createWorkbenchReviewHttpLayer(reviews: ReviewOperations) {
         withAdmin(({ actorId, canOperate }) =>
           Effect.gen(function* () {
             const { taskId } = yield* HttpRouter.params;
-            return yield* respond(reviews.getTaskSnapshot(taskId!, actorId, canOperate));
+            return yield* respond(reviews.getTaskSnapshot(taskId!, actorId, canOperate), (body) =>
+              snapshotJson(body, { headers: { "cache-control": "no-store" } }).pipe(
+                Effect.catch((error) => failEnvironmentInternal("internal_error", error)),
+              ),
+            );
           }),
         ),
       ),

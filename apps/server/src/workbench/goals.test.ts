@@ -1267,11 +1267,21 @@ it.effect("resumes interrupted extraction and reuses its saved result after a wr
               : Effect.void,
         },
       );
+      using log = vi.spyOn(console, "log");
       yield* withServer(
         (handler, _calls, _idle, _store, _before, _token, roleChat) =>
           Effect.gen(function* () {
             const admin = yield* Effect.promise(() => signIn(handler));
             yield* roleChat().awaitIdle;
+            expect(log).toHaveBeenCalledWith(
+              expect.stringContaining("WARN"),
+              "Role memory learning remains pending",
+              expect.objectContaining({
+                stage: "apply",
+                eventId: receipt.messageId,
+                taskId: feedback.task.taskId,
+              }),
+            );
             yield* Effect.promise(async () => {
               expect(await readProjectChat(handler, admin)).toContainEqual(
                 expect.objectContaining({ id: `${receipt.messageId}/memory-failed` }),
