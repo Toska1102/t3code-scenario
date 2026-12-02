@@ -137,19 +137,25 @@ function PreviewCardActions({
   const { resource: root } = useRootRole(projectId, teamId);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const [request, setRequest] = useState<{ text: string; id: string }>();
+  const [reply, setReply] = useState<string>();
   const role = root.status === "ready" ? root.value : undefined;
-  async function confirm() {
-    if (busy || !role) return;
+  async function send(text: string) {
+    if (busy || !role || !text) return;
+    const pending = request?.text === text ? request : { text, id: SecureRandom.uuidV4Unsafe() };
+    setRequest(pending);
     setBusy(true);
     setError(undefined);
     try {
       await productClient.submitRoleChat(projectId, {
         kind: "question",
-        requestId: SecureRandom.uuidV4Unsafe(),
+        requestId: pending.id,
         roleId: role.id,
-        text: t("按这一版启动", "Start this version"),
+        text,
         replyTo,
       });
+      setRequest(undefined);
+      setReply(undefined);
       onSent();
     } catch (cause) {
       setError(
@@ -162,21 +168,51 @@ function PreviewCardActions({
     }
   }
   return (
-    <p>
+    <div>
       <button
         type="button"
         className="product-button product-primary"
         disabled={busy || !role}
-        onClick={confirm}
+        onClick={() => void send(t("按这一版启动", "Start this version"))}
       >
-        {busy ? t("确认中…", "Confirming…") : t("确认启动", "Start")}
+        {t("确认启动", "Start")}
+      </button>{" "}
+      <button
+        type="button"
+        className="product-button"
+        aria-expanded={reply !== undefined}
+        disabled={busy || !role}
+        onClick={() => setReply(reply === undefined ? "" : undefined)}
+      >
+        {t("回复预览", "Reply to preview")}
       </button>
+      {reply !== undefined && (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            void send(reply.trim());
+          }}
+        >
+          <label className="product-composer-label">
+            {t("回复预览", "Reply to preview")}
+            <textarea
+              value={reply}
+              maxLength={100_000}
+              disabled={busy}
+              onChange={(event) => setReply(event.target.value)}
+            />
+          </label>
+          <button type="submit" className="product-button" disabled={busy || !reply.trim()}>
+            {t("发送回复", "Send reply")}
+          </button>
+        </form>
+      )}
       {error && (
         <span className="product-error" role="alert">
           {error}
         </span>
       )}
-    </p>
+    </div>
   );
 }
 
@@ -324,50 +360,27 @@ export function usePinStepScope() {
  * Finds an unsent draft stored under a different scope (spec §102): the draft
  * keeps its original scope, and the composer offers to move it to this page.
  */
-export function findForeignDraft(ownKey: string): string | null {
+function findForeignDraft(ownKey: string) {
   for (let index = 0; index < sessionStorage.length; index++) {
     const key = sessionStorage.key(index);
     if (!key || key === ownKey) continue;
     if (!(key.startsWith("workbench:root-draft:") || key.startsWith("workbench:router-draft:")))
       continue;
-    try {
-      const value: unknown = JSON.parse(sessionStorage.getItem(key) ?? "null");
-      const text =
-        typeof value === "string"
-          ? value
-          : value && typeof value === "object" && "text" in value && typeof value.text === "string"
-            ? value.text
-            : "";
-      if (text.trim()) return text;
-    } catch {}
+    const text = readStoredDraft(key);
+    if (text.trim()) return { key, text };
   }
   return null;
 }
 
-function clearForeignDraft(text: string) {
-  try {
-    for (let index = sessionStorage.length - 1; index >= 0; index--) {
-      const key = sessionStorage.key(index);
-      if (
-        !key ||
-        !(key.startsWith("workbench:root-draft:") || key.startsWith("workbench:router-draft:"))
-      )
-        continue;
-      const value: unknown = JSON.parse(sessionStorage.getItem(key) ?? "null");
-      const stored =
-        typeof value === "string"
-          ? value
-          : value && typeof value === "object" && "text" in value && typeof value.text === "string"
-            ? value.text
-            : "";
-      if (stored === text) sessionStorage.removeItem(key);
-    }
-  } catch {}
-}
-
-export function ForeignDraftPrompt({ onMove }: { onMove: (text: string) => void }) {
+export function ForeignDraftPrompt({
+  ownKey,
+  onMove,
+}: {
+  ownKey: string;
+  onMove: (text: string) => void;
+}) {
   const t = useCopy();
-  const [foreign, setForeign] = useState<string | null>(() => findForeignDraft(""));
+  const [foreign, setForeign] = useState(() => findForeignDraft(ownKey));
   if (foreign === null) return null;
   return (
     <p className="product-muted">
@@ -376,8 +389,8 @@ export function ForeignDraftPrompt({ onMove }: { onMove: (text: string) => void 
         type="button"
         className="product-button"
         onClick={() => {
-          onMove(foreign);
-          clearForeignDraft(foreign);
+          onMove(foreign.text);
+          sessionStorage.removeItem(foreign.key);
           setForeign(null);
         }}
       >
@@ -390,7 +403,11 @@ export function ForeignDraftPrompt({ onMove }: { onMove: (text: string) => void 
 function readStoredDraft(key: string): string {
   try {
     const value: unknown = JSON.parse(sessionStorage.getItem(key) ?? "null");
-    return typeof value === "string" ? value : "";
+    return typeof value === "string"
+      ? value
+      : value && typeof value === "object" && "text" in value && typeof value.text === "string"
+        ? value.text
+        : "";
   } catch {
     return "";
   }
@@ -420,7 +437,9 @@ function RouterOrdinaryComposer({
   onSent: () => void;
 }) {
   const t = useCopy();
-  const storageKey = `workbench:router-draft:${projectId}`;
+  const storageKey = task
+    ? `workbench:router-draft:${projectId}:${task.taskId}`
+    : `workbench:router-draft:${projectId}`;
   const [text, setText] = useState(() => readStoredDraft(storageKey));
   const [requestId, setRequestId] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -465,7 +484,15 @@ function RouterOrdinaryComposer({
       aria-label={label}
       onSubmit={submit}
     >
-      <ForeignDraftPrompt onMove={(text) => setText(text)} />
+      <ForeignDraftPrompt
+        ownKey={storageKey}
+        onMove={(draft) => {
+          storeStoredDraft(storageKey, draft);
+          setText(draft);
+          setRequestId(undefined);
+          setError(undefined);
+        }}
+      />
       {resource.status === "failed" && <ResourceMessage resource={resource} retry={retry} />}
       {root && (
         <p className="product-muted">
@@ -827,9 +854,10 @@ export function ProjectChat({
       {projectScope ? null : children}
       {project && (projectScope || !task || routerComposer) && (
         <RouterOrdinaryComposer
+          key={projectScope ? project.id : (task?.taskId ?? project.id)}
           projectId={project.id}
           teamId={project.teamId}
-          {...(task && { task })}
+          {...(!projectScope && task && { task })}
           onSent={refresh}
         />
       )}

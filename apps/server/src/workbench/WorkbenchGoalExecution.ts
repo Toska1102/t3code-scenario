@@ -1314,10 +1314,16 @@ const make = Effect.gen(function* () {
         continue;
       }
       const reply = typeof response === "string" ? { reply: response } : response;
+      const action = reply.action;
       let adjustmentNote = "";
-      if (reply.action) {
-        const step = task.steps.find((item) => item.id === reply.action!.stepId);
-        if (!step) {
+      if (action) {
+        const step = task.steps.find((item) => item.id === action.stepId);
+        if (
+          message.focus &&
+          (step?.id !== message.focus.stepId || step.attempt !== message.focus.attempt)
+        ) {
+          adjustmentNote = "\n\n重做范围与当前讨论的步骤尝试不一致，请核对后再试。";
+        } else if (!step) {
           adjustmentNote = "\n\n没有找到要重做的步骤，请指明当前计划中的步骤后再试。";
         } else if (!task.execution?.workflowVersionId) {
           // The message stage always has a pinned plan; an absent version must not
@@ -1335,7 +1341,7 @@ const make = Effect.gen(function* () {
                 attempt: step.attempt,
                 nodeId: step.nodeId,
                 planVersionId: task.execution.workflowVersionId,
-                text: reply.action.requirement?.trim() || message.text,
+                text: action.requirement?.trim() || message.text,
               },
               message.allowMaterials === true,
             )

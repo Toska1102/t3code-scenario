@@ -1256,6 +1256,16 @@ it("confirms a preview card, applies one suggestion item and links the chat draf
     text: "按这一版启动",
     replyTo: previewCardId,
   });
+  await userEvent.click(screen.getByRole("button", { name: "回复预览" }));
+  await userEvent.fill(screen.getByRole("textbox", { name: "回复预览" }), "确认启动");
+  await userEvent.click(screen.getByRole("button", { name: "发送回复" }));
+  await expect.poll(() => chatWrites).toHaveLength(2);
+  expect(chatWrites[1]).toMatchObject({
+    kind: "question",
+    roleId: "root",
+    text: "确认启动",
+    replyTo: previewCardId,
+  });
   // Suggestions list per-task targets and sources; only the anchored item is confirmable.
   const suggestions = page
     .getByRole("list", { name: "项目群聊记录" })
@@ -1278,7 +1288,7 @@ it("confirms a preview card, applies one suggestion item and links the chat draf
     planVersionId: "v2",
     text: "改用公开年报",
   });
-  expect(chatWrites).toHaveLength(1);
+  expect(chatWrites).toHaveLength(2);
   // No worker was started: the only goal writes are the single suggestion adjustment.
   expect(adjustmentWrites).toHaveLength(1);
   window.history.replaceState({}, "", "/");
@@ -1538,7 +1548,6 @@ it("offers an unsent draft from another scope instead of dropping it when the pa
   await using screen = await render(<ProductApp />);
   await expect.element(screen.getByText("任务甲的问题", { exact: true })).toBeVisible();
   await userEvent.type(screen.getByRole("textbox", { name: "发给根节点" }), "A 的草稿");
-  // Switching to another node keeps the original draft and offers to move it here.
   window.location.hash = "#/projects/project-a/goals/task-b";
   await expect.element(screen.getByText("任务乙的问题", { exact: true })).toBeVisible();
   const composer = screen.getByRole("textbox", { name: "发给根节点" });
@@ -1546,8 +1555,11 @@ it("offers an unsent draft from another scope instead of dropping it when the pa
   await expect.element(screen.getByText(/有一条来自其他范围的未发送草稿/)).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "移到当前页面" }));
   await expect.element(composer).toHaveValue("A 的草稿");
-  // The original scope keeps its copy until the user moves it; after moving it
-  // the stale prompt is gone.
+  window.location.hash = "#/projects/project-a/goals/task-a";
+  await expect.element(screen.getByText("任务甲的问题", { exact: true })).toBeVisible();
+  window.location.hash = "#/projects/project-a/goals/task-b";
+  await expect.element(screen.getByText("任务乙的问题", { exact: true })).toBeVisible();
+  await expect.element(composer).toHaveValue("A 的草稿");
   await expect.element(screen.getByText(/有一条来自其他范围的未发送草稿/)).not.toBeInTheDocument();
   window.history.replaceState({}, "", "/");
   sessionStorage.clear();

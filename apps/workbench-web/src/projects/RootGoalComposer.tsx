@@ -719,7 +719,10 @@ function ScopedRootComposer({
         </p>
       )}
       {!manual && (
-        <ForeignDraftPrompt onMove={(text) => update({ ...currentDraft.current, text })} />
+        <ForeignDraftPrompt
+          ownKey={storageKey}
+          onMove={(text) => update({ ...currentDraft.current, text })}
+        />
       )}
       <label className="product-composer-label">
         <span>{taskId ? messageLabel : t("目标", "Goal")}</span>

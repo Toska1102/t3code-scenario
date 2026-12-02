@@ -3819,6 +3819,19 @@ it.effect("routes an explicit chat redo to the same adjustment command as the st
         expect(
           (yield* Effect.promise(() =>
             send(handler, "POST", `${taskPath}/messages`, admin, {
+              text: "重做当前步骤，保留其他结果。",
+              requestId: "chat-mismatched-redo",
+              focus: { stepId: "h4", attempt: 1 },
+            }),
+          )).status,
+        ).toBe(200);
+        yield* awaitIdle(taskId);
+        expect(calls).not.toContain("adjustment");
+        expect(batchSteps(yield* read())).toEqual(batchSteps(failed));
+
+        expect(
+          (yield* Effect.promise(() =>
+            send(handler, "POST", `${taskPath}/messages`, admin, {
               text: "就 H4 重做，改用公开年报。",
               requestId: "chat-redo-h4",
               focus: { stepId: "h4", attempt: 1 },
@@ -3847,10 +3860,15 @@ it.effect("routes an explicit chat redo to the same adjustment command as the st
           { kind: "adjustment_request", actorId: "reusable-dev-token" },
           { kind: "adjustment_confirmed", actorId: "root" },
         ]);
-        const reply = (yield* Effect.promise(() => readProjectChat(handler, admin))).find(
-          (message) => message.kind === "root_reply" && message.text.includes("重做"),
+        const replies = (yield* Effect.promise(() => readProjectChat(handler, admin)))
+          .filter((message) => message.kind === "root_reply")
+          .map((message) => message.text);
+        expect(replies).toEqual(
+          expect.arrayContaining([
+            expect.stringContaining("重做范围与当前讨论的步骤尝试不一致"),
+            expect.stringContaining("已记录对 h4 的重做请求"),
+          ]),
         );
-        expect(reply?.text).toContain("已记录对 h4 的重做请求");
       }),
     {
       goalOutput: (stage, prompt) =>
@@ -3864,7 +3882,9 @@ it.effect("routes an explicit chat redo to the same adjustment command as the st
                   requirement: "Use the public annual report.",
                 },
               }
-            : "H4 在第一次尝试中失败了。"
+            : prompt.includes("重做当前步骤")
+              ? { reply: "重做步骤。", action: { kind: "redo", stepId: "h5" } }
+              : "H4 在第一次尝试中失败了。"
           : batchOutput(stage),
       beforeStart: (input) => Effect.sync(() => void starts.push(input)),
       beforeStepResult: (stage) =>
@@ -4222,14 +4242,26 @@ it.effect("keeps provenance on each exact formal result and reads legacy bare re
           resultProvenance: { planVersionId: changed.result!.planVersionId },
         });
         // Records saved before provenance existed stay readable without it.
-        persisted().mutate(taskId, (goal) => {
-          goal.conversation = goal.conversation?.map(
-            ({ resultProvenance: _dropped, ...rest }) => rest,
-          );
-          if (goal.result && !Array.isArray(goal.result)) {
-            const { planVersionId: _plan, attempts: _attempts, ...rest } = goal.result;
-            goal.result = rest;
-          }
+        yield* Effect.promise(async () => {
+          await expect
+            .poll(() => {
+              try {
+                persisted().mutate(taskId, (goal) => {
+                  goal.conversation = goal.conversation?.map(
+                    ({ resultProvenance: _dropped, ...rest }) => rest,
+                  );
+                  if (goal.result && !Array.isArray(goal.result)) {
+                    const { planVersionId: _plan, attempts: _attempts, ...rest } = goal.result;
+                    goal.result = rest;
+                  }
+                });
+                return true;
+              } catch (error) {
+                if (error instanceof Error && error.message === "database is locked") return false;
+                throw error;
+              }
+            })
+            .toBe(true);
         });
         const legacy = yield* read();
         expect(legacy.result?.text).toBe(changed.result?.text);
@@ -4685,10 +4717,20 @@ it.effect(
               acceptance: "覆盖全部章节",
             },
           });
-          // A follow-up updates a single persisted constraint through the same draft use
-          // case; still no worker.
-          // The draft route sends the follow-up with an explicit task anchor; the anchor
-          // is the authoritative draft target for the same updateDraft use case.
+          yield* Effect.promise(() =>
+            send(handler, "POST", chatPath, admin, {
+              kind: "question",
+              requestId: "unanchored-draft-follow-up",
+              roleId: "root",
+              text: "验收标准改成附数据来源。",
+            }),
+          );
+          yield* roleChat().awaitIdle;
+          const unmodified = yield* Effect.promise(async () =>
+            decodeGoal(await (await send(handler, "GET", `${path}/${draftTaskId}`, admin)).json()),
+          );
+          expect(unmodified.draft?.acceptance).toBe("覆盖全部章节");
+
           yield* Effect.promise(() =>
             send(handler, "POST", chatPath, admin, {
               kind: "question",
@@ -4718,7 +4760,12 @@ it.effect(
               message.text.includes("已更新任务草稿"),
           );
           expect(followUpReply).toBeDefined();
-          expect(calls).toEqual(["role-question", "role-question", "role-question"]);
+          expect(calls).toEqual([
+            "role-question",
+            "role-question",
+            "role-question",
+            "role-question",
+          ]);
           const replay = yield* Effect.promise(() =>
             send(handler, "POST", chatPath, admin, {
               kind: "question",

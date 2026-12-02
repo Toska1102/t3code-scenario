@@ -280,16 +280,10 @@ const make = Effect.gen(function* () {
     outcome: { answer: string; action?: unknown },
     forcedTaskId?: string,
   ) {
-    const action = forcedTaskId
-      ? // A draft-anchored reply may only update its anchored draft.
-        outcome.action &&
-        typeof outcome.action === "object" &&
-        (outcome.action as { kind?: unknown }).kind === "draft"
-        ? { ...(outcome.action as object), taskId: forcedTaskId }
-        : undefined
-      : outcome.action;
+    const action = outcome.action;
     if (!action || typeof action !== "object") return { text: outcome.answer };
     const kind = (action as { kind?: unknown }).kind;
+    if (forcedTaskId && kind !== "draft") return { text: outcome.answer };
     if (kind === "draft") {
       const draft = action as {
         taskId?: unknown;
@@ -301,8 +295,9 @@ const make = Effect.gen(function* () {
       };
       const field = (value: unknown) =>
         typeof value === "string" && value.trim() ? value : undefined;
-      const followUpTaskId =
-        typeof draft.taskId === "string" && draft.taskId.trim() ? draft.taskId : undefined;
+      if (!forcedTaskId && typeof draft.taskId === "string" && draft.taskId.trim())
+        return { text: "请打开对应的任务草稿，再讨论需要修改的条件。" };
+      const followUpTaskId = forcedTaskId;
       if (followUpTaskId) {
         // A follow-up updates the existing draft in place: overlay only the constraints the
         // user changed onto the persisted draft and reuse the same updateDraft use case.
