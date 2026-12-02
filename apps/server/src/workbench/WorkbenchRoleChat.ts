@@ -6,6 +6,7 @@ import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { openProjectRoleChatStore } from "../../../../packages/workbench-adapters/src/sqlite/projectRoleChatStore.ts";
 import {
   createProjectRoleChat,
@@ -16,10 +17,12 @@ import type {
   ProjectChatTaskAnchor,
   ProjectRoleChatInput,
 } from "../../../../packages/workbench-core/src/projects/domain/ProjectRoleChat.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
 import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
+import { WorkflowStore } from "../workflows/WorkflowStore.ts";
 import { GoalProject } from "./goalProjectLocation.ts";
 import { WorkbenchDispatchStore } from "./WorkbenchDispatchStore.ts";
-import { GoalDatabase, GoalError, openGoalStore } from "./WorkbenchGoalStore.ts";
+import { GoalDatabase, GoalError, GoalPersistence } from "./WorkbenchGoalStore.ts";
 import { makeRoleBinding } from "./workbenchRoleBinding.ts";
 import { isSqliteBusy } from "./workbenchSqlite.ts";
 
@@ -31,22 +34,31 @@ export class WorkbenchRoleChat extends Context.Service<
 
 const isGoalError = Schema.is(GoalError);
 const isRoleChatError = Schema.is(ProjectRoleChatError);
-const missingTask = () =>
+const missingTask = (cause?: unknown) =>
   new ProjectRoleChatError({
     code: "not_found",
     message: "The task was not found in this project.",
-  });
-const goalError = (cause: GoalError) =>
-  new ProjectRoleChatError({
-    code:
-      cause.status === 404
-        ? "not_found"
-        : cause.code === "not_executable"
-          ? "not_executable"
-          : "storage_failed",
-    message: cause.message,
     cause,
   });
+const goalError = (cause: GoalError) => {
+  if (cause.status === 404)
+    return new ProjectRoleChatError({
+      code: "not_found",
+      message: "The project was not found.",
+      cause,
+    });
+  if (cause.code === "not_executable")
+    return new ProjectRoleChatError({
+      code: "not_executable",
+      message: "The selected AI role is unavailable. Check its agent connection and model.",
+      cause,
+    });
+  return new ProjectRoleChatError({
+    code: "storage_failed",
+    message: "Could not read project chat context.",
+    cause,
+  });
+};
 const replyFailure = (message: string, cause?: unknown) =>
   new ProjectRoleChatError({
     code: "answer_failed",
@@ -59,8 +71,10 @@ const make = Effect.gen(function* () {
   const agents = yield* WorkflowAgents;
   const workspaces = yield* GoalProject;
   const manual = yield* WorkbenchDispatchStore;
+  const workflows = yield* WorkflowStore;
+  const settings = yield* ServerSettingsService;
   const bind = yield* makeRoleBinding;
-  const goals = openGoalStore(database);
+  const { store: goals } = yield* GoalPersistence;
   const context = (projectId: string) => {
     try {
       return goals.context(projectId);
@@ -87,18 +101,39 @@ const make = Effect.gen(function* () {
   const task = Effect.fn("WorkbenchRoleChat.task")(function* (
     projectId: string,
     anchor: ProjectChatTaskAnchor,
+    kind: ProjectRoleChatInput["kind"],
   ) {
     if (anchor.taskKind === "manual") {
       const task = yield* manual.get(anchor.taskId).pipe(Effect.mapError(missingTask));
-      if (task.projectId !== projectId || !(yield* manual.isVisible(projectId, anchor.taskId)))
-        return yield* missingTask();
-      return `Task ${task.taskId}\nTask status: ${task.status}`;
+      if (task.projectId !== projectId) return yield* missingTask();
+      if (kind === "feedback") return;
+      const summary = `Task: ${(task.input.title ?? task.taskId).slice(0, 1_000)}\nTask status: ${task.status}`;
+      if (!task.runId) return summary;
+      const run = yield* workflows.runByKey(task.executorName, task.dispatchKey);
+      if (run?.run_id !== task.runId || Number(run.version) !== task.executorVersion)
+        return yield* new ProjectRoleChatError({
+          code: "storage_failed",
+          message: "Could not read the task's recorded attempts.",
+        });
+      const stepNames = new Set(task.snapshot.steps.map(({ id }) => `step/${id}`));
+      const steps = yield* workflows.steps(task.runId);
+      const attempts = steps
+        .filter(
+          (step) =>
+            step.kind === "agent" && stepNames.has(step.name.replace(/\/attempt\/[1-9]\d*$/, "")),
+        )
+        .slice(-8)
+        .map((step) => {
+          const excerpt = step.result_json ?? step.detail;
+          return `${step.name}: ${step.status}${excerpt ? ` · ${excerpt.slice(0, 500)}` : ""}`;
+        });
+      return [summary, ...attempts].join("\n");
     }
     const task = yield* Effect.try({
       try: () => goals.get(anchor.taskId),
       catch: (cause) =>
-        isGoalError(cause)
-          ? goalError(cause)
+        isGoalError(cause) && cause.status === 404
+          ? missingTask(cause)
           : new ProjectRoleChatError({
               code: "storage_failed",
               message: "Could not read the task.",
@@ -106,6 +141,7 @@ const make = Effect.gen(function* () {
             }),
     });
     if (task.projectId !== projectId) return yield* missingTask();
+    if (kind === "feedback") return;
     return `Task: ${task.goal.slice(0, 1_000)}\nTask status: ${task.status}`;
   });
   const reply = Effect.fn("WorkbenchRoleChat.reply")(function* ({
@@ -114,17 +150,32 @@ const make = Effect.gen(function* () {
     model,
     directory,
     taskContext,
+    history,
   }: RoleQuestion) {
-    const prompt = [
+    const instructions = [
       rolePrompt,
       `Answer the user's project chat question as ${message.roleName}. Reply in the user's language. Only answer the question. Do not start work, change plans or files, or record decisions.`,
       taskContext,
-      `Question: ${message.text}`,
     ]
       .filter(Boolean)
       .join("\n\n");
-    if (prompt.length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS)
+    const question = `Question: ${message.text}`;
+    const heading = "Recent project chat:\n";
+    const basePrompt = `${instructions}\n\n${question}`;
+    if (basePrompt.length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS)
       return yield* replyFailure("The question and role context exceed the provider input limit.");
+    let remaining = PROVIDER_SEND_TURN_MAX_INPUT_CHARS - basePrompt.length - heading.length - 2;
+    const context = [];
+    for (const { kind, name, text } of history ?? []) {
+      const line = `${kind}${name ? ` (${name})` : ""}: ${text}`;
+      const length = line.length + (context.length ? 1 : 0);
+      if (length > remaining) break;
+      context.unshift(line);
+      remaining -= length;
+    }
+    const prompt = context.length
+      ? [instructions, heading + context.join("\n"), question].join("\n\n")
+      : basePrompt;
     const project = yield* workspaces
       .resolve(message.projectId, directory, message.text.slice(0, 100))
       .pipe(
@@ -192,7 +243,19 @@ const make = Effect.gen(function* () {
         ),
       { onlyIfMissing: true },
     );
-  yield* Effect.forEach(yield* chat.pending, run, { discard: true });
+  const recover = Effect.flatMap(chat.pending, (pending) =>
+    Effect.forEach(pending, run, { discard: true }),
+  );
+  const changes = yield* settings.subscribeChanges;
+  yield* recover;
+  yield* changes.pipe(
+    Stream.runForEach(() =>
+      recover.pipe(
+        Effect.catch((error) => Effect.logWarning("Project chat recovery remains pending", error)),
+      ),
+    ),
+    Effect.forkScoped,
+  );
   const submit = Effect.fn("WorkbenchRoleChat.submit")(function* (
     projectId: string,
     actorId: string,

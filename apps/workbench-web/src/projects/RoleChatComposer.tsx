@@ -16,18 +16,19 @@ export function RoleChatComposer({
   onSent: () => void;
 }) {
   const t = useCopy();
+  const [kind, setKind] = useState<"question" | "feedback">("question");
   const load = useCallback(
-    (signal: AbortSignal) => productClient.projectChatRoles(projectId, signal),
-    [projectId],
+    (signal: AbortSignal) => productClient.projectChatRoles(projectId, kind, signal),
+    [projectId, kind],
   );
   const { resource, retry } = useResource(load);
-  const [roleId, setRoleId] = useState("");
-  const [kind, setKind] = useState<"question" | "feedback">("question");
+  const [selectedRole, setSelectedRole] = useState("");
   const [text, setText] = useState("");
   const [requestId, setRequestId] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const roles = resource.status === "ready" ? resource.value : undefined;
+  const roleId = roles?.some((role) => role.id === selectedRole) ? selectedRole : "";
   const feedback = kind === "feedback";
   const textLabel = feedback
     ? t("给岗位的反馈", "Feedback for the role")
@@ -72,6 +73,22 @@ export function RoleChatComposer({
       onSubmit={submit}
       aria-label={t("岗位消息", "Role message")}
     >
+      {task && (
+        <label className="product-composer-label">
+          {t("消息类型", "Message type")}
+          <select
+            value={kind}
+            disabled={busy}
+            onChange={(event) => {
+              setKind(event.target.value === "feedback" ? "feedback" : "question");
+              clearRequest();
+            }}
+          >
+            <option value="question">{t("普通问答", "Question")}</option>
+            <option value="feedback">{t("任务反馈", "Task feedback")}</option>
+          </select>
+        </label>
+      )}
       <ResourceMessage resource={resource} retry={retry} />
       {roles?.length === 0 && (
         <p className="product-muted">{t("暂无可用 AI 岗位。", "No AI roles are available.")}</p>
@@ -85,7 +102,7 @@ export function RoleChatComposer({
               value={roleId}
               disabled={busy}
               onChange={(event) => {
-                setRoleId(event.target.value);
+                setSelectedRole(event.target.value);
                 clearRequest();
               }}
             >
@@ -97,22 +114,6 @@ export function RoleChatComposer({
               ))}
             </select>
           </label>
-          {task && (
-            <label className="product-composer-label">
-              {t("消息类型", "Message type")}
-              <select
-                value={kind}
-                disabled={busy}
-                onChange={(event) => {
-                  setKind(event.target.value === "feedback" ? "feedback" : "question");
-                  clearRequest();
-                }}
-              >
-                <option value="question">{t("普通问答", "Question")}</option>
-                <option value="feedback">{t("任务反馈", "Task feedback")}</option>
-              </select>
-            </label>
-          )}
           <label className="product-composer-label">
             {textLabel}
             <textarea

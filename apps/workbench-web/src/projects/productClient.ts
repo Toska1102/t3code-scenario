@@ -109,10 +109,15 @@ export function createProductClient(transport: typeof fetch = workbenchFetch) {
         decodeProjectChat,
       );
     },
-    projectChatRoles: (projectId: string, signal: AbortSignal) =>
-      request<unknown>(`/projects/${encodeURIComponent(projectId)}/chat/roles`, { signal }).then(
-        Schema.decodeUnknownSync(WorkbenchRoleChatRoles),
-      ),
+    projectChatRoles: (
+      projectId: string,
+      kind: SubmitWorkbenchRoleChat["kind"],
+      signal: AbortSignal,
+    ) =>
+      request<unknown>(
+        `/projects/${encodeURIComponent(projectId)}/chat/roles${kind === "feedback" ? "?kind=feedback" : ""}`,
+        { signal },
+      ).then(Schema.decodeUnknownSync(WorkbenchRoleChatRoles)),
     submitRoleChat: (projectId: string, input: SubmitWorkbenchRoleChat) =>
       request<unknown>(`/projects/${encodeURIComponent(projectId)}/chat`, {
         method: "POST",

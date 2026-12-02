@@ -208,6 +208,8 @@ it("asks a selected role and files task feedback from project chat", async () =>
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const path = String(input);
     if (path === `${chatPath}/roles`) return Response.json([{ id: "research", name: "研究岗" }]);
+    if (path === `${chatPath}/roles?kind=feedback`)
+      return Response.json([{ id: "offline", name: "离线岗位" }]);
     if (path === chatPath && init?.method === "POST") {
       const body = JSON.parse(String(init.body));
       writes.push(body);
@@ -265,6 +267,8 @@ it("asks a selected role and files task feedback from project chat", async () =>
   await userEvent.click(chat.getByRole("button", { name: "发送问题" }));
   await expect.element(chat.getByText("已经核实来源。", { exact: true })).toBeVisible();
   await userEvent.selectOptions(chat.getByRole("combobox", { name: "消息类型" }), "feedback");
+  await expect.element(roles.getByRole("option", { name: "离线岗位" })).toBeInTheDocument();
+  await userEvent.selectOptions(roles, "offline");
   await userEvent.fill(chat.getByRole("textbox", { name: "给岗位的反馈" }), "下次先核实原始资料。");
   await userEvent.click(chat.getByRole("button", { name: "保存反馈" }));
   await expect.element(chat.getByText("下次先核实原始资料。", { exact: true })).toBeVisible();
@@ -279,7 +283,7 @@ it("asks a selected role and files task feedback from project chat", async () =>
     {
       kind: "feedback",
       requestId: expect.any(String),
-      roleId: "research",
+      roleId: "offline",
       task: { taskId: "root-task" },
       text: "下次先核实原始资料。",
     },

@@ -34,11 +34,25 @@ export function openProjectRoleChatStore(
     "INSERT INTO workbench_project_role_chat VALUES (?, ?, ?, ?, ?, ?)",
   );
   const pending = database.prepare(
-    "SELECT message_id FROM workbench_project_role_chat WHERE question IS NOT NULL ORDER BY rowid",
+    "SELECT message_id FROM workbench_project_role_chat WHERE question IS NOT NULL ORDER BY message_id",
   );
   const readQuestion = database.prepare(
     "SELECT question FROM workbench_project_role_chat WHERE message_id = ?",
   );
+  const history = database.prepare(`
+    WITH recent AS (
+      SELECT rowid, snapshot FROM workbench_project_chat_messages
+      WHERE project_id = ? AND rowid < (SELECT rowid FROM workbench_project_chat_messages WHERE id = ?)
+      ORDER BY rowid DESC LIMIT 50
+    )
+    SELECT json_extract(snapshot, '$.kind') AS kind,
+      substr(coalesce(json_extract(snapshot, '$.roleName'), json_extract(snapshot, '$.actorName'), ''), 1, 100) AS name,
+      substr(json_extract(snapshot, '$.text'), 1, 1000) AS text
+    FROM recent
+    WHERE (json_extract(snapshot, '$.taskId') = ? AND json_extract(snapshot, '$.taskKind') IS ?)
+       OR (json_extract(snapshot, '$.taskId') IS NULL AND json_extract(snapshot, '$.roleId') = ?)
+    ORDER BY rowid DESC LIMIT 8
+  `);
   const clearQuestion = database.prepare(
     "UPDATE workbench_project_role_chat SET question = NULL WHERE message_id = ? AND question IS NOT NULL",
   );
@@ -113,7 +127,17 @@ export function openProjectRoleChatStore(
     question: (id) =>
       io(() => {
         const row = readQuestion.get(id) as { question: string | null } | undefined;
-        return row?.question ? (JSON.parse(row.question) as RoleQuestion) : undefined;
+        if (!row?.question) return undefined;
+        const question = JSON.parse(row.question) as RoleQuestion;
+        const { projectId, taskId, taskKind, roleId } = question.message;
+        const preceding = history.all(
+          projectId,
+          id,
+          taskId ?? null,
+          taskKind ?? null,
+          roleId,
+        ) as unknown as NonNullable<RoleQuestion["history"]>;
+        return { ...question, history: preceding };
       }),
     finish: (id, message) =>
       transaction(() => {

@@ -1,7 +1,8 @@
 import * as RoleChatRoutes from "./roleChatRoutes.ts";
 import * as RoleChat from "./WorkbenchRoleChat.ts";
 import * as DispatchStore from "./WorkbenchDispatchStore.ts";
-import { layerKeyValues } from "../workflows/stepServices.ts";
+import { KeyValues, layerKeyValues } from "../workflows/stepServices.ts";
+import * as WorkflowStore from "../workflows/WorkflowStore.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as WorkbenchFiles from "./files/bootstrap.ts";
@@ -143,6 +144,62 @@ const fixtures = (review: boolean, roleChat: boolean) =>
     }),
   );
 
+const historicalManualTask = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const store = yield* WorkflowStore.WorkflowStore;
+    const keys = yield* KeyValues;
+    const taskId = "historical-manual";
+    const runId = "historical-run";
+    const workflow = "workbench-executor";
+    const at = "2025-12-01T00:00:00Z";
+    yield* store.runStarted({
+      runId,
+      workflow,
+      version: 1,
+      engineTag: "test",
+      idempotencyKey: taskId,
+      input: {},
+    });
+    yield* store.stepStarted(runId, "step/draft", "agent");
+    yield* store.stepEnded(runId, "step/draft", "failed", "Source missing");
+    yield* store.stepStarted(runId, "step/draft/attempt/2", "agent");
+    yield* store.stepEnded(runId, "step/draft/attempt/2", "completed", null);
+    yield* store.stepResult(runId, "step/draft/attempt/2", "Verified the archived source");
+    yield* store.runEnded(runId, "completed", null, {});
+    yield* keys.set(
+      `workbench/task/${taskId}`,
+      JSON.stringify({
+        taskId,
+        runId,
+        status: "completed",
+        projectId: "project-1",
+        teamId: "team-1",
+        dispatchKey: taskId,
+        workflowVersionId: "historical@1",
+        executorName: workflow,
+        executorVersion: 1,
+        input: { title: "Historical research" },
+        createdAt: at,
+        updatedAt: at,
+        snapshot: {
+          projectId: "project-1",
+          teamId: "team-1",
+          workflowVersionId: "historical@1",
+          steps: [
+            {
+              id: "draft",
+              name: "Draft",
+              agentInstanceId: "instance-1",
+              model: "model-1",
+              brief: "Research",
+            },
+          ],
+        },
+      }),
+    );
+  }),
+).pipe(Layer.provide(WorkflowStore.layer), Layer.provide(layerKeyValues));
+
 const decodeTurnItem = Schema.decodeSync(OrchestrationV2ProjectedTurnItem);
 const withServer = <Value>(
   test: (
@@ -157,6 +214,7 @@ const withServer = <Value>(
   options: {
     question?: boolean;
     roleChat?: boolean;
+    historicalManualTask?: boolean;
     beforeRoleResult?: Effect.Effect<void>;
     failRoleAnswer?: boolean;
     roleStarts?: Map<string, { model: string | undefined; prompt: string }>;
@@ -448,9 +506,11 @@ const withServer = <Value>(
             }),
           ).pipe(
             Layer.provide(RoleChat.layer),
+            Layer.provide(WorkflowStore.layer),
             Layer.provide(DispatchStore.layer),
             Layer.provide(layerKeyValues),
             Layer.provide(goalProjects),
+            Layer.provide(GoalStore.layerPersistence),
             Layer.provide(GoalStore.layerDatabase),
             Layer.provide(agents),
             Layer.provide(providers),
@@ -520,6 +580,7 @@ const withServer = <Value>(
             Layer.provide(layerSchema),
           ),
     ),
+    Layer.provide(options.historicalManualTask ? historicalManualTask : Layer.empty),
     Layer.provideMerge(SqlitePersistence.layerConfig),
     Layer.provide(
       options.dbPath
@@ -628,6 +689,14 @@ it.effect("routes project chat questions to the selected executable AI role", ()
           for (const roleId of ["human", "offline"]) {
             const rejected = await send(handler, "POST", chatPath, admin, { ...input, roleId });
             expect(rejected.status).toBe(422);
+            if (roleId === "offline")
+              expect(await rejected.json()).toEqual({
+                error: {
+                  code: "not_executable",
+                  message:
+                    "The selected AI role is unavailable. Check its agent connection and model.",
+                },
+              });
           }
           const [first, duplicate] = await Promise.all([
             send(handler, "POST", chatPath, admin, input),
@@ -664,8 +733,57 @@ it.effect("routes project chat questions to the selected executable AI role", ()
             prompt: expect.stringContaining("Independent role instructions"),
           },
         ]);
+        const followup = yield* Effect.promise(() =>
+          send(handler, "POST", chatPath, admin, {
+            kind: "question",
+            requestId: "ask-role-followup",
+            roleId: "independent",
+            text: "Which ones?",
+          }),
+        );
+        expect(followup.status).toBe(202);
+        const { messageId } = (yield* Effect.promise(() => followup.json())) as {
+          messageId: string;
+        };
+        yield* roleChat().awaitIdle;
+        const prompt = roleStarts.get(messageId)?.prompt;
+        expect(prompt).toContain("What did you find?");
+        expect(prompt).toContain("I verified the sources.");
+        expect(prompt?.match(/Which ones\?/g)).toHaveLength(1);
       }),
     { roleChat: true, roleStarts },
+  );
+});
+
+it.effect("answers about a historical manual task using its persisted attempts", () => {
+  const roleStarts = new Map<string, { model: string | undefined; prompt: string }>();
+  return withServer(
+    (handler, _calls, _idle, _store, _before, _token, roleChat) =>
+      Effect.gen(function* () {
+        const admin = yield* Effect.promise(() => signIn(handler));
+        const task = { taskId: "historical-manual", taskKind: "manual" };
+        const { messageId } = yield* Effect.promise(async () => {
+          const response = await send(handler, "POST", chatPath, admin, {
+            kind: "question",
+            requestId: "ask-about-history",
+            roleId: "leaf",
+            task,
+            text: "What did the second attempt find?",
+          });
+          expect(response.status).toBe(202);
+          return (await response.json()) as { messageId: string };
+        });
+        yield* roleChat().awaitIdle;
+        expect(roleStarts.get(messageId)?.prompt).toContain("Historical research");
+        expect(roleStarts.get(messageId)?.prompt).toContain("step/draft/attempt/2");
+        expect(roleStarts.get(messageId)?.prompt).toContain("Verified the archived source");
+        const messages = yield* Effect.promise(() => readProjectChat(handler, admin));
+        expect(messages).toMatchObject([
+          { id: messageId, kind: "role_question", ...task },
+          { questionId: messageId, kind: "role_reply", ...task },
+        ]);
+      }),
+    { roleChat: true, historicalManualTask: true, roleStarts },
   );
 });
 
@@ -724,11 +842,14 @@ it.effect("recovers a pending role question and durable task feedback across a r
             const feedback = {
               kind: "feedback",
               requestId: "feedback-1",
-              roleId: "leaf",
+              roleId: "offline",
               task: { taskId: task.taskId },
               text: "Cite the original report.",
             };
             const { receipt, accepted } = yield* Effect.promise(async () => {
+              const roster = await send(handler, "GET", `${chatPath}/roles?kind=feedback`, admin);
+              expect(roster.status).toBe(200);
+              expect(await roster.json()).toContainEqual({ id: "offline", name: "offline" });
               const invalid = await send(handler, "POST", chatPath, admin, {
                 ...feedback,
                 task: { taskId: "absent" },
@@ -755,7 +876,7 @@ it.effect("recovers a pending role question and durable task feedback across a r
               {
                 version: 1,
                 id: receipt.messageId,
-                roleId: "leaf",
+                roleId: "offline",
                 teamId: "team-1",
                 projectId: "project-1",
                 actorId: expect.any(String),

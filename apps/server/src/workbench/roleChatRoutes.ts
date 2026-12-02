@@ -3,6 +3,7 @@ import { WorkbenchActor } from "@t3tools/workbench-adapters";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import type { ProjectRoleChatError } from "../../../../packages/workbench-core/src/projects/application/ProjectRoleChat.ts";
 import { layerAuthenticatedExecutionAdmin, layerAuthenticatedTaskReader } from "./auth.ts";
@@ -24,7 +25,14 @@ const respond = ({ code, message }: ProjectRoleChatError) =>
 
 const roles = Effect.gen(function* () {
   const { projectId } = yield* HttpRouter.params;
-  return json(yield* (yield* WorkbenchRoleChat).roles(projectId!));
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  const kind = new URL(request.url, "http://localhost").searchParams.get("kind");
+  return json(
+    yield* (yield* WorkbenchRoleChat).roles(
+      projectId!,
+      kind === "feedback" ? "feedback" : "question",
+    ),
+  );
 }).pipe(Effect.catchTags({ ProjectRoleChatError: respond }));
 
 const submit = Effect.gen(function* () {

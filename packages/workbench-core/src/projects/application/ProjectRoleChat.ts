@@ -35,6 +35,7 @@ export interface RoleQuestion {
   readonly model: RoleModel;
   readonly directory: string | null;
   readonly taskContext?: string;
+  readonly history?: readonly { kind: string; name: string; text: string }[];
 }
 
 export interface RoleChatReceipt {
@@ -71,14 +72,22 @@ export function createProjectRoleChat(ports: {
       }
     | undefined
   >;
-  task: (projectId: string, task: ProjectChatTaskAnchor) => Result<string>;
+  task: (
+    projectId: string,
+    task: ProjectChatTaskAnchor,
+    kind: ProjectRoleChatInput["kind"],
+  ) => Result<string | undefined>;
   bind: (role: OrgNode) => Result<RoleModel>;
   reply: (question: RoleQuestion) => Result<string>;
 }) {
   const { store } = ports;
-  const roles = Effect.fn("ProjectRoleChat.roles")(function* (projectId: string) {
+  const roles = Effect.fn("ProjectRoleChat.roles")(function* (
+    projectId: string,
+    kind: ProjectRoleChatInput["kind"] = "question",
+  ) {
     const context = yield* ports.context(projectId);
     const candidates = context?.organization.nodes.filter(isAiRole) ?? [];
+    if (kind === "feedback") return candidates.map(({ id, name }) => ({ id, name }));
     return yield* Effect.forEach(
       candidates,
       (role) =>
@@ -108,10 +117,12 @@ export function createProjectRoleChat(ports: {
     if (!context || !role)
       return yield* new ProjectRoleChatError({
         code: "not_executable",
-        message: "Select an executable AI role in this project.",
+        message:
+          input.kind === "feedback"
+            ? "Select an AI role in this project."
+            : "Select an executable AI role in this project.",
       });
-    const model = yield* ports.bind(role);
-    const taskContext = input.task && (yield* ports.task(projectId, input.task));
+    const taskContext = input.task && (yield* ports.task(projectId, input.task, input.kind));
     const id = ports.messageId(projectId, input.requestId);
     const message: RoleChatMessage = {
       id,
@@ -128,17 +139,8 @@ export function createProjectRoleChat(ports: {
       message,
       teamId: context.teamId,
       revision: context.revision,
-      ...(input.kind === "question"
+      ...(input.kind === "feedback"
         ? {
-            question: {
-              message,
-              rolePrompt: role.prompt,
-              model,
-              directory: context.project,
-              ...(taskContext && { taskContext }),
-            },
-          }
-        : {
             feedback: {
               version: 1,
               id,
@@ -149,6 +151,15 @@ export function createProjectRoleChat(ports: {
               task: input.task,
               text: input.text,
               createdAt: DateTime.formatIso(yield* DateTime.now),
+            },
+          }
+        : {
+            question: {
+              message,
+              rolePrompt: role.prompt,
+              model: yield* ports.bind(role),
+              directory: context.project,
+              ...(taskContext && { taskContext }),
             },
           }),
     });
@@ -172,8 +183,7 @@ export function createProjectRoleChat(ports: {
   return { roles, submit, answer, pending: store.pending, feedback: store.feedback };
 }
 
-const isAiRole = (role: OrgNode) =>
-  role.type === "role" && role.assignee?.kind === "agent" && Boolean(role.models[0]?.trim());
+const isAiRole = (role: OrgNode) => role.type === "role" && role.assignee?.kind === "agent";
 
 const checkReceipt = Effect.fn("ProjectRoleChat.checkReceipt")(function* (
   saved: RoleChatReceipt,
