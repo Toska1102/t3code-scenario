@@ -1,8 +1,4 @@
-import {
-  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
-  ProviderInstanceId,
-  type WorkbenchGoalHandoff,
-} from "@t3tools/contracts";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS, ProviderInstanceId } from "@t3tools/contracts";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -21,6 +17,7 @@ import {
   createRoleMemoryLearning,
   RoleMemoryLearningError,
   RoleMemoryOutput,
+  roleMemorySource,
   type RoleMemoryLearningJob,
 } from "../../../../packages/workbench-core/src/teams/application/RoleMemoryLearning.ts";
 import type { OrgNode } from "../../../../packages/workbench-core/src/teams/organization/Organization.ts";
@@ -50,24 +47,6 @@ const extractionJson = Schema.fromJsonString(Schema.Struct({ output: RoleMemoryO
 const encodeExtraction = Schema.encodeSync(extractionJson);
 const decodeExtraction = Schema.decodeUnknownOption(extractionJson);
 const format = `\n\n${outputInstructions(jsonSchemaOf(RoleMemoryOutput, true), "reply")}`;
-
-function learningSource(job: RoleMemoryLearningJob) {
-  if (job.source.kind === "feedback") return job.text;
-  const { taskType, attempt, reviewFeedback, outcome } = JSON.parse(job.text) as {
-    taskType?: string;
-    attempt: number;
-    reviewFeedback?: readonly { attempt?: number; reason?: string }[];
-    outcome?: string | Pick<WorkbenchGoalHandoff, "conclusions" | "unresolved">;
-  };
-  const summary = typeof outcome === "object" ? outcome : undefined;
-  return JSON.stringify({
-    taskType,
-    attempt,
-    reviewFeedback: reviewFeedback?.map(({ attempt, reason }) => ({ attempt, reason })),
-    conclusions: summary?.conclusions,
-    unresolved: summary?.unresolved,
-  });
-}
 
 function learningPrompt(
   instructions: string,
@@ -155,7 +134,7 @@ export const makeRoleMemoryWorker = Effect.fn("WorkbenchRoleMemory.make")(functi
           ?.supportsTextGeneration === false
       )
         return yield* failure("provider-capability", source)();
-      const text = yield* io("read-source", () => learningSource(job), source);
+      const { text } = yield* io("read-source", () => roleMemorySource(job), source);
       const prompt = learningPrompt(instructions, text, entries);
       if (prompt === null) return yield* failure("input-limit", source)();
       const output = yield* Effect.gen(function* () {

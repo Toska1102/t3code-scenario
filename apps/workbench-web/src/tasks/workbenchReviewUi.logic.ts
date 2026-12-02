@@ -6,8 +6,7 @@ import type {
 } from "@t3tools/contracts";
 import type { Translate } from "../i18n/copy";
 
-export interface ReviewDiagramStep
-  extends WorkbenchReviewStep, Pick<WorkbenchStepRun, "status"> {
+export interface ReviewDiagramStep extends WorkbenchReviewStep, Pick<WorkbenchStepRun, "status"> {
   attempt?: WorkbenchStepRun["attempt"];
 }
 

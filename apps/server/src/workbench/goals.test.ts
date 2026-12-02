@@ -463,9 +463,7 @@ const withServer = <Value>(
                     }),
                 } satisfies Pick<
                   ProviderInstance["textGeneration"],
-                  | "answerProjectQuestion"
-                  | "supportsToolFreeRoleOperations"
-                  | "generateRoleMemory"
+                  "answerProjectQuestion" | "supportsToolFreeRoleOperations" | "generateRoleMemory"
                 >),
             } as ProviderInstance;
           }).pipe(Effect.provide(providers)),
@@ -1092,6 +1090,7 @@ it.effect("settles an interrupted role question and preserves feedback", () =>
 );
 
 it.effect("retries recorded feedback once and honors withdrawal and manual saves", () => {
+  const privateSentence = "Cedar's confidential vendor price is 487,913 yuan.";
   let extractionAttempts = 0;
   return withServer(
     (handler, _calls, awaitGoal, _store, _before, _token, roleChat) =>
@@ -1107,6 +1106,29 @@ it.effect("retries recorded feedback once and honors withdrawal and manual saves
         });
         yield* awaitGoal(taskId);
         const memoryPath = roleMemoryPath("team-1", "leaf");
+        const privateSource = yield* Effect.promise(async () => {
+          const response = await send(handler, "POST", chatPath, admin, {
+            kind: "feedback",
+            requestId: "memory-private-source",
+            roleId: "leaf",
+            task: { taskId },
+            text: `For your review, here is a project detail. ${privateSentence}`,
+          });
+          expect(response.status).toBe(202);
+          return (await response.json()) as { messageId: string };
+        });
+        yield* roleChat().awaitIdle;
+        yield* Effect.promise(async () => {
+          expect(await (await send(handler, "GET", memoryPath, admin)).json()).toEqual({
+            current: null,
+          });
+          expect(await readProjectChat(handler, admin)).toContainEqual(
+            expect.objectContaining({
+              id: privateSource.messageId,
+              text: expect.stringContaining(privateSentence),
+            }),
+          );
+        });
         const feedback = {
           kind: "feedback",
           requestId: "memory-feedback",
@@ -1174,6 +1196,7 @@ it.effect("retries recorded feedback once and honors withdrawal and manual saves
           });
           const chat = await readProjectChat(handler, admin);
           expect(chat.filter((message) => message.kind === "role_feedback")).toEqual([
+            expect.objectContaining({ id: privateSource.messageId, taskId }),
             expect.objectContaining({ id: accepted.messageId, text: feedback.text, taskId }),
           ]);
           expect(extractionAttempts).toBe(2);
@@ -1182,6 +1205,8 @@ it.effect("retries recorded feedback once and honors withdrawal and manual saves
     {
       roleChat: true,
       memoryOutput: (prompt) => {
+        if (prompt.includes(privateSentence))
+          return { kind: "add", content: `Use this price. ${privateSentence}` };
         if (!prompt.includes("cite the original report")) return { kind: "skip" };
         expect(prompt).toContain("Recorded source:");
         expect(prompt).not.toContain("End of the recorded feedback.");
