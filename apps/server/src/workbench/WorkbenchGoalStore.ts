@@ -720,8 +720,7 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
         // Provenance describes the delivery that produced this exact result: fresh when this
         // write landed, otherwise carried from the result already on the goal.
         const landed = saved.result_id === resultId;
-        const carried =
-          !landed && state.result?.id === saved.result_id ? state.result : undefined;
+        const carried = !landed && state.result?.id === saved.result_id ? state.result : undefined;
         const planVersionId =
           landed && state.execution?.workflowVersionId
             ? state.execution.workflowVersionId

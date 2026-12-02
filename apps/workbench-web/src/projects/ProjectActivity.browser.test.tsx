@@ -102,15 +102,19 @@ it("splits exact user todos from team blockers on the project overview", async (
     renderGoalTask: ({ destination }) => (
       <main>
         <h1>Goal detail</h1>
-        {destination?.section === "step" && (
-          <p>{`${destination.stepId}/${destination.attempt}`}</p>
-        )}
+        {destination?.section === "step" && <p>{`${destination.stepId}/${destination.attempt}`}</p>}
       </main>
     ),
-    renderTask: () => <main><h1>Manual detail</h1></main>,
+    renderTask: () => (
+      <main>
+        <h1>Manual detail</h1>
+      </main>
+    ),
   };
   await using screen = await render(<ProductApp mounts={mounts} />);
-  await expect.element(screen.getByRole("link", { name: "团队受阻目标", exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByRole("link", { name: "团队受阻目标", exact: true }))
+    .toBeVisible();
   expect(screen.container.textContent).not.toContain("待我处理 · 2 条");
   const todoLink = screen.getByRole("link", { name: "待我处理 · 1 条" });
   await expect

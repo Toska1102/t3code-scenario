@@ -1570,17 +1570,17 @@ it.effect("keeps an independent review actionable while a failed leaf awaits ret
         input.origin.step === "adjustment"
           ? { decision: "confirm", message: "Retry" }
           : input.origin.step === "plan"
-          ? {
-              message: "Draft report",
-              needsInput: false,
-              steps: [
-                { ...plannedStep("draft"), input: "Document the literal {customer_name}." },
-                { ...plannedStep("draft"), id: "independent" },
-              ],
-            }
-          : input.origin.step === "draft" && fail
-            ? null
-            : "Verified report",
+            ? {
+                message: "Draft report",
+                needsInput: false,
+                steps: [
+                  { ...plannedStep("draft"), input: "Document the literal {customer_name}." },
+                  { ...plannedStep("draft"), id: "independent" },
+                ],
+              }
+            : input.origin.step === "draft" && fail
+              ? null
+              : "Verified report",
       ),
     );
     yield* withGoals(
@@ -1635,15 +1635,21 @@ it.effect("keeps an independent review actionable while a failed leaf awaits ret
         });
         fail = false;
         const failed = yield* goals.get("project-1", taskId);
-        yield* goals.adjust("project-1", taskId, "admin", {
-          requestId: "retry",
-          action: "redo",
-          stepId: "draft",
-          attempt: 1,
-          nodeId: "draft",
-          planVersionId: failed.execution!.workflowVersionId!,
-          text: "Retry",
-        }, { allowMaterials: false });
+        yield* goals.adjust(
+          "project-1",
+          taskId,
+          "admin",
+          {
+            requestId: "retry",
+            action: "redo",
+            stepId: "draft",
+            attempt: 1,
+            nodeId: "draft",
+            planVersionId: failed.execution!.workflowVersionId!,
+            text: "Retry",
+          },
+          { allowMaterials: false },
+        );
         yield* goals.awaitIdle(taskId);
         const [entry] = reviews.listOpenReviews();
         expect(entry, JSON.stringify(yield* goals.get("project-1", taskId))).toMatchObject({
@@ -2410,15 +2416,21 @@ it.effect(
           db.prepare(
             "UPDATE workbench_projects SET team_id = NULL, work_directory = NULL WHERE id = ?",
           ).run("project-1");
-          yield* goals.adjust("project-1", taskId, "admin", {
-            requestId: "retry",
-            action: "redo",
-            stepId: "draft",
-            attempt: 1,
-            nodeId: "draft",
-            planVersionId: failed.execution!.workflowVersionId!,
-            text: "Retry the failed branch",
-          }, { allowMaterials: false });
+          yield* goals.adjust(
+            "project-1",
+            taskId,
+            "admin",
+            {
+              requestId: "retry",
+              action: "redo",
+              stepId: "draft",
+              attempt: 1,
+              nodeId: "draft",
+              planVersionId: failed.execution!.workflowVersionId!,
+              text: "Retry the failed branch",
+            },
+            { allowMaterials: false },
+          );
           yield* goals.awaitIdle(taskId);
           yield* goals.message("project-1", taskId, "admin", {
             text: "Retry the failed branch",
@@ -3122,15 +3134,21 @@ it.effect.each([false, true])(
           if (failRework) {
             expect(yield* goals.get("project-1", taskId)).toMatchObject({ status: "failed" });
             const failed = yield* goals.get("project-1", taskId);
-            yield* goals.adjust("project-1", taskId, "admin", {
-              requestId: "retry-rework",
-              action: "redo",
-              stepId: "research",
-              attempt: 2,
-              nodeId: "research",
-              planVersionId: failed.execution!.workflowVersionId!,
-              text: "Retry the correction",
-            }, { allowMaterials: false });
+            yield* goals.adjust(
+              "project-1",
+              taskId,
+              "admin",
+              {
+                requestId: "retry-rework",
+                action: "redo",
+                stepId: "research",
+                attempt: 2,
+                nodeId: "research",
+                planVersionId: failed.execution!.workflowVersionId!,
+                text: "Retry the correction",
+              },
+              { allowMaterials: false },
+            );
             yield* goals.awaitIdle(taskId);
           }
           expect(yield* goals.get("project-1", taskId)).toMatchObject({
@@ -3157,7 +3175,9 @@ it.effect.each([false, true])(
           expect(rework).toHaveLength(failRework ? 3 : 2);
           for (const replacement of rework.slice(1)) {
             const redo = failRework && replacement === rework.at(-1);
-            expect(replacement.prompt).toContain(redo ? "Retry the correction" : "replace the outdated figures");
+            expect(replacement.prompt).toContain(
+              redo ? "Retry the correction" : "replace the outdated figures",
+            );
             if (!redo) expect(replacement.prompt).toContain("research reviewed output");
             expect(replacement.thread).toBeUndefined();
           }
@@ -3940,11 +3960,17 @@ it.effect.each(["recoverable", "missing source", "v2 retry", "failed rebinding"]
                   message: expect.stringContaining("saved paragraphs unchanged"),
                 });
                 changeDraft = attempt === 2;
-                yield* goals.adjust("project-1", taskId, "admin", {
-                  ...retry,
-                  requestId: `rebind-original-h3-after-${attempt}`,
-                  attempt,
-                }, { allowMaterials: false });
+                yield* goals.adjust(
+                  "project-1",
+                  taskId,
+                  "admin",
+                  {
+                    ...retry,
+                    requestId: `rebind-original-h3-after-${attempt}`,
+                    attempt,
+                  },
+                  { allowMaterials: false },
+                );
                 yield* goals.awaitIdle(taskId);
                 task = yield* goals.get("project-1", taskId);
               }
@@ -4163,15 +4189,21 @@ it.effect.each([
               goal.steps[0]!.handoff = originalHandoff;
             });
           }
-          yield* goals.adjust("project-1", taskId, "admin", {
-            requestId: "retry-draft",
-            action: "redo",
-            stepId: "draft",
-            attempt: 1,
-            nodeId: "draft",
-            planVersionId: snapshot.execution!.workflowVersionId!,
-            text: "Retry",
-          }, { allowMaterials: true });
+          yield* goals.adjust(
+            "project-1",
+            taskId,
+            "admin",
+            {
+              requestId: "retry-draft",
+              action: "redo",
+              stepId: "draft",
+              attempt: 1,
+              nodeId: "draft",
+              planVersionId: snapshot.execution!.workflowVersionId!,
+              text: "Retry",
+            },
+            { allowMaterials: true },
+          );
           yield* goals.awaitIdle(taskId);
           expect(agents.calls.filter((call) => call.origin.step === "draft")).toHaveLength(1);
           const earlier = yield* Effect.gen(function* () {

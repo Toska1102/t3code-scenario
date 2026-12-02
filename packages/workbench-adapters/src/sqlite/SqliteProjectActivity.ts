@@ -131,13 +131,12 @@ export const layer = Layer.effect(
             AND NOT EXISTS (SELECT 1 FROM workbench_tombstones d WHERE d.kind = 'goal' AND d.id = g.task_id)
           ORDER BY task_id`
                   : [];
-                const clarifications =
-                  tables.has("workbench_goals")
-                    ? yield* sql<{
-                        id: string;
-                        stepId: string;
-                        attempt: number;
-                      }>`
+                const clarifications = tables.has("workbench_goals")
+                  ? yield* sql<{
+                      id: string;
+                      stepId: string;
+                      attempt: number;
+                    }>`
           SELECT g.task_id AS id, json_extract(je.value, '$.id') AS "stepId",
                  json_extract(je.value, '$.attempt') AS attempt
           FROM workbench_goals g, json_each(g.snapshot, '$.steps') je
@@ -145,7 +144,7 @@ export const layer = Layer.effect(
             AND json_extract(je.value, '$.status') = 'waiting_input'
             AND NOT EXISTS (SELECT 1 FROM workbench_tombstones d WHERE d.kind = 'goal' AND d.id = g.task_id)
           ORDER BY g.task_id, "stepId"`
-                    : [];
+                  : [];
                 const clarificationsByGoal = new Map<
                   string,
                   { stepId: string; attempt: number }[]

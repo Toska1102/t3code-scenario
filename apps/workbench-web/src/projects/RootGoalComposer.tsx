@@ -147,9 +147,7 @@ export function RootGoalComposer({
   const identity = useWorkbenchIdentity();
   const context = [identity.sessionId ?? "browser", project.id, taskId ?? null];
   const scope = JSON.stringify(
-    manual
-      ? [...context, "manual"]
-      : [...context, ...(step ? [step.stepId, step.attempt] : [])],
+    manual ? [...context, "manual"] : [...context, ...(step ? [step.stepId, step.attempt] : [])],
   );
   return (
     <ScopedRootComposer
@@ -721,9 +719,7 @@ function ScopedRootComposer({
         </p>
       )}
       {!manual && (
-        <ForeignDraftPrompt
-          onMove={(text) => update({ ...currentDraft.current, text })}
-        />
+        <ForeignDraftPrompt onMove={(text) => update({ ...currentDraft.current, text })} />
       )}
       <label className="product-composer-label">
         <span>{taskId ? messageLabel : t("目标", "Goal")}</span>

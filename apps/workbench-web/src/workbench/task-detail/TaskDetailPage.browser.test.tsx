@@ -74,10 +74,16 @@ describe("TaskDetailPage (04.01)", () => {
     await expect.element(screen.getByTitle("t25", { exact: true }).first()).toBeInTheDocument();
     expect(screen.container.querySelector(".task-sidebar")?.textContent).not.toContain("#025");
     // Step graph nodes
-    await expect.element(screen.getByRole("button", { name: "查看明确岗位审核标准" })).toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("button", { name: "查看明确岗位审核标准" }))
+      .toBeInTheDocument();
     await expect.element(screen.getByRole("button", { name: "查看初审简历" })).toBeInTheDocument();
-    await expect.element(screen.getByRole("button", { name: "查看汇总待核事项" })).toBeInTheDocument();
-    await expect.element(screen.getByRole("button", { name: "查看复核审核建议" })).toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("button", { name: "查看汇总待核事项" }))
+      .toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("button", { name: "查看复核审核建议" }))
+      .toBeInTheDocument();
     // Activity feed
     await expect.element(screen.getByText("产品经理简历审核 运行活动")).toBeInTheDocument();
     await expect.element(screen.getByText("完成初审简历")).toBeInTheDocument();
