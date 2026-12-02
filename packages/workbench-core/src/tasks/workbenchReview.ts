@@ -116,6 +116,8 @@ export interface WorkbenchReviewRecord {
   status: "open" | "invalidated" | WorkbenchReviewDecision;
   outputAttempts?: Record<string, number>;
   assignedReviewerId: string;
+  /** Present on open review reads when the effective assignee differs from the pinned one. */
+  effectiveReviewerId?: string;
   /** The admin who actually acted; a deputy never gains ownership (D03). */
   decidedByActorId?: string;
   decidedAt?: string;

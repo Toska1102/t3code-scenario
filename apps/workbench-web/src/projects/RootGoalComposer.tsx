@@ -234,15 +234,19 @@ function ScopedRootComposer({
         if (!controller.signal.aborted) setReviewOptions({ status: "unavailable" });
         return;
       }
-      const { organization } = await productClient.organization(teamId, controller.signal);
+      const { organization, defaultReviewerId } = await productClient.organization(
+        teamId,
+        controller.signal,
+      );
       if (controller.signal.aborted) return;
       const options = organization.nodes.flatMap((node) =>
         node.reviewRules.flatMap((rule) => {
           const reviewer = organization.nodes.find(
             (candidate) => candidate.id === rule.reviewerNodeId,
           );
-          return reviewer?.assignee?.kind === "person" &&
-            reviewer.assignee.personId.trim() &&
+          return reviewer &&
+            reviewer.assignee?.kind !== "agent" &&
+            (defaultReviewerId || reviewer.assignee?.personId.trim()) &&
             node.reviewRules.filter((candidate) => candidate.id === rule.id).length === 1
             ? [
                 {

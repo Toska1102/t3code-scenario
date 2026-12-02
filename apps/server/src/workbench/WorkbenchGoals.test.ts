@@ -419,7 +419,7 @@ it.effect(
 );
 
 it.effect(
-  "a standalone goal assigns configured review seats to the local user and delivers after both decisions",
+  "a standalone goal resumes and delivers after the local user signs both review seats",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -466,7 +466,9 @@ it.effect(
             localReviewerId,
           }),
         });
-        yield* withGoals(
+        const fs = yield* FileSystem.FileSystem;
+        const storageRoot = yield* fs.makeTempDirectoryScoped();
+        const taskId = yield* withGoals(
           db,
           agents.service,
           Effect.gen(function* () {
@@ -483,9 +485,18 @@ it.effect(
             expect(yield* goals.get("project-1", taskId)).toMatchObject({
               status: "waiting_review",
             });
-            for (const [ruleId, status] of [
-              ["quality", "waiting_review"],
-              ["release", "completed"],
+            return taskId;
+          }),
+          storageRoot,
+        ).pipe(Effect.provideService(LocalWorkbenchUser.LocalWorkbenchUser, localReviewerId));
+        yield* withGoals(
+          db,
+          agents.service,
+          Effect.gen(function* () {
+            const goals = yield* WorkbenchGoals;
+            for (const [ruleId, assignedReviewerId, status] of [
+              ["quality", localReviewerId, "waiting_review"],
+              ["release", "old-pairing", "completed"],
             ]) {
               const stepId = `review/research/research/${ruleId}`;
               expect(
@@ -504,7 +515,7 @@ it.effect(
                 body: {
                   review: {
                     stepId,
-                    assignedReviewerId: localReviewerId,
+                    assignedReviewerId,
                     decidedByActorId: localReviewerId,
                   },
                 },
@@ -517,8 +528,9 @@ it.effect(
               result: { text: "synthesis output" },
             });
           }),
+          storageRoot,
         ).pipe(Effect.provideService(LocalWorkbenchUser.LocalWorkbenchUser, localReviewerId));
-      }),
+      }).pipe(Effect.provide(NodeServices.layer)),
     ),
 );
 

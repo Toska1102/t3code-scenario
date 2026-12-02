@@ -39,7 +39,6 @@ import {
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import {
-  assignLocalReviewers,
   validateOrganization,
   type OrgNode,
 } from "../../../../packages/workbench-core/src/teams/organization/Organization.ts";
@@ -789,7 +788,12 @@ const make = Effect.gen(function* () {
           store.verifyPlan(state);
           const nodes = state.executionContext?.organization.nodes;
           if (!nodes) throw invalid("The organization pinned for delivery is missing.");
-          const policy = goalReviewGates(state.steps, nodes, state.reviewRequirements);
+          const policy = goalReviewGates(
+            state.steps,
+            nodes,
+            state.reviewRequirements,
+            localReviewerId,
+          );
           if (typeof policy === "string") throw invalid(policy);
           const reviewed = review.get(taskId);
           if (
@@ -901,15 +905,7 @@ const make = Effect.gen(function* () {
     }
     yield* capture(task);
     if (task.planSaved) yield* io(() => store.verifyPlan(task));
-    const context =
-      task.executionContext ??
-      (yield* io(() => {
-        const current = store.context(task.projectId);
-        return {
-          ...current,
-          organization: assignLocalReviewers(current.organization, localReviewerId),
-        };
-      }));
+    const context = task.executionContext ?? (yield* io(() => store.context(task.projectId)));
     if (task.planSaved && validateOrganization(context.organization).length > 0)
       return yield* invalid(
         "The organization is invalid. Save a valid organization and reply here to retry.",
@@ -1075,10 +1071,11 @@ const make = Effect.gen(function* () {
               item.planningInput = true;
             }
         });
-      const requirementIssue = reviewRequirementsIssue(requirements, {
-        teamId: context.teamId,
-        nodes: context.organization.nodes,
-      });
+      const requirementIssue = reviewRequirementsIssue(
+        requirements,
+        { teamId: context.teamId, nodes: context.organization.nodes },
+        localReviewerId,
+      );
       if (requirementIssue) {
         yield* clarifyPlan(requirementIssue);
         return;
@@ -1186,7 +1183,12 @@ const make = Effect.gen(function* () {
       if (planIssue) return yield* rejectPlan(planIssue);
       const layers = layersOf(plan.steps);
       if (typeof layers === "string") return yield* rejectPlan(layers);
-      const policy = goalReviewGates(plan.steps, context.organization.nodes, requirements);
+      const policy = goalReviewGates(
+        plan.steps,
+        context.organization.nodes,
+        requirements,
+        localReviewerId,
+      );
       if (typeof policy === "string") {
         yield* recordInvalidPlan;
         yield* clarifyPlan(policy);
@@ -1271,7 +1273,12 @@ const make = Effect.gen(function* () {
     const layers = layersOf(steps);
     if (typeof layers === "string") return yield* invalid(layers);
 
-    const policy = goalReviewGates(task.steps, context.organization.nodes, task.reviewRequirements);
+    const policy = goalReviewGates(
+      task.steps,
+      context.organization.nodes,
+      task.reviewRequirements,
+      localReviewerId,
+    );
     if (typeof policy === "string") return yield* invalid(policy);
     yield* change(taskId, (state) => {
       review.ensure(taskId, [

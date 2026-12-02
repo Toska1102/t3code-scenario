@@ -130,7 +130,8 @@ function ReviewDecisionFields(
       affectedDownstream(props.steps, step.stepId).includes(reviewStep.stepId),
   );
   const downstream = target ? affectedDownstream(props.steps, target) : [];
-  const isDeputy = openReview.assignedReviewerId !== props.currentUserId;
+  const reviewerId = openReview.effectiveReviewerId ?? openReview.assignedReviewerId;
+  const isDeputy = reviewerId !== props.currentUserId;
   const readOnly = isDeputy && reviewStep.assignedReviewerOnly;
 
   const submit = async (decision: "approve" | "return") => {
@@ -185,12 +186,12 @@ function ReviewDecisionFields(
         <span className="review-attempt">#{openReview.attempt}</span>
         {readOnly ? (
           <span className="review-note">
-            {t("指定负责人", "Assigned reviewer")} {openReview.assignedReviewerId}
+            {t("指定负责人", "Assigned reviewer")} {reviewerId}
           </span>
         ) : isDeputy ? (
           <span className="review-deputy">
             {t("代办 · 指定负责人 {reviewer}", "Acting on behalf of assigned reviewer {reviewer}", {
-              reviewer: openReview.assignedReviewerId,
+              reviewer: reviewerId,
             })}
           </span>
         ) : null}

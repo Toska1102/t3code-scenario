@@ -34,10 +34,13 @@ const respond = (error: OrganizationService.OrganizationRequestError) =>
   ).pipe(Effect.as(json({ error: error.error }, error.status)));
 
 const get = Effect.gen(function* () {
-  const { subject } = yield* WorkbenchActor.WorkbenchActor;
+  const { subject, localReviewerId } = yield* WorkbenchActor.WorkbenchActor;
   const { teamId } = yield* HttpRouter.params;
   const service = yield* OrganizationService.OrganizationService;
-  return json(yield* service.load(teamId!, subject));
+  const stored = yield* service.load(teamId!, subject);
+  return json(
+    localReviewerId === undefined ? stored : { ...stored, defaultReviewerId: localReviewerId },
+  );
 }).pipe(Effect.catchTags({ OrganizationRequestError: respond }));
 
 const people = Effect.gen(function* () {

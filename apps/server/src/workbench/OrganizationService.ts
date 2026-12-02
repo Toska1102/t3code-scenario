@@ -21,9 +21,7 @@ import {
   type SaveOrganizationCommand,
   type StoredOrganization,
 } from "../../../../packages/workbench-core/src/teams/organization/SaveOrganization.ts";
-import { assignLocalReviewers } from "../../../../packages/workbench-core/src/teams/organization/Organization.ts";
 import * as ServerConfig from "../config.ts";
-import * as LocalWorkbenchUser from "./LocalWorkbenchUser.ts";
 import { isSqliteBusy } from "./workbenchSqlite.ts";
 
 export class OrganizationRequestError extends Schema.TaggedError<OrganizationRequestError>()(
@@ -89,7 +87,6 @@ const notFound = () =>
 const make = Effect.gen(function* () {
   yield* SqlClient.SqlClient;
   const { dbPath } = yield* ServerConfig.ServerConfig;
-  const localReviewerId = yield* LocalWorkbenchUser.LocalWorkbenchUser;
   const db = yield* Effect.acquireRelease(
     Effect.sync(() => {
       const database = new NodeSqlite.DatabaseSync(dbPath);
@@ -110,10 +107,7 @@ const make = Effect.gen(function* () {
       try: async () => {
         const stored = await service(actor).loadOrganization(teamId);
         if (!stored) throw notFound();
-        return {
-          ...stored,
-          organization: assignLocalReviewers(stored.organization, localReviewerId),
-        };
+        return stored;
       },
       catch: failure,
     }).pipe(Effect.retry(busyRetry)),

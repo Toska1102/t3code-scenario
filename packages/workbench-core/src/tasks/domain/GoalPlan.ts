@@ -48,9 +48,16 @@ export const gateId = (stepId: string, ownerNodeId: string, ruleId: string, scop
     ? `review/${stepId}/${gateSegment(ownerNodeId)}/${gateSegment(ruleId)}`
     : `review/${stepId}/${ownerNodeId}/${ruleId}`;
 
+function pinnedGoalReviewer(reviewer: OrgNode | undefined, localReviewerId: string | undefined) {
+  if (!reviewer || reviewer.assignee?.kind === "agent") return undefined;
+  const configured = reviewer.assignee?.personId;
+  return configured?.trim() ? configured : (localReviewerId ?? configured);
+}
+
 export function reviewRequirementsIssue(
   requirements: WorkbenchGoalReviewRequirements,
   context: { readonly teamId: string; readonly nodes: readonly OrgNode[] },
+  localReviewerId?: string,
 ) {
   if (requirements.teamId !== context.teamId)
     return "The project’s team changed. Select review rules from the current team and reply here.";
@@ -60,7 +67,7 @@ export function reviewRequirementsIssue(
     if (matches.length !== 1)
       return `Required review ${ref.ruleId} on ${owner?.name ?? ref.ownerNodeId} is missing or ambiguous. Fix the organization or select a replacement review and reply here.`;
     const reviewer = context.nodes.find((node) => node.id === matches[0]!.reviewerNodeId);
-    if (reviewer?.assignee?.kind !== "person" || !reviewer.assignee.personId.trim())
+    if (!pinnedGoalReviewer(reviewer, localReviewerId)?.trim())
       return `Required review ${ref.ruleId} on ${owner!.name} needs an assigned human reviewer. Fix the organization or select a replacement review and reply here.`;
   }
 }
@@ -69,6 +76,7 @@ export function goalReviewGates(
   steps: readonly GoalPlanStep[],
   nodes: readonly OrgNode[],
   requirements: WorkbenchGoalReviewRequirements | undefined,
+  localReviewerId?: string,
 ): { gates: Map<string, WorkbenchReviewStep[]>; reviewSteps: WorkbenchReviewStep[] } | string {
   const reviewSteps: WorkbenchReviewStep[] = [];
   const gates = new Map<string, WorkbenchReviewStep[]>();
@@ -105,17 +113,15 @@ export function goalReviewGates(
         unmatched.delete(rule.id);
         covered.add(ref);
         const reviewer = nodes.find((entry) => entry.id === rule.reviewerNodeId);
-        if (
-          reviewer?.assignee?.kind !== "person" ||
-          (requirements && !reviewer.assignee.personId.trim())
-        )
+        const reviewerId = pinnedGoalReviewer(reviewer, localReviewerId);
+        if (!reviewer || reviewerId === undefined || (requirements && !reviewerId.trim()))
           return `Required review ${rule.id} on ${node.name} needs an assigned human reviewer. Fix the organization and reply here.`;
         const id = gateId(item.id, node.id, rule.id, requirements !== undefined);
         const gate = {
           stepId: id,
           dependsOn: [item.id],
           executor: reviewer.name,
-          reviewerId: reviewer.assignee.personId,
+          reviewerId,
           assignedReviewerOnly: true,
         };
         gates.set(item.id, [...(gates.get(item.id) ?? []), gate]);

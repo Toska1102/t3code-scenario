@@ -37,6 +37,7 @@ export interface WorkbenchReviewQueueEntry {
   stepId: string;
   attempt: number;
   assignedReviewerId: string;
+  effectiveReviewerId?: string;
   executor: string;
 }
 
@@ -182,15 +183,14 @@ export function createWorkbenchReviewService(options: CreateWorkbenchReviewServi
         const byStep = new Map(state.task.steps.map((step) => [step.stepId, step]));
         for (const record of state.reviews) {
           if (record.status !== "open") continue;
-          const assignedReviewerId = query.reviewerId
-            ? reviewerForSeat(record.assignedReviewerId, localReviewerId)
-            : record.assignedReviewerId;
-          if (query.reviewerId && assignedReviewerId !== query.reviewerId) continue;
+          const effectiveReviewerId = reviewerForSeat(record.assignedReviewerId, localReviewerId);
+          if (query.reviewerId && effectiveReviewerId !== query.reviewerId) continue;
           entries.push({
             taskId: record.taskId,
             stepId: record.stepId,
             attempt: record.attempt,
-            assignedReviewerId,
+            assignedReviewerId: record.assignedReviewerId,
+            ...(effectiveReviewerId === record.assignedReviewerId ? {} : { effectiveReviewerId }),
             executor: byStep.get(record.stepId)?.executor ?? "",
           });
         }
@@ -207,9 +207,13 @@ export function createWorkbenchReviewService(options: CreateWorkbenchReviewServi
       if (!state || localReviewerId === undefined) return state;
       return {
         ...state,
-        reviews: state.reviews.map((record) =>
-          record.status === "open" ? { ...record, assignedReviewerId: localReviewerId } : record,
-        ),
+        reviews: state.reviews.map((record) => {
+          if (record.status !== "open") return record;
+          const effectiveReviewerId = reviewerForSeat(record.assignedReviewerId, localReviewerId);
+          return effectiveReviewerId === record.assignedReviewerId
+            ? record
+            : { ...record, effectiveReviewerId };
+        }),
       };
     },
 
@@ -270,7 +274,7 @@ export function createWorkbenchReviewService(options: CreateWorkbenchReviewServi
         }
         if (
           (step.assignedReviewerOnly || state.legacyGoal) &&
-          actor.actorId !== (localReviewerId ?? step.reviewerId)
+          actor.actorId !== reviewerForSeat(record.assignedReviewerId, localReviewerId)
         ) {
           throw new WorkbenchReviewError(
             "wrong_reviewer",

@@ -78,6 +78,7 @@ export const StoredOrganization = Schema.Struct({
   organization: OrganizationDraft,
 });
 export type StoredOrganization = typeof StoredOrganization.Type;
+export type OrganizationRead = StoredOrganization & { defaultReviewerId?: string };
 
 export const SavedOrganization = Schema.Struct({ revision });
 

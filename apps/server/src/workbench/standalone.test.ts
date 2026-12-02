@@ -244,6 +244,7 @@ it.live("one local reviewer signs separate gates across standalone restarts and 
           stepId: string;
           status: string;
           assignedReviewerId: string;
+          effectiveReviewerId?: string;
           decidedByActorId?: string;
         }>;
       };
@@ -260,10 +261,14 @@ it.live("one local reviewer signs separate gates across standalone restarts and 
       assert.deepEqual(
         task.reviews
           .filter((review) => review.status === "open")
-          .map(({ stepId, assignedReviewerId }) => [stepId, assignedReviewerId]),
+          .map(({ stepId, assignedReviewerId, effectiveReviewerId }) => [
+            stepId,
+            assignedReviewerId,
+            effectiveReviewerId,
+          ]),
         [
-          ["editor", currentUserId],
-          ["publisher", currentUserId],
+          ["editor", "former-editor", currentUserId],
+          ["publisher", "former-publisher", currentUserId],
         ],
       );
       const project = (await request(activity)) as { tasks: Array<{ pendingReviews: unknown }> };
@@ -277,14 +282,16 @@ it.live("one local reviewer signs separate gates across standalone restarts and 
             taskId: "review-task",
             stepId: "editor",
             attempt: 1,
-            assignedReviewerId: currentUserId,
+            assignedReviewerId: "former-editor",
+            effectiveReviewerId: currentUserId,
             executor: "Editor",
           },
           {
             taskId: "review-task",
             stepId: "publisher",
             attempt: 1,
-            assignedReviewerId: currentUserId,
+            assignedReviewerId: "former-publisher",
+            effectiveReviewerId: currentUserId,
             executor: "Publisher",
           },
         ],
