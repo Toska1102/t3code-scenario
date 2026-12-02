@@ -802,6 +802,8 @@ const chatPath = "/api/workbench/projects/project-1/chat";
 const decodeChat = Schema.decodeUnknownSync(WorkbenchProjectChat);
 async function readProjectChat(handler: (request: Request) => Promise<Response>, cookie: string) {
   const response = await send(handler, "GET", chatPath, cookie);
+  if (!response.ok)
+    throw new Error(`chat read failed ${response.status}: ${await response.text()}`);
   expect(response.status).toBe(200);
   return decodeChat(await response.json()).messages;
 }
@@ -4865,3 +4867,224 @@ it.effect("deletes unstarted drafts with and without a preview", () =>
     }),
   ),
 );
+
+it.effect(
+  "answers ordinary progress questions without retrying a failed goal while an explicit clarification still routes",
+  () =>
+    Effect.gen(function* () {
+      {
+        const failIndependent = true;
+        yield* withServer(
+          (handler, calls, awaitIdle) =>
+            Effect.gen(function* () {
+              const admin = yield* Effect.promise(() => signIn(handler));
+              const read = (taskId: string) =>
+                Effect.promise(async () =>
+                  decodeGoal(await (await send(handler, "GET", `${path}/${taskId}`, admin)).json()),
+                );
+              const submit = (goal: string, requestId: string) =>
+                Effect.promise(async () => {
+                  const created = await send(handler, "POST", path, admin, { goal, requestId });
+                  expect(created.status).toBe(200);
+                  return ((await created.json()) as { taskId: string }).taskId;
+                });
+              const starts = (stage: string) => calls.filter((call) => call === stage).length;
+
+              const failedTask = yield* submit("Investigate the outage", "failed-progress");
+              yield* awaitIdle(failedTask);
+              expect(yield* read(failedTask)).toMatchObject({ status: "failed" });
+              const independents = starts("independent");
+              expect(independents).toBe(1);
+              yield* Effect.promise(() =>
+                send(handler, "POST", `${path}/${failedTask}/messages`, admin, {
+                  text: "现在的进度是什么？",
+                  requestId: "progress-question",
+                }),
+              );
+              yield* awaitIdle(failedTask);
+              expect(starts("independent")).toBe(independents);
+              expect(starts("leaf")).toBe(1);
+              expect(yield* read(failedTask)).toMatchObject({ status: "failed" });
+              const failedChat = yield* Effect.promise(() => readProjectChat(handler, admin));
+              expect(failedChat).toContainEqual(
+                expect.objectContaining({
+                  taskId: failedTask,
+                  kind: "user",
+                  text: "现在的进度是什么？",
+                }),
+              );
+              expect(failedChat).toContainEqual(
+                expect.objectContaining({ taskId: failedTask, kind: "root_reply" }),
+              );
+            }),
+          { review: true, failIndependent },
+        );
+      }
+      {
+        yield* withServer(
+          (handler, calls, awaitIdle) =>
+            Effect.gen(function* () {
+              const admin = yield* Effect.promise(() => signIn(handler));
+              const created = yield* Effect.promise(async () => {
+                const response = await send(handler, "POST", path, admin, {
+                  goal: "Prepare the budget brief",
+                  requestId: "waiting-clarify",
+                });
+                expect(response.status).toBe(200);
+                return ((await response.json()) as { taskId: string }).taskId;
+              });
+              yield* awaitIdle(created);
+              const waiting = yield* Effect.promise(async () =>
+                decodeGoal(await (await send(handler, "GET", `${path}/${created}`, admin)).json()),
+              );
+              expect(waiting).toMatchObject({ status: "waiting_input" });
+              yield* Effect.promise(() =>
+                send(handler, "POST", `${path}/${created}/messages`, admin, {
+                  text: "用 2024 财年预算。",
+                  requestId: "budget-clarification",
+                }),
+              );
+              yield* awaitIdle(created);
+              const completed = yield* Effect.promise(async () =>
+                decodeGoal(await (await send(handler, "GET", `${path}/${created}`, admin)).json()),
+              );
+              expect(completed.status, JSON.stringify(completed.message ?? "")).toBe("completed");
+              expect(completed.steps).toContainEqual(
+                expect.objectContaining({
+                  id: "leaf",
+                  attempt: 1,
+                  status: "succeeded",
+                  clarifications: [expect.objectContaining({ answer: "用 2024 财年预算。" })],
+                }),
+              );
+              expect(calls).toContain("clarification-answer");
+            }),
+          {
+            goalOutput: (stage, prompt) =>
+              stage === "clarification-answer"
+                ? {
+                    message: "Answered the fiscal year.",
+                    answers: [{ stepId: "leaf", input: "用 2024 财年预算。" }],
+                  }
+                : stage === "leaf" &&
+                    prompt.includes("Prepare the budget brief") &&
+                    !prompt.includes("2024 财年预算")
+                  ? { needsInput: true, text: "Which fiscal year should the brief use?" }
+                  : undefined,
+          },
+        );
+      }
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("anchors a step-scoped ordinary question and its reply to the selected attempt", () =>
+  withServer((handler, _calls, awaitIdle) =>
+    Effect.gen(function* () {
+      const admin = yield* Effect.promise(() => signIn(handler));
+      const created = yield* Effect.promise(async () => {
+        const response = await send(handler, "POST", path, admin, {
+          goal: "Investigate the outage",
+          requestId: "scoped-question",
+        });
+        expect(response.status).toBe(200);
+        return ((await response.json()) as { taskId: string }).taskId;
+      });
+      yield* awaitIdle(created);
+      const taskPath = `${path}/${created}`;
+      yield* Effect.promise(() =>
+        send(handler, "POST", `${taskPath}/messages`, admin, {
+          text: "这一步用了哪些数据？",
+          requestId: "step-question",
+          focus: { stepId: "leaf", attempt: 1 },
+        }),
+      );
+      yield* awaitIdle(created);
+      const messages = yield* Effect.promise(() => readProjectChat(handler, admin));
+      const anchored = messages.filter((message) => message.taskId === created);
+      expect(anchored).toContainEqual(
+        expect.objectContaining({
+          kind: "user",
+          text: "这一步用了哪些数据？",
+          step: { id: "leaf", attempt: 1 },
+        }),
+      );
+      expect(anchored).toContainEqual(
+        expect.objectContaining({
+          kind: "root_reply",
+          step: { id: "leaf", attempt: 1 },
+        }),
+      );
+      const conversation = yield* Effect.promise(async () =>
+        decodeGoal(await (await send(handler, "GET", taskPath, admin)).json()),
+      );
+      expect(conversation.conversation).toContainEqual(
+        expect.objectContaining({ role: "user", step: { id: "leaf", attempt: 1 } }),
+      );
+    }),
+  ),
+);
+
+it.effect("rejects an unknown step focus and sends a real one into the root prompt", () => {
+  const taskPrompts: { stage: string; prompt: string }[] = [];
+  return withServer(
+    (handler, _calls, awaitIdle) =>
+      Effect.gen(function* () {
+        const admin = yield* Effect.promise(() => signIn(handler));
+        const created = yield* Effect.promise(async () => {
+          const response = await send(handler, "POST", path, admin, {
+            goal: "Investigate the outage",
+            requestId: "focus-validation",
+          });
+          expect(response.status).toBe(200);
+          return ((await response.json()) as { taskId: string }).taskId;
+        });
+        yield* awaitIdle(created);
+        const before = yield* Effect.promise(() => readProjectChat(handler, admin));
+        const rejected = yield* Effect.promise(() =>
+          send(handler, "POST", `${path}/${created}/messages`, admin, {
+            text: "这一步的情况？",
+            requestId: "ghost-focus",
+            focus: { stepId: "ghost", attempt: 1 },
+          }),
+        );
+        expect(rejected.status).toBe(422);
+        const staleAttempt = yield* Effect.promise(() =>
+          send(handler, "POST", `${path}/${created}/messages`, admin, {
+            text: "这一步的情况？",
+            requestId: "stale-focus",
+            focus: { stepId: "leaf", attempt: 9 },
+          }),
+        );
+        expect(staleAttempt.status).toBe(422);
+        expect(yield* Effect.promise(() => readProjectChat(handler, admin))).toEqual(before);
+        yield* Effect.promise(() =>
+          send(handler, "POST", `${path}/${created}/messages`, admin, {
+            text: "这一步用了哪些数据？",
+            requestId: "real-focus",
+            focus: { stepId: "leaf", attempt: 1 },
+          }),
+        );
+        yield* awaitIdle(created);
+        const prompts = taskPrompts.filter((entry) => entry.stage === "message");
+        expect(prompts).toHaveLength(1);
+        expect(prompts[0]!.prompt).toContain('"stepId":"leaf"');
+        expect(prompts[0]!.prompt).toContain("这一步用了哪些数据？");
+        const messages = yield* Effect.promise(() => readProjectChat(handler, admin));
+        const anchored = messages.filter((message) => message.taskId === created);
+        expect(anchored).toContainEqual(
+          expect.objectContaining({
+            kind: "user",
+            text: "这一步用了哪些数据？",
+            step: { id: "leaf", attempt: 1 },
+          }),
+        );
+        expect(anchored).toContainEqual(
+          expect.objectContaining({
+            kind: "root_reply",
+            step: { id: "leaf", attempt: 1 },
+          }),
+        );
+      }),
+    { taskPrompts },
+  );
+});

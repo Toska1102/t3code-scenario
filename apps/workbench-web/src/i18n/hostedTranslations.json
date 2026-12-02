@@ -799,7 +799,12 @@
     "Task draft": "Aufgabenentwurf",
     "Until you confirm, only discussion and planning happen. No role is dispatched.": "Bis zu Ihrer Bestätigung wird nur besprochen und geplant. Keine Rolle wird beauftragt.",
     "可上传文件作为任务材料。": "Dateien als Aufgabenmaterialien hochladen.",
-    "移除附件": "Anhang entfernen"
+    "移除附件": "Anhang entfernen",
+    "Scope {step}": "Bereich {step}",
+    "Open the step": "Schritt öffnen",
+    "Scope": "Bereich",
+    "{role} receives this project's discussion.": "{role} übernimmt die Diskussion dieses Projekts.",
+    "Sending is unconfirmed. Retrying reuses the original content, scope, and request ID.": "Das Senden ist nicht bestätigt. Ein erneuter Versuch verwendet den gleichen Inhalt, Bereich und die gleiche Anfrage-ID."
   },
   "es": {
     "Cancel editing": "Cancelar edición",
@@ -1601,7 +1606,12 @@
     "Task draft": "Borrador de tarea",
     "Until you confirm, only discussion and planning happen. No role is dispatched.": "Hasta que confirmes, solo hay conversación y planificación. No se asigna ningún rol.",
     "可上传文件作为任务材料。": "Sube archivos como materiales de la tarea.",
-    "移除附件": "Quitar adjunto"
+    "移除附件": "Quitar adjunto",
+    "Scope {step}": "Ámbito {step}",
+    "Open the step": "Abrir el paso",
+    "Scope": "Ámbito",
+    "{role} receives this project's discussion.": "{role} recibe la discusión de este proyecto.",
+    "Sending is unconfirmed. Retrying reuses the original content, scope, and request ID.": "El envío no está confirmado. Reintentar reutiliza el contenido, el ámbito y el ID de solicitud."
   },
   "fr": {
     "Cancel editing": "Annuler la modification",
@@ -2403,7 +2413,12 @@
     "Task draft": "Brouillon de tâche",
     "Until you confirm, only discussion and planning happen. No role is dispatched.": "Tant que vous ne confirmez pas, seules la discussion et la planification ont lieu. Aucun rôle n’est mobilisé.",
     "可上传文件作为任务材料。": "Importez des fichiers comme documents de la tâche.",
-    "移除附件": "Retirer la pièce jointe"
+    "移除附件": "Retirer la pièce jointe",
+    "Scope {step}": "Portée {step}",
+    "Open the step": "Ouvrir l'étape",
+    "Scope": "Portée",
+    "{role} receives this project's discussion.": "{role} reçoit la discussion de ce projet.",
+    "Sending is unconfirmed. Retrying reuses the original content, scope, and request ID.": "L'envoi n'est pas confirmé. Réessayer réutilise le contenu, la portée et l'ID de requête."
   },
   "ja": {
     "Cancel editing": "編集をキャンセル",
@@ -3205,7 +3220,12 @@
     "Task draft": "タスクの下書き",
     "Until you confirm, only discussion and planning happen. No role is dispatched.": "確認するまでは議論と計画のみ行い、どの役割にも作業を割り当てません。",
     "可上传文件作为任务材料。": "ファイルをタスクの資料としてアップロードできます。",
-    "移除附件": "添付ファイルを削除"
+    "移除附件": "添付ファイルを削除",
+    "Scope {step}": "スコープ {step}",
+    "Open the step": "ステップを開く",
+    "Scope": "スコープ",
+    "{role} receives this project's discussion.": "{role}がこのプロジェクトの議論を受け付けます。",
+    "Sending is unconfirmed. Retrying reuses the original content, scope, and request ID.": "送信が確認できていません。再試行は同じ内容・スコープ・リクエストIDを使います。"
   },
   "ko": {
     "Cancel editing": "편집 취소",
@@ -4007,7 +4027,12 @@
     "Task draft": "작업 초안",
     "Until you confirm, only discussion and planning happen. No role is dispatched.": "확인하기 전에는 논의와 계획만 진행하며 어떤 역할에도 작업을 배정하지 않습니다.",
     "可上传文件作为任务材料。": "파일을 작업 자료로 업로드하세요.",
-    "移除附件": "첨부 파일 제거"
+    "移除附件": "첨부 파일 제거",
+    "Scope {step}": "범위 {step}",
+    "Open the step": "단계 열기",
+    "Scope": "범위",
+    "{role} receives this project's discussion.": "{role}이(가) 이 프로젝트 논의를 담당합니다.",
+    "Sending is unconfirmed. Retrying reuses the original content, scope, and request ID.": "전송이 확인되지 않았습니다. 재시도는 원래 내용·범위·요청 ID를 재사용합니다."
   },
   "pt-BR": {
     "Cancel editing": "Cancelar edição",
@@ -4809,7 +4834,12 @@
     "Task draft": "Rascunho da tarefa",
     "Until you confirm, only discussion and planning happen. No role is dispatched.": "Até você confirmar, só há conversa e planejamento. Nenhuma função é acionada.",
     "可上传文件作为任务材料。": "Envie arquivos como materiais da tarefa.",
-    "移除附件": "Remover anexo"
+    "移除附件": "Remover anexo",
+    "Scope {step}": "Escopo {step}",
+    "Open the step": "Abrir a etapa",
+    "Scope": "Escopo",
+    "{role} receives this project's discussion.": "{role} recebe a discussão deste projeto.",
+    "Sending is unconfirmed. Retrying reuses the original content, scope, and request ID.": "O envio não está confirmado. Tentar de novo reutiliza o conteúdo, o escopo e o ID da solicitação."
   },
   "ru": {
     "Cancel editing": "Отменить редактирование",
@@ -5611,7 +5641,12 @@
     "Task draft": "Черновик задачи",
     "Until you confirm, only discussion and planning happen. No role is dispatched.": "До вашего подтверждения идут только обсуждение и планирование. Ни одна роль не получает задания.",
     "可上传文件作为任务材料。": "Прикрепите файлы как материалы задачи.",
-    "移除附件": "Убрать вложение"
+    "移除附件": "Убрать вложение",
+    "Scope {step}": "Контекст {step}",
+    "Open the step": "Открыть шаг",
+    "Scope": "Контекст",
+    "{role} receives this project's discussion.": "Обсуждение проекта ведёт {role}.",
+    "Sending is unconfirmed. Retrying reuses the original content, scope, and request ID.": "Отправка не подтверждена. Повтор использует исходные содержание, контекст и ID запроса."
   },
   "sv": {
     "Cancel editing": "Avbryt redigering",
@@ -6413,6 +6448,11 @@
     "Task draft": "Uppgiftsutkast",
     "Until you confirm, only discussion and planning happen. No role is dispatched.": "Tills du bekräftar sker bara diskussion och planering. Ingen roll får uppdrag.",
     "可上传文件作为任务材料。": "Ladda upp filer som uppgiftsmaterial.",
-    "移除附件": "Ta bort bilaga"
+    "移除附件": "Ta bort bilaga",
+    "Scope {step}": "Omfång {step}",
+    "Open the step": "Öppna steget",
+    "Scope": "Omfång",
+    "{role} receives this project's discussion.": "{role} tar emot diskussionen i det här projektet.",
+    "Sending is unconfirmed. Retrying reuses the original content, scope, and request ID.": "Sändningen är obekräftad. Ett nytt försök återanvänder innehåll, omfång och begärande-ID."
   }
 }

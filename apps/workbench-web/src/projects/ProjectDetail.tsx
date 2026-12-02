@@ -9,7 +9,6 @@ import { productClient } from "./productClient";
 import type { ProductMounts, ProjectTask } from "./productMounts";
 import { routeHref, type TaskDestination } from "./productRoutes";
 import { useResource } from "./useResource";
-import { RootGoalComposer } from "./RootGoalComposer";
 import { ProjectChat } from "./ProjectChat";
 import { TaskDestinationSection } from "./TaskDestinationSection";
 import { rootStatus } from "./RootGoalContent";
@@ -363,9 +362,7 @@ export function ProjectDetail({
               className="min-w-0"
               label={t("项目群聊", "Project chat")}
             >
-              <ProjectChat>
-                <RootGoalComposer project={resource.value.project} organizationRefresh={refresh} />
-              </ProjectChat>
+              <ProjectChat project={resource.value.project} />
             </TaskDestinationSection>
           </div>
         </>

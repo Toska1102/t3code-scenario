@@ -9,7 +9,7 @@ import { createWorkbenchFilesClient } from "../files/filesClient";
 import { productClient, type Project } from "./productClient";
 import { RootGoalComposer } from "./RootGoalComposer";
 import { GoalDraftPanel } from "./GoalDraftPanel";
-import { ProjectChat, useRefreshProjectChat } from "./ProjectChat";
+import { ProjectChat, usePinnedStepScope, useRefreshProjectChat } from "./ProjectChat";
 import { RootGoalAdjustment } from "./RootGoalAdjustment";
 import { RootGoalReview, useTaskReview } from "./RootGoalReview";
 import { RootGoalStepDetails } from "./RootGoalStepDetails";
@@ -280,6 +280,28 @@ export function RootGoalTask({
     status: taskListStatus(task),
   }));
   if (detail && !tasks.some((task) => task.taskId === taskId)) tasks.unshift(detail);
+  const pinnedStep = usePinnedStepScope();
+  const composerStep =
+    pinnedStep?.taskId === taskId
+      ? { stepId: pinnedStep.stepId, attempt: pinnedStep.attempt }
+      : destination?.section === "step"
+        ? { stepId: destination.stepId, attempt: destination.attempt }
+        : undefined;
+  const stepScopes = snapshot?.steps
+    .filter(
+      (step) =>
+        step.status !== "cancelled" &&
+        typeof step.id === "string" &&
+        step.id.trim() !== "" &&
+        Number.isSafeInteger(Number(step.attempt)) &&
+        Number(step.attempt) > 0,
+    )
+    .map((step) => ({
+      taskId,
+      stepId: String(step.id),
+      attempt: Number(step.attempt),
+      label: `${step.id} · #${step.attempt}`,
+    }));
   const taskRoute = { page: "goal-task" as const, projectId: project.id, taskId };
   const resultId = destination?.section === "results" ? destination.resultId : undefined;
   const currentResult = snapshot?.result;
@@ -444,7 +466,9 @@ export function RootGoalTask({
         }}
         projectChat={
           <ProjectChat
-            {...(snapshot && { task: { taskId } })}
+            project={project}
+            task={{ taskId }}
+            {...(stepScopes?.length ? { stepScopes } : {})}
             {...(detail && { taskTitle: detail.title })}
             taskActions={
               snapshot &&
@@ -461,13 +485,6 @@ export function RootGoalTask({
                 />
               )
             }
-            onNewTask={() => {
-              window.location.hash = routeHref({
-                page: "project",
-                projectId: project.id,
-                section: "assistant",
-              });
-            }}
           >
             {snapshot && (
               <>
@@ -527,6 +544,7 @@ export function RootGoalTask({
                   <RootGoalComposer
                     project={project}
                     taskId={taskId}
+                    {...(composerStep && { step: composerStep })}
                     onSent={() => {
                       refresh();
                       refreshChat();

@@ -133,6 +133,7 @@ export function RootGoalComposer({
   rootRoleName,
   manual = false,
   organizationRefresh = 0,
+  step,
 }: {
   project: Project;
   taskId?: string;
@@ -140,10 +141,15 @@ export function RootGoalComposer({
   rootRoleName?: string;
   manual?: boolean;
   organizationRefresh?: number;
+  step?: { readonly stepId: string; readonly attempt: number } | undefined;
 }) {
   const identity = useWorkbenchIdentity();
   const context = [identity.sessionId ?? "browser", project.id, taskId ?? null];
-  const scope = JSON.stringify(manual ? [...context, "manual"] : context);
+  const scope = JSON.stringify(
+    manual
+      ? [...context, "manual"]
+      : [...context, ...(step ? [step.stepId, step.attempt] : [])],
+  );
   return (
     <ScopedRootComposer
       key={scope}
@@ -153,6 +159,7 @@ export function RootGoalComposer({
       rootRoleName={rootRoleName}
       manual={manual}
       organizationRefresh={organizationRefresh}
+      step={step}
       storageKey={`workbench:root-draft:${scope}`}
     />
   );
@@ -165,6 +172,7 @@ function ScopedRootComposer({
   rootRoleName,
   manual,
   organizationRefresh,
+  step,
   storageKey,
 }: {
   project: Project;
@@ -173,6 +181,7 @@ function ScopedRootComposer({
   rootRoleName: string | undefined;
   manual: boolean;
   organizationRefresh: number;
+  step: { readonly stepId: string; readonly attempt: number } | undefined;
   storageKey: string;
 }) {
   const t = useCopy();
@@ -335,7 +344,12 @@ function ScopedRootComposer({
     try {
       if (taskId) {
         const client = manual ? manualRootClient : rootGoalClient;
-        await client.message(project.id, taskId, pending, controller.signal);
+        await client.message(
+          project.id,
+          taskId,
+          { ...pending, ...(step && { focus: { stepId: step.stepId, attempt: step.attempt } }) },
+          controller.signal,
+        );
         if (controller.signal.aborted) return;
         for (const item of materialsController.getState().items)
           materialsController.remove(item.localId);

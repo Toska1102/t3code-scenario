@@ -77,6 +77,9 @@ export const SendWorkbenchGoalMessage = Schema.Struct({ text, requestId, materia
 export const SendWorkbenchDirectGoalMessage = Schema.Struct({
   ...SendWorkbenchGoalMessage.fields,
   reviewRequirements,
+  focus: Schema.optional(
+    Schema.Struct({ stepId: Schema.String, attempt: Schema.Int }),
+  ),
 });
 const goalReviewRuleIds = Schema.optional(
   Schema.Array(Schema.String).check(Schema.isMaxLength(32)),
@@ -292,6 +295,7 @@ export const WorkbenchGoalMessage = Schema.Struct({
   ),
   materialIds,
   reviewRequirements,
+  step: Schema.optional(Schema.Struct({ id: Schema.String, attempt: Schema.Number })),
 });
 export type WorkbenchGoalMessage = typeof WorkbenchGoalMessage.Type;
 
