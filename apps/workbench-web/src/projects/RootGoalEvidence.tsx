@@ -5,6 +5,7 @@ import { useCopy } from "../i18n/LanguageProvider";
 import { GoalMarkdown } from "./GoalMarkdown";
 import { rootGoalClient } from "./rootGoalClient";
 import { useResource } from "./useResource";
+import { routeHref } from "./productRoutes";
 
 export const isGoalHandoff = Schema.is(WorkbenchGoalHandoffPreview);
 
@@ -13,12 +14,14 @@ export function RootGoalEvidence({
   taskId,
   stepId,
   handoff,
+  historicalAttempt,
   onSelectStep,
 }: {
   projectId: string;
   taskId: string;
   stepId: string;
   handoff: typeof WorkbenchGoalHandoffPreview.Type;
+  historicalAttempt?: number | undefined;
   onSelectStep?: (stepId: string) => void;
 }) {
   const t = useCopy();
@@ -27,9 +30,15 @@ export function RootGoalEvidence({
   const load = useCallback(
     (signal: AbortSignal) =>
       reference
-        ? rootGoalClient.readEvidence(projectId, taskId, reference, signal)
+        ? rootGoalClient.readEvidence(
+            projectId,
+            taskId,
+            reference,
+            signal,
+            historicalAttempt === undefined ? undefined : { stepId, attempt: historicalAttempt },
+          )
         : Promise.resolve(undefined),
-    [projectId, taskId, reference],
+    [projectId, taskId, stepId, historicalAttempt, reference],
   );
   const { resource } = useResource(load);
   const label = t("证据引用", "Evidence citations");
@@ -88,15 +97,34 @@ export function RootGoalEvidence({
                       )}
                     </>
                   )}
-                  {onSelectStep && reference.stepId !== stepId && (
-                    <button
-                      className="product-button"
-                      type="button"
-                      onClick={() => onSelectStep(reference.stepId)}
-                    >
-                      {t("查看来源步骤", "View source step")}
-                    </button>
-                  )}
+                  {reference.stepId !== stepId &&
+                    (historicalAttempt !== undefined ? (
+                      <a
+                        className="product-button"
+                        href={routeHref({
+                          page: "goal-task",
+                          projectId,
+                          taskId,
+                          destination: {
+                            section: "step",
+                            stepId: reference.stepId,
+                            attempt: reference.attempt,
+                          },
+                        })}
+                      >
+                        {t("查看来源步骤", "View source step")}
+                      </a>
+                    ) : (
+                      onSelectStep && (
+                        <button
+                          className="product-button"
+                          type="button"
+                          onClick={() => onSelectStep(reference.stepId)}
+                        >
+                          {t("查看来源步骤", "View source step")}
+                        </button>
+                      )
+                    ))}
                 </div>
               )}
             </li>

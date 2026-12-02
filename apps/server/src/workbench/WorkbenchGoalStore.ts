@@ -16,12 +16,14 @@ import {
   GOAL_EXECUTOR_VERSION,
   type WorkbenchGoalPlan,
   WorkbenchGoalReviewRequirements,
+  WorkbenchGoalLeafResult,
 } from "@t3tools/contracts";
 import { OrganizationDraft } from "@t3tools/contracts/workbenchOrganization";
 import { openProjectChatStore } from "../../../../packages/workbench-adapters/src/sqlite/projectChatStore.ts";
 import { openRoleMemoryLearningStore } from "../../../../packages/workbench-adapters/src/sqlite/roleMemoryLearningStore.ts";
 import { openRoleMemoryRevisions } from "../../../../packages/workbench-adapters/src/sqlite/roleMemoryRevisions.ts";
 import { createWorkbenchReviewSqliteStore } from "../../../../packages/workbench-adapters/src/sqlite/workbenchReviewSqliteStore.ts";
+import { locateGoalBlocks } from "../../../../packages/workbench-core/src/tasks/domain/GoalEvidence.ts";
 import { createGoalReviews } from "../../../../packages/workbench-core/src/tasks/application/GoalReviews.ts";
 import { createProjectChat } from "../../../../packages/workbench-core/src/projects/application/ProjectChat.ts";
 import { layerSchema } from "../../../../packages/workbench-adapters/src/sqlite/schema.ts";
@@ -162,6 +164,17 @@ export interface GoalActivity {
   coldRebuild?: boolean;
   startModel?: AgentModel;
   memoryRevision?: number;
+  planVersionId?: string | undefined;
+  sentInput?: string;
+  registeredHandoff?: WorkbenchGoalHandoff;
+}
+
+const isLeafResult = Schema.is(WorkbenchGoalLeafResult);
+function leafOutput(output: unknown) {
+  if (!isLeafResult(output) || output.needsInput || !output.handoff) return;
+  return "blocks" in output
+    ? { output: locateGoalBlocks(output.blocks).text, blocks: output.blocks }
+    : { output: output.text };
 }
 
 export const goalKey = (value: unknown) => hashTelemetryId(JSON.stringify(value));
@@ -291,6 +304,44 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
       }),
     );
     return JSON.stringify({ goal, context, steps, reviewRequirements });
+  }
+  function leafActivity(
+    taskId: string,
+    stepId: string,
+    attempt: number,
+    clarificationRound?: number,
+  ) {
+    const prefix = `leaf/${stepId}/${attempt}/`;
+    const rows = database
+      .prepare(
+        `SELECT activity_key, snapshot FROM workbench_goal_activities
+         WHERE task_id = ? AND activity_key >= ? AND activity_key < ?
+         ORDER BY rowid DESC`,
+      )
+      .iterate(taskId, prefix, `${prefix.slice(0, -1)}0`);
+    for (const row of rows as Iterable<{ activity_key: string; snapshot: string }>) {
+      const match = /^(?:([0-9]+)(?:-evidence)?\/)?[^/]+$/.exec(
+        row.activity_key.slice(prefix.length),
+      );
+      if (
+        match &&
+        (clarificationRound === undefined || Number(match[1] ?? 0) === clarificationRound)
+      ) {
+        return { key: row.activity_key, activity: JSON.parse(row.snapshot) as GoalActivity };
+      }
+    }
+    return undefined;
+  }
+  function leafDelivery(task: GoalState, stepId: string, attempt: number) {
+    const saved = leafActivity(task.taskId, stepId, attempt);
+    if (!saved) return;
+    const { registeredHandoff, output } = saved.activity;
+    if (registeredHandoff) {
+      const delivery = leafOutput(output);
+      return delivery && { ...delivery, handoff: registeredHandoff };
+    }
+    const step = task.steps.find((step) => step.id === stepId);
+    if (step?.attempt === attempt && step.status === "succeeded") return step;
   }
   return {
     get,
@@ -578,27 +629,14 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
         .get(taskId, key) as { snapshot: string } | undefined;
       return row ? (JSON.parse(row.snapshot) as GoalActivity) : { attempt: 1 };
     },
-    leafActivity(taskId: string, stepId: string, attempt: number, clarificationRound?: number) {
-      const prefix = `leaf/${stepId}/${attempt}/`;
-      const rows = database
-        .prepare(
-          `SELECT activity_key, snapshot FROM workbench_goal_activities
-           WHERE task_id = ? AND activity_key >= ? AND activity_key < ?
-           ORDER BY rowid DESC`,
-        )
-        .iterate(taskId, prefix, `${prefix.slice(0, -1)}0`);
-      for (const row of rows as Iterable<{ activity_key: string; snapshot: string }>) {
-        const match = /^(?:([0-9]+)(?:-evidence)?\/)?[^/]+$/.exec(
-          row.activity_key.slice(prefix.length),
-        );
-        if (
-          match &&
-          (clarificationRound === undefined || Number(match[1] ?? 0) === clarificationRound)
-        ) {
-          return { key: row.activity_key, activity: JSON.parse(row.snapshot) as GoalActivity };
-        }
-      }
-      return undefined;
+    leafActivity,
+    leafDelivery,
+    saveLeafDelivery(taskId: string, step: GoalState["steps"][number]) {
+      const saved = leafActivity(taskId, step.id, step.attempt);
+      if (!saved || saved.activity.registeredHandoff || !step.handoff) return;
+      const delivery = leafOutput(saved.activity.output);
+      if (!delivery || delivery.output !== step.output) return;
+      saveActivity(taskId, saved.key, { ...saved.activity, registeredHandoff: step.handoff });
     },
     saveActivity,
     persistActivity(

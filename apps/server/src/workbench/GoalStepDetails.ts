@@ -15,7 +15,13 @@ import { locateGoalBlocks } from "../../../../packages/workbench-core/src/tasks/
 import { currentGoalAttempt } from "../../../../packages/workbench-core/src/tasks/domain/GoalStatus.ts";
 import { isCurrentOpenReview } from "../../../../packages/workbench-core/src/tasks/workbenchReview.ts";
 import { GoalProject } from "./goalProjectLocation.ts";
-import { GoalDatabase, GoalError, goalKey, openGoalStore } from "./WorkbenchGoalStore.ts";
+import {
+  GoalDatabase,
+  GoalError,
+  goalKey,
+  openGoalStore,
+  type GoalState,
+} from "./WorkbenchGoalStore.ts";
 import * as TaskDetailThreads from "./TaskDetailThreads.ts";
 import { WorkbenchRuntimeReviews } from "./WorkbenchRuntimeReviews.ts";
 import { attemptEvidence } from "./attemptEvidence.ts";
@@ -37,6 +43,7 @@ export class GoalStepDetails extends Context.Service<
       cursor?: TaskDetailHistoryCursor,
       expectedAttempt?: number,
       historicalAttempt?: number,
+      allowMaterials?: boolean,
     ) => Effect.Effect<WorkbenchGoalStepHistoryPage, GoalError>;
   }
 >()("t3/workbench/GoalStepDetails") {}
@@ -70,6 +77,21 @@ function recordedOutput(output: unknown) {
     Option.map(decodeLeafOutput(output), (leaf) =>
       "blocks" in leaf ? locateGoalBlocks(leaf.blocks).text : leaf.text,
     ),
+  );
+}
+
+function historicalBriefVersion(goal: GoalState, stepId: string, attempt: number) {
+  const revisions = goal.messages.flatMap(({ adjustment }) =>
+    adjustment?.outcome?.resultingPlanVersionId
+      ? [{ request: adjustment.request, versionId: adjustment.outcome.resultingPlanVersionId }]
+      : [],
+  );
+  // Older activities lack a plan ID. Only replans targeting this step can change its brief.
+  return (
+    revisions.findLast(({ request }) => request.stepId === stepId && request.attempt < attempt)
+      ?.versionId ??
+    revisions[0]?.request.planVersionId ??
+    goal.execution?.workflowVersionId
   );
 }
 
@@ -269,7 +291,15 @@ const make = Effect.gen(function* () {
       },
     ),
     history: Effect.fn("GoalStepDetails.history")(
-      function* (projectId, taskId, stepId, cursor, expectedAttempt, historicalAttempt) {
+      function* (
+        projectId,
+        taskId,
+        stepId,
+        cursor,
+        expectedAttempt,
+        historicalAttempt,
+        allowMaterials,
+      ) {
         const {
           goal,
           step,
@@ -283,12 +313,37 @@ const make = Effect.gen(function* () {
         const attemptDetails = yield* Effect.try({
           try: () => {
             if (cursor || historicalAttempt === undefined || !saved) return {};
-            const input = store.pinnedPlan(goal)?.steps.find((entry) => entry.id === stepId)?.input;
-            const output = recordedOutput(saved.activity.output);
+            const { activity } = saved;
+            const { planVersionId } = activity;
+            const version =
+              planVersionId ?? historicalBriefVersion(goal, stepId, historicalAttempt);
+            const input =
+              version === undefined
+                ? undefined
+                : store.pinnedPlan(goal, version)?.steps.find((entry) => entry.id === stepId)
+                    ?.input;
+            const sentInput =
+              activity.turn && (allowMaterials || !activity.materialIds?.length)
+                ? activity.sentInput
+                : undefined;
+            const delivery = store.leafDelivery(goal, stepId, historicalAttempt);
+            const output = delivery?.output ?? recordedOutput(activity.output);
+            const handoff = delivery?.handoff;
             const failureSummary = saved.activity.preProviderFailure?.message;
             return {
               attemptDetails: {
                 ...(input !== undefined && { input }),
+                ...(sentInput !== undefined && { sentInput }),
+                ...(planVersionId !== undefined && { planVersionId }),
+                ...(handoff && {
+                  handoff: {
+                    ...handoff,
+                    evidence: handoff.evidence.map(({ stance, reference }) => ({
+                      stance,
+                      reference,
+                    })),
+                  },
+                }),
                 ...(output !== undefined && { output }),
                 ...(failureSummary !== undefined && { failureSummary }),
               },

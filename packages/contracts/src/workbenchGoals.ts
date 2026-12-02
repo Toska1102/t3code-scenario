@@ -12,6 +12,9 @@ export interface WorkbenchGoalStepActivity extends TaskDetailAttemptEvidence {
 export interface WorkbenchGoalStepHistoryPage extends TaskDetailHistoryPage {
   readonly attemptDetails?: {
     readonly input?: string;
+    readonly sentInput?: string;
+    readonly planVersionId?: string;
+    readonly handoff?: typeof WorkbenchGoalHandoffPreview.Type;
     readonly output?: string;
     readonly failureSummary?: string;
   };
@@ -143,6 +146,17 @@ export const WorkbenchGoalEvidenceRequest = Schema.Struct({
   range: Schema.optional(Schema.Struct({ start: offset, end: offset })),
 });
 export type WorkbenchGoalEvidenceRequest = typeof WorkbenchGoalEvidenceRequest.Type;
+export const ReadWorkbenchGoalEvidence = Schema.Struct({
+  ...WorkbenchGoalEvidenceRequest.fields,
+  historical: Schema.optional(
+    Schema.Struct({
+      stepId: Schema.String,
+      attempt: WorkbenchGoalEvidenceReference.fields.attempt,
+    }),
+  ),
+});
+export type ReadWorkbenchGoalEvidence = typeof ReadWorkbenchGoalEvidence.Type;
+
 export interface WorkbenchGoalEvidenceRead {
   readonly reference: WorkbenchGoalEvidenceReference;
   readonly range: { readonly start: number; readonly end: number };
