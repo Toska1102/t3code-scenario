@@ -31,7 +31,27 @@ export interface RoleMemoryLearningJob extends RoleMemorySourceEvent {
 export class RoleMemoryLearningError extends Schema.TaggedError<
   RoleMemoryLearningError,
   { readonly brand: unique symbol }
->()("RoleMemoryLearningError", { cause: Schema.Defect() }) {}
+>()("RoleMemoryLearningError", {
+  stage: Schema.Literals([
+    "pending",
+    "load",
+    "base",
+    "pin",
+    "read-extraction",
+    "context",
+    "bind",
+    "provider-capability",
+    "read-source",
+    "input-limit",
+    "extract",
+    "pin-extraction",
+    "apply",
+    "finish",
+  ]),
+  eventId: Schema.optionalKey(Schema.String),
+  taskId: Schema.optionalKey(Schema.String),
+  cause: Schema.optionalKey(Schema.Defect()),
+}) {}
 
 export type RoleMemoryLearningSettlement = "complete" | "retry";
 
@@ -74,7 +94,13 @@ export function createRoleMemoryLearning(ports: {
     if (!job) return;
     const settlement = yield* learn(job).pipe(
       Effect.as("complete" as const),
-      Effect.catchTags({ RoleMemoryLearningError: () => Effect.succeed("retry" as const) }),
+      Effect.catchTags({
+        RoleMemoryLearningError: ({ stage, eventId, taskId }) =>
+          Effect.logWarning("Role memory learning remains pending").pipe(
+            Effect.annotateLogs({ stage, eventId, taskId }),
+            Effect.as("retry" as const),
+          ),
+      }),
     );
     yield* ports.finish(job, settlement);
   });

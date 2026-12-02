@@ -1,4 +1,8 @@
-import { TaskDetailReviewOutput, type WorkbenchTaskReviewSummary } from "@t3tools/contracts";
+import {
+  TaskDetailReviewOutput,
+  WorkbenchTaskReviewSnapshot,
+  type WorkbenchTaskReviewSummary,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { readResponse } from "../projects/productClient";
 import { workbenchFetch } from "../http";
@@ -8,6 +12,7 @@ import type { TaskReviewSnapshot } from "./TaskReviewView";
 import type { WorkbenchTaskReviewState } from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore";
 
 const decodeOutput = Schema.decodeUnknownSync(TaskDetailReviewOutput);
+const decodeSnapshot = Schema.decodeUnknownOption(WorkbenchTaskReviewSnapshot);
 
 /**
  * Thin HTTP client for the workbench review app port. Mount points:
@@ -79,18 +84,17 @@ export async function fetchTaskReviewSnapshot(
     throw Object.assign(new Error(body?.error?.message ?? "无法读取任务评审"), {
       code: body?.error?.code,
     });
-  if (
-    typeof body.currentUserId !== "string" ||
-    !body.currentUserId ||
-    body.task?.task?.taskId !== taskId
-  )
+  const decoded = decodeSnapshot(body);
+  const snapshot = decoded._tag === "Some" ? decoded.value : undefined;
+  const task = snapshot?.task as WorkbenchTaskReviewState | undefined;
+  if (!snapshot || task?.task?.taskId !== taskId)
     throw new Error("评审身份或任务数据不完整，请重新读取。");
-  const task: WorkbenchTaskReviewState = body.task;
+  const { currentUserId, canOperate, actionableReviewCount } = snapshot;
   return {
     taskId,
-    currentUserId: body.currentUserId,
-    canOperate: body.canOperate !== false,
-    actionableReviewCount: body.actionableReviewCount,
+    currentUserId,
+    canOperate,
+    actionableReviewCount,
     title: `${taskId} 运行进度`,
     steps: task.task.steps.map((step) => {
       const run = task.stepRuns[step.stepId];
