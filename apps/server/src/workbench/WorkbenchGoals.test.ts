@@ -63,7 +63,7 @@ import { WorkbenchTaskNotFound } from "./WorkbenchSchema.ts";
 import { ProjectRepository } from "@t3tools/workbench-core";
 import { createWorkbenchReviewSqliteStore } from "../../../../packages/workbench-adapters/src/sqlite/workbenchReviewSqliteStore.ts";
 import { createWorkbenchReviewService } from "../../../../packages/workbench-core/src/tasks/workbenchReviewService.ts";
-import { createWorkbenchReviewApp } from "./workbenchReviewApp.ts";
+import { makeReviewOperations } from "./WorkbenchRuntimeReviews.ts";
 import * as LocalWorkbenchUser from "./LocalWorkbenchUser.ts";
 
 const node = (id: string, parentIds: string[]) => ({
@@ -470,13 +470,12 @@ it.effect(
               : `${input.origin.step} output`,
           ),
         );
-        const reviewApp = createWorkbenchReviewApp({
-          service: createWorkbenchReviewService({
+        const reviews = makeReviewOperations(
+          createWorkbenchReviewService({
             store: createWorkbenchReviewSqliteStore(db),
             localReviewerId,
           }),
-          runtime: () => Effect.succeed({ kind: "goal" }),
-        });
+        );
         const fs = yield* FileSystem.FileSystem;
         const storageRoot = yield* fs.makeTempDirectoryScoped();
         const taskId = yield* withGoals(
@@ -505,23 +504,15 @@ it.effect(
           agents.service,
           Effect.gen(function* () {
             const goals = yield* WorkbenchGoals;
-            expect(
-              yield* reviewApp.handleTaskSnapshot({
-                authenticatedUserId: localReviewerId,
-                taskId,
-                canOperate: true,
-              }),
-            ).toMatchObject({
-              body: {
-                actionableReviewCount: 2,
-                task: {
-                  reviews: expect.arrayContaining([
-                    expect.objectContaining({
-                      assignedReviewerId: "old-pairing",
-                      effectiveReviewerId: localReviewerId,
-                    }),
-                  ]),
-                },
+            expect(yield* reviews.getTaskSnapshot(taskId, localReviewerId, true)).toMatchObject({
+              actionableReviewCount: 2,
+              task: {
+                reviews: expect.arrayContaining([
+                  expect.objectContaining({
+                    assignedReviewerId: "old-pairing",
+                    effectiveReviewerId: localReviewerId,
+                  }),
+                ]),
               },
             });
             for (const [ruleId, assignedReviewerId, status] of [
@@ -530,26 +521,17 @@ it.effect(
             ]) {
               const stepId = `review/research/research/${ruleId}`;
               expect(
-                yield* reviewApp.handleDecide({
-                  authenticatedUserId: localReviewerId,
-                  body: {
+                yield* reviews.decideReview(
+                  {
                     taskId,
                     stepId,
                     attempt: 1,
                     decision: "approve",
                     requestId: `approve-${ruleId}`,
                   },
-                }),
-              ).toMatchObject({
-                status: 200,
-                body: {
-                  review: {
-                    stepId,
-                    assignedReviewerId,
-                    decidedByActorId: localReviewerId,
-                  },
-                },
-              });
+                  { actorId: localReviewerId },
+                ),
+              ).toMatchObject({ stepId, assignedReviewerId, decidedByActorId: localReviewerId });
               yield* goals.wakePending;
               yield* goals.awaitIdle(taskId);
               expect(yield* goals.get("project-1", taskId)).toMatchObject({ status });
@@ -1613,11 +1595,8 @@ it.effect("keeps an independent review actionable while a failed leaf awaits ret
           store: createWorkbenchReviewSqliteStore(db),
         });
         const [independent] = reviews.listOpenReviews();
-        const reviewApp = createWorkbenchReviewApp({
-          service: reviews,
-          runtime: () => Effect.succeed({ kind: "goal" }),
-        });
-        const owner = { authenticatedUserId: "owner" };
+        const reviewOperations = makeReviewOperations(reviews);
+        const owner = { actorId: "owner" };
         expect(independent).toMatchObject({ attempt: 1 });
         expect(yield* goals.get("project-1", taskId)).toMatchObject({
           status: "failed",
@@ -1631,24 +1610,15 @@ it.effect("keeps an independent review actionable while a failed leaf awaits ret
             },
           },
         });
-        expect(
-          yield* reviewApp.handleTaskSnapshot({ ...owner, taskId, canOperate: true }),
-        ).toMatchObject({
-          body: { actionableReviewCount: 1 },
+        expect(yield* reviewOperations.getTaskSnapshot(taskId, owner.actorId, true)).toMatchObject({
+          actionableReviewCount: 1,
+        });
+        expect(yield* reviewOperations.getTaskSnapshot(taskId, "deputy", true)).toMatchObject({
+          actionableReviewCount: 0,
         });
         expect(
-          yield* reviewApp.handleTaskSnapshot({
-            authenticatedUserId: "deputy",
-            taskId,
-            canOperate: true,
-          }),
-        ).toMatchObject({ body: { actionableReviewCount: 0 } });
-        expect(
-          yield* reviewApp.handleDecide({
-            ...owner,
-            body: { ...independent, decision: "approve" },
-          }),
-        ).toMatchObject({ status: 200 });
+          yield* reviewOperations.decideReview({ ...independent!, decision: "approve" }, owner),
+        ).toMatchObject({ status: "approved" });
         yield* goals.wakePending;
         yield* goals.awaitIdle(taskId);
         expect(yield* goals.get("project-1", taskId)).toMatchObject({
@@ -3069,16 +3039,12 @@ it.effect.each([false, true])(
             store: createWorkbenchReviewSqliteStore(db),
           });
           const entry = reviews.listOpenReviews({ reviewerId: "review-owner" })[0]!;
-          const reviewApp = createWorkbenchReviewApp({
-            service: reviews,
-            runtime: () => Effect.succeed({ kind: "goal" }),
-          });
+          const reviewOperations = makeReviewOperations(reviews);
           expect(
-            yield* reviewApp.handleDecide({
-              authenticatedUserId: "deputy",
-              body: { ...entry, decision: "approve", actorId: "review-owner" },
-            }),
-          ).toMatchObject({ status: 403, body: { error: { code: "wrong_reviewer" } } });
+            yield* reviewOperations
+              .decideReview({ ...entry, decision: "approve" }, { actorId: "deputy" })
+              .pipe(Effect.flip),
+          ).toMatchObject({ code: "wrong_reviewer" });
           const workflows = yield* Workflows.Workflows;
           const control = (yield* workflows.questions).find((question) =>
             question.name.startsWith("goal-control/"),

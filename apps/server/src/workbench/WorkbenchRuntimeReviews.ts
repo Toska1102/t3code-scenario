@@ -3,12 +3,14 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { createProjectChat } from "../../../../packages/workbench-core/src/projects/application/ProjectChat.ts";
 import { openProjectChatStore } from "../../../../packages/workbench-adapters/src/sqlite/projectChatStore.ts";
 import { createWorkbenchReviewSqliteStore } from "../../../../packages/workbench-adapters/src/sqlite/workbenchReviewSqliteStore.ts";
 import {
   createWorkbenchReviewService,
+  WorkbenchReviewError,
   type DecideReviewActor,
   type DecideReviewInput,
   type WorkbenchReviewService,
@@ -18,11 +20,99 @@ import type {
   WorkbenchTaskReviewState,
 } from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore.ts";
 import { ServerConfig } from "../config.ts";
-import type * as Workflows from "../workflows/Workflows.ts";
-import { WorkbenchDispatchStore } from "./WorkbenchDispatchStore.ts";
-import type { ExecutionSnapshot, WorkbenchTask } from "./WorkbenchSchema.ts";
-import { sqliteEffect } from "./workbenchSqlite.ts";
+import * as Workflows from "../workflows/Workflows.ts";
 import * as LocalWorkbenchUser from "./LocalWorkbenchUser.ts";
+import * as ManualDispatch from "./ManualDispatch.ts";
+import { WorkbenchDispatchStore } from "./WorkbenchDispatchStore.ts";
+import * as WorkbenchGoals from "./WorkbenchGoals.ts";
+import type { ExecutionSnapshot, WorkbenchTask } from "./WorkbenchSchema.ts";
+import { isSqliteBusy, sqliteEffect } from "./workbenchSqlite.ts";
+
+class ReviewOperationFailed extends Schema.TaggedError<
+  ReviewOperationFailed,
+  { readonly brand: unique symbol }
+>()("ReviewOperationFailed", { cause: Schema.Defect() }) {
+  override get message() {
+    return "Workbench review operation failed.";
+  }
+}
+
+interface ManualReviewRuntime {
+  readonly projectId: string;
+  readonly run?: Pick<
+    Effect.Success<ReturnType<Workflows.Workflows["Service"]["get"]>>["run"],
+    "status" | "retired"
+  >;
+}
+
+const canResume = (manual: ManualReviewRuntime | undefined) =>
+  manual === undefined ||
+  (manual.run !== undefined &&
+    !manual.run.retired &&
+    (manual.run.status === "running" || manual.run.status === "waiting"));
+
+function reviewEffect<A>(action: () => A) {
+  return Effect.try({
+    try: action,
+    catch: (cause) =>
+      cause instanceof WorkbenchReviewError ? cause : new ReviewOperationFailed({ cause }),
+  });
+}
+
+const isReviewOperationFailed = Schema.is(ReviewOperationFailed);
+
+const retryBusy = <A>(action: Effect.Effect<A, WorkbenchReviewError | ReviewOperationFailed>) =>
+  action.pipe(
+    Effect.retry({
+      while: (error) => isReviewOperationFailed(error) && isSqliteBusy(error.cause),
+      schedule: Schedule.spaced("25 millis"),
+      times: 200,
+    }),
+  );
+
+interface ReviewRuntime {
+  readonly manualRuntime?: (taskId: string) => Effect.Effect<ManualReviewRuntime | undefined>;
+  readonly wakeAfterDecision?: Effect.Effect<void>;
+}
+
+export function makeReviewOperations(
+  service: WorkbenchReviewService,
+  runtime: ReviewRuntime = {},
+  transaction?: <A>(projectId: string, action: (reviews: WorkbenchReviewService) => A) => A,
+) {
+  const manualRuntime = runtime.manualRuntime ?? (() => Effect.undefined);
+  return {
+    listOpenReviews: Effect.fn("WorkbenchRuntimeReviews.listOpenReviews")(
+      (reviewerId: string) => reviewEffect(() => service.listOpenReviews({ reviewerId })),
+      retryBusy,
+    ),
+    getTaskSnapshot: Effect.fn("WorkbenchRuntimeReviews.getTaskSnapshot")(function* (
+      taskId: string,
+      reviewerId: string,
+      canOperate: boolean,
+    ) {
+      const actionable = canOperate && canResume(yield* manualRuntime(taskId));
+      return yield* reviewEffect(() => service.getTaskSnapshot(taskId, reviewerId, actionable));
+    }, retryBusy),
+    decideReview: Effect.fn("WorkbenchRuntimeReviews.decideReview")(
+      function* (input: DecideReviewInput, actor: DecideReviewActor) {
+        const manual = yield* manualRuntime(input.taskId);
+        return yield* reviewEffect(() => {
+          if (canResume(manual)) {
+            return transaction && manual
+              ? transaction(manual.projectId, (reviews) => reviews.decideReview(input, actor))
+              : service.decideReview(input, actor);
+          }
+          const receipt = service.replayDecision(input, actor);
+          if (receipt) return receipt;
+          throw new WorkbenchReviewError("review_read_only", "This task can no longer resume.");
+        });
+      },
+      retryBusy,
+      Effect.tap(() => runtime.wakeAfterDecision ?? Effect.void),
+    ),
+  };
+}
 
 const reviewsOf = (snapshot: ExecutionSnapshot) =>
   snapshot.reviews ?? (snapshot.review ? [snapshot.review] : []);
@@ -78,11 +168,7 @@ export const make = (
   read: Effect.fn("WorkbenchRuntimeReviews.read")((taskId: string) =>
     sqliteEffect(() => service.getTask(taskId)),
   ),
-  decideReview(projectId: string | undefined, input: DecideReviewInput, actor: DecideReviewActor) {
-    return chat && projectId !== undefined
-      ? chat.transaction(projectId, (reviews) => reviews.decideReview(input, actor))
-      : service.decideReview(input, actor);
-  },
+  operations: (runtime: ReviewRuntime) => makeReviewOperations(service, runtime, chat?.transaction),
   ensure: Effect.fn("WorkbenchRuntimeReviews.ensure")(function* (
     taskId: string,
     snapshot: ExecutionSnapshot,
@@ -216,6 +302,46 @@ export class WorkbenchRuntimeReviews extends Context.Service<
   WorkbenchRuntimeReviews,
   ReturnType<typeof make>
 >()("t3/workbench/WorkbenchRuntimeReviews") {}
+
+export const reviewOperations = Effect.gen(function* () {
+  const { dbPath } = yield* ServerConfig;
+  const goals = yield* WorkbenchGoals.WorkbenchGoals;
+  const localReviewerId = yield* LocalWorkbenchUser.LocalWorkbenchUser;
+  const runtimeReviews = yield* Effect.serviceOption(WorkbenchRuntimeReviews);
+  const workflows = yield* Effect.serviceOption(Workflows.Workflows);
+  const manualDispatch = yield* Effect.serviceOption(ManualDispatch.ManualDispatch);
+  const tasks = yield* WorkbenchDispatchStore;
+  const manualRuntime = Effect.fn("WorkbenchRuntimeReviews.manualRuntime")(function* (
+    taskId: string,
+  ) {
+    const task = yield* Effect.option(tasks.get(taskId));
+    if (Option.isNone(task)) return undefined;
+    const manual = { projectId: task.value.projectId };
+    if (Option.isNone(manualDispatch) || Option.isNone(workflows) || !task.value.runId)
+      return manual;
+    const snapshot = yield* Effect.option(workflows.value.get(task.value.runId));
+    return Option.isSome(snapshot) ? { ...manual, run: snapshot.value.run } : manual;
+  });
+  const notify =
+    Option.isSome(runtimeReviews) && Option.isSome(workflows)
+      ? runtimeReviews.value.wakePending(workflows.value)
+      : Effect.void;
+  const runtime = {
+    manualRuntime,
+    wakeAfterDecision: Effect.all([goals.wakePending, notify], { discard: true }),
+  };
+  if (Option.isSome(runtimeReviews)) return runtimeReviews.value.operations(runtime);
+
+  const database = yield* Effect.acquireRelease(
+    Effect.sync(() => new NodeSqlite.DatabaseSync(dbPath)),
+    (connection) => Effect.sync(() => connection.close()),
+  );
+  const service = createWorkbenchReviewService({
+    store: createWorkbenchReviewSqliteStore(database, { busyTimeoutMs: 0 }),
+    localReviewerId,
+  });
+  return makeReviewOperations(service, runtime);
+});
 
 export const layer = Layer.effect(
   WorkbenchRuntimeReviews,

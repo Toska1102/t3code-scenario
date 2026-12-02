@@ -19,10 +19,12 @@ import {
 } from "../auth/http.ts";
 import * as ServerHttp from "../http.ts";
 import type {
-  WorkbenchReviewApp,
-  WorkbenchReviewAppResponse,
-  WorkbenchReviewOperationFailed,
-} from "./workbenchReviewApp.ts";
+  DecideReviewInput,
+  WorkbenchReviewErrorCode,
+} from "../../../../packages/workbench-core/src/tasks/workbenchReviewService.ts";
+import type { makeReviewOperations } from "./WorkbenchRuntimeReviews.ts";
+
+type ReviewOperations = ReturnType<typeof makeReviewOperations>;
 
 const authenticateAdmin = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
@@ -45,23 +47,72 @@ const authenticateAdmin = Effect.gen(function* () {
   if (request.method === "POST" && !session.scopes.includes(AuthOrchestrationOperateScope))
     return yield* failEnvironmentScopeRequired(AuthOrchestrationOperateScope);
   return {
-    authenticatedUserId: yield* auth.workbenchReviewerId(session),
+    actorId: yield* auth.workbenchReviewerId(session),
     canOperate: session.scopes.includes(AuthOrchestrationOperateScope),
   };
 });
 
-const respond = Effect.fn("WorkbenchReviewHttp.respond")(
-  (action: Effect.Effect<WorkbenchReviewAppResponse<unknown>, WorkbenchReviewOperationFailed>) =>
-    action.pipe(
-      Effect.map((response) =>
-        HttpServerResponse.jsonUnsafe(response.body, {
-          status: response.status,
-          headers: { "cache-control": "no-store" },
-        }),
-      ),
-      Effect.catch((error) => failEnvironmentInternal("internal_error", error.cause)),
-    ),
-);
+const ERROR_STATUS: Record<WorkbenchReviewErrorCode, 403 | 404 | 409 | 422> = {
+  wrong_reviewer: 403,
+  unknown_task: 404,
+  unknown_step: 404,
+  review_not_open: 409,
+  review_read_only: 409,
+  idempotency_conflict: 409,
+  invalid_step_completion: 409,
+  blank_reason: 422,
+  invalid_return_target: 422,
+};
+
+const json = (body: unknown, status = 200) =>
+  HttpServerResponse.jsonUnsafe(body, { status, headers: { "cache-control": "no-store" } });
+
+const respond = (
+  action: Effect.Effect<unknown, Effect.Error<ReturnType<ReviewOperations["decideReview"]>>>,
+) =>
+  action.pipe(
+    Effect.matchEffect({
+      onSuccess: (body) => Effect.succeed(json(body)),
+      onFailure: (error) =>
+        "code" in error
+          ? Effect.succeed(
+              json(
+                { error: { code: error.code, message: error.message } },
+                ERROR_STATUS[error.code],
+              ),
+            )
+          : failEnvironmentInternal("internal_error", error.cause),
+    }),
+  );
+
+function decodeDecision(body: unknown): DecideReviewInput | undefined {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return;
+  const { taskId, stepId, attempt, decision, reason, returnToStepId, requestId } = body as Record<
+    string,
+    unknown
+  >;
+  if (
+    typeof taskId !== "string" ||
+    !taskId ||
+    typeof stepId !== "string" ||
+    !stepId ||
+    typeof attempt !== "number" ||
+    !Number.isSafeInteger(attempt) ||
+    attempt < 1 ||
+    (decision !== "approve" && decision !== "return") ||
+    (requestId !== undefined && (typeof requestId !== "string" || !requestId.trim()))
+  )
+    return;
+  return {
+    taskId,
+    stepId,
+    attempt,
+    decision,
+    ...(typeof reason === "string" ? { reason } : {}),
+    ...(typeof returnToStepId === "string" ? { returnToStepId } : {}),
+    ...(requestId === undefined ? {} : { requestId }),
+  };
+}
 
 const withAdmin = <Requirements>(
   handle: (
@@ -77,30 +128,30 @@ const withAdmin = <Requirements>(
     }),
   );
 
-export function createWorkbenchReviewHttpLayer({ app }: { app: WorkbenchReviewApp }) {
+export function createWorkbenchReviewHttpLayer(reviews: ReviewOperations) {
   return HttpRouter.addAll(
     [
       HttpRouter.route(
         "GET",
         "/reviews",
-        withAdmin((actor) => respond(app.handleQueue(actor))),
+        withAdmin(({ actorId }) =>
+          respond(reviews.listOpenReviews(actorId).pipe(Effect.map((reviews) => ({ reviews })))),
+        ),
       ),
       HttpRouter.route(
         "GET",
         "/tasks/:taskId/review",
-        withAdmin(({ authenticatedUserId, canOperate }) =>
+        withAdmin(({ actorId, canOperate }) =>
           Effect.gen(function* () {
             const { taskId } = yield* HttpRouter.params;
-            return yield* respond(
-              app.handleTaskSnapshot({ authenticatedUserId, taskId: taskId!, canOperate }),
-            );
+            return yield* respond(reviews.getTaskSnapshot(taskId!, actorId, canOperate));
           }),
         ),
       ),
       HttpRouter.route(
         "POST",
         "/reviews/decide",
-        withAdmin(({ authenticatedUserId }) =>
+        withAdmin(({ actorId }) =>
           Effect.gen(function* () {
             const request = yield* HttpServerRequest.HttpServerRequest;
             return yield* request.json.pipe(
@@ -117,7 +168,27 @@ export function createWorkbenchReviewHttpLayer({ app }: { app: WorkbenchReviewAp
                       { status: 400 },
                     ),
                   ),
-                onSuccess: (body) => respond(app.handleDecide({ authenticatedUserId, body })),
+                onSuccess: (body) => {
+                  const input = decodeDecision(body);
+                  if (!input) {
+                    return Effect.succeed(
+                      json(
+                        {
+                          error: {
+                            code: "invalid_request",
+                            message: "taskId, stepId, attempt and decision are required",
+                          },
+                        },
+                        400,
+                      ),
+                    );
+                  }
+                  return respond(
+                    reviews
+                      .decideReview(input, { actorId })
+                      .pipe(Effect.map((review) => ({ review }))),
+                  );
+                },
               }),
             );
           }),

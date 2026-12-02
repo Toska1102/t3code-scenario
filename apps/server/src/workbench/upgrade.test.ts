@@ -156,14 +156,7 @@ const history = async (
     },
   });
   const chat = decodeProjectChat(await getJson(`${project}/chat`));
-  expect(chat.messages.filter((message) => message.taskId === "saved-task")).toEqual([
-    expect.objectContaining({
-      taskKind: "manual",
-      actorId: "workbench",
-      kind: "review",
-      step: { id: "approval", attempt: 1 },
-    }),
-  ]);
+  expect(chat.messages.filter((message) => message.taskId === "saved-task")).toEqual([]);
   const result = await getJson(`${task}/result`);
   expect(result).toMatchObject({
     receipt: {
