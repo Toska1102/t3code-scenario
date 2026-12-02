@@ -1,4 +1,4 @@
-import type { WorkbenchProjectChat } from "@t3tools/contracts";
+import type { SubmitWorkbenchRoleChat, WorkbenchProjectChat } from "@t3tools/contracts";
 import {
   createContext,
   useCallback,
@@ -12,6 +12,7 @@ import {
 import { useCopy } from "../i18n/LanguageProvider";
 import { ResourceMessage } from "../product-shell/ProductShell";
 import { GoalMarkdown } from "./GoalMarkdown";
+import { RoleChatComposer } from "./RoleChatComposer";
 import { productClient } from "./productClient";
 import { routeHref } from "./productRoutes";
 import { useResource } from "./useResource";
@@ -72,6 +73,7 @@ function useProjectChat(projectId: string, routeKey: string) {
     };
   }, [pending, refresh]);
   return {
+    projectId,
     resource,
     visiblePage,
     pending,
@@ -101,18 +103,24 @@ export function ProjectChatScope({
 }
 
 export function ProjectChat({
+  task,
   taskTitle,
   onNewTask,
   children,
 }: {
+  task?: SubmitWorkbenchRoleChat["task"];
   taskTitle?: string;
   onNewTask?: () => void;
   children?: ReactNode;
 }) {
   const t = useCopy();
-  const { resource, visiblePage, pending, retry, scrollRef, loadOlder } =
+  const [roleComposerOpen, setRoleComposerOpen] = useState(false);
+  const { projectId, resource, visiblePage, pending, retry, scrollRef, loadOlder, refresh } =
     useContext(ProjectChatContext)!;
   const messages = visiblePage?.messages;
+  const answered = new Set(
+    messages?.flatMap((message) => ("questionId" in message ? [message.questionId] : [])),
+  );
   const before = visiblePage?.before;
   const lastId = messages?.at(-1)?.id;
   const history = useRef<HTMLDivElement>(null);
@@ -132,6 +140,14 @@ export function ProjectChat({
             {t("新建任务", "New task")}
           </button>
         )}
+        <button
+          type="button"
+          className="product-button"
+          aria-expanded={roleComposerOpen}
+          onClick={() => setRoleComposerOpen((open) => !open)}
+        >
+          {t("@ AI 岗位", "@ AI role")}
+        </button>
       </div>
       <div
         ref={history}
@@ -169,34 +185,49 @@ export function ProjectChat({
                 : message.kind === "delivery"
                   ? { section: "results" as const }
                   : undefined;
+              const user =
+                message.kind === "user" ||
+                message.kind === "role_question" ||
+                message.kind === "role_feedback";
+              const speaker =
+                "roleName" in message
+                  ? user
+                    ? `@${message.roleName}`
+                    : message.roleName
+                  : message.kind === "user"
+                    ? t("用户", "User")
+                    : message.actorId === "workbench"
+                      ? t("工作台", "Workbench")
+                      : (message.actorName ?? t("根岗位", "Root role"));
               return (
-                <li key={message.id} data-role={message.kind === "user" ? "user" : "assistant"}>
-                  <p className="goal-thread-speaker">
-                    {message.kind === "user"
-                      ? t("用户", "User")
-                      : message.actorId === "workbench"
-                        ? t("工作台", "Workbench")
-                        : (message.actorName ?? t("根岗位", "Root role"))}
-                  </p>
+                <li key={message.id} data-role={user ? "user" : "assistant"}>
+                  <p className="goal-thread-speaker">{speaker}</p>
+                  {message.kind === "role_question" && !answered.has(message.id) && (
+                    <p role="status">{t("正在回答…", "Answering…")}</p>
+                  )}
+                  {message.kind === "role_failed" && <p>{t("回答失败", "Answer failed")}</p>}
+                  {message.kind === "role_feedback" && <p>{t("已保存反馈", "Feedback saved")}</p>}
                   {message.kind === "review" && <p>{t("已请求评审", "Review requested")}</p>}
                   {message.kind === "blocked" && <p>{t("任务受阻", "Task blocked")}</p>}
                   <GoalMarkdown text={message.text} />
-                  <a
-                    href={routeHref({
-                      page: message.taskKind === "manual" ? "task" : "goal-task",
-                      projectId: message.projectId,
-                      taskId: message.taskId,
-                      ...(destination && { destination }),
-                    })}
-                  >
-                    {destination?.section === "review"
-                      ? t("查看评审", "View review")
-                      : destination?.section === "results"
-                        ? t("查看交付", "View delivery")
-                        : destination?.section === "step"
-                          ? t("查看步骤尝试", "View step attempt")
-                          : t("查看任务", "View task")}
-                  </a>
+                  {message.taskId && (
+                    <a
+                      href={routeHref({
+                        page: message.taskKind === "manual" ? "task" : "goal-task",
+                        projectId: message.projectId,
+                        taskId: message.taskId,
+                        ...(destination && { destination }),
+                      })}
+                    >
+                      {destination?.section === "review"
+                        ? t("查看评审", "View review")
+                        : destination?.section === "results"
+                          ? t("查看交付", "View delivery")
+                          : destination?.section === "step"
+                            ? t("查看步骤尝试", "View step attempt")
+                            : t("查看任务", "View task")}
+                    </a>
+                  )}
                 </li>
               );
             })}
@@ -205,6 +236,14 @@ export function ProjectChat({
           messages && <p className="product-muted">{t("暂无消息。", "No messages yet.")}</p>
         )}
       </div>
+      {roleComposerOpen && (
+        <RoleChatComposer
+          key={task?.taskId ?? projectId}
+          projectId={projectId}
+          task={task}
+          onSent={refresh}
+        />
+      )}
       {children}
     </div>
   );

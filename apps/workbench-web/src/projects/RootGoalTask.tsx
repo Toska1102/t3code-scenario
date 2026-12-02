@@ -357,6 +357,7 @@ export function RootGoalTask({
         }}
         projectChat={
           <ProjectChat
+            {...(snapshot && { task: { taskId } })}
             {...(detail && { taskTitle: detail.title })}
             onNewTask={() => {
               window.location.hash = routeHref({

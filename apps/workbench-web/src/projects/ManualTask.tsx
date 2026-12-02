@@ -121,6 +121,7 @@ export function ManualTask({
         {...(version.teamId ? { onOpenOrganization: () => openOrganization(version.teamId) } : {})}
         projectChat={
           <ProjectChat
+            task={{ taskId, taskKind: "manual" }}
             taskTitle={snapshot.title}
             onNewTask={() =>
               navigate({ page: "project", projectId: project.id, section: "assistant" })

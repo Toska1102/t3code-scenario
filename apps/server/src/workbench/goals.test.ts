@@ -1,3 +1,7 @@
+import * as RoleChatRoutes from "./roleChatRoutes.ts";
+import * as RoleChat from "./WorkbenchRoleChat.ts";
+import * as DispatchStore from "./WorkbenchDispatchStore.ts";
+import { layerKeyValues } from "../workflows/stepServices.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as WorkbenchFiles from "./files/bootstrap.ts";
@@ -83,7 +87,7 @@ const config = Layer.effect(
 const goalReviewerId = "assigned-reviewer";
 const explicitReview = { ownerNodeId: `leaf-${"x".repeat(200)}`, ruleId: "" };
 
-const fixtures = (review: boolean) =>
+const fixtures = (review: boolean, roleChat: boolean) =>
   Layer.effectDiscard(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -120,7 +124,14 @@ const fixtures = (review: boolean) =>
                   }))
                 : [],
             },
-            role("independent", ["root"]),
+            {
+              ...role("independent", ["root"]),
+              ...(roleChat && {
+                models: ["role-answer-model"],
+                prompt: "Independent role instructions",
+              }),
+            },
+            ...(roleChat ? [{ ...role("offline", ["root"]), models: ["unavailable-model"] }] : []),
             {
               ...role("human", ["root"]),
               assignee: { kind: "person", personId: goalReviewerId },
@@ -141,9 +152,14 @@ const withServer = <Value>(
     store: () => ReturnType<typeof GoalStore.openGoalStore>,
     beforeNextActivityRead: (callback: () => void) => void,
     reviewerToken: () => string,
+    roleChat: () => RoleChat.WorkbenchRoleChat["Service"],
   ) => Promise<Value> | Effect.Effect<Value>,
   options: {
     question?: boolean;
+    roleChat?: boolean;
+    beforeRoleResult?: Effect.Effect<void>;
+    failRoleAnswer?: boolean;
+    roleStarts?: Map<string, { model: string | undefined; prompt: string }>;
     failFollowup?: boolean;
     failLeaf?: boolean;
     agentRequests?: Map<string, string>;
@@ -160,6 +176,7 @@ const withServer = <Value>(
 ) => {
   const calls: string[] = [];
   let goals: Goals.WorkbenchGoals["Service"];
+  let roleChat: RoleChat.WorkbenchRoleChat["Service"];
   let persisted: ReturnType<typeof GoalStore.openGoalStore>;
   let reviewerToken: string;
   const requests = options.agentRequests ?? new Map<string, string>();
@@ -170,6 +187,9 @@ const withServer = <Value>(
       start: (input) =>
         Effect.sync(() => {
           calls.push(input.origin.step);
+          if (input.origin.step === "role-question") {
+            options.roleStarts?.set(input.key, { model: input.model?.model, prompt: input.prompt });
+          }
           requests.set(
             input.key,
             input.origin.step === "proactive" && input.prompt.includes("is blocked")
@@ -178,8 +198,19 @@ const withServer = <Value>(
           );
           return { threadId: input.thread ?? `thread-${input.origin.step}`, turnId: input.key };
         }),
-      result: (turn) =>
-        requests.get(turn.turnId) === "proactive-blocker" && options.beforeProactiveResult
+      result: (turn) => {
+        if (requests.get(turn.turnId) === "role-question") {
+          if (options.beforeRoleResult)
+            return options.beforeRoleResult.pipe(Effect.andThen(Effect.never));
+          if (options.failRoleAnswer)
+            return Effect.fail(new WorkflowAgentError({ reason: "Provider disconnected" }));
+          return Effect.succeed({
+            ending: "completed" as const,
+            detail: "",
+            reply: "I verified the sources.",
+          });
+        }
+        return requests.get(turn.turnId) === "proactive-blocker" && options.beforeProactiveResult
           ? options.beforeProactiveResult.pipe(Effect.andThen(Effect.never))
           : options.failFollowup && requests.get(turn.turnId) === "message"
             ? Effect.fail(new WorkflowAgentError({ reason: "Follow-up provider unavailable" }))
@@ -232,7 +263,8 @@ const withServer = <Value>(
                             : requests.get(turn.turnId) === "proactive-blocker"
                               ? "The research branch is blocked. Reconnect its provider to retry."
                               : "Formal team report",
-                }),
+                });
+      },
       interrupt: () => Effect.succeed("ended" as const),
     }),
   );
@@ -246,7 +278,12 @@ const withServer = <Value>(
         auth: { status: "authenticated" },
         status: "ready",
         availability: "available",
-        models: [{ slug: "model-1", name: "Model 1", isDefault: true }],
+        models: [
+          { slug: "model-1", name: "Model 1", isDefault: true },
+          ...(options.roleChat
+            ? [{ slug: "role-answer-model", name: "Role Answer Model", isDefault: true }]
+            : []),
+        ],
       } as never,
     ]),
   });
@@ -402,6 +439,31 @@ const withServer = <Value>(
       ),
     ),
     WorkbenchBootstrap.layer,
+    ...(options.roleChat
+      ? [
+          Layer.unwrap(
+            Effect.map(RoleChat.WorkbenchRoleChat, (service) => {
+              roleChat = service;
+              return RoleChatRoutes.layer;
+            }),
+          ).pipe(
+            Layer.provide(RoleChat.layer),
+            Layer.provide(DispatchStore.layer),
+            Layer.provide(layerKeyValues),
+            Layer.provide(goalProjects),
+            Layer.provide(GoalStore.layerDatabase),
+            Layer.provide(agents),
+            Layer.provide(providers),
+            Layer.provide(
+              Layer.unwrap(
+                Effect.map(ServerConfig.ServerConfig, (config) =>
+                  T3AgentDeltaFile.layer(config.stateDir),
+                ),
+              ),
+            ),
+          ),
+        ]
+      : []),
     FileRoutes.layer.pipe(Layer.provide(WorkbenchFiles.layerService)),
     Layer.mergeAll(
       Layer.unwrap(
@@ -454,7 +516,9 @@ const withServer = <Value>(
     Layer.provide(
       options.reopen
         ? Layer.empty
-        : fixtures(options.review ?? false).pipe(Layer.provide(layerSchema)),
+        : fixtures(options.review ?? false, options.roleChat ?? false).pipe(
+            Layer.provide(layerSchema),
+          ),
     ),
     Layer.provideMerge(SqlitePersistence.layerConfig),
     Layer.provide(
@@ -485,6 +549,7 @@ const withServer = <Value>(
             beforeActivityRead = callback;
           },
           () => reviewerToken,
+          () => roleChat,
         );
         return Effect.isEffect(result) ? result : Effect.promise(() => result);
       }),
@@ -539,6 +604,207 @@ async function readProjectChat(handler: (request: Request) => Promise<Response>,
   expect(response.status).toBe(200);
   return decodeChat(await response.json()).messages;
 }
+
+it.effect("routes project chat questions to the selected executable AI role", () => {
+  const roleStarts = new Map<string, { model: string | undefined; prompt: string }>();
+  return withServer(
+    (handler, calls, _idle, _store, _before, _token, roleChat) =>
+      Effect.gen(function* () {
+        const admin = yield* Effect.promise(() => signIn(handler));
+        yield* Effect.promise(async () => {
+          const roles = await send(handler, "GET", `${chatPath}/roles`, admin);
+          expect(roles.status).toBe(200);
+          expect(await roles.json()).toEqual([
+            { id: "root", name: "root" },
+            { id: "leaf", name: "leaf" },
+            { id: "independent", name: "independent" },
+          ]);
+          const input = {
+            kind: "question",
+            requestId: "ask-role",
+            roleId: "independent",
+            text: "What did you find?",
+          };
+          for (const roleId of ["human", "offline"]) {
+            const rejected = await send(handler, "POST", chatPath, admin, { ...input, roleId });
+            expect(rejected.status).toBe(422);
+          }
+          const [first, duplicate] = await Promise.all([
+            send(handler, "POST", chatPath, admin, input),
+            send(handler, "POST", chatPath, admin, input),
+          ]);
+          expect(first.status).toBe(202);
+          expect(duplicate.status).toBe(202);
+          expect(await duplicate.json()).toEqual(await first.json());
+          expect(
+            (await send(handler, "POST", chatPath, admin, { ...input, roleId: "root" })).status,
+          ).toBe(409);
+        });
+        yield* roleChat().awaitIdle;
+        const messages = yield* Effect.promise(() => readProjectChat(handler, admin));
+        expect(messages).toMatchObject([
+          {
+            kind: "role_question",
+            text: "What did you find?",
+            roleId: "independent",
+            roleName: "independent",
+          },
+          {
+            kind: "role_reply",
+            text: "I verified the sources.",
+            roleId: "independent",
+            actorId: "independent",
+            questionId: messages[0]!.id,
+          },
+        ]);
+        expect(calls).toEqual(["role-question"]);
+        expect([...roleStarts.values()]).toEqual([
+          {
+            model: "role-answer-model",
+            prompt: expect.stringContaining("Independent role instructions"),
+          },
+        ]);
+      }),
+    { roleChat: true, roleStarts },
+  );
+});
+
+it.effect("shows a role answer failure in project chat", () =>
+  withServer(
+    (handler, _calls, _idle, _store, _before, _token, roleChat) =>
+      Effect.gen(function* () {
+        const admin = yield* Effect.promise(() => signIn(handler));
+        const sent = yield* Effect.promise(() =>
+          send(handler, "POST", chatPath, admin, {
+            kind: "question",
+            requestId: "failed-answer",
+            roleId: "leaf",
+            text: "Can you answer?",
+          }),
+        );
+        expect(sent.status).toBe(202);
+        yield* roleChat().awaitIdle;
+        const messages = yield* Effect.promise(() => readProjectChat(handler, admin));
+        expect(messages).toMatchObject([
+          { kind: "role_question", roleId: "leaf" },
+          { kind: "role_failed", roleId: "leaf", questionId: messages[0]!.id },
+        ]);
+      }),
+    { roleChat: true, failRoleAnswer: true },
+  ),
+);
+
+it.effect("recovers a pending role question and durable task feedback across a restart", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "workbench-role-chat-" });
+      const dbPath = `${directory}/state.sqlite`;
+      const waiting = yield* Deferred.make<void>();
+      const roleStarts = new Map<string, { model: string | undefined; prompt: string }>();
+      const question = {
+        kind: "question",
+        requestId: "pending-question",
+        roleId: "leaf",
+        text: "Where is the source?",
+      };
+      const { taskId, feedback, record, questionId } = yield* withServer(
+        (handler, calls, awaitGoal, _store, _before, _token, roleChat) =>
+          Effect.gen(function* () {
+            const admin = yield* Effect.promise(() => signIn(handler));
+            const task = yield* Effect.promise(async () => {
+              const response = await send(handler, "POST", path, admin, {
+                requestId: "feedback-task",
+                goal: "Research source quality",
+              });
+              expect(response.status).toBe(200);
+              return (await response.json()) as { taskId: string };
+            });
+            yield* awaitGoal(task.taskId);
+            const feedback = {
+              kind: "feedback",
+              requestId: "feedback-1",
+              roleId: "leaf",
+              task: { taskId: task.taskId },
+              text: "Cite the original report.",
+            };
+            const { receipt, accepted } = yield* Effect.promise(async () => {
+              const invalid = await send(handler, "POST", chatPath, admin, {
+                ...feedback,
+                task: { taskId: "absent" },
+              });
+              expect(invalid.status).toBe(404);
+              const submitted = await send(handler, "POST", chatPath, admin, feedback);
+              expect(submitted.status).toBe(202);
+              const receipt = (await submitted.json()) as { messageId: string };
+              const accepted = await send(handler, "POST", chatPath, admin, {
+                ...question,
+                task: { taskId: task.taskId },
+              });
+              expect(accepted.status).toBe(202);
+              return { receipt, accepted: (await accepted.json()) as { messageId: string } };
+            });
+            yield* Deferred.await(waiting);
+            const beforeRestart = yield* Effect.promise(() => readProjectChat(handler, admin));
+            expect(beforeRestart.filter((message) => "roleId" in message)).toMatchObject([
+              { id: receipt.messageId, kind: "role_feedback", taskId: task.taskId },
+              { id: accepted.messageId, kind: "role_question", taskId: task.taskId },
+            ]);
+            const records = yield* roleChat().feedback("project-1").pipe(Effect.orDie);
+            expect(records).toMatchObject([
+              {
+                version: 1,
+                id: receipt.messageId,
+                roleId: "leaf",
+                teamId: "team-1",
+                projectId: "project-1",
+                actorId: expect.any(String),
+                task: { taskId: task.taskId },
+                text: feedback.text,
+                createdAt: expect.any(String),
+              },
+            ]);
+            expect(calls.filter((stage) => stage === "role-question")).toEqual(["role-question"]);
+            return {
+              taskId: task.taskId,
+              feedback,
+              record: records[0]!,
+              questionId: accepted.messageId,
+            };
+          }),
+        {
+          dbPath,
+          roleChat: true,
+          roleStarts,
+          beforeRoleResult: Deferred.succeed(waiting, undefined).pipe(Effect.asVoid),
+        },
+      );
+      yield* withServer(
+        (handler, calls, _idle, _store, _before, _token, roleChat) =>
+          Effect.gen(function* () {
+            const admin = yield* Effect.promise(() => signIn(handler));
+            yield* roleChat().awaitIdle;
+            const messages = yield* Effect.promise(async () => {
+              const repeated = await send(handler, "POST", chatPath, admin, feedback);
+              expect(repeated.status).toBe(202);
+              expect(await repeated.json()).toEqual({ messageId: record.id });
+              return readProjectChat(handler, admin);
+            });
+            expect(messages.filter((message) => "roleId" in message)).toMatchObject([
+              { id: record.id, kind: "role_feedback", text: feedback.text, taskId },
+              { id: questionId, kind: "role_question", text: question.text, taskId },
+              { questionId, kind: "role_reply", text: "I verified the sources.", taskId },
+            ]);
+            expect(yield* roleChat().feedback("project-1").pipe(Effect.orDie)).toEqual([record]);
+            expect(calls).toEqual(["role-question"]);
+            expect([...roleStarts.keys()]).toEqual([questionId]);
+            expect(roleStarts.get(questionId)?.prompt).toContain("Research source quality");
+          }),
+        { dbPath, reopen: true, roleChat: true, roleStarts },
+      );
+    }),
+  ).pipe(Effect.provide(NodeServices.layer)),
+);
 
 it.effect("reads a persisted goal's leaf history through authenticated project scope", () =>
   withServer(async (handler, calls) => {

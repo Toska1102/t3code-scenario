@@ -1,4 +1,5 @@
 import { goalChatMessages, goalChatNotice } from "../domain/ProjectChat.ts";
+import type { RoleChatMessage } from "../domain/ProjectRoleChat.ts";
 
 export type ProjectChatCursor = { before: number } | { after: number } | undefined;
 
@@ -10,12 +11,14 @@ export interface ProjectChatPage {
   readonly version: 1;
   readonly before?: number;
   readonly after?: number;
-  readonly messages: readonly (PendingMessage & { readonly createdAt: string })[];
+  readonly messages: readonly ((PendingMessage | RoleChatMessage) & {
+    readonly createdAt: string;
+  })[];
 }
 
 export interface ProjectChatStore {
   has(id: string): boolean;
-  append(message: PendingMessage): void;
+  append(message: PendingMessage | RoleChatMessage, createdAt?: string): void;
 }
 
 export function createProjectChat(store: ProjectChatStore) {

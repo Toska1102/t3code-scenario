@@ -18,13 +18,13 @@ export function openProjectChatStore(database: NodeSqlite.DatabaseSync): Project
   const has = database.prepare("SELECT 1 FROM workbench_project_chat_messages WHERE id = ?");
   const append = database.prepare(
     `INSERT INTO workbench_project_chat_messages VALUES (
-      ?, ?, json_set(?, '$.createdAt', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+      ?, ?, json_set(?, '$.createdAt', COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')))
     ) ON CONFLICT(id) DO NOTHING`,
   );
   return {
     has: (id) => has.get(id) !== undefined,
-    append(message) {
-      append.run(message.id, message.projectId, JSON.stringify(message));
+    append(message, createdAt) {
+      append.run(message.id, message.projectId, JSON.stringify(message), createdAt ?? null);
     },
   };
 }
