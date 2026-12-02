@@ -11,7 +11,6 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { openOrganizationRepository } from "../../../../packages/workbench-adapters/src/sqlite/organizationRepository.ts";
 import { openRoleMemoryLearningStore } from "../../../../packages/workbench-adapters/src/sqlite/roleMemoryLearningStore.ts";
-import type { ProjectRoleChatError } from "../../../../packages/workbench-core/src/projects/application/ProjectRoleChat.ts";
 import { assembleContext } from "../../../../packages/workbench-core/src/tasks/application/ContextBudget.ts";
 import { outputRanges } from "../../../../packages/workbench-core/src/tasks/application/DeliveryContext.ts";
 import {
@@ -105,7 +104,7 @@ export const makeRoleMemoryWorker = Effect.fn("WorkbenchRoleMemory.make")(functi
   bind,
   context,
 }: {
-  bind: (role: OrgNode) => Effect.Effect<AgentModel, ProjectRoleChatError>;
+  bind: (role: OrgNode) => Effect.Effect<AgentModel, GoalStore.GoalError>;
   context: (projectId: string) => GoalStore.GoalContext | undefined;
 }) {
   const { database } = yield* GoalStore.GoalDatabase;
@@ -143,8 +142,19 @@ export const makeRoleMemoryWorker = Effect.fn("WorkbenchRoleMemory.make")(functi
       const model = yield* bind(role).pipe(Effect.mapError(failure("bind", source)));
       const instanceId = ProviderInstanceId.make(model.instanceId);
       const instance = yield* providers.getInstance(instanceId);
-      const generate = instance?.textGeneration.generateRoleMemory;
-      if (!generate) return yield* failure("provider-capability", source)();
+      if (
+        !instance?.textGeneration.generateRoleMemory ||
+        role.tokenLimit !== null ||
+        (role.tools !== null && !instance.textGeneration.supportsToolFreeProjectQuestions)
+      )
+        return yield* failure("provider-capability", source)();
+      const { generateRoleMemory: generate } = instance.textGeneration;
+      const snapshot = yield* instance.snapshot.getSnapshot;
+      if (
+        snapshot.models.find((candidate) => candidate.slug === model.model)
+          ?.supportsTextGeneration === false
+      )
+        return yield* failure("provider-capability", source)();
       const text = yield* io("read-source", () => learningSource(job), source);
       const prompt = learningPrompt(instructions, text, entries);
       if (prompt === null) return yield* failure("input-limit", source)();

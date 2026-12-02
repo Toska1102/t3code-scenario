@@ -1212,12 +1212,16 @@ it.effect("uses the tool-free binding for feedback and honors configured role li
               text: "Compare primary sources before summarizing.",
             });
           expect((await submit("independent")).status).toBe(202);
+          expect((await submit("limited-tools")).status).toBe(202);
           const response = await submit("limited-tokens");
           expect(response.status).toBe(202);
           return (await response.json()) as { messageId: string };
         });
         yield* roleChat().awaitIdle;
-        expect(memoryStarts.map(({ model }) => model)).toEqual(["role-answer-model"]);
+        expect(memoryStarts.map(({ model }) => model).sort()).toEqual([
+          "model-1",
+          "role-answer-model",
+        ]);
         const chat = yield* Effect.promise(() => readProjectChat(handler, admin));
         expect(chat).toContainEqual(
           expect.objectContaining({

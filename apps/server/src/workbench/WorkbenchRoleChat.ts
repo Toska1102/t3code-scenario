@@ -270,7 +270,7 @@ const make = Effect.gen(function* () {
         ),
       { onlyIfMissing: true },
     );
-  const learning = yield* makeRoleMemoryWorker({ bind: bindQuestion, context });
+  const learning = yield* makeRoleMemoryWorker({ bind: resolve, context });
   const runMemory = (id: string) =>
     FiberMap.run(
       active,
