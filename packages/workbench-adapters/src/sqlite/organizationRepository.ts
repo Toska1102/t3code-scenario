@@ -56,7 +56,8 @@ export function openOrganizationRepository(db: NodeSqlite.DatabaseSync, actor: s
   const update = db.prepare(
     "UPDATE workbench_teams SET name = ?, description = ?, updated_at = ?, updated_by = ? WHERE id = ?",
   );
-  const promptReceipt = db.prepare(`SELECT node_id, base_revision, revision
+  const promptReceipt =
+    db.prepare(`SELECT node_id AS nodeId, base_revision AS baseRevision, revision
     FROM workbench_role_prompt_receipts WHERE team_id = ? AND request_id = ?`);
   const recordPromptReceipt = db.prepare(`INSERT INTO workbench_role_prompt_receipts
     (team_id, request_id, node_id, base_revision, revision) VALUES (?, ?, ?, ?, ?)`);
@@ -99,12 +100,16 @@ export function openOrganizationRepository(db: NodeSqlite.DatabaseSync, actor: s
     }
   }
 
+  function loadCurrent(teamId: string) {
+    const team = teamById.get(teamId) as TeamRow | undefined;
+    if (!team) return null;
+    const row = latest.get(teamId) as SnapshotRow | undefined;
+    return row ? decode(row) : initial(teamId, team);
+  }
+
   return {
     async load(teamId) {
-      const team = teamById.get(teamId) as TeamRow | undefined;
-      if (!team) return null;
-      const row = latest.get(teamId) as SnapshotRow | undefined;
-      return row ? decode(row) : initial(teamId, team);
+      return loadCurrent(teamId);
     },
     async atRevision(teamId, revision) {
       return readSqliteOrganizationRevision(db, teamId, revision);
@@ -124,50 +129,27 @@ export function openOrganizationRepository(db: NodeSqlite.DatabaseSync, actor: s
         return { revision };
       });
     },
-    async publishRolePrompt(command, merge) {
-      const { teamId, nodeId, requestId, expectedRevision, prompt } = command;
-      return transaction(() => {
-        const team = teamById.get(teamId) as TeamRow | undefined;
-        if (!team) return { kind: "teamMissing" };
-        const receipt = promptReceipt.get(teamId, requestId) as
-          | { node_id: string; base_revision: number; revision: number }
-          | undefined;
-        if (receipt) {
-          const saved = readSqliteOrganizationRevision(db, teamId, receipt.revision)!;
-          const savedPrompt = saved.organization.nodes.find(
-            (node) => node.id === receipt.node_id,
-          )!.prompt;
-          if (
-            receipt.node_id !== nodeId ||
-            receipt.base_revision !== expectedRevision ||
-            savedPrompt !== prompt
-          ) {
-            return { kind: "requestReused" };
-          }
-          return { kind: "saved", stored: saved };
-        }
-        const row = latest.get(teamId) as SnapshotRow | undefined;
-        const current = row ? decode(row) : initial(teamId, team);
-        const base =
-          expectedRevision === current.revision
-            ? current
-            : expectedRevision === 0
-              ? initial(teamId, team)
-              : readSqliteOrganizationRevision(db, teamId, expectedRevision);
-        const result = merge(base, current);
-        if (!result.ok) {
-          return {
-            kind: "promptChanged",
-            currentRevision: current.revision,
-            currentPrompt: result.currentPrompt,
-          };
-        }
-        const revision = current.revision + 1;
-        const snapshot = { team: current.team, organization: result.organization };
-        insert.run(teamId, revision, JSON.stringify(snapshot), actor);
-        recordPromptReceipt.run(teamId, requestId, nodeId, expectedRevision, revision);
-        return { kind: "saved", stored: { ...snapshot, revision } };
-      });
+    async transactRolePrompt(teamId, operation) {
+      return transaction(() =>
+        operation({
+          loadCurrent: () => loadCurrent(teamId),
+          loadInitial: () => {
+            const team = teamById.get(teamId) as TeamRow | undefined;
+            return team ? initial(teamId, team) : null;
+          },
+          loadRevision: (revision) => readSqliteOrganizationRevision(db, teamId, revision),
+          loadReceipt: (requestId) =>
+            promptReceipt.get(teamId, requestId) as
+              | { nodeId: string; baseRevision: number; revision: number }
+              | undefined,
+          insertRevision: ({ revision, ...snapshot }) => {
+            insert.run(teamId, revision, JSON.stringify(snapshot), actor);
+          },
+          insertReceipt: (requestId, { nodeId, baseRevision, revision }) => {
+            recordPromptReceipt.run(teamId, requestId, nodeId, baseRevision, revision);
+          },
+        }),
+      );
     },
   } satisfies OrganizationRepository &
     RolePromptRepository & {

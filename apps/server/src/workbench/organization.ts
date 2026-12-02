@@ -147,8 +147,9 @@ const putPrompt = Effect.gen(function* () {
 }).pipe(
   Effect.catchTags({
     OrganizationRequestError: respond,
-    RolePromptStorageError: ({ cause }) =>
-      Effect.logError("Organization storage failed", cause).pipe(
+    RolePromptStorageError: ({ teamId, nodeId }) =>
+      Effect.logError("Role prompt storage failed").pipe(
+        Effect.annotateLogs({ teamId, nodeId }),
         Effect.as(
           json(
             {

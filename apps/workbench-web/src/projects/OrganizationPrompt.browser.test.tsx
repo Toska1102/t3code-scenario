@@ -31,6 +31,8 @@ it("edits and saves one role prompt while keeping organization drafts and keyboa
       ],
     },
   };
+  const latestResponse = Promise.withResolvers<Response>();
+  let holdLatest = false;
   using _transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     switch (String(input)) {
       case "/api/workbench/teams":
@@ -40,8 +42,16 @@ it("edits and saves one role prompt while keeping organization drafts and keyboa
       case "/api/workbench/summary":
         return Response.json({ teams: 1, projects: 0, tasks: 0 });
       case organizationPath: {
-        if (init?.method !== "PUT") return Response.json(stored);
+        if (init?.method !== "PUT") {
+          return holdLatest ? latestResponse.promise : Response.json(stored);
+        }
         const payload = JSON.parse(String(init.body));
+        if (payload.expectedRevision === 3) {
+          return Response.json(
+            { error: { code: "revision_conflict", message: "Team conflict", currentRevision: 4 } },
+            { status: 409 },
+          );
+        }
         expect(payload.expectedRevision).toBe(8);
         stored = { ...stored, ...payload, revision: 9 };
         return Response.json({ revision: stored.revision });
@@ -49,7 +59,7 @@ it("edits and saves one role prompt while keeping organization drafts and keyboa
       case `${organizationPath}/nodes/root/prompt`: {
         expect(init?.method).toBe("PUT");
         const payload = JSON.parse(String(init?.body));
-        const expectedRevision = stored.revision === 4 ? 3 : stored.revision;
+        const expectedRevision = stored.revision;
         if (payload.expectedRevision !== expectedRevision) {
           return Response.json(
             {
@@ -115,10 +125,6 @@ it("edits and saves one role prompt while keeping organization drafts and keyboa
   await userEvent.keyboard("{Escape}");
   await expect.element(prompt).not.toBeInTheDocument();
   await expect.element(openPrompt).toHaveFocus();
-  await userEvent.click(openPrompt);
-  await userEvent.click(prompt.getByRole("button", { name: "编辑", exact: true }));
-  await expect.element(editor).toHaveValue("## Published prompt");
-  await userEvent.fill(editor, "## Updated prompt\n\n**Exact text**");
   stored = {
     ...stored,
     revision: 4,
@@ -127,6 +133,18 @@ it("edits and saves one role prompt while keeping organization drafts and keyboa
       nodes: [{ ...stored.organization.nodes[0]!, responsibility: "Remote duty" }],
     },
   };
+  await userEvent.click(organization.getByRole("button", { name: "保存团队" }));
+  holdLatest = true;
+  await userEvent.click(organization.getByRole("button", { name: "读取最新修订" }));
+  await expect.element(organization.getByRole("button", { name: "加载中…" })).toBeDisabled();
+  await expect.element(openPrompt).toBeDisabled();
+  holdLatest = false;
+  latestResponse.resolve(Response.json(stored));
+  await expect.element(openPrompt).toBeEnabled();
+  await userEvent.click(openPrompt);
+  await userEvent.click(prompt.getByRole("button", { name: "编辑", exact: true }));
+  await expect.element(editor).toHaveValue("## Published prompt");
+  await userEvent.fill(editor, "## Updated prompt\n\n**Exact text**");
   await userEvent.click(prompt.getByRole("button", { name: "保存", exact: true }));
   await expect.element(prompt.getByRole("heading", { name: "Updated prompt" })).toBeVisible();
   await userEvent.keyboard("{Escape}");
@@ -180,6 +198,10 @@ it("edits and saves one role prompt while keeping organization drafts and keyboa
   expect(stored.organization.nodes[0]!.responsibility).toBe("Remote duty");
   await userEvent.click(organization.getByRole("button", { name: "冲突处采用最新修改" }));
   await expect.element(initialPrompt).toHaveValue("## New role prompt");
+  await userEvent.click(node);
+  await userEvent.click(openPrompt);
+  await expect.element(prompt.getByText("Conflicting draft", { exact: true })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
   await userEvent.click(organization.getByRole("button", { name: "保存团队" }));
   await expect.element(organization).not.toBeInTheDocument();
   expect(stored.organization.nodes).toEqual([

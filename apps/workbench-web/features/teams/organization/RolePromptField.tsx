@@ -10,6 +10,7 @@ type RolePromptFieldProps = {
   value: string;
   revision: number;
   disabled: boolean;
+  saving: boolean;
   onSave: (input: SaveRolePromptRequest) => Promise<void>;
 };
 
@@ -34,7 +35,7 @@ export function RolePromptField(props: RolePromptFieldProps) {
           className="product-button"
           type="button"
           ref={opener}
-          disabled={props.disabled}
+          disabled={props.disabled || props.saving}
           aria-label={t("打开岗位提示词", "Open role prompt")}
           onClick={() => setOpen(true)}
         >
@@ -52,6 +53,7 @@ export function RolePromptField(props: RolePromptFieldProps) {
 function RolePromptDialog({
   value,
   revision,
+  saving,
   onSave,
   onClose,
   opener,
@@ -64,7 +66,6 @@ function RolePromptDialog({
     expectedRevision: number;
     requestId?: string;
   }>();
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   const [conflict, setConflict] = useState<OrganizationHttpError>();
 
@@ -75,11 +76,10 @@ function RolePromptDialog({
   }
 
   async function save() {
-    if (!edit) return;
+    if (!edit || saving) return;
     const request = { ...edit, requestId: edit.requestId ?? SecureRandom.uuidV4Unsafe() };
     setEdit(request);
     setError(undefined);
-    setSaving(true);
     try {
       await onSave(request);
       cancelEdit();
@@ -93,8 +93,6 @@ function RolePromptDialog({
             : t("提示词保存失败。", "Could not save the prompt."),
         );
       }
-    } finally {
-      setSaving(false);
     }
   }
 

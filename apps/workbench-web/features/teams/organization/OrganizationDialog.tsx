@@ -384,7 +384,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
   }
 
   async function readLatest() {
-    if (!onLoadLatest || readingLatest) return;
+    if (!onLoadLatest || readingLatest || saving) return;
     setReadingLatest(true);
     setSaveMessage(null);
     try {
@@ -423,34 +423,39 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
   }
 
   async function saveRolePrompt(nodeId: string, input: SaveRolePromptRequest) {
-    const stored = await props.onSaveRolePrompt(nodeId, input);
-    const savedBase = {
-      ...base,
-      organization: withRolePrompt(base.organization, nodeId, input.prompt),
-    };
-    const savedDraft = withRolePrompt(draft, nodeId, input.prompt);
-    const merged = rebaseOrganization(
-      savedBase,
-      { ...edited, organization: savedDraft },
-      stored,
-      false,
-    );
-    if (merged.conflicts.length > 0) {
-      setBase(savedBase);
-      setDraft(savedDraft);
-      setLatest(stored);
-      setStale(true);
-      return;
+    setSaving(true);
+    try {
+      const stored = await props.onSaveRolePrompt(nodeId, input);
+      const savedBase = {
+        ...base,
+        organization: withRolePrompt(base.organization, nodeId, input.prompt),
+      };
+      const savedDraft = withRolePrompt(draft, nodeId, input.prompt);
+      const merged = rebaseOrganization(
+        savedBase,
+        { ...edited, organization: savedDraft },
+        stored,
+        false,
+      );
+      if (merged.conflicts.length > 0) {
+        setBase(savedBase);
+        setDraft(savedDraft);
+        setLatest(stored);
+        setStale(true);
+        return;
+      }
+      setBase(stored);
+      setDraft(merged.organization);
+      setTeamName(merged.team.name);
+      setTeamDescription(merged.team.description);
+      setParentLayerHints(
+        (current) => new Map([...current, ...organizationLayers(stored.organization)]),
+      );
+      setLatest(undefined);
+      setStale(false);
+    } finally {
+      setSaving(false);
     }
-    setBase(stored);
-    setDraft(merged.organization);
-    setTeamName(merged.team.name);
-    setTeamDescription(merged.team.description);
-    setParentLayerHints(
-      (current) => new Map([...current, ...organizationLayers(stored.organization)]),
-    );
-    setLatest(undefined);
-    setStale(false);
   }
 
   const save = async () => {
@@ -1098,7 +1103,8 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
                   <RolePromptField
                     value={selected.prompt}
                     revision={promptRevision}
-                    disabled={saving}
+                    disabled={readingLatest}
+                    saving={saving}
                     onSave={(input) => saveRolePrompt(selected.id, input)}
                   />
                 ) : (
@@ -1184,7 +1190,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
                 className="product-button"
                 type="button"
                 onClick={readLatest}
-                disabled={readingLatest}
+                disabled={readingLatest || saving}
               >
                 {readingLatest
                   ? t("加载中…", "Loading…")

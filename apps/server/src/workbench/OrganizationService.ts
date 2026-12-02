@@ -40,7 +40,7 @@ export class OrganizationRequestError extends Schema.TaggedError<OrganizationReq
 
 export class RolePromptStorageError extends Schema.TaggedError<RolePromptStorageError>()(
   "RolePromptStorageError",
-  { cause: Schema.Defect() },
+  { teamId: Schema.String, nodeId: Schema.String, cause: Schema.Defect() },
 ) {}
 
 export class OrganizationService extends Context.Service<
@@ -146,7 +146,8 @@ const make = Effect.gen(function* () {
     (command: SaveRolePromptCommand, actor: string) =>
       Effect.tryPromise({
         try: () => saveRolePrompt(openOrganizationRepository(db, actor), command),
-        catch: (cause) => new RolePromptStorageError({ cause }),
+        catch: (cause) =>
+          new RolePromptStorageError({ teamId: command.teamId, nodeId: command.nodeId, cause }),
       }).pipe(Effect.retry(busyRetry)),
   );
   const impact = Effect.fn("OrganizationService.impact")((target: ConfigurationImpactTarget) =>

@@ -471,7 +471,7 @@ it.effect("publishes immutable revisions and team edits atomically, taking the a
 );
 
 it.effect("saves a role prompt on the latest organization and reports same-field conflicts", () =>
-  withServer(async (handler) => {
+  withServer(async (handler, databasePath) => {
     const admin = await signIn(handler);
     const initial = (await (await send(handler, "GET", path, admin)).json()) as StoredOrganization;
     const [root] = initial.organization.nodes;
@@ -485,6 +485,20 @@ it.effect("saves a role prompt on the latest organization and reports same-field
     ).toBe(200);
     const promptPath = `${path}/nodes/${encodeURIComponent(root!.id)}/prompt`;
     const update = { requestId: "prompt-1", expectedRevision: 0, prompt: "## Saved prompt" };
+    const db = new NodeSqlite.DatabaseSync(databasePath());
+    try {
+      db.exec(`CREATE TRIGGER reject_prompt_receipt BEFORE INSERT ON workbench_role_prompt_receipts
+        BEGIN SELECT RAISE(ABORT, 'test receipt failure'); END`);
+      expect((await send(handler, "PUT", promptPath, admin, update)).status).toBe(500);
+      expect(await (await send(handler, "GET", path, admin)).json()).toEqual({
+        revision: 1,
+        team,
+        organization,
+      });
+      db.exec("DROP TRIGGER reject_prompt_receipt");
+    } finally {
+      db.close();
+    }
     const saved = await send(handler, "PUT", promptPath, admin, update);
     expect(saved.status).toBe(200);
     const expected = {
