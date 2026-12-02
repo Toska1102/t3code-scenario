@@ -7,6 +7,7 @@ import {
   type TaskDetailScope,
   type TaskDetailSnapshot,
   type TaskDetailHistoryCursor,
+  type TaskDetailHistoryRequest,
   type TaskDetailHistoryPage,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -62,9 +63,8 @@ export class TaskDetail extends Context.Service<
     ) => Effect.Effect<TaskDetailResult | null, TaskDetailError>;
     readonly history: (
       projectId: string,
-      scope: TaskDetailScope,
+      request: TaskDetailHistoryRequest,
       cursor?: TaskDetailHistoryCursor,
-      attempt?: number,
     ) => Effect.Effect<TaskDetailHistoryPage, TaskDetailError>;
     readonly send: (
       projectId: string,
@@ -497,8 +497,7 @@ const make = Effect.gen(function* () {
   });
   const targets = Effect.fn("TaskDetail.targets")(function* (
     projectId: string,
-    scope: TaskDetailScope,
-    attempt?: number,
+    scope: TaskDetailHistoryRequest,
   ) {
     if (scope.projectId !== undefined && scope.projectId !== projectId) return yield* missing();
     const record = yield* task(projectId, scope.taskId);
@@ -514,7 +513,7 @@ const make = Effect.gen(function* () {
         !record.snapshot.steps.some((step) => step.id === scope.stepId))
     )
       return yield* missing();
-    return yield* linkedTargets(record, scope.stepId, attempt);
+    return yield* linkedTargets(record, scope.stepId, scope.attempt);
   });
   const linkedTargets = Effect.fn("TaskDetail.linkedTargets")(function* (
     record: WorkbenchTask,
@@ -593,8 +592,8 @@ const make = Effect.gen(function* () {
         ),
       ).pipe(Effect.map((entries) => entries.flat()));
     }),
-    history: Effect.fn("TaskDetail.history")(function* (projectId, scope, cursor, attempt) {
-      const linked = yield* targets(projectId, scope, attempt);
+    history: Effect.fn("TaskDetail.history")(function* (projectId, request, cursor) {
+      const linked = yield* targets(projectId, request);
       const stepIndex = cursor?.stepIndex ?? 0;
       const target = linked[stepIndex];
       if (!target) {

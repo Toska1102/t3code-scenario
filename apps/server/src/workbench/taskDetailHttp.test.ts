@@ -454,6 +454,7 @@ it.effect(
           ["kind=observer&stepIndex=1", 400],
           ["kind=observer&stepIndex=0&afterPosition=NaN", 400],
           ["kind=observer&stepId=draft", 404],
+          ["kind=observer&attempt=1", 400],
           ["kind=project-assistant", 403],
           ["kind=root", 400],
         ] as const)

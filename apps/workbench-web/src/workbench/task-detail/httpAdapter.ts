@@ -2,6 +2,7 @@ import {
   TaskDetailStatus,
   type TaskDetailHistoryCursor,
   type TaskDetailHistoryPage,
+  type TaskDetailHistoryRequest,
   type TaskDetailResult,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -85,15 +86,14 @@ export function createTaskDetailClient(
     return readTaskDetailSnapshot(value, taskId);
   }
   async function readHistoryPage(
-    scope: ConversationScope,
+    scope: TaskDetailHistoryRequest,
     cursor?: TaskDetailHistoryCursor,
     signal?: AbortSignal,
-    attempt?: number,
   ) {
     if (scope.kind === "project-assistant") throw new Error("内部任务会话只读，请返回项目助手。");
     const query = new URLSearchParams({ kind: scope.kind });
     if (scope.stepId !== null) query.set("stepId", scope.stepId);
-    if (attempt !== undefined) query.set("attempt", String(attempt));
+    if (scope.attempt !== undefined) query.set("attempt", String(scope.attempt));
     if (cursor) {
       query.set("stepIndex", String(cursor.stepIndex));
       query.set("afterPosition", String(cursor.afterPosition));
@@ -224,10 +224,9 @@ export function createTaskDetailClient(
       signal: AbortSignal,
     ) {
       const { messages } = await readHistoryPage(
-        { taskId, kind: "step-thread", stepId },
+        { taskId, kind: "step-thread", stepId, ...(attempt !== undefined && { attempt }) },
         undefined,
         signal,
-        attempt,
       );
       return messages.find((message) => message.role === "user");
     },

@@ -200,7 +200,16 @@ function ManualStepDetails({
       attempt={step.attempt}
       byline={step.agentName || t("团队岗位", "Team role")}
       input={input?.text}
-      inputNotice={hasThread && <ResourceMessage resource={resource} retry={retry} />}
+      inputNotice={
+        hasThread && (
+          <>
+            <ResourceMessage resource={resource} retry={retry} />
+            {input?.textTruncated && (
+              <p className="mt-1 text-xs text-[#9AA8BC]">{t("记录已截断", "Record truncated")}</p>
+            )}
+          </>
+        )
+      }
       output={step.output}
       failed={step.status === "failed"}
       message={step.failureSummary}

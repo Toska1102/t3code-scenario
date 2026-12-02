@@ -178,6 +178,7 @@ export function StepDetails({
           className="root-goal-section p-6"
         >
           <h3>{t("输入与产出", "Inputs and outputs")}</h3>
+          {inputNotice}
           <RootGoalContent
             markdown
             value={{
@@ -186,7 +187,6 @@ export function StepDetails({
               [failed ? "failureSummary" : "message"]: message,
             }}
           />
-          {inputNotice}
         </section>
         <details
           className="xl:col-start-2 xl:row-span-2 xl:row-start-1"

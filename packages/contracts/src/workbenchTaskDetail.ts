@@ -1,12 +1,30 @@
 import * as Schema from "effect/Schema";
 
-export const TaskDetailScope = Schema.Struct({
+const taskDetailScopeFields = {
   taskId: Schema.String,
   projectId: Schema.optional(Schema.String),
-  kind: Schema.Literals(["project-assistant", "step-thread", "observer"]),
   stepId: Schema.NullOr(Schema.String),
+};
+
+export const TaskDetailScope = Schema.Struct({
+  ...taskDetailScopeFields,
+  kind: Schema.Literals(["project-assistant", "step-thread", "observer"]),
 });
 export type TaskDetailScope = typeof TaskDetailScope.Type;
+
+export const TaskDetailHistoryRequest = Schema.Union([
+  Schema.Struct({
+    ...taskDetailScopeFields,
+    kind: Schema.Literal("step-thread"),
+    attempt: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
+  }),
+  Schema.Struct({
+    ...taskDetailScopeFields,
+    kind: Schema.Literals(["project-assistant", "observer"]),
+    attempt: Schema.optionalKey(Schema.Never),
+  }),
+]);
+export type TaskDetailHistoryRequest = typeof TaskDetailHistoryRequest.Type;
 
 export const TaskDetailMessage = Schema.Struct({
   id: Schema.String,

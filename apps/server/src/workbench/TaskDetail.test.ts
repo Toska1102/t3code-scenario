@@ -622,6 +622,9 @@ it.effect("links current attempt conversations and rejects superseded history cu
 
     const current = yield* detail.history("project", scope);
     expect(current.messages).toMatchObject([{ text: "remote/draft-current" }]);
+    const firstAttempt = { ...scope, attempt: 1 };
+    const recorded = yield* detail.history("project", firstAttempt);
+    expect(recorded.messages).toMatchObject([{ text: "local/draft-first" }]);
     expect(
       (yield* detail.snapshot("project", "task")).conversations.map(({ scope }) => scope.stepId),
     ).toEqual([null, "draft", "publish"]);

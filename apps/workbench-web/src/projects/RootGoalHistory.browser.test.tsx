@@ -328,7 +328,15 @@ it("opens a historical manual step using its recorded attempt and keeps activity
       return Response.json({ messages: [], nextCursor: null });
     if (path === `${taskPath}/messages?kind=step-thread&stepId=draft&attempt=2`)
       return Response.json({
-        messages: [{ id: "input-2", role: "user", text: "### 修订稿输入", status: "sent" }],
+        messages: [
+          {
+            id: "input-2",
+            role: "user",
+            text: "### 修订稿输入",
+            status: "sent",
+            textTruncated: true,
+          },
+        ],
         nextCursor: null,
       });
     if (path === `${taskPath}/result`) return Response.json({ taskStatus: "failed" });
@@ -342,8 +350,10 @@ it("opens a historical manual step using its recorded attempt and keeps activity
   (draftNode.element() as HTMLElement).focus();
   await userEvent.keyboard("{Enter}");
   const draft = screen.getByRole("region", { name: "初稿 · 第 2 次尝试" });
-  await expect.element(draft.getByRole("heading", { name: "修订稿输入" })).toBeVisible();
-  await expect.element(draft.getByText("修订稿产出", { exact: true })).toBeVisible();
+  const inputsAndOutputs = draft.getByRole("region", { name: "步骤输入与产出" });
+  await expect.element(inputsAndOutputs.getByRole("heading", { name: "修订稿输入" })).toBeVisible();
+  await expect.element(inputsAndOutputs.getByText("记录已截断", { exact: true })).toBeVisible();
+  await expect.element(inputsAndOutputs.getByText("修订稿产出", { exact: true })).toBeVisible();
   await expect.element(draft.getByText("修订稿活动", { exact: true })).not.toBeInTheDocument();
   await userEvent.click(draft.getByText("步骤活动", { exact: true }));
   await expect.element(draft.getByText("修订稿活动", { exact: true })).toBeVisible();
