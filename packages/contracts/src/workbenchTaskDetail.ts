@@ -256,7 +256,7 @@ export interface TaskDetailSnapshot {
   };
   readonly activities: ReadonlyArray<{
     readonly id: string;
-    readonly kind: "step" | "review" | "dispatch" | "conversation" | "agenttrail";
+    readonly kind: "step" | "review" | "dispatch" | "conversation" | "agenttrail" | "plan" | "delivery";
     readonly title: string;
     readonly time: string;
     readonly attempt?: number;

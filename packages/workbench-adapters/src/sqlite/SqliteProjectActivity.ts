@@ -11,8 +11,8 @@ const Goal = Schema.Struct({
   title: Schema.String,
   status: Schema.String,
   stepCount: Schema.Number,
-  // 0 when the goal carries a team-recoverable blocker.
-  notTeamBlocked: Schema.Number,
+  // 1 when the goal carries a team-recoverable blocker.
+  teamBlockerPresent: Schema.Number,
 });
 const Task = Schema.Struct({
   id: Schema.String,
@@ -126,7 +126,7 @@ export const layer = Layer.effect(
                   ? yield* sql`
           SELECT task_id AS id, goal AS title, json_extract(snapshot, '$.status') AS status,
                  COALESCE(json_array_length(snapshot, '$.steps'), 0) AS "stepCount",
-                 COALESCE(json_extract(snapshot, '$.goalBlocker.runId'), '') = '' AS "notTeamBlocked"
+                 COALESCE(json_extract(snapshot, '$.goalBlocker.runId'), '') != '' AS "teamBlockerPresent"
           FROM workbench_goals g WHERE project_id = ${projectId}
             AND NOT EXISTS (SELECT 1 FROM workbench_tombstones d WHERE d.kind = 'goal' AND d.id = g.task_id)
           ORDER BY task_id`
@@ -136,23 +136,24 @@ export const layer = Layer.effect(
                     ? yield* sql<{
                         id: string;
                         stepId: string;
+                        attempt: number;
                       }>`
-          SELECT g.task_id AS id, json_extract(je.value, '$.id') AS "stepId"
+          SELECT g.task_id AS id, json_extract(je.value, '$.id') AS "stepId",
+                 json_extract(je.value, '$.attempt') AS attempt
           FROM workbench_goals g, json_each(g.snapshot, '$.steps') je
           WHERE g.project_id = ${projectId}
             AND json_extract(je.value, '$.status') = 'waiting_input'
             AND NOT EXISTS (SELECT 1 FROM workbench_tombstones d WHERE d.kind = 'goal' AND d.id = g.task_id)
-            AND NOT COALESCE(json_extract(g.snapshot, '$.goalBlocker.runId'), '') != ''
           ORDER BY g.task_id, "stepId"`
                     : [];
                 const clarificationsByGoal = new Map<
                   string,
-                  { stepId: string }[]
+                  { stepId: string; attempt: number }[]
                 >();
                 for (const row of clarifications)
                   clarificationsByGoal.set(row.id, [
                     ...(clarificationsByGoal.get(row.id) ?? []),
-                    { stepId: row.stepId },
+                    { stepId: row.stepId, attempt: row.attempt },
                   ]);
                 const tasks = tables.has("workflow_store")
                   ? yield* sql`
@@ -185,7 +186,7 @@ export const layer = Layer.effect(
                 const goalSources = decodedGoals.map((goal) => ({
                   ...goal,
                   clarifications: clarificationsByGoal.get(goal.id) ?? [],
-                  teamBlocked: goal.notTeamBlocked === 0,
+                  teamBlocked: goal.teamBlockerPresent === 1,
                 }));
                 const decodedTasks = yield* decodeTasks(tasks);
                 const taskIds = [...goalSources, ...decodedTasks].map((task) => task.id);

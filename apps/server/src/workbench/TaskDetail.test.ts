@@ -308,7 +308,7 @@ it.effect("projects pending rework attempts before their replacement journal ent
       { id: "approval", status: "pending" },
     ]);
     expect(running.completedSteps).toBe(1);
-    expect(running.activities).toHaveLength(5);
+    expect(running.activities).toHaveLength(7);
     expect(running.activities).toContainEqual(
       expect.objectContaining({ title: "Returned for revision", stepId: "approval" }),
     );
@@ -462,7 +462,24 @@ it.effect("observes a task's launch binding and final result on an already-open 
       result: new ExecutorOutcome({ summary: "Draft", text: "Saved result" }),
     });
     expect(yield* Queue.take(updates)).toBe("resync");
-    expect(yield* detail.snapshot("project", "task")).toMatchObject({ status: "done" });
+    const final = yield* detail.snapshot("project", "task");
+    expect(final).toMatchObject({ status: "done" });
+    // The trail composes persisted plan, dispatch and delivery facts from existing records.
+    expect(final.activities).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: "plan",
+          title: expect.stringContaining("workflow@1"),
+          stepId: null,
+        }),
+        expect.objectContaining({ kind: "dispatch", stepId: null }),
+        expect.objectContaining({
+          kind: "delivery",
+          title: expect.stringContaining("result/task"),
+          stepId: null,
+        }),
+      ]),
+    );
   }).pipe(Effect.provide(testLayer)),
 );
 
@@ -518,6 +535,8 @@ it.effect("projects the current review and retains every valid step and review a
     const snapshot = yield* detail.snapshot("project", "task");
     expect(snapshot.status).toBe("awaiting-review");
     expect(snapshot.activities).toMatchObject([
+      { kind: "plan" },
+      { kind: "dispatch" },
       { kind: "step", stepId: "draft", title: "Original draft" },
       { kind: "review", stepId: "review/draft", title: "Returned for revision" },
       { kind: "step", stepId: "draft", title: "Revised draft" },
@@ -526,7 +545,7 @@ it.effect("projects the current review and retains every valid step and review a
       { kind: "step", stepId: null, title: "未关联的 T3 运行记录" },
       { kind: "step", stepId: null, title: "未关联的 T3 运行记录" },
     ]);
-    expect(new Set(snapshot.activities.map((activity) => activity.id)).size).toBe(7);
+    expect(new Set(snapshot.activities.map((activity) => activity.id)).size).toBe(9);
 
     yield* store.stepEnded("run-task", "review/draft/attempt/2", "completed", "Accepted");
     yield* store.stepStarted("run-task", "review/draft", "ask");
@@ -572,6 +591,8 @@ it.effect("projects DAG review-node attempts without inferring execution-step id
       ),
     ).toMatchObject({ waitReason: "approval" });
     expect(snapshot.activities).toMatchObject([
+      { kind: "plan" },
+      { kind: "dispatch" },
       { kind: "review", stepId: "editorial", title: "Returned for revision" },
       { kind: "review", stepId: "editorial", title: "review/editorial/attempt/2 · running" },
       { kind: "review", stepId: "approval", title: "review/approval · running" },
@@ -583,7 +604,7 @@ it.effect("projects DAG review-node attempts without inferring execution-step id
     yield* store.stepEnded("run-task", "review/editorial/attempt/2", "completed", "Accepted");
     const accepted = yield* detail.snapshot("project", "task");
     expect(accepted.status).toBe("awaiting-review");
-    expect(accepted.activities).toHaveLength(7);
+    expect(accepted.activities).toHaveLength(9);
     yield* store.stepEnded("run-task", "review/publish", "completed", "Accepted");
     expect((yield* detail.snapshot("project", "task")).status).toBe("running");
   }).pipe(Effect.provide(testLayer)),

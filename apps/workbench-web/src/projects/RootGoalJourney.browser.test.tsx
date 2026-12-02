@@ -438,9 +438,29 @@ it("sends a scoped plan change from project chat and resumes a root clarificatio
             }
           : { id: "result", text: "原交付" },
         conversation: [
-          { id: "result", text: "原交付", actorId: "root", role: "assistant" },
+          {
+            id: "result",
+            text: "原交付",
+            actorId: "root",
+            role: "assistant",
+            resultProvenance: {
+              planVersionId: request.planVersionId,
+              attempts: [{ stepId: "research", attempt: 2 }],
+            },
+          },
           ...(revised
-            ? [{ id: "revised-result", text: "新交付", actorId: "root", role: "assistant" }]
+            ? [
+                {
+                  id: "revised-result",
+                  text: "新交付",
+                  actorId: "root",
+                  role: "assistant",
+                  resultProvenance: {
+                    planVersionId: revisedVersionId,
+                    attempts: [{ stepId: "research", attempt: 3 }],
+                  },
+                },
+              ]
             : []),
         ],
         execution: {
@@ -536,13 +556,16 @@ it("sends a scoped plan change from project chat and resumes a root clarificatio
   await expect.element(originalPlan.getByText("调研招聘数据", { exact: true })).toBeVisible();
   await userEvent.keyboard("{Escape}");
   const deliveries = chat.getByRole("link", { name: "查看交付" });
-  for (const [index, text] of ["原交付", "新交付"].entries()) {
+  for (const [index, [text, provenance]] of (
+    [
+      ["原交付", "research/2"],
+      ["新交付", "research/3"],
+    ] as const
+  ).entries()) {
     await userEvent.click(deliveries.nth(index));
-    if (index === 1) {
-      // New deliveries carry the plan version and step attempts they were generated from.
-      await expect.element(reloaded.getByRole("link", { name: "预览结果" })).toBeVisible();
-      expect(reloaded.container.textContent).toContain("采用 research/3");
-    }
+    // Each exact result keeps the plan version and step attempts that produced it.
+    await expect.element(reloaded.getByRole("link", { name: "预览结果" })).toBeVisible();
+    expect(reloaded.container.textContent).toContain(`采用 ${provenance}`);
     await userEvent.click(reloaded.getByRole("link", { name: "预览结果" }));
     await expect
       .element(reloaded.getByRole("dialog").getByText(text, { exact: true }))

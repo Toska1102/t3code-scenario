@@ -93,14 +93,26 @@ export function ProjectDetail({
       kind: "review" as const,
       ...review,
     })),
-    ...(task.clarifications ?? []).map(({ stepId }) => ({
+    ...(task.clarifications ?? []).map(({ stepId, attempt }) => ({
       task,
       kind: "clarification" as const,
       stepId,
-      attempt: 1,
+      attempt,
     })),
   ]);
   const blockers = tasks.filter((task) => task.teamBlocked);
+  const pendingDestination = ({
+    kind,
+    stepId,
+    attempt,
+  }: {
+    kind: "review" | "clarification";
+    stepId: string;
+    attempt: number;
+  }): TaskDestination =>
+    kind === "review"
+      ? { section: "review", stepId, attempt }
+      : { section: "step", stepId, attempt };
   function taskLink(task: ProjectTask, destination?: TaskDestination) {
     return routeHref({
       ...projectTaskRoute(projectId, task),
@@ -180,16 +192,7 @@ export function ProjectDetail({
                   (pending.length === 1 ? (
                     <a
                       className="product-pending"
-                      href={taskLink(
-                        pending[0]!.task,
-                        pending[0]!.kind === "review"
-                          ? {
-                              section: "review",
-                              stepId: pending[0]!.stepId,
-                              attempt: pending[0]!.attempt,
-                            }
-                          : { section: "step", stepId: pending[0]!.stepId, attempt: pending[0]!.attempt },
-                      )}
+                      href={taskLink(pending[0]!.task, pendingDestination(pending[0]!))}
                     >
                       {t("待我处理 · {count} 条", "Needs my attention · {count}", { count: 1 })}
                     </a>
@@ -237,12 +240,7 @@ export function ProjectDetail({
                     <li key={JSON.stringify([task.kind, task.id, kind, stepId, attempt])}>
                       <a
                         {...taskHint(task.id)}
-                        href={taskLink(
-                          task,
-                          kind === "review"
-                            ? { section: "review", stepId, attempt }
-                            : { section: "step", stepId, attempt },
-                        )}
+                        href={taskLink(task, pendingDestination({ kind, stepId, attempt }))}
                       >
                         {taskDisplayTitle(task.title, task.id, t("任务", "Task"))} · {stepId} ·{" "}
                         {kind === "review"

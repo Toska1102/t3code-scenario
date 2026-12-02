@@ -14,8 +14,10 @@ export const ProjectActivityTask = Schema.Struct({
   statusLabel: Schema.String,
   hasOpenReview: Schema.Boolean,
   pendingReviews: Schema.Array(Schema.Struct({ stepId: Schema.String, attempt: Schema.Number })),
-  // Clarifications waiting on the user, with the exact waiting step.
-  clarifications: Schema.Array(Schema.Struct({ stepId: Schema.String })),
+  // Clarifications waiting on the user, with the exact waiting step attempt.
+  clarifications: Schema.Array(
+    Schema.Struct({ stepId: Schema.String, attempt: Schema.Number }),
+  ),
   // A blocker the team can retry itself; never mixed into user todos.
   teamBlocked: Schema.Boolean,
   workflow: Schema.NullOr(WorkflowLink),

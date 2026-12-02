@@ -265,6 +265,15 @@ export const WorkbenchGoalMessage = Schema.Struct({
   role: Schema.Literals(["user", "assistant"]),
   text: Schema.String,
   actorId: Schema.String,
+  // Delivery provenance on recorded formal results; older messages stay valid without it.
+  resultProvenance: Schema.optional(
+    Schema.Struct({
+      planVersionId: Schema.optional(Schema.String),
+      attempts: Schema.optional(
+        Schema.Array(Schema.Struct({ stepId: Schema.String, attempt: Schema.Number })),
+      ),
+    }),
+  ),
   materialIds,
   reviewRequirements,
 });

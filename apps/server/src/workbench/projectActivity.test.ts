@@ -88,13 +88,13 @@ it.effect(
       });
       yield* sql`CREATE TABLE workbench_goals(task_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, request_id TEXT NOT NULL, goal TEXT NOT NULL, snapshot TEXT NOT NULL)`;
       yield* sql`CREATE TABLE workbench_reviews(task_id TEXT NOT NULL, step_id TEXT NOT NULL, attempt INTEGER NOT NULL, snapshot TEXT NOT NULL, PRIMARY KEY(task_id, step_id, attempt))`;
-      // A goal with one clarification waiting on the user and one open review assigned to admin.
+      // A goal with one clarification waiting on the user (second attempt) and one open review assigned to admin.
       yield* sql`INSERT INTO workbench_goals VALUES('goal-todo', ${project.id}, 'request-todo', '调研目标', ${JSON.stringify(
         {
           status: "running",
           steps: [
-            { id: "leaf", status: "waiting_input" },
-            { id: "done", status: "succeeded" },
+            { id: "leaf", status: "waiting_input", attempt: 3 },
+            { id: "done", status: "succeeded", attempt: 1 },
           ],
         },
       )})`;
@@ -106,18 +106,19 @@ it.effect(
       yield* sql`INSERT INTO workbench_goals VALUES('goal-blocked', ${project.id}, 'request-blocked', '受阻目标', ${JSON.stringify(
         {
           status: "running",
-          steps: [{ id: "leaf", status: "waiting_input" }],
+          steps: [{ id: "leaf", status: "waiting_input", attempt: 1 }],
           goalBlocker: { runId: "run-1", cycle: 1 },
         },
       )})`;
       const tasks = (yield* projects.loadActivity(project.id, "admin")).tasks;
       const todo = tasks.find((task) => task.id === "goal-todo")!;
       const blocked = tasks.find((task) => task.id === "goal-blocked")!;
-      // The clarification stays on the blocked goal: the team can retry it, so it is not user work.
-      expect(todo.clarifications).toEqual([{ stepId: "leaf" }]);
+      // The exact attempt of the waiting step is carried so todos deep-link precisely.
+      expect(todo.clarifications).toEqual([{ stepId: "leaf", attempt: 3 }]);
       expect(todo.teamBlocked).toBe(false);
       expect(todo.pendingReviews).toEqual([{ stepId: "review-step", attempt: 2 }]);
-      expect(blocked.clarifications).toEqual([]);
+      // A team-recoverable blocker and a genuine user clarification can coexist on one task.
+      expect(blocked.clarifications).toEqual([{ stepId: "leaf", attempt: 1 }]);
       expect(blocked.teamBlocked).toBe(true);
     }).pipe(Effect.provide(layer)),
 );

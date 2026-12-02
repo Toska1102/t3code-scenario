@@ -75,7 +75,7 @@ it("splits exact user todos from team blockers on the project overview", async (
             statusLabel: "执行中",
             hasOpenReview: false,
             pendingReviews: [],
-            clarifications: [{ stepId: "leaf" }],
+            clarifications: [{ stepId: "leaf", attempt: 1 }],
             teamBlocked: false,
             workflow: null,
             plan: { stepCount: 1 },

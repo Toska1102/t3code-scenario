@@ -7,7 +7,7 @@ export interface ActivitySources {
     readonly title: string;
     readonly status: string;
     readonly stepCount: number;
-    readonly clarifications: ReadonlyArray<{ readonly stepId: string }>;
+    readonly clarifications: ReadonlyArray<{ readonly stepId: string; readonly attempt: number }>;
     readonly teamBlocked: boolean;
   }>;
   readonly tasks: ReadonlyArray<{
