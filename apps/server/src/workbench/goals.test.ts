@@ -250,6 +250,7 @@ const withServer = <Value>(
     taskPrompts?: { stage: string; prompt: string }[];
     goalOutput?: (stage: string, prompt: string) => Schema.Json | undefined;
     beforeRoleResult?: Effect.Effect<void>;
+    beforePlanResult?: Effect.Effect<void>;
     workflowQuestions?: string[];
     failRoleAnswer?: boolean;
     roleStarts?: { model: string; prompt: string }[];
@@ -318,6 +319,7 @@ const withServer = <Value>(
       result: Effect.fnUntraced(function* (turn) {
         const stage = requests.get(turn.turnId);
         if (stage && options.beforeStepResult) yield* options.beforeStepResult(stage);
+        if (stage === "plan" && options.beforePlanResult) yield* options.beforePlanResult;
         if (requests.get(turn.turnId) === "leaf" && options.beforeLeafResult)
           yield* options.beforeLeafResult(calls.filter((stage) => stage === "leaf").length);
         if (requests.get(turn.turnId) === "adjustment") {
@@ -4052,85 +4054,85 @@ it.effect("keeps provenance on each exact formal result and reads legacy bare re
   withServer(
     (handler, _calls, awaitIdle, persisted) =>
       Effect.gen(function* () {
-      const admin = yield* Effect.promise(() => signIn(handler));
-      const created = yield* Effect.promise(
-        async () =>
-          (
-            await send(handler, "POST", path, admin, {
-              goal: "Investigate the outage",
-              requestId: "provenance-history",
-            })
-          ).json() as Promise<{ taskId: string }>,
-      );
-      const { taskId } = created;
-      yield* awaitIdle(taskId);
-      const taskPath = `${path}/${taskId}`;
-      const read = () =>
-        Effect.promise(async () =>
-          decodeGoal(await (await send(handler, "GET", taskPath, admin)).json()),
+        const admin = yield* Effect.promise(() => signIn(handler));
+        const created = yield* Effect.promise(
+          async () =>
+            (
+              await send(handler, "POST", path, admin, {
+                goal: "Investigate the outage",
+                requestId: "provenance-history",
+              })
+            ).json() as Promise<{ taskId: string }>,
         );
-      const adjust = (input: object) =>
-        Effect.promise(() => send(handler, "POST", `${taskPath}/adjustments`, admin, input));
-      const original = yield* read();
-      expect(original.result?.text).toBe("Original formal report");
-      expect(original.result?.planVersionId).toBe(original.execution?.workflowVersionId);
-      expect(original.result?.attempts).toEqual([{ stepId: "leaf", attempt: 1 }]);
-      const request = {
-        requestId: "provenance-replan",
-        action: "replan",
-        stepId: "leaf",
-        attempt: 1,
-        nodeId: "leaf",
-        planVersionId: original.execution!.workflowVersionId!,
-        text: "Include regional counts.",
-      };
-      expect((yield* adjust(request)).status).toBe(202);
-      yield* awaitIdle(taskId);
-      expect(
-        (yield* adjust({
-          ...request,
-          requestId: "provenance-answer",
-          clarifies: request.requestId,
-          text: "Use the Asia region.",
-        })).status,
-      ).toBe(202);
-      yield* awaitIdle(taskId);
-      const changed = yield* read();
-      expect(changed.result?.text).toBe("Revised formal report");
-      expect(changed.result?.id).not.toBe(original.result?.id);
-      expect(changed.result?.planVersionId).toBe(changed.execution?.workflowVersionId);
-      expect(changed.result?.planVersionId).not.toBe(original.result?.planVersionId);
-      expect(changed.result?.attempts).toEqual([{ stepId: "leaf", attempt: 2 }]);
-      // Each conversation result record carries the provenance of its own delivery.
-      const byId = new Map(
-        (changed.conversation ?? [])
-          .filter((message) => message.role === "assistant")
-          .map((message) => [message.id, message]),
-      );
-      expect(byId.get(original.result!.id)).toMatchObject({
-        resultProvenance: {
-          planVersionId: original.result!.planVersionId,
-          attempts: [{ stepId: "leaf", attempt: 1 }],
-        },
-      });
-      expect(byId.get(changed.result!.id)).toMatchObject({
-        resultProvenance: { planVersionId: changed.result!.planVersionId },
-      });
-      // Records saved before provenance existed stay readable without it.
-      persisted().mutate(taskId, (goal) => {
-        goal.conversation = goal.conversation?.map(
-          ({ resultProvenance: _dropped, ...rest }) => rest,
+        const { taskId } = created;
+        yield* awaitIdle(taskId);
+        const taskPath = `${path}/${taskId}`;
+        const read = () =>
+          Effect.promise(async () =>
+            decodeGoal(await (await send(handler, "GET", taskPath, admin)).json()),
+          );
+        const adjust = (input: object) =>
+          Effect.promise(() => send(handler, "POST", `${taskPath}/adjustments`, admin, input));
+        const original = yield* read();
+        expect(original.result?.text).toBe("Original formal report");
+        expect(original.result?.planVersionId).toBe(original.execution?.workflowVersionId);
+        expect(original.result?.attempts).toEqual([{ stepId: "leaf", attempt: 1 }]);
+        const request = {
+          requestId: "provenance-replan",
+          action: "replan",
+          stepId: "leaf",
+          attempt: 1,
+          nodeId: "leaf",
+          planVersionId: original.execution!.workflowVersionId!,
+          text: "Include regional counts.",
+        };
+        expect((yield* adjust(request)).status).toBe(202);
+        yield* awaitIdle(taskId);
+        expect(
+          (yield* adjust({
+            ...request,
+            requestId: "provenance-answer",
+            clarifies: request.requestId,
+            text: "Use the Asia region.",
+          })).status,
+        ).toBe(202);
+        yield* awaitIdle(taskId);
+        const changed = yield* read();
+        expect(changed.result?.text).toBe("Revised formal report");
+        expect(changed.result?.id).not.toBe(original.result?.id);
+        expect(changed.result?.planVersionId).toBe(changed.execution?.workflowVersionId);
+        expect(changed.result?.planVersionId).not.toBe(original.result?.planVersionId);
+        expect(changed.result?.attempts).toEqual([{ stepId: "leaf", attempt: 2 }]);
+        // Each conversation result record carries the provenance of its own delivery.
+        const byId = new Map(
+          (changed.conversation ?? [])
+            .filter((message) => message.role === "assistant")
+            .map((message) => [message.id, message]),
         );
-        if (goal.result && !Array.isArray(goal.result)) {
-          const { planVersionId: _plan, attempts: _attempts, ...rest } = goal.result;
-          goal.result = rest;
-        }
-      });
-      const legacy = yield* read();
-      expect(legacy.result?.text).toBe(changed.result?.text);
-      expect(legacy.conversation?.some((message) => message.id === original.result!.id)).toBe(
-        true,
-      );
+        expect(byId.get(original.result!.id)).toMatchObject({
+          resultProvenance: {
+            planVersionId: original.result!.planVersionId,
+            attempts: [{ stepId: "leaf", attempt: 1 }],
+          },
+        });
+        expect(byId.get(changed.result!.id)).toMatchObject({
+          resultProvenance: { planVersionId: changed.result!.planVersionId },
+        });
+        // Records saved before provenance existed stay readable without it.
+        persisted().mutate(taskId, (goal) => {
+          goal.conversation = goal.conversation?.map(
+            ({ resultProvenance: _dropped, ...rest }) => rest,
+          );
+          if (goal.result && !Array.isArray(goal.result)) {
+            const { planVersionId: _plan, attempts: _attempts, ...rest } = goal.result;
+            goal.result = rest;
+          }
+        });
+        const legacy = yield* read();
+        expect(legacy.result?.text).toBe(changed.result?.text);
+        expect(legacy.conversation?.some((message) => message.id === original.result!.id)).toBe(
+          true,
+        );
       }),
     {
       roleChat: true,
@@ -4166,9 +4168,8 @@ it.effect("records delivery provenance on the saved formal result", () =>
       );
       const { taskId } = created;
       yield* awaitIdle(taskId);
-      const completed = yield* Effect.promise(
-        async () =>
-          decodeGoal(await (await send(handler, "GET", `${path}/${taskId}`, admin)).json()),
+      const completed = yield* Effect.promise(async () =>
+        decodeGoal(await (await send(handler, "GET", `${path}/${taskId}`, admin)).json()),
       );
       expect(completed.status).toBe("completed");
       expect(completed.result).toMatchObject({
@@ -4387,4 +4388,480 @@ it.effect(
       },
     );
   },
+);
+
+it.effect("starts a draft only from the confirmed current preview, exactly once", () => {
+  const taskPrompts: { stage: string; prompt: string }[] = [];
+  let database: Parameters<typeof GoalStore.openGoalStore>[0] | undefined;
+  return withServer(
+    (handler, calls, awaitIdle) =>
+      Effect.gen(function* () {
+        const admin = yield* Effect.promise(() => signIn(handler));
+        const draft = {
+          requestId: "draft-1",
+          goal: "Assess the outage",
+          audience: "Executives",
+        };
+        const { taskId } = yield* Effect.promise(async () => {
+          const [first, duplicate] = await Promise.all([
+            send(handler, "POST", `${path}/drafts`, admin, draft),
+            send(handler, "POST", `${path}/drafts`, admin, draft),
+          ]);
+          expect(first.status).toBe(200);
+          const receipt = (await first.json()) as { taskId: string };
+          expect(await duplicate.json()).toEqual(receipt);
+          return receipt;
+        });
+        const taskPath = `${path}/${taskId}`;
+        const read = () =>
+          Effect.promise(async () =>
+            decodeGoal(await (await send(handler, "GET", taskPath, admin)).json()),
+          );
+        const post = (suffix: string, body: unknown) =>
+          Effect.promise(() => send(handler, "POST", `${taskPath}/${suffix}`, admin, body));
+        expect(yield* read()).toMatchObject({
+          status: "draft",
+          draft: { goal: "Assess the outage", audience: "Executives" },
+        });
+        expect(calls).toEqual([]);
+
+        expect((yield* post("preview", {})).status).toBe(202);
+        yield* awaitIdle(taskId);
+        const first = yield* read();
+        expect(first.status).toBe("awaiting_start");
+        expect(first.steps).toMatchObject([
+          { id: "leaf", nodeId: "leaf", expectedOutput: "Evidence", status: "pending" },
+        ]);
+        const firstVersion = first.execution!.workflowVersionId!;
+        expect(calls).toEqual(["plan"]);
+        expect(taskPrompts.find(({ stage }) => stage === "plan")?.prompt).toContain("Executives");
+
+        const edited = yield* post("draft", {
+          goal: "Assess the outage",
+          audience: "Executives",
+          deliverable: "One-page brief",
+        });
+        expect(edited.status).toBe(200);
+        expect(yield* read()).toMatchObject({ status: "draft", steps: [] });
+        const stale = yield* post("start", { requestId: "start-old", planVersionId: firstVersion });
+        expect(stale.status).toBe(409);
+        expect(yield* Effect.promise(() => stale.json())).toMatchObject({
+          error: { code: "plan_version_stale" },
+        });
+
+        expect((yield* post("preview", {})).status).toBe(202);
+        yield* awaitIdle(taskId);
+        const second = yield* read();
+        expect(second.status).toBe("awaiting_start");
+        const secondVersion = second.execution!.workflowVersionId!;
+        expect(secondVersion).not.toBe(firstVersion);
+        expect(calls).toEqual(["plan", "plan"]);
+
+        database!.exec(`INSERT INTO workbench_organization_revisions
+          SELECT team_id, 2, snapshot, saved_by FROM workbench_organization_revisions
+          WHERE team_id = 'team-1' AND revision = 1`);
+        const outdated = yield* post("start", {
+          requestId: "start-outdated",
+          planVersionId: secondVersion,
+        });
+        expect(outdated.status).toBe(409);
+        expect(yield* Effect.promise(() => outdated.json())).toMatchObject({
+          error: { code: "organization_changed" },
+        });
+        expect((yield* read()).status).toBe("awaiting_start");
+        expect(calls).toEqual(["plan", "plan"]);
+
+        expect((yield* post("preview", {})).status).toBe(202);
+        yield* awaitIdle(taskId);
+        const current = (yield* read()).execution!.workflowVersionId!;
+        expect(current).not.toBe(secondVersion);
+        const confirm = { requestId: "start-current", planVersionId: current };
+        const [accepted, repeated] = yield* Effect.all(
+          [post("start", confirm), post("start", confirm)],
+          { concurrency: 2 },
+        );
+        expect(accepted.status).toBe(202);
+        expect(repeated.status).toBe(202);
+        const receipt = yield* Effect.promise(() => accepted.json());
+        expect(yield* Effect.promise(() => repeated.json())).toEqual(receipt);
+        expect(receipt).toMatchObject({ taskId, planVersionId: current });
+        yield* awaitIdle(taskId);
+        const done = yield* read();
+        expect(done.status).toBe("completed");
+        expect(done.execution!.workflowVersionId).toBe(current);
+        expect(done.startConfirmation).toMatchObject({
+          planVersionId: current,
+          actorId: "reusable-dev-token",
+        });
+        expect(calls).toEqual(["plan", "plan", "leaf", "synthesis"]);
+        const again = yield* post("start", { requestId: "start-again", planVersionId: current });
+        expect(again.status).toBe(202);
+        yield* awaitIdle(taskId);
+        expect(calls).toEqual(["plan", "plan", "leaf", "synthesis"]);
+      }),
+    {
+      taskPrompts,
+      prepareDatabase: (db) => {
+        database = db;
+      },
+    },
+  );
+});
+
+it.effect(
+  "resumes a confirmed draft after restart along the locked preview without replanning",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "workbench-draft-start-" });
+        const dbPath = `${directory}/workbench.sqlite`;
+        const agentRequests = new Map<string, string>();
+        const leafStarted = yield* Deferred.make<void>();
+        const { taskId, planVersionId } = yield* withServer(
+          (handler, calls, awaitIdle) =>
+            Effect.gen(function* () {
+              const admin = yield* Effect.promise(() => signIn(handler));
+              const { taskId } = (yield* Effect.promise(async () =>
+                (
+                  await send(handler, "POST", `${path}/drafts`, admin, {
+                    requestId: "draft-restart",
+                    goal: "Assess the outage",
+                  })
+                ).json(),
+              )) as { taskId: string };
+              const taskPath = `${path}/${taskId}`;
+              yield* Effect.promise(() => send(handler, "POST", `${taskPath}/preview`, admin, {}));
+              yield* awaitIdle(taskId);
+              const preview = decodeGoal(
+                yield* Effect.promise(async () =>
+                  (await send(handler, "GET", taskPath, admin)).json(),
+                ),
+              );
+              const planVersionId = preview.execution!.workflowVersionId!;
+              const started = yield* Effect.promise(() =>
+                send(handler, "POST", `${taskPath}/start`, admin, {
+                  requestId: "start-before-restart",
+                  planVersionId,
+                }),
+              );
+              expect(started.status).toBe(202);
+              yield* Deferred.await(leafStarted);
+              expect(calls).toEqual(["plan", "leaf"]);
+              return { taskId, planVersionId };
+            }),
+          {
+            dbPath,
+            agentRequests,
+            beforeLeafResult: () =>
+              Deferred.succeed(leafStarted, undefined).pipe(Effect.andThen(Effect.never)),
+          },
+        );
+        yield* withServer(
+          (handler, calls, awaitIdle) =>
+            Effect.gen(function* () {
+              const admin = yield* Effect.promise(() => signIn(handler));
+              yield* awaitIdle(taskId);
+              const taskPath = `${path}/${taskId}`;
+              const repeated = yield* Effect.promise(() =>
+                send(handler, "POST", `${taskPath}/start`, admin, {
+                  requestId: "start-before-restart",
+                  planVersionId,
+                }),
+              );
+              expect(repeated.status).toBe(202);
+              yield* awaitIdle(taskId);
+              const done = decodeGoal(
+                yield* Effect.promise(async () =>
+                  (await send(handler, "GET", taskPath, admin)).json(),
+                ),
+              );
+              expect(done.status).toBe("completed");
+              expect(done.execution!.workflowVersionId).toBe(planVersionId);
+              expect(done.steps).toMatchObject([{ id: "leaf", attempt: 1, status: "succeeded" }]);
+              expect(calls).not.toContain("plan");
+              expect(calls.filter((stage) => stage === "leaf").length).toBeLessThanOrEqual(1);
+            }),
+          { dbPath, reopen: true, agentRequests },
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
+    ),
+);
+
+it.effect("keeps a draft editable after the planner asks for clarification", () =>
+  withServer(
+    (handler, calls, awaitIdle) =>
+      Effect.gen(function* () {
+        const admin = yield* Effect.promise(() => signIn(handler));
+        const { taskId } = (yield* Effect.promise(async () =>
+          (
+            await send(handler, "POST", `${path}/drafts`, admin, {
+              requestId: "draft-question",
+              goal: "Assess the outage",
+            })
+          ).json(),
+        )) as { taskId: string };
+        const taskPath = `${path}/${taskId}`;
+        const read = () =>
+          Effect.promise(async () =>
+            decodeGoal(await (await send(handler, "GET", taskPath, admin)).json()),
+          );
+        expect(
+          (yield* Effect.promise(() =>
+            send(handler, "POST", `${taskPath}/messages`, admin, {
+              requestId: "too-early",
+              text: "Hello",
+            }),
+          )).status,
+        ).toBe(409);
+        yield* Effect.promise(() => send(handler, "POST", `${taskPath}/preview`, admin, {}));
+        yield* awaitIdle(taskId);
+        expect(yield* read()).toMatchObject({ status: "waiting_input", message: "Which region?" });
+        const edited = yield* Effect.promise(() =>
+          send(handler, "POST", `${taskPath}/draft`, admin, {
+            goal: "Assess the outage",
+            materialScope: "EU region incident reports",
+          }),
+        );
+        expect(edited.status).toBe(200);
+        yield* Effect.promise(() => send(handler, "POST", `${taskPath}/preview`, admin, {}));
+        yield* awaitIdle(taskId);
+        const preview = yield* read();
+        expect(preview).toMatchObject({ taskId, status: "awaiting_start" });
+        expect(preview.goal).toContain("Material scope: EU region incident reports");
+        expect(calls).toEqual(["plan", "plan"]);
+      }),
+    { question: true },
+  ),
+);
+
+it.effect(
+  "retains an edit submitted while the preview is planning and never adopts the stale preview",
+  () => {
+    const taskPrompts: { stage: string; prompt: string }[] = [];
+    const release = { current: undefined as Deferred.Deferred<void> | undefined };
+    return withServer(
+      (handler, calls, awaitIdle, store) =>
+        Effect.gen(function* () {
+          const admin = yield* Effect.promise(() => signIn(handler));
+          const { taskId } = (yield* Effect.promise(async () =>
+            (
+              await send(handler, "POST", `${path}/drafts`, admin, {
+                requestId: "draft-race",
+                goal: "Assess the outage",
+              })
+            ).json(),
+          )) as { taskId: string };
+          const taskPath = `${path}/${taskId}`;
+          const read = () =>
+            Effect.promise(async () =>
+              decodeGoal(await (await send(handler, "GET", taskPath, admin)).json()),
+            );
+          const releasePlan = yield* Deferred.make<void>();
+          release.current = releasePlan;
+          expect(
+            (yield* Effect.promise(() => send(handler, "POST", `${taskPath}/preview`, admin, {})))
+              .status,
+          ).toBe(202);
+          yield* Effect.promise(() =>
+            expect
+              .poll(() => {
+                try {
+                  return store().get(taskId).status;
+                } catch (error) {
+                  if (error instanceof Error && error.message === "database is locked") return "";
+                  throw error;
+                }
+              })
+              .toBe("planning"),
+          );
+          const edited = yield* Effect.promise(() =>
+            send(handler, "POST", `${taskPath}/draft`, admin, {
+              goal: "Assess the outage",
+              deliverable: "One-page brief",
+            }),
+          );
+          expect(edited.status).toBe(200);
+          yield* Deferred.succeed(releasePlan, void 0);
+          yield* awaitIdle(taskId);
+          const stale = yield* read();
+          expect(stale.status).toBe("draft");
+          expect(stale.steps).toEqual([]);
+          expect(stale.execution?.workflowVersionId).toBeUndefined();
+          expect(stale.draft).toMatchObject({
+            goal: "Assess the outage",
+            deliverable: "One-page brief",
+          });
+          expect(calls).toEqual(["plan"]);
+          expect(taskPrompts.filter(({ stage }) => stage === "plan")).toHaveLength(1);
+
+          expect(
+            (yield* Effect.promise(() => send(handler, "POST", `${taskPath}/preview`, admin, {})))
+              .status,
+          ).toBe(202);
+          yield* awaitIdle(taskId);
+          const current = yield* read();
+          expect(current.status).toBe("awaiting_start");
+          expect(taskPrompts.at(-1)?.prompt).toContain("One-page brief");
+          const started = yield* Effect.promise(() =>
+            send(handler, "POST", `${taskPath}/start`, admin, {
+              requestId: "start-race",
+              planVersionId: current.execution!.workflowVersionId!,
+            }),
+          );
+          expect(started.status).toBe(202);
+          yield* awaitIdle(taskId);
+          expect((yield* read()).status).toBe("completed");
+          expect(calls).toEqual(["plan", "plan", "leaf", "synthesis"]);
+        }),
+      {
+        taskPrompts,
+        beforePlanResult: Effect.suspend(() => Deferred.await(release.current!)),
+      },
+    );
+  },
+);
+
+it.effect(
+  "carries selected materials into the draft preview and refuses to start after the materials change",
+  () =>
+    withServer((handler, calls, awaitIdle) =>
+      Effect.gen(function* () {
+        const admin = yield* Effect.promise(() => signIn(handler));
+        const uploaded = yield* Effect.promise(() =>
+          handler(
+            new Request("http://127.0.0.1/api/workbench/projects/project-1/materials", {
+              method: "POST",
+              headers: {
+                cookie: admin,
+                "content-type": "text/plain",
+                "x-workbench-filename": "brief.txt",
+                "idempotency-key": "draft-brief",
+              },
+              body: "private brief bytes",
+            }),
+          ),
+        );
+        expect(uploaded.status).toBe(201);
+        const { material } = yield* Effect.promise(
+          async () => (await uploaded.json()) as { material: { materialId: string } },
+        );
+        const restricted = yield* Effect.promise(async () => {
+          const paired = await send(handler, "POST", "/api/auth/pairing-token", admin, {
+            scopes: ["settings:write", "orchestration:read"],
+          });
+          return signIn(handler, ((await paired.json()) as { credential: string }).credential);
+        });
+        expect(
+          yield* Effect.promise(
+            async () =>
+              (
+                await send(handler, "POST", `${path}/drafts`, restricted, {
+                  requestId: "draft-restricted",
+                  goal: "Assess the outage",
+                  materialIds: [material.materialId],
+                })
+              ).status,
+          ),
+        ).toBe(403);
+        const created = yield* Effect.promise(async () =>
+          (
+            await send(handler, "POST", `${path}/drafts`, admin, {
+              requestId: "draft-materials",
+              goal: "Assess the outage",
+              materialIds: [material.materialId],
+            })
+          ).json(),
+        );
+        expect(created).toMatchObject({ taskId: expect.any(String) });
+        const { taskId } = created as { taskId: string };
+        const taskPath = `${path}/${taskId}`;
+        const read = () =>
+          Effect.promise(async () =>
+            decodeGoal(await (await send(handler, "GET", taskPath, admin)).json()),
+          );
+        expect(yield* read()).toMatchObject({
+          status: "draft",
+          materialIds: [material.materialId],
+          draft: { materialIds: [material.materialId] },
+        });
+
+        expect(
+          (yield* Effect.promise(() => send(handler, "POST", `${taskPath}/preview`, admin, {})))
+            .status,
+        ).toBe(202);
+        yield* awaitIdle(taskId);
+        const preview = yield* read();
+        expect(preview.status).toBe("awaiting_start");
+        const version = preview.execution!.workflowVersionId!;
+
+        const edited = yield* Effect.promise(() =>
+          send(handler, "POST", `${taskPath}/draft`, admin, { goal: "Assess the outage" }),
+        );
+        expect(edited.status).toBe(200);
+        expect(yield* read()).toMatchObject({ status: "draft" });
+        expect((yield* read()).materialIds).toBeUndefined();
+        const stale = yield* Effect.promise(() =>
+          send(handler, "POST", `${taskPath}/start`, admin, {
+            requestId: "start-stale-materials",
+            planVersionId: version,
+          }),
+        );
+        expect(stale.status).toBe(409);
+        expect(yield* Effect.promise(() => stale.json())).toMatchObject({
+          error: { code: "plan_version_stale" },
+        });
+
+        expect(
+          (yield* Effect.promise(() => send(handler, "POST", `${taskPath}/preview`, admin, {})))
+            .status,
+        ).toBe(202);
+        yield* awaitIdle(taskId);
+        const current = yield* read();
+        const started = yield* Effect.promise(() =>
+          send(handler, "POST", `${taskPath}/start`, admin, {
+            requestId: "start-materials",
+            planVersionId: current.execution!.workflowVersionId!,
+          }),
+        );
+        expect(started.status).toBe(202);
+        yield* awaitIdle(taskId);
+        expect((yield* read()).status).toBe("completed");
+        expect(calls).toEqual(["plan", "plan", "leaf", "synthesis"]);
+      }),
+    ),
+);
+
+it.effect("deletes unstarted drafts with and without a preview", () =>
+  withServer((handler, calls, awaitIdle) =>
+    Effect.gen(function* () {
+      const admin = yield* Effect.promise(() => signIn(handler));
+      const create = (requestId: string) =>
+        Effect.promise(
+          async () =>
+            (await (
+              await send(handler, "POST", `${path}/drafts`, admin, {
+                requestId,
+                goal: "Assess the outage",
+              })
+            ).json()) as { taskId: string },
+        );
+      const blank = yield* create("draft-blank");
+      const previewed = yield* create("draft-previewed");
+      yield* Effect.promise(() =>
+        send(handler, "POST", `${path}/${previewed.taskId}/preview`, admin, {}),
+      );
+      yield* awaitIdle(previewed.taskId);
+      for (const { taskId } of [blank, previewed]) {
+        const removed = yield* Effect.promise(() =>
+          send(handler, "DELETE", `${path}/${taskId}`, admin),
+        );
+        expect(removed.status).toBe(204);
+        expect(
+          (yield* Effect.promise(() => send(handler, "GET", `${path}/${taskId}`, admin))).status,
+        ).toBe(404);
+      }
+      expect(calls).toEqual(["plan"]);
+    }),
+  ),
 );

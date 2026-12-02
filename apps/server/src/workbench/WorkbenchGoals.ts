@@ -34,6 +34,10 @@ export class WorkbenchGoals extends Context.Service<
       taskId: string,
       versionId?: string,
     ) => Effect.Effect<WorkbenchPinnedGoalPlan, GoalError>;
+    readonly createDraft: GoalExecution["Service"]["createDraft"];
+    readonly updateDraft: GoalExecution["Service"]["updateDraft"];
+    readonly preview: (projectId: string, taskId: string) => Effect.Effect<void, GoalError>;
+    readonly start: GoalExecution["Service"]["start"];
     readonly message: (
       projectId: string,
       taskId: string,
@@ -179,7 +183,8 @@ const make = Effect.gen(function* () {
       const task = yield* execution.state(taskId);
       const runId = task.execution?.runId;
       if (task.projectId !== projectId || !runId || active.has(taskId)) return false;
-      if (task.status !== "waiting_input" && task.status !== "cancelled") return false;
+      if (!["waiting_input", "cancelled", "draft", "awaiting_start"].includes(task.status))
+        return false;
       const key = Object.keys(task.runIntents ?? {}).find((key) => task.runIds?.[key] === runId);
       if (!key) return false;
       const { run } = yield* workflows.get(runId).pipe(
@@ -210,6 +215,16 @@ const make = Effect.gen(function* () {
       return true;
     }),
     readEvidence: execution.readEvidence,
+    createDraft: execution.createDraft,
+    updateDraft: execution.updateDraft,
+    preview: Effect.fn("WorkbenchGoals.preview")(function* (projectId, taskId) {
+      if (yield* execution.preview(projectId, taskId)) yield* wake(taskId);
+    }),
+    start: Effect.fn("WorkbenchGoals.start")(function* (...args) {
+      const receipt = yield* execution.start(...args);
+      yield* wake(receipt.taskId);
+      return receipt;
+    }),
     pinnedPlan: execution.pinnedPlan,
     submit: Effect.fn("WorkbenchGoals.submit")(function* (projectId, actor, input, access) {
       const task = yield* execution.submit(projectId, actor, input, access);

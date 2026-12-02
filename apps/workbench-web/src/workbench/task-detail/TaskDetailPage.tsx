@@ -33,6 +33,7 @@ export interface TaskDetailPageProps {
   readonly ports?: TaskDetailPorts;
   readonly goalSnapshot?: TaskDetailSnapshot | undefined;
   readonly goalHeader?: ReactNode;
+  readonly draftSlot?: ReactNode;
   readonly stepDestination?: { readonly stepId: string; readonly attempt: number } | undefined;
   readonly renderGoalStepDetails?: (
     step: StepNode,
@@ -72,6 +73,9 @@ const TASK_BADGE_STYLE: Record<TaskSummary["status"], string> = {
   "awaiting-review": "text-warning",
   "pending-delivery": "text-warning",
   paused: "text-warning",
+  draft: "text-muted-foreground",
+  "awaiting-start": "text-warning",
+  scheduled: "text-accent",
   planning: "text-accent",
   "awaiting-input": "text-warning",
   cancelled: "text-muted-foreground",
@@ -88,6 +92,7 @@ export function TaskDetailPage({
   ports,
   goalSnapshot,
   goalHeader,
+  draftSlot,
   stepDestination,
   renderGoalStepDetails,
   renderManualStepDetails,
@@ -118,6 +123,9 @@ export function TaskDetailPage({
   const statusLabels = {
     running: t("执行中", "Running"),
     paused: t("已暂停", "Paused"),
+    draft: t("草稿", "Draft"),
+    "awaiting-start": t("待确认启动", "Awaiting start confirmation"),
+    scheduled: t("已确认，等待调度", "Confirmed, waiting to be scheduled"),
     planning: t("正在规划", "Planning"),
     "awaiting-input": t("待补充信息", "Awaiting input"),
     cancelled: t("已取消", "Cancelled"),
@@ -637,6 +645,7 @@ export function TaskDetailPage({
               </button>
             </div>
           ) : null}
+          {draftSlot}
           {snapshot ? (
             <div className="task-run-view flex flex-col">
               <div className="task-title flex items-center justify-between py-4">

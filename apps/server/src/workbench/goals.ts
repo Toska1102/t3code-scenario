@@ -8,6 +8,9 @@ import {
   SendWorkbenchDirectGoalMessage,
   SubmitWorkbenchGoal,
   ReadWorkbenchGoalEvidence,
+  CreateWorkbenchGoalDraft,
+  StartWorkbenchGoal,
+  WorkbenchGoalDraft,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -28,8 +31,8 @@ import { goalLayer as goalDeletion } from "./deletionRoutes.ts";
 
 const json = (body: unknown, status = 200) =>
   HttpServerResponse.jsonUnsafe(body, { status, headers: { "cache-control": "no-store" } });
-const respond = (error: GoalError) =>
-  json({ error: { code: error.code, message: error.message } }, error.status);
+const respond = ({ code, message, currentPlanVersionId, status }: GoalError) =>
+  json({ error: { code, message, ...(currentPlanVersionId && { currentPlanVersionId }) } }, status);
 const authorizeMaterials = Effect.fn("WorkbenchGoalsHttp.authorizeMaterials")(function* (
   materialIds: readonly string[] | undefined,
 ) {
@@ -71,6 +74,30 @@ const submit = Effect.gen(function* () {
   const input = yield* body(SubmitWorkbenchGoal);
   const access = yield* authorizeMaterials(input.materialIds);
   return json(yield* (yield* WorkbenchGoals).submit(projectId!, subject, input, access));
+}).pipe(Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }));
+const createDraft = Effect.gen(function* () {
+  const { subject } = yield* WorkbenchActor.WorkbenchActor;
+  const { projectId } = yield* HttpRouter.params;
+  const input = yield* body(CreateWorkbenchGoalDraft);
+  const access = yield* authorizeMaterials(input.materialIds);
+  return json(yield* (yield* WorkbenchGoals).createDraft(projectId!, subject, input, access));
+}).pipe(Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }));
+const updateDraft = Effect.gen(function* () {
+  const { projectId, taskId } = yield* HttpRouter.params;
+  const input = yield* body(WorkbenchGoalDraft);
+  const access = yield* authorizeMaterials(input.materialIds);
+  return json(yield* (yield* WorkbenchGoals).updateDraft(projectId!, taskId!, input, access));
+}).pipe(Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }));
+const preview = Effect.gen(function* () {
+  const { projectId, taskId } = yield* HttpRouter.params;
+  yield* (yield* WorkbenchGoals).preview(projectId!, taskId!);
+  return json({ taskId }, 202);
+}).pipe(Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }));
+const start = Effect.gen(function* () {
+  const { subject } = yield* WorkbenchActor.WorkbenchActor;
+  const { projectId, taskId } = yield* HttpRouter.params;
+  const input = yield* body(StartWorkbenchGoal);
+  return json(yield* (yield* WorkbenchGoals).start(projectId!, taskId!, subject, input), 202);
 }).pipe(Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }));
 const read = Effect.fn("WorkbenchGoalsHttp.read")(
   function* (kind: "goal" | "plan") {
@@ -146,6 +173,10 @@ export const layer = Layer.mergeAll(
   goalDeletion,
   HttpRouter.addAll([
     HttpRouter.route("POST", "/api/workbench/projects/:projectId/goals", submit),
+    HttpRouter.route("POST", "/api/workbench/projects/:projectId/goals/drafts", createDraft),
+    HttpRouter.route("POST", "/api/workbench/projects/:projectId/goals/:taskId/draft", updateDraft),
+    HttpRouter.route("POST", "/api/workbench/projects/:projectId/goals/:taskId/preview", preview),
+    HttpRouter.route("POST", "/api/workbench/projects/:projectId/goals/:taskId/start", start),
     HttpRouter.route("POST", "/api/workbench/projects/:projectId/goals/:taskId/messages", message),
     HttpRouter.route(
       "POST",

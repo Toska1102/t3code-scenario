@@ -12,6 +12,7 @@ import {
   type WorkbenchGoalSnapshot,
   type WorkbenchGoalRunPayload,
   type SubmitWorkbenchGoal,
+  type WorkbenchGoalDraft,
   GOAL_EXECUTOR_NAME,
   GOAL_EXECUTOR_VERSION,
   type WorkbenchGoalPlan,
@@ -44,6 +45,7 @@ export class GoalError extends Schema.TaggedError<GoalError>()("GoalError", {
   status: Schema.Number,
   code: Schema.String,
   message: Schema.String,
+  currentPlanVersionId: Schema.optional(Schema.String),
   cause: Schema.optional(Schema.Defect()),
 }) {}
 
@@ -249,8 +251,10 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
   }
   function write(state: GoalState) {
     database
-      .prepare("UPDATE workbench_goals SET snapshot = ? WHERE task_id = ?")
-      .run(JSON.stringify(state), state.taskId);
+      .prepare(
+        "UPDATE workbench_goals SET snapshot = ?, goal = COALESCE(?, goal) WHERE task_id = ?",
+      )
+      .run(JSON.stringify(state), state.draft?.goal ?? null, state.taskId);
     return state;
   }
   function context(projectId: string) {
@@ -298,6 +302,7 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
   }
   function planSnapshot(state: GoalState, context: GoalContext | undefined) {
     const { goal, reviewRequirements } = state;
+    const materials = state.draft && state.materialIds?.length ? state.materialIds : undefined;
     const steps: WorkbenchGoalPlan["steps"] = state.steps.map(
       ({ id, nodeId, input, dependsOn, expectedOutput, taskType, reviewRuleIds, reviewRules }) => ({
         id,
@@ -310,7 +315,13 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
         ...(reviewRules !== undefined && { reviewRules }),
       }),
     );
-    return JSON.stringify({ goal, context, steps, reviewRequirements });
+    return JSON.stringify({
+      goal,
+      context,
+      steps,
+      reviewRequirements,
+      ...(materials && { materials }),
+    });
   }
   function leafActivity(
     taskId: string,
@@ -412,16 +423,18 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
         .prepare("SELECT snapshot FROM workbench_goal_versions WHERE version_id = ?")
         .get(versionId) as { snapshot: string } | undefined;
       if (!row || versionId !== `goal-plan/${goalKey(row.snapshot)}`) return undefined;
-      const { context, steps, reviewRequirements } = JSON.parse(row.snapshot) as {
+      const { context, steps, reviewRequirements, materials } = JSON.parse(row.snapshot) as {
         context: GoalContext;
         steps: WorkbenchGoalPlan["steps"];
         reviewRequirements?: WorkbenchGoalReviewRequirements;
+        materials?: readonly string[];
       };
       return {
         versionId,
         organizationRevision: context.revision,
         steps,
         ...(reviewRequirements && { reviewRequirements }),
+        ...(materials && { materialIds: materials }),
       };
     },
     verifyPlan(state: GoalState) {
@@ -452,6 +465,7 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
       actor: string,
       input: typeof SubmitWorkbenchGoal.Type,
       authorize: (state: GoalState) => void,
+      draft?: WorkbenchGoalDraft,
     ) {
       return transaction(() => {
         const existing = database
@@ -462,6 +476,15 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
         if (existing) {
           const task = get(existing.task_id);
           authorize(task);
+          if (draft || task.draft) {
+            if (!draft || !task.draft || task.actor !== actor)
+              throw new GoalError({
+                status: 409,
+                code: "idempotency_conflict",
+                message: "This requestId already belongs to a different goal.",
+              });
+            return task;
+          }
           if (
             existing.goal !== input.goal ||
             task.actor !== actor ||
@@ -496,12 +519,15 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
           projectId,
           actor,
           execution: { executorName: GOAL_EXECUTOR_NAME, executorVersion: GOAL_EXECUTOR_VERSION },
-          runIntents: { [key]: { key, taskId, projectId, ownerId: actor } },
+          // A draft registers its run intent when the user first asks for a preview.
+          ...(draft
+            ? { draft }
+            : { runIntents: { [key]: { key, taskId, projectId, ownerId: actor } } }),
           goal: input.goal,
           ...(input.materialIds?.length ? { materialIds: input.materialIds } : {}),
           ...(input.reviewRequirements && { reviewRequirements: input.reviewRequirements }),
-          status: "queued",
-          message: "Goal accepted.",
+          status: draft ? "draft" : "queued",
+          message: draft ? "草稿已创建。" : "Goal accepted.",
           result: null,
           steps: [],
           round: 0,
@@ -522,7 +548,13 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
         authorize(state);
         database
           .prepare("INSERT INTO workbench_goals VALUES (?, ?, ?, ?, ?)")
-          .run(state.taskId, projectId, input.requestId, input.goal, JSON.stringify(state));
+          .run(
+            state.taskId,
+            projectId,
+            input.requestId,
+            draft?.goal ?? input.goal,
+            JSON.stringify(state),
+          );
         chat.recordGoalChange(undefined, state);
         return state;
       });
@@ -545,7 +577,7 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
              WHERE NOT EXISTS (SELECT 1 FROM workbench_tombstones d
                WHERE (d.kind = 'goal' AND d.id = g.task_id) OR (d.kind = 'project' AND d.id = g.project_id))
                AND json_extract(snapshot, '$.status') != 'cancelled'
-               AND (json_extract(snapshot, '$.status') NOT IN ('completed', 'failed', 'waiting_input')
+               AND (json_extract(snapshot, '$.status') NOT IN ('completed', 'failed', 'waiting_input', 'draft', 'awaiting_start')
                  OR (json_extract(snapshot, '$.status') IN ('failed', 'waiting_input')
                      AND r.version > COALESCE(json_extract(snapshot, '$.reviewVersion'), 0))
                  OR json_type(snapshot, '$.goalBlocker.notice') IS NOT NULL

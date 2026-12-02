@@ -13,6 +13,10 @@ function goalStatus(status: string): TaskDetailStatus {
     case "queued":
     case "planning":
       return "planning";
+    case "draft":
+      return "draft";
+    case "awaiting_start":
+      return "awaiting-start";
     case "waiting_input":
       return "awaiting-input";
     case "waiting_review":
