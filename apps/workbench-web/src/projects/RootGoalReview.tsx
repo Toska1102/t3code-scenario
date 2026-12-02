@@ -45,11 +45,12 @@ function PendingReview({
   const fileActions = useTaskFileActions(projectId, taskId);
   const { resource, retry } = useResource(load);
   useEffect(() => {
-    if (resource.status !== "ready" || resource.value !== null || isGoal) return;
+    if (resource.status !== "ready" || resource.value !== null || isGoal || !review.canOperate)
+      return;
     // The durable review can open just before the workflow persists its question.
     const timer = window.setTimeout(retry, 1_000);
     return () => window.clearTimeout(timer);
-  }, [resource, retry, isGoal]);
+  }, [resource, retry, isGoal, review.canOperate]);
   const output = resource.status === "ready" ? resource.value : undefined;
   const goalOutputs =
     steps &&
@@ -74,6 +75,7 @@ function PendingReview({
       reviews={review.reviews}
       currentUserId={review.currentUserId}
       onDecide={onDecide}
+      readOnly={!review.canOperate}
       outputReady={ready}
       output={
         <section aria-label={t("待审产出", "Output awaiting review")}>
@@ -101,6 +103,8 @@ function PendingReview({
             </>
           ) : !steps && resource.status === "failed" ? (
             <ResourceMessage resource={resource} retry={retry} />
+          ) : resource.status === "ready" && !review.canOperate ? (
+            <p>{t("尚无产出", "No output yet")}</p>
           ) : (
             <p role="status">{t("正在同步待审产出…", "Waiting for review output…")}</p>
           )}

@@ -159,6 +159,7 @@ it("keeps assigned reviews actionable on a failed goal and preserves review hist
   const reviewIds = ["review/evidence/root/sources", "review/evidence/root/quality"];
   const decisions: Record<string, unknown>[] = [];
   let currentUserId = "signed-in-non-reviewer";
+  let canOperate = true;
   const reviews = reviewIds.map((stepId) => ({
     taskId: "reviewed-goal",
     stepId,
@@ -189,8 +190,9 @@ it("keeps assigned reviews actionable on a failed goal and preserves review hist
     if (path === "/api/workbench/tasks/reviewed-goal/review")
       return Response.json({
         currentUserId,
+        canOperate,
         actionableReviewCount:
-          currentUserId === "review-owner"
+          currentUserId === "review-owner" && canOperate
             ? reviews.filter((entry) => entry.status === "open").length
             : 0,
         task: {
@@ -242,6 +244,17 @@ it("keeps assigned reviews actionable on a failed goal and preserves review hist
       .not.toBeInTheDocument();
   }
   currentUserId = "review-owner";
+  canOperate = false;
+  {
+    await using screen = await render(<ProductApp />);
+    const first = screen.getByRole("region", { name: `评审 ${reviewIds[0]}`, exact: true });
+    await expect.element(first.getByText("Internal leaf evidence")).toBeVisible();
+    await expect
+      .element(first.getByRole("button", { name: "通过", exact: true }))
+      .not.toBeInTheDocument();
+    await expect.element(screen.getByRole("link", { name: /待我处理/ })).not.toBeInTheDocument();
+  }
+  canOperate = true;
   {
     await using screen = await render(<ProductApp />);
     const first = screen.getByRole("region", { name: `评审 ${reviewIds[0]}`, exact: true });

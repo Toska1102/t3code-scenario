@@ -36,10 +36,10 @@ export interface WorkbenchReviewApp {
     request: WorkbenchReviewRequest,
   ): WorkbenchReviewAppResponse<{ reviews: WorkbenchReviewQueueEntry[] }>;
   handleTaskSnapshot(
-    request: WorkbenchReviewRequest & { taskId: string },
+    request: WorkbenchReviewRequest & { taskId: string; canOperate: boolean },
   ): WorkbenchReviewAppResponse<WorkbenchTaskReviewSummary & { task: WorkbenchTaskReviewState }>;
   handleDecide(
-    request: WorkbenchReviewRequest,
+    request: WorkbenchReviewRequest & { resumable?: boolean },
   ): WorkbenchReviewAppResponse<{ review: WorkbenchReviewRecord }>;
 }
 
@@ -49,6 +49,7 @@ const ERROR_STATUS: Record<string, 400 | 403 | 404 | 409 | 422> = {
   unknown_task: 404,
   unknown_step: 404,
   review_not_open: 409,
+  review_read_only: 409,
   idempotency_conflict: 409,
   invalid_step_completion: 409,
   blank_reason: 422,
@@ -91,22 +92,19 @@ export function createWorkbenchReviewApp(deps: {
     handleTaskSnapshot(request) {
       const denied = requireActor(request);
       if (denied) return denied;
-      const state = service.getTask(request.taskId);
-      if (!state) {
+      try {
         return {
-          status: 404,
-          body: { error: { code: "unknown_task", message: `Unknown task: ${request.taskId}` } },
+          status: 200,
+          body: service.getTaskSnapshot(
+            request.taskId,
+            request.authenticatedUserId!,
+            request.canOperate,
+          ),
         };
+      } catch (error) {
+        if (error instanceof WorkbenchReviewError) return errorResponse(error);
+        throw error;
       }
-      const currentUserId = request.authenticatedUserId!;
-      return {
-        status: 200,
-        body: {
-          task: state,
-          currentUserId,
-          actionableReviewCount: service.countActionableReviews(state, currentUserId),
-        },
-      };
     },
 
     handleDecide(request) {
@@ -157,7 +155,7 @@ export function createWorkbenchReviewApp(deps: {
           },
           // The actor comes from authentication only; any actor field in the payload
           // is deliberately not read (D03).
-          { actorId: request.authenticatedUserId! },
+          { actorId: request.authenticatedUserId!, resumable: request.resumable ?? true },
         );
         return { status: 200, body: { review } };
       } catch (error) {

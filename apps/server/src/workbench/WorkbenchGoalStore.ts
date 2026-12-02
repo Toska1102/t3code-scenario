@@ -118,6 +118,7 @@ export interface GoalActivity {
   turn?: AgentTurn;
   output?: Schema.Json;
   failed?: boolean;
+  preProviderFailure?: { readonly message: string; readonly time: string };
   attempt: number;
   materialIds?: readonly string[];
   coldRebuild?: boolean;

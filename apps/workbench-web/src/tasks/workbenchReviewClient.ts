@@ -89,6 +89,7 @@ export async function fetchTaskReviewSnapshot(
   return {
     taskId,
     currentUserId: body.currentUserId,
+    canOperate: body.canOperate !== false,
     actionableReviewCount: body.actionableReviewCount,
     title: `${taskId} 运行进度`,
     steps: task.task.steps.map((step) => {

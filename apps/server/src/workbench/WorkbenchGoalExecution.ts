@@ -1,5 +1,6 @@
 import { workbenchFileOwnerId } from "./files/fileOwner.ts";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
@@ -1310,10 +1311,20 @@ const make = Effect.gen(function* () {
               step: { id: item.id, attempt },
               coverage: dependencies.map((step) => outputCoverage(step)),
             };
+            let preProviderFailure: GoalActivity["preProviderFailure"];
             const outcome = yield* Effect.result(
               Effect.gen(function* () {
                 const reviewed = yield* readReviewed;
-                yield* evidence.verify(current, reviewed, dependencies);
+                yield* evidence.verify(current, reviewed, dependencies).pipe(
+                  Effect.tapError((error) =>
+                    Effect.map(DateTime.now, (time) => {
+                      preProviderFailure = {
+                        message: error.message,
+                        time: DateTime.formatIso(time),
+                      };
+                    }),
+                  ),
+                );
                 let result = yield* call(
                   leafKey,
                   item.id,
@@ -1421,6 +1432,16 @@ const make = Effect.gen(function* () {
                 outcome._tag === "Failure" ? { error: outcome.failure.message } : outcome.success,
               );
               const settled = state.steps.find((step) => step.id === item.id);
+              if (
+                preProviderFailure &&
+                settled?.attempt === attempt &&
+                settled.status === "failed"
+              ) {
+                store.saveActivity(taskId, `${leafKey}/pre-provider`, {
+                  attempt: 1,
+                  preProviderFailure,
+                });
+              }
               if (
                 settled?.attempt === attempt &&
                 settled.status === "succeeded" &&

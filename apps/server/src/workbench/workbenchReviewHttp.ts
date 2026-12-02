@@ -43,7 +43,10 @@ const authenticateAdmin = Effect.gen(function* () {
     return yield* failEnvironmentScopeRequired(AuthOrchestrationReadScope);
   if (request.method === "POST" && !session.scopes.includes(AuthOrchestrationOperateScope))
     return yield* failEnvironmentScopeRequired(AuthOrchestrationOperateScope);
-  return yield* auth.workbenchReviewerId(session);
+  return {
+    authenticatedUserId: yield* auth.workbenchReviewerId(session),
+    canOperate: session.scopes.includes(AuthOrchestrationOperateScope),
+  };
 });
 
 const respond = Effect.fn("WorkbenchReviewHttp.respond")(
@@ -69,7 +72,7 @@ const respond = Effect.fn("WorkbenchReviewHttp.respond")(
 
 const withAdmin = <Requirements>(
   handle: (
-    subject: string,
+    actor: Effect.Success<typeof authenticateAdmin>,
   ) => Effect.Effect<HttpServerResponse.HttpServerResponse, EnvironmentInternalError, Requirements>,
 ) =>
   authenticateAdmin.pipe(
@@ -84,23 +87,30 @@ const withAdmin = <Requirements>(
 export function createWorkbenchReviewHttpLayer(deps: {
   service: WorkbenchReviewService;
   onDecision?: Effect.Effect<void>;
+  canResumeTask?: (taskId: string) => Effect.Effect<boolean>;
 }) {
   const app = createWorkbenchReviewApp(deps);
+  const canResumeTask = deps.canResumeTask ?? (() => Effect.succeed(true));
   return HttpRouter.addAll(
     [
       HttpRouter.route(
         "GET",
         "/reviews",
-        withAdmin((authenticatedUserId) => respond(() => app.handleQueue({ authenticatedUserId }))),
+        withAdmin((actor) => respond(() => app.handleQueue(actor))),
       ),
       HttpRouter.route(
         "GET",
         "/tasks/:taskId/review",
-        withAdmin((authenticatedUserId) =>
+        withAdmin(({ authenticatedUserId, canOperate }) =>
           Effect.gen(function* () {
             const { taskId } = yield* HttpRouter.params;
+            const canDecide = canOperate && (yield* canResumeTask(taskId!));
             return yield* respond(() =>
-              app.handleTaskSnapshot({ authenticatedUserId, taskId: taskId! }),
+              app.handleTaskSnapshot({
+                authenticatedUserId,
+                taskId: taskId!,
+                canOperate: canDecide,
+              }),
             );
           }),
         ),
@@ -108,7 +118,7 @@ export function createWorkbenchReviewHttpLayer(deps: {
       HttpRouter.route(
         "POST",
         "/reviews/decide",
-        withAdmin((authenticatedUserId) =>
+        withAdmin(({ authenticatedUserId }) =>
           Effect.gen(function* () {
             const request = yield* HttpServerRequest.HttpServerRequest;
             return yield* request.json.pipe(
@@ -125,12 +135,22 @@ export function createWorkbenchReviewHttpLayer(deps: {
                       { status: 400 },
                     ),
                   ),
-                onSuccess: (body) =>
-                  respond(() => app.handleDecide({ authenticatedUserId, body })).pipe(
+                onSuccess: (body) => {
+                  const taskId =
+                    typeof body === "object" && body !== null && "taskId" in body
+                      ? body.taskId
+                      : undefined;
+                  const permitted =
+                    typeof taskId === "string" ? canResumeTask(taskId) : Effect.succeed(true);
+                  return permitted.pipe(
+                    Effect.flatMap((resumable) =>
+                      respond(() => app.handleDecide({ authenticatedUserId, body, resumable })),
+                    ),
                     Effect.tap((response) =>
                       response.status === 200 ? (deps.onDecision ?? Effect.void) : Effect.void,
                     ),
-                  ),
+                  );
+                },
               }),
             );
           }),

@@ -22,6 +22,8 @@ import { WorkflowAgentError, WorkflowAgents } from "../workflows/WorkflowAgents.
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { WorkbenchGoals, layer } from "./WorkbenchGoals.ts";
 import * as GoalExecution from "./WorkbenchGoalExecution.ts";
+import * as GoalStepDetails from "./GoalStepDetails.ts";
+import * as TaskDetailThreads from "./TaskDetailThreads.ts";
 import * as WorkflowEngine from "../workflows/WorkflowEngine.ts";
 import * as WorkflowForge from "../workflows/WorkflowForge.ts";
 import { workflow } from "../workflows/workflow.ts";
@@ -1480,11 +1482,11 @@ it.effect("keeps an independent review actionable while a failed leaf awaits ret
             },
           },
         });
-        expect(reviewApp.handleTaskSnapshot({ ...owner, taskId })).toMatchObject({
+        expect(reviewApp.handleTaskSnapshot({ ...owner, taskId, canOperate: true })).toMatchObject({
           body: { actionableReviewCount: 1 },
         });
         expect(
-          reviewApp.handleTaskSnapshot({ authenticatedUserId: "deputy", taskId }),
+          reviewApp.handleTaskSnapshot({ authenticatedUserId: "deputy", taskId, canOperate: true }),
         ).toMatchObject({ body: { actionableReviewCount: 0 } });
         expect(
           reviewApp.handleDecide({ ...owner, body: { ...independent, decision: "approve" } }),
@@ -3453,6 +3455,7 @@ it.effect.each([
   "tampered material",
   "revoked material",
   "invented excerpt",
+  "pre-provider failure",
 ] as const)("rechecks approvals and evidence on formal-result persistence retry (%s)", (mode) =>
   Effect.gen(function* () {
     const db = database();
@@ -3462,6 +3465,7 @@ it.effect.each([
           rootNodeId: "root",
           nodes: [
             node("root", []),
+            node("draft", ["root"]),
             {
               ...node("research", ["root"]),
               reviewRules: [
@@ -3476,15 +3480,23 @@ it.effect.each([
         },
       }),
     );
+    const preProviderFailure = mode === "pre-provider failure";
     const usesMaterial =
-      mode === "tampered material" || mode === "revoked material" || mode === "invented excerpt";
+      preProviderFailure ||
+      mode === "tampered material" ||
+      mode === "revoked material" ||
+      mode === "invented excerpt";
+    const sourceText = "Private source. Measured 42 kWh, Site A only.";
     let materialId: string;
     const agents = scriptedAgents((input) => {
       if (input.origin.step === "plan") {
         return Effect.succeed({
           message: "Research",
           needsInput: false,
-          steps: [plannedStep("research")],
+          steps: [
+            plannedStep("research"),
+            ...(preProviderFailure ? [plannedStep("draft", ["research"])] : []),
+          ],
         });
       }
       if (usesMaterial && input.origin.step === "research") {
@@ -3523,7 +3535,7 @@ it.effect.each([
               file: {
                 name: "reading.txt",
                 mimeType: "text/plain",
-                bytes: new TextEncoder().encode("Private source. Measured 42 kWh, Site A only."),
+                bytes: new TextEncoder().encode(sourceText),
               },
             })
           : undefined;
@@ -3570,9 +3582,65 @@ it.effect.each([
         const reviewStore = createWorkbenchReviewSqliteStore(db);
         const reviews = createWorkbenchReviewService({ store: reviewStore });
         const [entry] = reviews.listOpenReviews();
+        const goalStore = openGoalStore(db);
+        const originalHandoff = preProviderFailure
+          ? goalStore.get(taskId).steps[0]!.handoff!
+          : undefined;
+        if (originalHandoff) {
+          goalStore.mutate(taskId, (goal) => {
+            goal.steps[0]!.handoff = {
+              ...originalHandoff,
+              evidence: originalHandoff.evidence.map((claim) => ({
+                ...claim,
+                quote: "Mismatched upstream quote",
+              })),
+            };
+          });
+        }
         reviews.decideReview({ ...entry!, decision: "approve" }, { actorId: "review-owner" });
         yield* goals.wakePending;
         yield* goals.awaitIdle(taskId);
+        if (originalHandoff) {
+          const snapshot = yield* goals.get("project-1", taskId);
+          const failed = snapshot.steps.find((step) => step.id === "draft");
+          expect(failed, snapshot.message).toMatchObject({
+            attempt: 1,
+            status: "failed",
+            message: expect.stringContaining("Required evidence"),
+          });
+          expect(agents.calls.some((call) => call.origin.step === "draft")).toBe(false);
+          goalStore.mutate(taskId, (goal) => {
+            goal.steps[0]!.handoff = originalHandoff;
+          });
+          yield* goals.message(
+            "project-1",
+            taskId,
+            "admin",
+            { text: "Retry", requestId: "retry-draft" },
+            { allowMaterials: true },
+          );
+          yield* goals.awaitIdle(taskId);
+          expect(agents.calls.filter((call) => call.origin.step === "draft")).toHaveLength(1);
+          const earlier = yield* Effect.gen(function* () {
+            const details = yield* GoalStepDetails.GoalStepDetails;
+            return yield* details.activity("project-1", taskId, "draft", 2, 1);
+          }).pipe(
+            Effect.provide(
+              GoalStepDetails.layer.pipe(
+                Layer.provide(Layer.succeed(GoalDatabase, { database: db })),
+                Layer.provide(Layer.mock(GoalProject)({})),
+                Layer.provide(Layer.mock(TaskDetailThreads.TaskDetailThreads)({})),
+              ),
+            ),
+          );
+          expect(earlier).toMatchObject({
+            stepId: "draft",
+            attempt: 1,
+            currentAction: "失败",
+            activities: [{ title: failed!.message, stepId: "draft", attempt: 1 }],
+          });
+          return;
+        }
         expect(yield* goals.get("project-1", taskId)).toMatchObject({
           status: "pending_delivery",
           result: null,

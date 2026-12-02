@@ -125,6 +125,7 @@ export interface TaskDetailAttemptEvidence {
 
 export interface WorkbenchTaskReviewSummary {
   readonly currentUserId: string;
+  readonly canOperate: boolean;
   readonly actionableReviewCount: number;
 }
 

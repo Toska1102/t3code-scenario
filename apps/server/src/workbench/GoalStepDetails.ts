@@ -144,13 +144,16 @@ const make = Effect.gen(function* () {
         const latest = yield* readStep(projectId, taskId, stepId, pinned.step.attempt);
         if (latest.binding !== pinned.binding) return yield* stepChanged();
         if (older && historicalAttempt !== undefined) {
-          const recordedAt = Option.getOrUndefined(
-            Option.map(DateTime.make(turn?.startedAt ?? ""), DateTime.formatIso),
-          );
+          const failure = older.activity.preProviderFailure;
+          const recordedAt =
+            failure?.time ??
+            Option.getOrUndefined(
+              Option.map(DateTime.make(turn?.startedAt ?? ""), DateTime.formatIso),
+            );
           return attemptEvidence({
             stepId,
             attempt: historicalAttempt,
-            status: "superseded",
+            status: failure ? "failed" : "superseded",
             ...(thread && { thread }),
             environmentId: turn?.environment ?? null,
             journal: recordedAt
@@ -158,7 +161,7 @@ const make = Effect.gen(function* () {
                   {
                     id: older.key,
                     kind: "step",
-                    title: "历史执行记录",
+                    title: failure?.message ?? "历史执行记录",
                     time: recordedAt,
                     actor: "T3",
                     stepId,

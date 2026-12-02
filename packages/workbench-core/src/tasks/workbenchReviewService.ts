@@ -18,6 +18,7 @@ export type WorkbenchReviewErrorCode =
   | "unknown_task"
   | "unknown_step"
   | "review_not_open"
+  | "review_read_only"
   | "wrong_reviewer"
   | "idempotency_conflict"
   | "invalid_step_completion"
@@ -70,6 +71,7 @@ export interface DecideReviewInput {
 export interface DecideReviewActor {
   /** Always derived from authentication by the transport layer, never from a payload. */
   actorId: string;
+  resumable?: boolean;
 }
 
 export function createWorkbenchReviewService(options: CreateWorkbenchReviewServiceOptions) {
@@ -195,12 +197,19 @@ export function createWorkbenchReviewService(options: CreateWorkbenchReviewServi
       return entries;
     },
 
-    countActionableReviews(state: WorkbenchTaskReviewState, actorId: string): number {
-      const steps = new Map(state.task.steps.map((step) => [step.stepId, step]));
-      return state.reviews.filter((record) => {
-        const step = steps.get(record.stepId);
-        return step && isCurrentOpenReview(state, record) && canDecideReview(state, step, actorId);
-      }).length;
+    getTaskSnapshot(taskId: string, currentUserId: string, canOperate: boolean) {
+      const task = requireTask(taskId);
+      const actionableReviewCount = canOperate
+        ? task.reviews.filter((record) => {
+            const step = findStep(task.task, record.stepId);
+            return (
+              step &&
+              isCurrentOpenReview(task, record) &&
+              canDecideReview(task, step, currentUserId)
+            );
+          }).length
+        : 0;
+      return { task, currentUserId, canOperate, actionableReviewCount };
     },
 
     getTask(taskId: string): WorkbenchTaskReviewState | undefined {
@@ -239,6 +248,9 @@ export function createWorkbenchReviewService(options: CreateWorkbenchReviewServi
           }
           decided = receipt;
           return state;
+        }
+        if (actor.resumable === false) {
+          throw new WorkbenchReviewError("review_read_only", "This task can no longer resume.");
         }
         const step = findStep(state.task, input.stepId);
         if (!step) throw new WorkbenchReviewError("unknown_step", `Unknown step: ${input.stepId}`);
