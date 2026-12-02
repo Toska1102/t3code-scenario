@@ -1005,3 +1005,54 @@ it("reaches project scope from a task page through the shared router composer", 
   window.history.replaceState({}, "", "/");
   sessionStorage.clear();
 });
+
+it("offers an unsent draft from another scope instead of dropping it when the page changes", async () => {
+  window.history.replaceState({}, "", "/#/projects/project-a/goals/task-a");
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (init?.method === "POST" && path.endsWith("/messages"))
+      return new Response(null, { status: 204 });
+    if (path.endsWith("/goals/task-a") || path.endsWith("/goals/task-b"))
+      return Response.json({
+        taskId: path.endsWith("/goals/task-a") ? "task-a" : "task-b",
+        goal: path.endsWith("/goals/task-a") ? "任务甲" : "任务乙",
+        status: "waiting_input",
+        message: path.endsWith("/goals/task-a") ? "任务甲的问题" : "任务乙的问题",
+        result: null,
+        steps: [],
+      });
+    if (path === "/api/workbench/projects/project-a/chat")
+      return Response.json({ version: 1, after: 0, messages: [] });
+    if (path === "/api/workbench/projects/project-a/chat?after=0")
+      return Response.json({ version: 1, messages: [] });
+    if (path === "/api/workbench/projects/project-a/activity")
+      return Response.json({ tasks: [], workflows: [] });
+    if (path === "/api/workbench/projects/project-a") return Response.json(project);
+    if (path === "/api/workbench/projects") return Response.json({ projects: [project] });
+    if (path === "/api/workbench/summary")
+      return Response.json({ teams: 1, projects: 1, tasks: 0 });
+    if (path === "/api/workbench/teams")
+      return Response.json({ teams: [{ id: "team-a", name: "研究团队" }] });
+    throw new Error(`Unexpected request ${path}`);
+  });
+  await using screen = await render(<ProductApp />);
+  await expect.element(screen.getByText("任务甲的问题", { exact: true })).toBeVisible();
+  await userEvent.type(screen.getByRole("textbox", { name: "发给根节点" }), "A 的草稿");
+  // Switching to another node keeps the original draft and offers to move it here.
+  window.location.hash = "#/projects/project-a/goals/task-b";
+  await expect.element(screen.getByText("任务乙的问题", { exact: true })).toBeVisible();
+  const composer = screen.getByRole("textbox", { name: "发给根节点" });
+  await expect.element(composer).toHaveValue("");
+  await expect
+    .element(screen.getByText(/有一条来自其他范围的未发送草稿/))
+    .toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "移到当前页面" }));
+  await expect.element(composer).toHaveValue("A 的草稿");
+  // The original scope keeps its copy until the user moves it; after moving it
+  // the stale prompt is gone.
+  await expect
+    .element(screen.getByText(/有一条来自其他范围的未发送草稿/))
+    .not.toBeInTheDocument();
+  window.history.replaceState({}, "", "/");
+  sessionStorage.clear();
+});

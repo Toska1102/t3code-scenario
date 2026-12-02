@@ -785,7 +785,9 @@
     "Open the step": "Schritt öffnen",
     "Scope": "Bereich",
     "{role} receives this project's discussion.": "{role} übernimmt die Diskussion dieses Projekts.",
-    "Sending is unconfirmed. Retrying reuses the original content, scope, and request ID.": "Das Senden ist nicht bestätigt. Ein erneuter Versuch verwendet den gleichen Inhalt, Bereich und die gleiche Anfrage-ID."
+    "Sending is unconfirmed. Retrying reuses the original content, scope, and request ID.": "Das Senden ist nicht bestätigt. Ein erneuter Versuch verwendet den gleichen Inhalt, Bereich und die gleiche Anfrage-ID.",
+    "An unsent draft from another scope is waiting.": "Ein ungesendeter Entwurf aus einem anderen Bereich wartet.",
+    "Move to this page": "Auf diese Seite verschieben"
   },
   "es": {
     "Cancel editing": "Cancelar edición",
@@ -1573,7 +1575,9 @@
     "Open the step": "Abrir el paso",
     "Scope": "Ámbito",
     "{role} receives this project's discussion.": "{role} recibe la discusión de este proyecto.",
-    "Sending is unconfirmed. Retrying reuses the original content, scope, and request ID.": "El envío no está confirmado. Reintentar reutiliza el contenido, el ámbito y el ID de solicitud."
+    "Sending is unconfirmed. Retrying reuses the original content, scope, and request ID.": "El envío no está confirmado. Reintentar reutiliza el contenido, el ámbito y el ID de solicitud.",
+    "An unsent draft from another scope is waiting.": "Hay un borrador sin enviar de otro ámbito.",
+    "Move to this page": "Mover a esta página"
   },
   "fr": {
     "Cancel editing": "Annuler la modification",
@@ -2361,7 +2365,9 @@
     "Open the step": "Ouvrir l'étape",
     "Scope": "Portée",
     "{role} receives this project's discussion.": "{role} reçoit la discussion de ce projet.",
-    "Sending is unconfirmed. Retrying reuses the original content, scope, and request ID.": "L'envoi n'est pas confirmé. Réessayer réutilise le contenu, la portée et l'ID de requête."
+    "Sending is unconfirmed. Retrying reuses the original content, scope, and request ID.": "L'envoi n'est pas confirmé. Réessayer réutilise le contenu, la portée et l'ID de requête.",
+    "An unsent draft from another scope is waiting.": "Un brouillon non envoyé d'une autre portée attend.",
+    "Move to this page": "Déplacer vers cette page"
   },
   "ja": {
     "Cancel editing": "編集をキャンセル",
@@ -3149,7 +3155,9 @@
     "Open the step": "ステップを開く",
     "Scope": "スコープ",
     "{role} receives this project's discussion.": "{role}がこのプロジェクトの議論を受け付けます。",
-    "Sending is unconfirmed. Retrying reuses the original content, scope, and request ID.": "送信が確認できていません。再試行は同じ内容・スコープ・リクエストIDを使います。"
+    "Sending is unconfirmed. Retrying reuses the original content, scope, and request ID.": "送信が確認できていません。再試行は同じ内容・スコープ・リクエストIDを使います。",
+    "An unsent draft from another scope is waiting.": "別のスコープの未送信ドラフトがあります。",
+    "Move to this page": "このページに移す"
   },
   "ko": {
     "Cancel editing": "편집 취소",
@@ -3937,7 +3945,9 @@
     "Open the step": "단계 열기",
     "Scope": "범위",
     "{role} receives this project's discussion.": "{role}이(가) 이 프로젝트 논의를 담당합니다.",
-    "Sending is unconfirmed. Retrying reuses the original content, scope, and request ID.": "전송이 확인되지 않았습니다. 재시도는 원래 내용·범위·요청 ID를 재사용합니다."
+    "Sending is unconfirmed. Retrying reuses the original content, scope, and request ID.": "전송이 확인되지 않았습니다. 재시도는 원래 내용·범위·요청 ID를 재사용합니다.",
+    "An unsent draft from another scope is waiting.": "다른 범위의 미전송 초안이 있습니다.",
+    "Move to this page": "이 페이지로 옮기기"
   },
   "pt-BR": {
     "Cancel editing": "Cancelar edição",
@@ -4725,7 +4735,9 @@
     "Open the step": "Abrir a etapa",
     "Scope": "Escopo",
     "{role} receives this project's discussion.": "{role} recebe a discussão deste projeto.",
-    "Sending is unconfirmed. Retrying reuses the original content, scope, and request ID.": "O envio não está confirmado. Tentar de novo reutiliza o conteúdo, o escopo e o ID da solicitação."
+    "Sending is unconfirmed. Retrying reuses the original content, scope, and request ID.": "O envio não está confirmado. Tentar de novo reutiliza o conteúdo, o escopo e o ID da solicitação.",
+    "An unsent draft from another scope is waiting.": "Há um rascunho não enviado de outro escopo.",
+    "Move to this page": "Mover para esta página"
   },
   "ru": {
     "Cancel editing": "Отменить редактирование",
@@ -5513,7 +5525,9 @@
     "Open the step": "Открыть шаг",
     "Scope": "Контекст",
     "{role} receives this project's discussion.": "Обсуждение проекта ведёт {role}.",
-    "Sending is unconfirmed. Retrying reuses the original content, scope, and request ID.": "Отправка не подтверждена. Повтор использует исходные содержание, контекст и ID запроса."
+    "Sending is unconfirmed. Retrying reuses the original content, scope, and request ID.": "Отправка не подтверждена. Повтор использует исходные содержание, контекст и ID запроса.",
+    "An unsent draft from another scope is waiting.": "Есть неотправленный черновик из другого контекста.",
+    "Move to this page": "Перенести на эту страницу"
   },
   "sv": {
     "Cancel editing": "Avbryt redigering",
@@ -6301,6 +6315,8 @@
     "Open the step": "Öppna steget",
     "Scope": "Omfång",
     "{role} receives this project's discussion.": "{role} tar emot diskussionen i det här projektet.",
-    "Sending is unconfirmed. Retrying reuses the original content, scope, and request ID.": "Sändningen är obekräftad. Ett nytt försök återanvänder innehåll, omfång och begärande-ID."
+    "Sending is unconfirmed. Retrying reuses the original content, scope, and request ID.": "Sändningen är obekräftad. Ett nytt försök återanvänder innehåll, omfång och begärande-ID.",
+    "An unsent draft from another scope is waiting.": "Ett oskickat utkast från ett annat omfång väntar.",
+    "Move to this page": "Flytta till den här sidan"
   }
 }

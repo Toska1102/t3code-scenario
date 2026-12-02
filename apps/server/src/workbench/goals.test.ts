@@ -4195,3 +4195,43 @@ it.effect("rejects an unknown step focus and sends a real one into the root prom
     { taskPrompts },
   );
 });
+
+it.effect("accepts a project-scope question addressed to the organization's root node", () =>
+  withServer(
+    (handler, _calls, _idle, _store, _before, _token, roleChat) =>
+      Effect.gen(function* () {
+        const admin = yield* Effect.promise(() => signIn(handler));
+        const submitted = yield* Effect.promise(async () => {
+          const response = await send(handler, "POST", chatPath, admin, {
+            kind: "question",
+            requestId: "ask-project-root",
+            roleId: "root",
+            text: "项目整体进度如何？",
+          });
+          expect(response.status).toBe(202);
+          return (await response.json()) as { messageId: string };
+        });
+        yield* roleChat().awaitIdle;
+        const messages = yield* Effect.promise(() => readProjectChat(handler, admin));
+        expect(messages).toContainEqual(
+          expect.objectContaining({
+            id: submitted.messageId,
+            kind: "role_question",
+            roleId: "root",
+            roleName: "root",
+            text: "项目整体进度如何？",
+          }),
+        );
+        expect(messages).toContainEqual(
+          expect.objectContaining({
+            kind: "role_reply",
+            roleId: "root",
+            actorId: "root",
+            questionId: submitted.messageId,
+          }),
+        );
+        expect(messages.every((message) => message.taskId === undefined)).toBe(true);
+      }),
+    { roleChat: true },
+  ),
+);
