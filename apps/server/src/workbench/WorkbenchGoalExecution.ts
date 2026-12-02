@@ -54,6 +54,8 @@ import {
 } from "../../../../packages/workbench-core/src/tasks/application/GoalAdjustments.ts";
 import {
   adjustmentConversation,
+  adjustmentProgress,
+  confirmedAdjustmentAttempt,
   currentAdjustmentStep,
   goalDeliveryIdentity,
 } from "../../../../packages/workbench-core/src/tasks/domain/GoalAdjustment.ts";
@@ -259,6 +261,13 @@ const rejectMessage = (state: GoalState, requestId: string) => {
     text: "这条消息提交后任务新增了附件，原权限不足，未交给根节点。请由任务发起者重新发送。",
   });
 };
+const queuedAdjustment = (state: GoalState, stepId?: string) =>
+  state.messages.some(
+    ({ handled, adjustment }) =>
+      !handled &&
+      adjustment &&
+      (stepId === undefined || adjustment.scope.affectedStepIds.includes(stepId)),
+  );
 const goalStepName = (cycle: number, key: string) => `${cycle}/${key}`;
 const goalActivityKey = (key: string, node: OrgNode, prompt: string) =>
   `${key}/${goalKey([node, prompt])}`;
@@ -1524,6 +1533,7 @@ const make = Effect.gen(function* () {
             let execution: ReturnType<typeof review.beginStep<GoalState["steps"][number]>>;
             let recovery: ReturnType<typeof recoverGoalEvidenceFromActivity>;
             const current = yield* change(taskId, (state) => {
+              if (queuedAdjustment(state, entry.id)) return;
               const previous = state.steps.find((step) => step.id === entry.id);
               const delivery = previous?.status === "succeeded" ? { ...previous } : undefined;
               execution = review.beginStep(state, entry.id, policy.gates);
@@ -1569,13 +1579,14 @@ const make = Effect.gen(function* () {
               retryReplies: recovery ? messages.map(({ text }) => text) : [],
               materialIds: current.materialIds ?? [],
             });
-            const adjustment = current.messages.findLast(
-              (entry) =>
-                entry.adjustment?.outcome?.kind === "confirmed" &&
-                entry.adjustment.request.stepId === item.id &&
-                entry.adjustment.request.attempt + 1 === attempt,
-            )?.adjustment;
-            if (adjustment) {
+            for (const { adjustment } of current.messages) {
+              if (
+                !adjustment ||
+                adjustment.request.action === "retry" ||
+                adjustment.request.stepId !== item.id ||
+                confirmedAdjustmentAttempt(adjustment) !== attempt
+              )
+                continue;
               const conversation = adjustmentConversation(
                 adjustment,
                 (id) => current.messages.find((entry) => entry.requestId === id)?.adjustment,
@@ -1751,6 +1762,8 @@ const make = Effect.gen(function* () {
       );
     }
     if ((yield* run.store.run(run.runId))?.status === "cancelled") return;
+    // The next cycle confirms the queued command before its steps are dispatched.
+    if (queuedAdjustment(yield* io(() => store.get(taskId)))) return;
     let reviewed: ReturnType<typeof review.get>;
     task = yield* change(taskId, (state) => {
       reviewed = review.get(taskId);
@@ -2121,6 +2134,19 @@ const make = Effect.gen(function* () {
       } = task;
       const reviewState = yield* io(() => review.get(taskId));
       const latestAdjustment = task.messages.findLast((entry) => entry.adjustment)?.adjustment;
+      const progressStep = steps.find((step) => step.id === latestAdjustment?.request.stepId);
+      const progress = latestAdjustment && adjustmentProgress(latestAdjustment, progressStep);
+      const started =
+        progress?.status === "dispatched" &&
+        (yield* io(
+          () =>
+            store.leafActivity(
+              taskId,
+              progressStep!.id,
+              progress.attempt,
+              progressStep!.clarifications?.length ?? 0,
+            )?.activity.turn,
+        ));
       const firstReplan = task.messages.find(
         (entry) => entry.adjustment?.outcome?.resultingPlanVersionId,
       )?.adjustment;
@@ -2302,6 +2328,14 @@ const make = Effect.gen(function* () {
           replyPending: true,
         }),
         ...(latestAdjustment && !latestAdjustment.outcome && { adjustmentPending: true }),
+        ...(progress && {
+          adjustmentProgress: {
+            requestId: latestAdjustment!.request.requestId,
+            stepId: latestAdjustment!.request.stepId,
+            ...progress,
+            ...(started && { status: "running" as const }),
+          },
+        }),
         ...(firstReplan && { originalPlanVersionId: firstReplan.request.planVersionId }),
         ...(question && { adjustmentQuestion: question }),
       };

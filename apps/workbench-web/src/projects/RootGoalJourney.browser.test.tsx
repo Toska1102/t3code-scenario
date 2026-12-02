@@ -541,6 +541,96 @@ it("sends a scoped plan change from project chat and resumes a root clarificatio
   }
 });
 
+it("retries only the selected failed step and shows the queued adjustment and sent input", async () => {
+  window.history.replaceState({}, "", "/#/projects/project-a/goals/retry-task");
+  const writes: Record<string, unknown>[] = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (init?.method === "POST") {
+      expect(path).toBe("/api/workbench/projects/project-a/goals/retry-task/adjustments");
+      const body = JSON.parse(String(init.body));
+      writes.push(body);
+      return Response.json({ taskId: "retry-task", requestId: body.requestId }, { status: 202 });
+    }
+    if (path.includes("/goals/retry-task/steps/research/messages?"))
+      return Response.json({
+        messages: [],
+        nextCursor: null,
+        attemptDetails: { sentInput: "按原要求调研\n\n改用公开年报" },
+      });
+    if (path.includes("/goals/retry-task/steps/research/activity?"))
+      return Response.json({ stepId: "research", attempt: 1, activities: [] });
+    if (path.endsWith("/goals/retry-task"))
+      return Response.json({
+        taskId: "retry-task",
+        goal: "比较招聘数据",
+        status: "failed",
+        message: "调研分支失败。",
+        result: null,
+        execution: {
+          executorName: "workbench-root-goal",
+          executorVersion: 1,
+          workflowVersionId: "goal-plan/current",
+        },
+        steps: [
+          { id: "research", title: "调研", nodeId: "research-role", attempt: 1, status: "failed" },
+          { id: "check", title: "核对", nodeId: "check-role", attempt: 1, status: "succeeded" },
+        ],
+        ...(writes.length > 0 && {
+          adjustmentProgress: {
+            requestId: writes[0]!.requestId,
+            stepId: "research",
+            attempt: 1,
+            status: "queued",
+          },
+        }),
+      });
+    if (path.startsWith("/api/workbench/projects/project-a/chat"))
+      return Response.json({ version: 1, messages: [] });
+    if (path === "/api/workbench/projects/project-a/activity")
+      return Response.json({ tasks: [], workflows: [] });
+    if (path === "/api/workbench/projects/project-a") return Response.json(project);
+    if (path === "/api/workbench/projects") return Response.json({ projects: [project] });
+    throw new Error(`Unexpected request ${path}`);
+  });
+  await using screen = await render(<ProductApp />);
+  const chat = screen.getByRole("region", { name: "项目群聊", exact: true });
+  await userEvent.click(chat.getByRole("button", { name: "调整任务", exact: true }));
+  const dialog = screen.getByRole("dialog", { name: "调整任务" });
+  const step = dialog.getByRole("combobox", { name: "当前步骤与目标岗位" });
+  const action = dialog.getByRole("combobox", { name: "调整方式" });
+  await userEvent.selectOptions(step, "check");
+  await expect
+    .element(action.getByRole("option", { name: "重试失败步骤" }))
+    .not.toBeInTheDocument();
+  await userEvent.selectOptions(step, "research");
+  await userEvent.selectOptions(action, "retry");
+  await expect.element(dialog.getByRole("textbox", { name: "调整意图" })).not.toBeInTheDocument();
+  await userEvent.click(dialog.getByRole("button", { name: "重试此步骤" }));
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(writes).toEqual([
+    {
+      action: "retry",
+      stepId: "research",
+      attempt: 1,
+      nodeId: "research-role",
+      planVersionId: "goal-plan/current",
+      text: "重试失败步骤，沿用原要求。",
+      requestId: expect.any(String),
+    },
+  ]);
+  await expect
+    .element(chat.getByText("调研 · 尝试 1：调整已排队，当前批次结束后处理", { exact: true }))
+    .toBeVisible();
+  window.location.hash =
+    "#/projects/project-a/goals/retry-task?section=step&step=research&attempt=1";
+  const details = screen.getByRole("region", { name: "节点运行详情" });
+  await userEvent.click(details.getByText("已发送的执行输入", { exact: true }));
+  expect(details.getByText("按原要求调研", { exact: false }).element().textContent).toBe(
+    "按原要求调研\n\n改用公开年报",
+  );
+});
+
 it("recovers a task read and retries a failed root message without changing its request or exposing leaf chat", async () => {
   window.history.replaceState({}, "", "/#/projects/project-a/goals/recover-task");
   let reads = 0;

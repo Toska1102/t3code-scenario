@@ -2,7 +2,7 @@ import { downstreamStepIds, type WorkbenchTaskReviewState } from "../workbenchRe
 
 export interface GoalAdjustmentRequest {
   readonly requestId: string;
-  readonly action: "redo" | "replan";
+  readonly action: "retry" | "redo" | "replan";
   readonly stepId: string;
   readonly attempt: number;
   readonly nodeId: string;
@@ -18,10 +18,17 @@ export interface GoalAdjustment {
     readonly kind: "confirmed" | "clarification" | "failed";
     readonly message: string;
     readonly resultingPlanVersionId?: string;
+    /** The attempt that executes the confirmed command; older records imply `request.attempt + 1`. */
+    readonly attempt?: number;
   };
 }
 
-type AdjustmentStep = { readonly id: string; readonly nodeId: string; readonly attempt: number };
+type AdjustmentStep = {
+  readonly id: string;
+  readonly nodeId: string;
+  readonly attempt: number;
+  readonly status?: string;
+};
 type StepPlan = { readonly input: string; readonly expectedOutput: string };
 
 export type GoalAdjustmentDecision = {
@@ -72,7 +79,7 @@ export function decideGoalAdjustment(
   if (decision.decision === "clarify")
     return { outcome: { kind: "clarification", message: decision.message } };
   const outcome = { kind: "confirmed", message: decision.message } as const;
-  if (adjustment.request.action === "redo") return { outcome };
+  if (adjustment.request.action !== "replan") return { outcome };
   const { replacement } = decision;
   if (
     !replacement?.input.trim() ||
@@ -132,4 +139,38 @@ export function goalAdjustmentScope(
     planVersionId,
     affectedStepIds: [stepId, ...downstreamStepIds(reviewed.task, stepId)],
   };
+}
+
+/** Steps that already ran their current attempt; steps never dispatched keep their attempt. */
+export function dispatchedAdjustmentSteps(
+  affectedStepIds: readonly string[],
+  steps: readonly AdjustmentStep[],
+  reviewed: WorkbenchTaskReviewState,
+) {
+  return affectedStepIds.filter((id) => {
+    const run = reviewed.stepRuns[id];
+    const step = steps.find((item) => item.id === id);
+    if (!step) return run?.status !== "pending";
+    return run?.attempt === step.attempt && step.status !== "pending";
+  });
+}
+
+export function confirmedAdjustmentAttempt({ request, outcome }: GoalAdjustment) {
+  if (outcome?.kind !== "confirmed") return undefined;
+  return outcome.attempt ?? request.attempt + 1;
+}
+
+export function adjustmentProgress(
+  adjustment: GoalAdjustment,
+  step: { readonly attempt: number; readonly status: string } | undefined,
+) {
+  if (!adjustment.outcome)
+    return { attempt: adjustment.request.attempt, status: "queued" as const };
+  const attempt = confirmedAdjustmentAttempt(adjustment);
+  if (attempt === undefined || !step) return undefined;
+  if (step.attempt < attempt || (step.attempt === attempt && step.status === "pending"))
+    return { attempt, status: "confirmed" as const };
+  if (step.attempt === attempt && step.status === "running")
+    return { attempt, status: "dispatched" as const };
+  return undefined;
 }

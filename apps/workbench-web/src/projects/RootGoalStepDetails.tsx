@@ -122,7 +122,7 @@ export function RootGoalStepDetails({
       }
     >
       <div className="root-goal-section min-w-0 p-6">
-        {historicalAttempt !== undefined && attemptDetails?.sentInput !== undefined && (
+        {attemptDetails?.sentInput !== undefined && (
           <details>
             <summary>{t("已发送的执行输入", "Sent execution input")}</summary>
             <pre className="whitespace-pre-wrap break-words">{attemptDetails.sentInput}</pre>

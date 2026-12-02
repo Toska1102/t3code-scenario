@@ -312,8 +312,14 @@ const make = Effect.gen(function* () {
             : yield* readEarlier(taskId, stepId, step.attempt, historicalAttempt);
         const attemptDetails = yield* Effect.try({
           try: () => {
-            if (cursor || historicalAttempt === undefined || !saved) return {};
+            if (cursor || !saved) return {};
             const { activity } = saved;
+            const sentInput =
+              activity.turn && (allowMaterials || !activity.materialIds?.length)
+                ? activity.sentInput
+                : undefined;
+            if (historicalAttempt === undefined)
+              return sentInput === undefined ? {} : { attemptDetails: { sentInput } };
             const { planVersionId } = activity;
             const version =
               planVersionId ?? historicalBriefVersion(goal, stepId, historicalAttempt);
@@ -322,10 +328,6 @@ const make = Effect.gen(function* () {
                 ? undefined
                 : store.pinnedPlan(goal, version)?.steps.find((entry) => entry.id === stepId)
                     ?.input;
-            const sentInput =
-              activity.turn && (allowMaterials || !activity.materialIds?.length)
-                ? activity.sentInput
-                : undefined;
             const delivery = store.leafDelivery(goal, stepId, historicalAttempt);
             const output = delivery?.output ?? recordedOutput(activity.output);
             const handoff = delivery?.handoff;

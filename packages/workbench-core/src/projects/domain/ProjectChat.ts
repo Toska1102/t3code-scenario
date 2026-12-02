@@ -6,7 +6,7 @@ export function adjustmentChatMessage(
     step: { id: string; attempt: number };
     scope: {
       readonly requestId: string;
-      readonly action: "redo" | "replan";
+      readonly action: "retry" | "redo" | "replan";
       readonly nodeId: string;
       readonly planVersionId: string;
       readonly affectedStepIds: readonly string[];

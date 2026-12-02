@@ -68,7 +68,7 @@ const goalReviewRuleIds = Schema.optional(
 );
 export const RequestWorkbenchGoalAdjustment = Schema.Struct({
   requestId,
-  action: Schema.Literals(["redo", "replan"]),
+  action: Schema.Literals(["retry", "redo", "replan"]),
   stepId: Schema.String,
   attempt: Schema.Int,
   nodeId: Schema.String,
@@ -302,6 +302,14 @@ export const WorkbenchGoalSnapshot = Schema.Struct({
   message: Schema.String,
   replyPending: Schema.optional(Schema.Boolean),
   adjustmentPending: Schema.optional(Schema.Boolean),
+  adjustmentProgress: Schema.optional(
+    Schema.Struct({
+      requestId,
+      stepId: Schema.String,
+      attempt: Schema.Int,
+      status: Schema.Literals(["queued", "confirmed", "dispatched", "running"]),
+    }),
+  ),
   originalPlanVersionId: Schema.optional(Schema.String),
   adjustmentQuestion: Schema.optional(
     Schema.Struct({

@@ -256,6 +256,8 @@ const withServer = <Value>(
     failFollowup?: boolean;
     failLeaf?: boolean;
     beforeLeafResult?: (starts: number) => Effect.Effect<void, WorkflowAgentError>;
+    beforeStart?: (input: { stage: string; key: string; prompt: string }) => Effect.Effect<void>;
+    beforeStepResult?: (stage: string) => Effect.Effect<void, WorkflowAgentError>;
     failIndependent?: boolean;
     failDeliveryNotice?: boolean;
     failBlockerNotice?: boolean;
@@ -287,25 +289,35 @@ const withServer = <Value>(
     WorkflowAgents,
     WorkflowAgents.of({
       start: (input) =>
-        Effect.sync(() => {
-          calls.push(input.origin.step);
-          if (input.origin.step === "role-question") options.workflowQuestions?.push(input.key);
-          if (input.origin.step === "adjustment") adjustmentPrompts.set(input.key, input.prompt);
-          if (options.goalOutput)
-            goalOutputs.set(input.key, options.goalOutput(input.origin.step, input.prompt));
-          options.taskPrompts?.push({ stage: input.origin.step, prompt: input.prompt });
-          requests.set(
-            input.key,
-            input.origin.step === "proactive" && input.prompt.includes("is blocked")
-              ? "proactive-blocker"
-              : input.origin.step === "proactive" &&
-                  input.prompt.includes("formal result could not be saved")
-                ? "proactive-delivery"
-                : input.origin.step,
-          );
-          return { threadId: input.thread ?? `thread-${input.origin.step}`, turnId: input.key };
-        }),
+        (
+          options.beforeStart?.({
+            stage: input.origin.step,
+            key: input.key,
+            prompt: input.prompt,
+          }) ?? Effect.void
+        ).pipe(
+          Effect.map(() => {
+            calls.push(input.origin.step);
+            if (input.origin.step === "role-question") options.workflowQuestions?.push(input.key);
+            if (input.origin.step === "adjustment") adjustmentPrompts.set(input.key, input.prompt);
+            if (options.goalOutput)
+              goalOutputs.set(input.key, options.goalOutput(input.origin.step, input.prompt));
+            options.taskPrompts?.push({ stage: input.origin.step, prompt: input.prompt });
+            requests.set(
+              input.key,
+              input.origin.step === "proactive" && input.prompt.includes("is blocked")
+                ? "proactive-blocker"
+                : input.origin.step === "proactive" &&
+                    input.prompt.includes("formal result could not be saved")
+                  ? "proactive-delivery"
+                  : input.origin.step,
+            );
+            return { threadId: input.thread ?? `thread-${input.origin.step}`, turnId: input.key };
+          }),
+        ),
       result: Effect.fnUntraced(function* (turn) {
+        const stage = requests.get(turn.turnId);
+        if (stage && options.beforeStepResult) yield* options.beforeStepResult(stage);
         if (requests.get(turn.turnId) === "leaf" && options.beforeLeafResult)
           yield* options.beforeLeafResult(calls.filter((stage) => stage === "leaf").length);
         if (requests.get(turn.turnId) === "adjustment") {
@@ -3488,6 +3500,279 @@ it.effect(
       }).pipe(Effect.provide(NodeServices.layer)),
     ),
 );
+
+const batchPlan = {
+  message: "Delegate",
+  needsInput: false,
+  steps: [
+    ...["h1", "h2", "h3"].map((id) => ({
+      id,
+      nodeId: "leaf",
+      input: `Research ${id}`,
+      dependsOn: [],
+      expectedOutput: `Evidence ${id}`,
+      taskType: "research",
+    })),
+    {
+      id: "h4",
+      nodeId: "leaf",
+      input: "Compare the three findings",
+      dependsOn: ["h1", "h2", "h3"],
+      expectedOutput: "Comparison",
+      taskType: "research",
+    },
+    {
+      id: "h5",
+      nodeId: "independent",
+      input: "Summarize h1",
+      dependsOn: ["h1"],
+      expectedOutput: "Summary",
+      taskType: "other",
+    },
+  ],
+};
+const batchOutput = (stage: string) =>
+  stage === "plan"
+    ? batchPlan
+    : /^h\d$/.test(stage)
+      ? { needsInput: false, text: `Evidence ${stage}` }
+      : undefined;
+const batchSteps = (goal: typeof WorkbenchGoalSnapshot.Type) =>
+  goal.steps.map(({ id, attempt, status }) => ({ id, attempt, status }));
+type AgentStart = { stage: string; key: string; prompt: string };
+
+it.effect("delivers a queued redo of untried H4 to its first real attempt after a restart", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const paths = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "workbench-untried-redo-" });
+      const dbPath = paths.join(directory, "workbench.sqlite");
+      const agentRequests = new Map<string, string>();
+      const batchStarted = yield* Deferred.make<void>();
+      const releaseBatch = yield* Deferred.make<void>();
+      const h4Dispatched = yield* Deferred.make<void>();
+      let batchResults = 0;
+      const saved = yield* withServer(
+        (handler, calls) =>
+          Effect.gen(function* () {
+            const admin = yield* Effect.promise(() => signIn(handler));
+            const created = yield* Effect.promise(() =>
+              send(handler, "POST", path, admin, { goal: "Compare outages", requestId: "batch" }),
+            );
+            expect(created.status).toBe(200);
+            const { taskId } = (yield* Effect.promise(() => created.json())) as { taskId: string };
+            const taskPath = `${path}/${taskId}`;
+            const read = () =>
+              Effect.promise(async () =>
+                decodeGoal(await (await send(handler, "GET", taskPath, admin)).json()),
+              );
+            yield* Deferred.await(batchStarted);
+            const original = yield* read();
+            expect(original.steps).toContainEqual(
+              expect.objectContaining({ id: "h4", status: "pending", attempt: 1 }),
+            );
+            const adjustment = {
+              requestId: "redo-untried-h4",
+              action: "redo",
+              stepId: "h4",
+              attempt: 1,
+              nodeId: "leaf",
+              planVersionId: original.execution!.workflowVersionId!,
+              text: "Use the public annual report.",
+            };
+            const accepted = yield* Effect.promise(() =>
+              send(handler, "POST", `${taskPath}/adjustments`, admin, adjustment),
+            );
+            expect(accepted.status).toBe(202);
+            const progress = { requestId: adjustment.requestId, stepId: "h4", attempt: 1 };
+            expect((yield* read()).adjustmentProgress).toEqual({ ...progress, status: "queued" });
+            yield* Deferred.succeed(releaseBatch, undefined);
+            yield* Deferred.await(h4Dispatched);
+            expect((yield* read()).adjustmentProgress).toEqual({
+              ...progress,
+              status: "dispatched",
+            });
+            expect(calls.indexOf("h5")).toBeGreaterThan(-1);
+            expect(calls.indexOf("h5")).toBeLessThan(calls.indexOf("adjustment"));
+            return { taskId, adjustment, progress };
+          }),
+        {
+          dbPath,
+          agentRequests,
+          goalOutput: batchOutput,
+          beforeStart: ({ stage }) =>
+            stage === "h4"
+              ? Deferred.succeed(h4Dispatched, undefined).pipe(Effect.andThen(Effect.never))
+              : Effect.void,
+          beforeStepResult: (stage) =>
+            ["h1", "h2", "h3"].includes(stage)
+              ? Effect.suspend(() =>
+                  ++batchResults === 3 ? Deferred.succeed(batchStarted, undefined) : Effect.void,
+                ).pipe(Effect.andThen(Deferred.await(releaseBatch)))
+              : Effect.void,
+        },
+      );
+      const starts: AgentStart[] = [];
+      const h4Running = yield* Deferred.make<void>();
+      const releaseH4 = yield* Deferred.make<void>();
+      yield* withServer(
+        (handler, calls, awaitIdle) =>
+          Effect.gen(function* () {
+            const admin = yield* Effect.promise(() => signIn(handler));
+            const taskPath = `${path}/${saved.taskId}`;
+            const read = () =>
+              Effect.promise(async () =>
+                decodeGoal(await (await send(handler, "GET", taskPath, admin)).json()),
+              );
+            yield* Deferred.await(h4Running);
+            expect((yield* read()).adjustmentProgress).toEqual({
+              ...saved.progress,
+              status: "running",
+            });
+            yield* Deferred.succeed(releaseH4, undefined);
+            yield* awaitIdle(saved.taskId);
+            const current = yield* read();
+            expect(current.status).toBe("completed");
+            expect(current.result).not.toBeNull();
+            expect(current.adjustmentProgress).toBeUndefined();
+            expect(batchSteps(current)).toEqual(
+              ["h1", "h2", "h3", "h4", "h5"].map((id) => ({
+                id,
+                attempt: 1,
+                status: "succeeded",
+              })),
+            );
+            expect(calls.filter((stage) => /^h\d$/.test(stage) || stage === "adjustment")).toEqual([
+              "h4",
+            ]);
+            const sent = starts.find(({ stage }) => stage === "h4")!;
+            expect(sent.key).toContain("/leaf/h4/1/");
+            expect(sent.prompt).toContain(saved.adjustment.text);
+            const details = yield* Effect.promise(async () =>
+              (
+                await send(handler, "GET", `${taskPath}/steps/h4/messages?expectedAttempt=1`, admin)
+              ).json(),
+            );
+            expect(details).toMatchObject({ attemptDetails: { sentInput: sent.prompt } });
+          }),
+        {
+          dbPath,
+          reopen: true,
+          agentRequests,
+          goalOutput: batchOutput,
+          beforeStart: (input) => Effect.sync(() => void starts.push(input)),
+          beforeStepResult: (stage) =>
+            stage === "h4"
+              ? Deferred.succeed(h4Running, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseH4)),
+                )
+              : Effect.void,
+        },
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  ),
+);
+
+it.effect("retries only the named failed step and redoes a failed H4 in its next attempt", () => {
+  const starts: AgentStart[] = [];
+  const results = new Map<string, number>();
+  return withServer(
+    (handler, calls, awaitIdle) =>
+      Effect.gen(function* () {
+        const admin = yield* Effect.promise(() => signIn(handler));
+        const created = yield* Effect.promise(() =>
+          send(handler, "POST", path, admin, { goal: "Compare outages", requestId: "failing" }),
+        );
+        const { taskId } = (yield* Effect.promise(() => created.json())) as { taskId: string };
+        const taskPath = `${path}/${taskId}`;
+        const read = () =>
+          Effect.promise(async () =>
+            decodeGoal(await (await send(handler, "GET", taskPath, admin)).json()),
+          );
+        const adjust = (input: Record<string, unknown>) =>
+          Effect.promise(() => send(handler, "POST", `${taskPath}/adjustments`, admin, input));
+        yield* awaitIdle(taskId);
+        const failed = yield* read();
+        expect(failed.status).toBe("failed");
+        const planVersionId = failed.execution!.workflowVersionId!;
+        const retry = {
+          requestId: "retry-h5",
+          action: "retry",
+          stepId: "h5",
+          attempt: 1,
+          nodeId: "independent",
+          planVersionId,
+          text: "Retry the failed step.",
+        };
+        expect((yield* adjust(retry)).status).toBe(202);
+        yield* awaitIdle(taskId);
+        const retried = yield* read();
+        expect(batchSteps(retried)).toEqual([
+          { id: "h1", attempt: 1, status: "succeeded" },
+          { id: "h2", attempt: 1, status: "succeeded" },
+          { id: "h3", attempt: 1, status: "succeeded" },
+          { id: "h4", attempt: 1, status: "failed" },
+          { id: "h5", attempt: 2, status: "succeeded" },
+        ]);
+        expect(calls).not.toContain("adjustment");
+        const retriedPrompt = starts.find(({ key }) => key.includes("/leaf/h5/2/"))!.prompt;
+        expect(retriedPrompt).toContain("Summarize h1");
+        expect(retriedPrompt).not.toContain(retry.text);
+        expect(
+          (yield* adjust({ ...retry, requestId: "retry-succeeded", stepId: "h1", nodeId: "leaf" }))
+            .status,
+        ).toBe(422);
+        const redo = {
+          requestId: "redo-failed-h4",
+          action: "redo",
+          stepId: "h4",
+          attempt: 1,
+          nodeId: "leaf",
+          planVersionId,
+          text: "Use the public annual report.",
+        };
+        expect((yield* adjust(redo)).status).toBe(202);
+        yield* awaitIdle(taskId);
+        const current = yield* read();
+        expect(current.status).toBe("completed");
+        expect(current.result).not.toBeNull();
+        expect(batchSteps(current)).toEqual([
+          ...batchSteps(retried).slice(0, 3),
+          { id: "h4", attempt: 2, status: "succeeded" },
+          { id: "h5", attempt: 2, status: "succeeded" },
+        ]);
+        expect(starts.find(({ key }) => key.includes("/leaf/h4/2/"))!.prompt).toContain(redo.text);
+        expect(calls.filter((stage) => ["h1", "h2", "h3"].includes(stage))).toEqual([
+          "h1",
+          "h2",
+          "h3",
+        ]);
+        expect(
+          (yield* Effect.promise(() => readProjectChat(handler, admin)))
+            .filter((message) => message.kind.startsWith("adjustment_"))
+            .map(({ kind, actorId }) => ({ kind, actorId })),
+        ).toEqual([
+          { kind: "adjustment_request", actorId: "reusable-dev-token" },
+          { kind: "adjustment_confirmed", actorId: "workbench" },
+          { kind: "adjustment_request", actorId: "reusable-dev-token" },
+          { kind: "adjustment_confirmed", actorId: "root" },
+        ]);
+      }),
+    {
+      goalOutput: batchOutput,
+      beforeStart: (input) => Effect.sync(() => void starts.push(input)),
+      beforeStepResult: (stage) =>
+        Effect.suspend(() => {
+          const count = (results.get(stage) ?? 0) + 1;
+          results.set(stage, count);
+          return (stage === "h4" || stage === "h5") && count === 1
+            ? Effect.fail(new WorkflowAgentError({ reason: `${stage} provider failed` }))
+            : Effect.void;
+        }),
+    },
+  );
+});
 
 it.effect(
   "clarifies a project chat replan before creating a new pinned revision and delivery",

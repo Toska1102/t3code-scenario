@@ -5,6 +5,7 @@ import {
   answersAdjustmentQuestion,
   currentAdjustmentStep,
   decideGoalAdjustment,
+  dispatchedAdjustmentSteps,
   failedGoalAdjustment,
   goalAdjustmentScope,
   type GoalAdjustment,
@@ -22,6 +23,7 @@ type AdjustmentGoal = GoalAnchor & {
     readonly id: string;
     readonly nodeId: string;
     readonly attempt: number;
+    readonly status: string;
     input: string;
     expectedOutput: string;
   }[];
@@ -134,10 +136,16 @@ export function createGoalAdjustments<
             code: "adjustment_conflict",
             message: "A task adjustment is already pending.",
           });
-        if (!state.planSaved || !reviewed || !currentAdjustmentStep(input, state, reviewed))
+        const target = state.planSaved && currentAdjustmentStep(input, state, reviewed);
+        if (!reviewed || !target)
           throw new GoalAdjustmentRejection({
             code: "adjustment_conflict",
             message: staleAdjustment,
+          });
+        if (input.action === "retry" && target.status !== "failed")
+          throw new GoalAdjustmentRejection({
+            code: "not_executable",
+            message: "Only a failed step can be retried.",
           });
         if (!input.text.trim())
           throw new GoalAdjustmentRejection({
@@ -185,7 +193,13 @@ export function createGoalAdjustments<
         adjustment,
         (id) => task.messages.find((item) => item.requestId === id)?.adjustment,
       );
-      const decision = yield* confirm(step, conversation);
+      const decision: GoalAdjustmentDecision =
+        request.action === "retry"
+          ? {
+              decision: "confirm",
+              message: "Retry the failed step with its original requirements.",
+            }
+          : yield* confirm(step, conversation);
       let confirmed = false;
       const state = yield* ports.mutate(task.taskId, (state) => {
         confirmed = false;
@@ -194,21 +208,34 @@ export function createGoalAdjustments<
         if (command.handled) return;
         command.handled = true;
         const pending = command.adjustment!;
-        const target = currentAdjustmentStep(request, state, ports.readReview(task.taskId));
-        if (!target) {
+        const reviewed = ports.readReview(task.taskId);
+        const target = currentAdjustmentStep(request, state, reviewed);
+        if (!target || !reviewed) {
           fail(state, pending, staleAdjustment);
           return;
         }
         const { outcome, replacement } = decideGoalAdjustment(pending, target, decision);
-        if (replacement) {
-          Object.assign(target, replacement);
-          pending.outcome = { ...outcome, resultingPlanVersionId: pinPlan(state) };
-        } else {
-          pending.outcome = outcome;
+        pending.outcome = outcome;
+        if (outcome.kind === "confirmed") {
+          if (replacement) {
+            Object.assign(target, replacement);
+            pending.outcome = { ...outcome, resultingPlanVersionId: pinPlan(state) };
+          }
+          const rework = dispatchedAdjustmentSteps(
+            pending.scope.affectedStepIds,
+            state.steps,
+            reviewed,
+          );
+          if (rework.length) ports.redo(task.taskId, rework);
+          const attempt = ports.readReview(task.taskId)?.stepRuns[request.stepId]?.attempt;
+          if (attempt !== undefined) pending.outcome = { ...pending.outcome, attempt };
         }
-        record(state, pending, outcome.kind === "failed" ? { id: "workbench" } : root);
+        record(
+          state,
+          pending,
+          outcome.kind === "failed" || request.action === "retry" ? { id: "workbench" } : root,
+        );
         if (outcome.kind !== "confirmed") return;
-        ports.redo(task.taskId, pending.scope.affectedStepIds);
         state.adjustmentRunKey = key;
         state.result = null;
         delete state.pendingResult;

@@ -23,6 +23,7 @@ import type { ChatMessage } from "../workbench/task-detail/conversations";
 const isExecution = Schema.is(WorkbenchGoalExecution);
 const isReviewRequirements = Schema.is(WorkbenchGoalReviewRequirements);
 const isAdjustmentQuestion = Schema.is(WorkbenchGoalSnapshot.fields.adjustmentQuestion);
+const isAdjustmentProgress = Schema.is(WorkbenchGoalSnapshot.fields.adjustmentProgress);
 
 const decodePlan = Schema.decodeUnknownSync(WorkbenchPinnedGoalPlan);
 
@@ -42,6 +43,7 @@ export interface RootGoalSnapshot {
   canEditReviewRequirements?: boolean;
   replyPending?: boolean;
   adjustmentPending?: boolean;
+  adjustmentProgress?: typeof WorkbenchGoalSnapshot.Type.adjustmentProgress;
   originalPlanVersionId?: string;
   adjustmentQuestion?: typeof WorkbenchGoalSnapshot.Type.adjustmentQuestion;
   directAnswer?: true;
@@ -191,6 +193,10 @@ export const rootGoalClient = {
       }),
       ...(result.replyPending === true && { replyPending: true }),
       ...(result.adjustmentPending === true && { adjustmentPending: true }),
+      ...(result.adjustmentProgress !== undefined &&
+        isAdjustmentProgress(result.adjustmentProgress) && {
+          adjustmentProgress: result.adjustmentProgress,
+        }),
       ...(typeof result.originalPlanVersionId === "string" && {
         originalPlanVersionId: result.originalPlanVersionId,
       }),
