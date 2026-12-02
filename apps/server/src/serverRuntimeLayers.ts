@@ -84,6 +84,7 @@ import * as WorkbenchReview from "./workbench/reviewRoutes.ts";
 import * as WorkbenchFiles from "./workbench/files/bootstrap.ts";
 import * as WorkbenchTaskDetail from "./workbench/taskDetailRoutes.ts";
 import * as WorkbenchRuntimeSettings from "./workbench/workflowRuntimeSettings.ts";
+import * as WorkbenchRoleChatRoutes from "./workbench/roleChatRoutes.ts";
 import * as WorkbenchGoals from "./workbench/goals.ts";
 
 // Escaped MCP handoff provenance can exceed find-my-way's 100-character segment default.
@@ -356,5 +357,6 @@ export const layerWorkbenchRoutes = Layer.mergeAll(
   WorkbenchTaskDetail.layer,
   WorkbenchFiles.layer.pipe(Layer.provide(SqlitePersistence.layerConfig)),
   WorkbenchGoals.layer,
+  WorkbenchRoleChatRoutes.layer,
   WorkbenchRuntimeSettings.layer,
 );

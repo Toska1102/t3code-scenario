@@ -63,6 +63,7 @@ import * as WorkflowStore from "../workflows/WorkflowStore.ts";
 import * as WorkflowAgentThreads from "../workflows/WorkflowAgentThreads.ts";
 import * as WorkbenchFiles from "../workbench/files/bootstrap.ts";
 import * as WorkbenchGoals from "../workbench/WorkbenchGoals.ts";
+import * as WorkbenchRoleChat from "../workbench/WorkbenchRoleChat.ts";
 import * as WorkbenchGoalExecution from "../workbench/WorkbenchGoalExecution.ts";
 import * as ManualDispatchBootstrap from "../workbench/manualDispatchBootstrap.ts";
 import * as ManualRootConversation from "../workbench/ManualRootConversation.ts";
@@ -353,6 +354,16 @@ const layerWorkbenchGoalExecutionProvided = WorkbenchGoalExecution.layer.pipe(
   Layer.provide(GoalStore.layerDatabase),
   Layer.provide(layerWorkbenchAgentThreads),
 );
+const layerWorkbenchRoleChat = WorkbenchRoleChat.layer.pipe(
+  Layer.provide(WorkflowStore.layer),
+  Layer.provide(WorkbenchDispatchStore.layer),
+  Layer.provide(layerKeyValues),
+  Layer.provide(WorkbenchAgentDeltas.layerConfig),
+  Layer.provide(GoalProject.layer.pipe(Layer.provide(layerProjectService))),
+  Layer.provide(GoalStore.layerPersistence),
+  Layer.provide(GoalStore.layerDatabase),
+  Layer.provide(layerWorkbenchAgentThreads),
+);
 const withWorkbenchExecution = <A, E, R>(layer: Layer.Layer<A, E, R>) =>
   layer.pipe(
     Layer.provide(layerWorkbenchGoalExecutionProvided),
@@ -498,6 +509,7 @@ export const layerWorkbench = Layer.mergeAll(
   layerThreadLaunchProvided,
   layerWorkbenchRuntimeReviews,
   layerManualRootConversation,
+  layerWorkbenchRoleChat,
   WorkbenchGoals.layer.pipe(Layer.provide(layerWorkbenchGoalExecutionProvided)),
   layerProviderContinuationWorkerProvided,
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),
@@ -520,6 +532,7 @@ export const layerProduction = Layer.mergeAll(
   layerWorkbenchGoalsProvided,
   layerManualDispatchProvided,
   layerManualRootConversation,
+  layerWorkbenchRoleChat,
   layerScratchThreadPromotionProvided,
   layerSecretRequestsProvided,
   layerFeedbackStoreProvided,

@@ -1,4 +1,9 @@
-import { WorkbenchProjectChat } from "@t3tools/contracts";
+import {
+  type SubmitWorkbenchRoleChat,
+  WorkbenchProjectChat,
+  WorkbenchRoleChatReceipt,
+  WorkbenchRoleChatRoles,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { workbenchFetch } from "../http";
 import type { ConfigurationImpact } from "@t3tools/contracts/workbenchOrganization";
@@ -104,6 +109,21 @@ export function createProductClient(transport: typeof fetch = workbenchFetch) {
         decodeProjectChat,
       );
     },
+    projectChatRoles: (
+      projectId: string,
+      kind: SubmitWorkbenchRoleChat["kind"],
+      signal: AbortSignal,
+    ) =>
+      request<unknown>(
+        `/projects/${encodeURIComponent(projectId)}/chat/roles${kind === "feedback" ? "?kind=feedback" : ""}`,
+        { signal },
+      ).then(Schema.decodeUnknownSync(WorkbenchRoleChatRoles)),
+    submitRoleChat: (projectId: string, input: SubmitWorkbenchRoleChat) =>
+      request<unknown>(`/projects/${encodeURIComponent(projectId)}/chat`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(input),
+      }).then(Schema.decodeUnknownSync(WorkbenchRoleChatReceipt)),
     projectActivity: (id: string, signal?: AbortSignal) =>
       request<
         import("../../../../packages/workbench-contracts/src/projectActivity").ProjectActivity

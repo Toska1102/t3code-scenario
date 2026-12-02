@@ -10,13 +10,11 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Schema from "effect/Schema";
-import * as ByteSize from "effect/ByteSize";
-import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
+import type * as Schema from "effect/Schema";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import * as ServerHttp from "../http.ts";
+import { decodeWorkbenchBody } from "./workbenchRequest.ts";
 import {
   layerAuthenticatedTaskReader,
   layerAuthenticatedExecutionAdmin,
@@ -54,12 +52,7 @@ const body = Effect.fn("WorkbenchGoalsHttp.body")(function* <Value, Encoded>(
       code: "invalid_request",
       message: "Goal routes do not accept target overrides or query parameters.",
     });
-  return yield* request.json.pipe(
-    Effect.provideService(
-      HttpIncomingMessage.MaxBodySize,
-      ByteSize.bytes(ServerHttp.API_MAX_BODY_BYTES),
-    ),
-    Effect.flatMap(Schema.decodeUnknownEffect(schema, { onExcessProperty: "error" })),
+  return yield* decodeWorkbenchBody(schema).pipe(
     Effect.mapError(
       () =>
         new GoalError({

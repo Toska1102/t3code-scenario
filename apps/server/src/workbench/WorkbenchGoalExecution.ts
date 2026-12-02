@@ -6,7 +6,6 @@ import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import {
-  ProviderInstanceId,
   WorkbenchGoalPlan,
   type WorkbenchGoalEvidenceRead,
   type WorkbenchGoalEvidenceReference,
@@ -25,7 +24,6 @@ import {
   type SendWorkbenchDirectGoalMessage,
   type WorkbenchPinnedGoalPlan,
 } from "@t3tools/contracts";
-import { isModelDispatchable } from "../../../../packages/workbench-core/src/agents/domain/AgentAvailability.ts";
 import { answerSelfContainedCalculation } from "../../../../packages/workbench-core/src/tasks/application/DirectAnswer.ts";
 import { assembleContinuityContext } from "../../../../packages/workbench-core/src/tasks/application/ContinuityContext.ts";
 import { assemblePlanningContext } from "../../../../packages/workbench-core/src/tasks/application/PlanningContext.ts";
@@ -55,15 +53,11 @@ import {
 import { goalOutputCurrent } from "../../../../packages/workbench-core/src/tasks/domain/GoalOutput.ts";
 import { currentGoalAttempt } from "../../../../packages/workbench-core/src/tasks/domain/GoalStatus.ts";
 import { currentOpenReviewSteps } from "../../../../packages/workbench-core/src/tasks/workbenchReview.ts";
-import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { outputInstructions } from "../orchestration-v2/runOutput.ts";
-import * as ServerSettings from "../serverSettings.ts";
-import * as T3AgentDeltaFile from "./t3AgentDeltaFile.ts";
-import { modelsForInstance } from "./t3AgentInstanceStore.ts";
 import { WorkflowAgents, type AgentTurn } from "../workflows/WorkflowAgents.ts";
-import * as WorkflowProviderChecks from "../workflows/WorkflowProviderChecks.ts";
 import { RunContext, step, type InRun } from "../workflows/workflow.ts";
 import { SnapshotStep } from "./WorkbenchSchema.ts";
+import { makeRoleBinding } from "./workbenchRoleBinding.ts";
 import { GoalProject } from "./goalProjectLocation.ts";
 import { WorkbenchFiles, type WorkbenchFilesError } from "./files/WorkbenchFiles.ts";
 import { agentTrailAvailability } from "./agentTrailAvailability.ts";
@@ -314,10 +308,7 @@ const make = Effect.gen(function* () {
   const agents = yield* WorkflowAgents;
   const files = yield* WorkbenchFiles;
   const evidence = makeGoalEvidence(files);
-  const providers = yield* ProviderRegistry;
-  const settings = yield* ServerSettings.ServerSettingsService;
-  const agentDeltas = yield* T3AgentDeltaFile.T3AgentDeltaFile;
-  const checks = yield* WorkflowProviderChecks.make;
+  const binding = yield* makeRoleBinding;
   const io = <Value>(action: () => Value) =>
     Effect.try({ try: action, catch: storageFailure }).pipe(
       Effect.retry({
@@ -376,57 +367,6 @@ const make = Effect.gen(function* () {
           })
           .pipe(Effect.mapError(fileFailure))
       : Effect.void;
-
-  const binding = Effect.fn("WorkbenchGoals.binding")(function* (node: OrgNode | undefined) {
-    if (
-      !node ||
-      node.type !== "role" ||
-      node.assignee?.kind !== "agent" ||
-      !node.models[0]?.trim()
-    ) {
-      return yield* invalid(
-        "A required role has no runnable agent and model. Fix its binding and reply here to retry.",
-      );
-    }
-    const model = { instanceId: node.assignee.instanceId, model: node.models[0] };
-    const provider = (yield* providers.getProviders).find(
-      (item) => item.instanceId === model.instanceId,
-    );
-    const configured = (yield* settings.getSettings.pipe(Effect.mapError(storageFailure)))
-      .providerInstances[ProviderInstanceId.make(model.instanceId)];
-    const deltas = yield* agentDeltas.read.pipe(Effect.mapError(storageFailure));
-    if (
-      !provider ||
-      !(configured?.enabled ?? provider.enabled) ||
-      !provider.installed ||
-      provider.auth.status !== "authenticated" ||
-      provider.status === "error" ||
-      provider.status === "disabled" ||
-      provider.availability === "unavailable" ||
-      !modelsForInstance(provider, deltas).some(
-        (item) => item.id === model.model && isModelDispatchable(item),
-      )
-    ) {
-      return yield* invalid(
-        `Role ${node.name} has an unavailable provider or model. Restore its connection and reply here to retry.`,
-      );
-    }
-    if (node.tools !== null || node.tokenLimit !== null) {
-      const issues = yield* checks.checkStep({
-        step: node.id,
-        instanceId: model.instanceId,
-        limits: {
-          tools: node.tools ?? [],
-          totalTokens: node.tokenLimit ?? Number.MAX_SAFE_INTEGER,
-        },
-      });
-      if (issues.length > 0)
-        return yield* invalid(
-          `Role ${node.name} requires limits this provider cannot enforce. Update the role constraints and reply here to retry.`,
-        );
-    }
-    return model;
-  });
 
   const agentActivity = Effect.fn("WorkbenchGoals.agentActivity")(function* <Value, Encoded>(
     cycle: number,

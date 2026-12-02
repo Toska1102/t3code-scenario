@@ -79,6 +79,7 @@ it.live("pairs into the standalone Workbench and keeps general T3 routes closed"
       assert.match(await (await request("/")).text(), /Agent Workbench/);
       assert.equal((await request("/api/workbench/teams")).status, 401);
       assert.equal((await request("/api/workbench/projects/example/materials")).status, 401);
+      assert.equal((await request("/api/workbench/projects/example/chat/roles")).status, 401);
       const foreignHostStatus = await new Promise((resolve, reject) => {
         NodeHttp.get(new URL("/", url), { headers: { host: "workbench.example" } }, (response) => {
           response.resume();
@@ -108,6 +109,16 @@ it.live("pairs into the standalone Workbench and keeps general T3 routes closed"
       assert.deepEqual(await runtime.json(), { workflowsEnabled: true });
       const agents = await request("/api/workbench/agents", { headers });
       assert.equal(agents.status, 200);
+      const created = await request("/api/workbench/projects", {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ requestId: "chat-project", name: "Chat project" }),
+      });
+      assert.equal(created.status, 201);
+      const { id } = (await created.json()) as { id: string };
+      const roles = await request(`/api/workbench/projects/${id}/chat/roles`, { headers });
+      assert.equal(roles.status, 200);
+      assert.deepEqual(await roles.json(), []);
       for (const path of [
         "/api/projects",
         "/api/orchestration/shell",

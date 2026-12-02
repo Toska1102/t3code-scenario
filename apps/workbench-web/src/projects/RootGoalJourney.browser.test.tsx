@@ -220,6 +220,96 @@ it("submits a project goal once and opens its scoped root conversation and saved
   await expect.element(chat.getByRole("textbox", { name: "目标", exact: true })).toBeVisible();
 });
 
+it("asks a selected role and files task feedback from project chat", async () => {
+  window.history.replaceState({}, "", "/#/projects/project-a/goals/root-task");
+  const chatPath = "/api/workbench/projects/project-a/chat";
+  const writes: Record<string, unknown>[] = [];
+  const messages: Record<string, unknown>[] = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (path === `${chatPath}/roles`) return Response.json([{ id: "research", name: "研究岗" }]);
+    if (path === `${chatPath}/roles?kind=feedback`)
+      return Response.json([{ id: "offline", name: "离线岗位" }]);
+    if (path === chatPath && init?.method === "POST") {
+      const body = JSON.parse(String(init.body));
+      writes.push(body);
+      const message = {
+        projectId: "project-a",
+        taskId: "root-task",
+        roleId: "research",
+        roleName: "研究岗",
+        createdAt: "2025-12-01T12:00:00.000Z",
+      };
+      messages.push({
+        ...message,
+        id: `input-${writes.length}`,
+        actorId: "user",
+        text: body.text,
+        kind: body.kind === "question" ? "role_question" : "role_feedback",
+      });
+      if (body.kind === "question")
+        messages.push({
+          ...message,
+          id: "answer-1",
+          actorId: "research",
+          questionId: "input-1",
+          kind: "role_reply",
+          text: "已经核实来源。",
+        });
+      return Response.json({ messageId: `input-${writes.length}` }, { status: 202 });
+    }
+    if (path.startsWith(chatPath)) {
+      const offset = Number(new URL(path, window.location.origin).searchParams.get("after"));
+      return Response.json({
+        version: 1,
+        after: messages.length,
+        messages: messages.slice(offset),
+      });
+    }
+    if (path.endsWith("/goals/root-task"))
+      return Response.json({
+        taskId: "root-task",
+        goal: "研究项目目标",
+        status: "completed",
+        message: "完成",
+        result: null,
+        steps: [],
+      });
+    return Response.json(project);
+  });
+  await using screen = await render(<ProductApp />);
+  const chat = screen.getByRole("region", { name: "项目群聊" });
+  await userEvent.click(chat.getByRole("button", { name: "@ AI 岗位" }));
+  const roles = chat.getByRole("combobox", { name: "AI 岗位" });
+  await expect.element(roles.getByRole("option", { name: "研究岗" })).toBeInTheDocument();
+  await userEvent.selectOptions(roles, "research");
+  await userEvent.fill(chat.getByRole("textbox", { name: "给岗位的问题" }), "来源核实了吗？");
+  await userEvent.click(chat.getByRole("button", { name: "发送问题" }));
+  await expect.element(chat.getByText("已经核实来源。", { exact: true })).toBeVisible();
+  await userEvent.selectOptions(chat.getByRole("combobox", { name: "消息类型" }), "feedback");
+  await expect.element(roles.getByRole("option", { name: "离线岗位" })).toBeInTheDocument();
+  await userEvent.selectOptions(roles, "offline");
+  await userEvent.fill(chat.getByRole("textbox", { name: "给岗位的反馈" }), "下次先核实原始资料。");
+  await userEvent.click(chat.getByRole("button", { name: "保存反馈" }));
+  await expect.element(chat.getByText("下次先核实原始资料。", { exact: true })).toBeVisible();
+  expect(writes).toEqual([
+    {
+      kind: "question",
+      requestId: expect.any(String),
+      roleId: "research",
+      task: { taskId: "root-task" },
+      text: "来源核实了吗？",
+    },
+    {
+      kind: "feedback",
+      requestId: expect.any(String),
+      roleId: "offline",
+      task: { taskId: "root-task" },
+      text: "下次先核实原始资料。",
+    },
+  ]);
+});
+
 it("recovers a task read and retries a failed root message without changing its request or exposing leaf chat", async () => {
   window.history.replaceState({}, "", "/#/projects/project-a/goals/recover-task");
   let reads = 0;
