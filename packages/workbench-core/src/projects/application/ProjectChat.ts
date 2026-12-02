@@ -1,8 +1,11 @@
-import { goalChatMessages, goalChatNotice } from "../domain/ProjectChat.ts";
+import { adjustmentChatMessage, goalChatMessages, goalChatNotice } from "../domain/ProjectChat.ts";
 
 export type ProjectChatCursor = { before: number } | { after: number } | undefined;
 
-type PendingMessage = ReturnType<typeof goalChatMessages>[number] & {
+type PendingMessage = (
+  | ReturnType<typeof goalChatMessages>[number]
+  | ReturnType<typeof adjustmentChatMessage>
+) & {
   readonly taskKind?: "manual";
 };
 

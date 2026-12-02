@@ -14,6 +14,7 @@ import { ResourceMessage } from "../product-shell/ProductShell";
 import { GoalMarkdown } from "./GoalMarkdown";
 import { productClient } from "./productClient";
 import { routeHref } from "./productRoutes";
+import { adjustmentActionLabel } from "./RootGoalAdjustment";
 import { useResource } from "./useResource";
 
 function useProjectChat(projectId: string, routeKey: string) {
@@ -103,10 +104,12 @@ export function ProjectChatScope({
 export function ProjectChat({
   taskTitle,
   onNewTask,
+  taskActions,
   children,
 }: {
   taskTitle?: string;
   onNewTask?: () => void;
+  taskActions?: ReactNode;
   children?: ReactNode;
 }) {
   const t = useCopy();
@@ -127,6 +130,7 @@ export function ProjectChat({
         {taskTitle && (
           <span>{t("当前任务 · {task}", "Current task · {task}", { task: taskTitle })}</span>
         )}
+        {taskActions}
         {onNewTask && (
           <button type="button" className="product-button" onClick={onNewTask}>
             {t("新建任务", "New task")}
@@ -169,10 +173,11 @@ export function ProjectChat({
                 : message.kind === "delivery"
                   ? { section: "results" as const }
                   : undefined;
+              const user = message.kind === "user" || message.kind === "adjustment_request";
               return (
-                <li key={message.id} data-role={message.kind === "user" ? "user" : "assistant"}>
+                <li key={message.id} data-role={user ? "user" : "assistant"}>
                   <p className="goal-thread-speaker">
-                    {message.kind === "user"
+                    {user
                       ? t("用户", "User")
                       : message.actorId === "workbench"
                         ? t("工作台", "Workbench")
@@ -180,6 +185,42 @@ export function ProjectChat({
                   </p>
                   {message.kind === "review" && <p>{t("已请求评审", "Review requested")}</p>}
                   {message.kind === "blocked" && <p>{t("任务受阻", "Task blocked")}</p>}
+                  {message.adjustment && (
+                    <>
+                      <p>{adjustmentActionLabel(t, message.adjustment.action)}</p>
+                      {message.kind === "adjustment_confirmed" && (
+                        <p>{t("根岗位已确认", "Confirmed by root role")}</p>
+                      )}
+                      {message.kind === "adjustment_clarification" && (
+                        <p>{t("根岗位请求补充说明", "Root role requested clarification")}</p>
+                      )}
+                      {message.kind === "adjustment_failed" && (
+                        <p>{t("任务调整未执行", "Adjustment did not run")}</p>
+                      )}
+                      <p className="product-muted break-all">
+                        {t(
+                          "目标岗位 {role} · 计划版本 {version}",
+                          "Target role {role} · Plan revision {version}",
+                          {
+                            role: message.adjustment.nodeId,
+                            version: message.adjustment.planVersionId,
+                          },
+                        )}
+                      </p>
+                      <p className="product-muted break-all">
+                        {t("影响范围 {scope}", "Affected steps and reviews {scope}", {
+                          scope: message.adjustment.affectedStepIds.join(", "),
+                        })}
+                      </p>
+                    </>
+                  )}
+                  {message.adjustment?.resultingPlanVersionId && (
+                    <p className="product-muted break-all">
+                      {t("新计划版本 {version}", "New plan revision {version}", {
+                        version: message.adjustment.resultingPlanVersionId,
+                      })}
+                    </p>
+                  )}
                   <GoalMarkdown text={message.text} />
                   <a
                     href={routeHref({

@@ -28,6 +28,7 @@ import {
 import { ServerConfig } from "../config.ts";
 import type { AgentModel, AgentTurn } from "../workflows/WorkflowAgents.ts";
 import type { WorkbenchReviewRecord } from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore.ts";
+import type { GoalAdjustment } from "../../../../packages/workbench-core/src/tasks/domain/GoalAdjustment.ts";
 import type { WorkbenchContextReceipt } from "../../../../packages/workbench-core/src/tasks/application/ContextBudget.ts";
 
 export class GoalError extends Schema.TaggedError<GoalError>()("GoalError", {
@@ -94,12 +95,14 @@ export interface GoalState extends Omit<Mutable<WorkbenchGoalSnapshot>, "steps">
   reviewVersion?: number;
   runIds?: Record<string, string>;
   runIntents?: Record<string, typeof WorkbenchGoalRunPayload.Type>;
+  adjustmentRunKey?: string;
   messages: Array<{
     requestId: string;
     text: string;
     handled: boolean;
     planningInput?: boolean;
     followupAttempt?: number;
+    adjustment?: GoalAdjustment;
     actorId?: string;
     materialIds?: readonly string[];
     allowMaterials?: boolean;
@@ -174,7 +177,8 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
       version_id TEXT PRIMARY KEY, snapshot TEXT NOT NULL
     );`);
 
-  const chat = createProjectChat(openProjectChatStore(database));
+  const chatStore = openProjectChatStore(database);
+  const chat = createProjectChat(chatStore);
 
   function transaction<Value>(action: () => Value) {
     database.exec("BEGIN IMMEDIATE");
@@ -270,6 +274,7 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
     get,
     hasGoalNotice: chat.hasGoalNotice,
     recordGoalNotice: chat.recordGoalNotice,
+    appendChatMessage: chatStore.append,
     context,
     pinPlan(state: GoalState, context: GoalContext) {
       const snapshot = planSnapshot(state, context);
@@ -287,6 +292,7 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
             "This goal has no pinned executor identity. It cannot resume under the current implementation.",
         });
       state.execution = { ...state.execution, workflowVersionId: versionId };
+      return versionId;
     },
     pinnedPlan(state: GoalState) {
       const versionId = state.execution?.workflowVersionId;
@@ -535,12 +541,17 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
         validate(state);
         const previous = { ...state };
         const { text, actorId } = state.pendingResult;
-        const proposed = { id: `goal-result-${taskId}`, text };
+        const lastConfirmation = state.messages.findLast(
+          (entry) => entry.adjustment?.outcome?.kind === "confirmed",
+        );
+        const resultId = lastConfirmation
+          ? `goal-result-${taskId}-${goalKey(lastConfirmation.requestId)}`
+          : `goal-result-${taskId}`;
         database
-          .prepare(
-            "INSERT INTO workbench_goal_results VALUES (?, ?, ?) ON CONFLICT(task_id) DO NOTHING",
-          )
-          .run(taskId, proposed.id, text);
+          .prepare(`INSERT INTO workbench_goal_results VALUES (?, ?, ?)
+          ON CONFLICT(task_id) DO UPDATE SET result_id = excluded.result_id, text = excluded.text
+          WHERE ? = 1`)
+          .run(taskId, resultId, text, lastConfirmation ? 1 : 0);
         const saved = database
           .prepare("SELECT result_id, text FROM workbench_goal_results WHERE task_id = ?")
           .get(taskId) as { result_id: string; text: string };

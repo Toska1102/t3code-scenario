@@ -193,6 +193,13 @@ export function createWorkbenchReviewService(options: CreateWorkbenchReviewServi
       return entries;
     },
 
+    redo(taskId: string, affectedStepIds: readonly string[]) {
+      return mutateTask(taskId, (state, emit) => {
+        applyRework(state, affectedStepIds, emit);
+        return state;
+      });
+    },
+
     getTask(taskId: string): WorkbenchTaskReviewState | undefined {
       return store.getTask(taskId);
     },
@@ -280,11 +287,16 @@ export function createWorkbenchReviewService(options: CreateWorkbenchReviewServi
           record.reason = input.reason;
           record.returnToStepId = target.stepId;
           run.status = "returned";
-          return applyReturn(state, {
-            targetStepId: target.stepId,
-            record,
-            context: { attemptCreated, invalidateApprovalsForReturn, downstreamStepIds, emit },
-          });
+          const completed = new Set(
+            Object.values(state.stepRuns)
+              .filter((step) => step.status === "succeeded" || step.status === "approved")
+              .map((step) => step.stepId),
+          );
+          const affected = invalidateApprovalsForReturn(state.task, target.stepId, completed);
+          for (const stepId of downstreamStepIds(state.task, target.stepId)) affected.add(stepId);
+          applyRework(state, affected, emit);
+          emit({ type: "review.decided", payload: record });
+          return state;
         }
         emit({ type: "review.decided", payload: record });
         return settleReadySteps(state, emit);
@@ -294,48 +306,24 @@ export function createWorkbenchReviewService(options: CreateWorkbenchReviewServi
   };
 }
 
-interface ReturnContext {
-  attemptCreated: (previous: { attempt: number }) => { attempt: number };
-  invalidateApprovalsForReturn: (
-    task: WorkbenchReviewTask,
-    returnedStepId: string,
-    approvedStepIds: ReadonlySet<string>,
-  ) => Set<string>;
-  downstreamStepIds: (task: WorkbenchReviewTask, stepId: string) => string[];
-  emit: (event: WorkbenchReviewEvent) => void;
-}
-
-/** Starts a fresh attempt at the rework target and invalidates dependent outputs (A04/R10). */
-function applyReturn(
+function applyRework(
   state: WorkbenchTaskReviewState,
-  input: { targetStepId: string; record: WorkbenchReviewRecord; context: ReturnContext },
-): WorkbenchTaskReviewState {
-  const { targetStepId, record, context } = input;
-  const completed = new Set(
-    Object.values(state.stepRuns)
-      .filter((run) => run.status === "succeeded" || run.status === "approved")
-      .map((run) => run.stepId),
-  );
-  const invalidated = context.invalidateApprovalsForReturn(state.task, targetStepId, completed);
-  // The review step's own output also depends on the reworked chain.
-  for (const stepId of context.downstreamStepIds(state.task, targetStepId)) {
-    invalidated.add(stepId);
-  }
-  for (const stepId of invalidated) {
+  affectedStepIds: Iterable<string>,
+  emit: (event: WorkbenchReviewEvent) => void,
+) {
+  for (const stepId of affectedStepIds) {
     const previous = state.stepRuns[stepId];
     if (!previous) throw new WorkbenchReviewError("unknown_step", `Unknown step: ${stepId}`);
     for (const review of state.reviews) {
       if (review.stepId === stepId && review.status === "open") review.status = "invalidated";
     }
-    const next = context.attemptCreated(previous);
+    const next = attemptCreated(previous);
     state.stepRuns[stepId] = { ...next, stepId, status: "pending" };
-    context.emit({
+    emit({
       type: "attempt.created",
       payload: { taskId: state.task.taskId, stepId, attempt: next.attempt },
     });
   }
-  context.emit({ type: "review.decided", payload: record });
-  return state;
 }
 
 export type WorkbenchReviewService = ReturnType<typeof createWorkbenchReviewService>;

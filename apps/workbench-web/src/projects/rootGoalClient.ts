@@ -4,6 +4,8 @@ import {
   WorkbenchGoalExecution,
   WorkbenchGoalReviewRequirements,
   WorkbenchPinnedGoalPlan,
+  WorkbenchGoalSnapshot,
+  type RequestWorkbenchGoalAdjustment,
   type SendWorkbenchDirectGoalMessage,
   type SubmitWorkbenchGoal,
   type WorkbenchGoalMessage,
@@ -16,6 +18,7 @@ import type { ChatMessage } from "../workbench/task-detail/conversations";
 
 const isExecution = Schema.is(WorkbenchGoalExecution);
 const isReviewRequirements = Schema.is(WorkbenchGoalReviewRequirements);
+const isAdjustmentQuestion = Schema.is(WorkbenchGoalSnapshot.fields.adjustmentQuestion);
 
 const decodePlan = Schema.decodeUnknownSync(WorkbenchPinnedGoalPlan);
 
@@ -34,6 +37,9 @@ export interface RootGoalSnapshot {
   reviewRequirements?: WorkbenchGoalReviewRequirements;
   canEditReviewRequirements?: boolean;
   replyPending?: boolean;
+  adjustmentPending?: boolean;
+  planRevised?: boolean;
+  adjustmentQuestion?: typeof WorkbenchGoalSnapshot.Type.adjustmentQuestion;
   directAnswer?: true;
   conversation?: readonly WorkbenchGoalMessage[];
 }
@@ -62,6 +68,9 @@ async function post(path: string, body: object, signal?: AbortSignal) {
 }
 
 export const rootGoalClient = {
+  async adjust(projectId: string, taskId: string, input: RequestWorkbenchGoalAdjustment) {
+    await readResponse(await post(`${taskPath(projectId, taskId)}/adjustments`, input));
+  },
   async retryDelivery(projectId: string, taskId: string) {
     await readResponse(await post(`${taskPath(projectId, taskId)}/result/retry`, {}));
   },
@@ -165,6 +174,11 @@ export const rootGoalClient = {
         reviewRequirements: result.reviewRequirements,
       }),
       ...(result.replyPending === true && { replyPending: true }),
+      ...(result.adjustmentPending === true && { adjustmentPending: true }),
+      ...(result.planRevised === true && { planRevised: true }),
+      ...(isAdjustmentQuestion(result.adjustmentQuestion) && {
+        adjustmentQuestion: result.adjustmentQuestion,
+      }),
       ...(result.directAnswer === true && { directAnswer: true }),
       ...(Array.isArray(result.conversation) &&
       result.conversation.every(

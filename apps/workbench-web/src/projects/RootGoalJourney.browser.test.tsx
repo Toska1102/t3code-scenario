@@ -200,6 +200,88 @@ it("submits a project goal once and opens its scoped root conversation and saved
   await expect.element(chat.getByRole("textbox", { name: "目标", exact: true })).toBeVisible();
 });
 
+it("sends a scoped plan change from project chat and resumes a root clarification after reload", async () => {
+  window.history.replaceState({}, "", "/#/projects/project-a/goals/adjust-task");
+  const writes: unknown[] = [];
+  const request = {
+    requestId: "pending-adjustment",
+    action: "replan",
+    stepId: "research",
+    attempt: 2,
+    nodeId: "research-role",
+    planVersionId: "goal-plan/current",
+    text: "增加区域数据",
+  };
+  let question: { request: typeof request; message: string } | undefined;
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (init?.method === "POST") {
+      expect(path).toBe("/api/workbench/projects/project-a/goals/adjust-task/adjustments");
+      const body = JSON.parse(String(init.body));
+      writes.push(body);
+      question = { request: body, message: "请问是哪个区域？" };
+      return Response.json({ taskId: "adjust-task", requestId: body.requestId }, { status: 202 });
+    }
+    if (path.endsWith("/goals/adjust-task"))
+      return Response.json({
+        taskId: "adjust-task",
+        goal: "招聘调研任务",
+        status: "completed",
+        message: "已交付",
+        result: { id: "result", text: "原交付" },
+        execution: {
+          executorName: "workbench-root-goal",
+          executorVersion: 1,
+          workflowVersionId: "goal-plan/current",
+        },
+        steps: [
+          {
+            id: "research",
+            title: "招聘调研步骤",
+            nodeId: "research-role",
+            attempt: 2,
+            status: "succeeded",
+          },
+        ],
+        adjustmentQuestion: question,
+      });
+    if (path.startsWith("/api/workbench/projects/project-a/chat"))
+      return Response.json({ version: 1, messages: [] });
+    if (path === "/api/workbench/projects/project-a/activity")
+      return Response.json({ tasks: [], workflows: [] });
+    if (path === "/api/workbench/projects/project-a") return Response.json(project);
+    if (path === "/api/workbench/projects") return Response.json({ projects: [project] });
+    throw new Error(`Unexpected request ${path}`);
+  });
+  {
+    await using screen = await render(<ProductApp />);
+    const chat = screen.getByRole("region", { name: "项目群聊", exact: true });
+    await userEvent.click(chat.getByRole("button", { name: "调整任务", exact: true }));
+    const dialog = screen.getByRole("dialog", { name: "调整任务" });
+    await expect.element(dialog.getByText("招聘调研任务", { exact: true })).toBeVisible();
+    await expect.element(dialog.getByText("goal-plan/current", { exact: false })).toBeVisible();
+    await userEvent.selectOptions(dialog.getByRole("combobox", { name: "调整方式" }), "replan");
+    await userEvent.fill(dialog.getByRole("textbox", { name: "调整意图" }), request.text);
+    await userEvent.click(dialog.getByRole("button", { name: "提交根岗位确认" }));
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(writes).toEqual([{ ...request, requestId: expect.any(String) }]);
+  }
+  await using reloaded = await render(<ProductApp />);
+  const chat = reloaded.getByRole("region", { name: "项目群聊", exact: true });
+  await userEvent.click(chat.getByRole("button", { name: "补充调整说明" }));
+  const dialog = reloaded.getByRole("dialog", { name: "调整任务" });
+  await expect.element(dialog.getByText("请问是哪个区域？", { exact: true })).toBeVisible();
+  await userEvent.fill(dialog.getByRole("textbox", { name: "调整意图" }), "亚洲地区");
+  await userEvent.click(dialog.getByRole("button", { name: "提交根岗位确认" }));
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(writes[1]).toEqual({
+    ...request,
+    requestId: expect.any(String),
+    clarifies: (writes[0] as typeof request).requestId,
+    text: "亚洲地区",
+  });
+});
+
 it("recovers a task read and retries a failed root message without changing its request or exposing leaf chat", async () => {
   window.history.replaceState({}, "", "/#/projects/project-a/goals/recover-task");
   let reads = 0;

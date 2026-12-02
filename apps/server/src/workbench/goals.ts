@@ -4,6 +4,7 @@ import {
   AuthFilesystemWriteScope,
   AuthOrchestrationReadScope,
   AuthOrchestrationOperateScope,
+  RequestWorkbenchGoalAdjustment,
   SendWorkbenchDirectGoalMessage,
   SubmitWorkbenchGoal,
   WorkbenchGoalEvidenceRequest,
@@ -110,6 +111,17 @@ const message = Effect.gen(function* () {
   return json(yield* goals.message(projectId!, taskId!, subject, input, access));
 }).pipe(Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }));
 
+const adjust = Effect.gen(function* () {
+  const { subject } = yield* WorkbenchActor.WorkbenchActor;
+  const { projectId, taskId } = yield* HttpRouter.params;
+  const input = yield* body(RequestWorkbenchGoalAdjustment);
+  const access = yield* authorizeMaterials(undefined);
+  return json(
+    yield* (yield* WorkbenchGoals).adjust(projectId!, taskId!, subject, input, access),
+    202,
+  );
+}).pipe(Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }));
+
 const readEvidence = Effect.gen(function* () {
   const { subject } = yield* WorkbenchActor.WorkbenchActor;
   const { projectId, taskId } = yield* HttpRouter.params;
@@ -134,6 +146,11 @@ export const layer = Layer.mergeAll(
   HttpRouter.addAll([
     HttpRouter.route("POST", "/api/workbench/projects/:projectId/goals", submit),
     HttpRouter.route("POST", "/api/workbench/projects/:projectId/goals/:taskId/messages", message),
+    HttpRouter.route(
+      "POST",
+      "/api/workbench/projects/:projectId/goals/:taskId/adjustments",
+      adjust,
+    ),
     HttpRouter.route(
       "POST",
       "/api/workbench/projects/:projectId/goals/:taskId/result/retry",

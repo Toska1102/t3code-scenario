@@ -146,8 +146,11 @@ const withServer = <Value>(
     question?: boolean;
     failFollowup?: boolean;
     failLeaf?: boolean;
+    failIndependent?: boolean;
     agentRequests?: Map<string, string>;
     beforeProactiveResult?: Effect.Effect<void>;
+    beforeAdjustmentResult?: Effect.Effect<void>;
+    adjustmentOutput?: (prompt: string) => Schema.Json;
     dbPath?: string;
     reopen?: boolean;
     review?: boolean;
@@ -164,12 +167,14 @@ const withServer = <Value>(
   let reviewerToken: string;
   const requests = options.agentRequests ?? new Map<string, string>();
   let beforeActivityRead: (() => void) | undefined;
+  const adjustmentPrompts = new Map<string, string>();
   const agents = Layer.succeed(
     WorkflowAgents,
     WorkflowAgents.of({
       start: (input) =>
         Effect.sync(() => {
           calls.push(input.origin.step);
+          if (input.origin.step === "adjustment") adjustmentPrompts.set(input.key, input.prompt);
           requests.set(
             input.key,
             input.origin.step === "proactive" && input.prompt.includes("is blocked")
@@ -178,12 +183,26 @@ const withServer = <Value>(
           );
           return { threadId: input.thread ?? `thread-${input.origin.step}`, turnId: input.key };
         }),
-      result: (turn) =>
-        requests.get(turn.turnId) === "proactive-blocker" && options.beforeProactiveResult
+      result: (turn) => {
+        if (requests.get(turn.turnId) === "adjustment") {
+          if (options.beforeAdjustmentResult)
+            return options.beforeAdjustmentResult.pipe(Effect.andThen(Effect.never));
+          return Effect.succeed({
+            ending: "completed" as const,
+            detail: "",
+            reply: "",
+            output: options.adjustmentOutput?.(adjustmentPrompts.get(turn.turnId)!) ?? {
+              decision: "confirm",
+              message: "Redo the independent research.",
+            },
+          });
+        }
+        return requests.get(turn.turnId) === "proactive-blocker" && options.beforeProactiveResult
           ? options.beforeProactiveResult.pipe(Effect.andThen(Effect.never))
           : options.failFollowup && requests.get(turn.turnId) === "message"
             ? Effect.fail(new WorkflowAgentError({ reason: "Follow-up provider unavailable" }))
-            : options.failLeaf && requests.get(turn.turnId) === "leaf"
+            : (options.failLeaf && requests.get(turn.turnId) === "leaf") ||
+                (options.failIndependent && requests.get(turn.turnId) === "independent")
               ? Effect.fail(new WorkflowAgentError({ reason: "Leaf provider unavailable" }))
               : Effect.succeed({
                   ending: "completed" as const,
@@ -232,7 +251,8 @@ const withServer = <Value>(
                             : requests.get(turn.turnId) === "proactive-blocker"
                               ? "The research branch is blocked. Reconnect its provider to retry."
                               : "Formal team report",
-                }),
+                });
+      },
       interrupt: () => Effect.succeed("ended" as const),
     }),
   );
@@ -1462,6 +1482,233 @@ it.effect("keeps the root blocker and task anchor after reopening the project ch
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   ),
+);
+
+it.effect(
+  "resumes a project chat redo after restart and preserves the independent review branch",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const paths = yield* Path.Path;
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "workbench-adjustment-" });
+        const dbPath = paths.join(directory, "workbench.sqlite");
+        const agentRequests = new Map<string, string>();
+        const confirming = yield* Deferred.make<void>();
+        const saved = yield* withServer(
+          (handler, _calls, awaitIdle) =>
+            Effect.gen(function* () {
+              const admin = yield* Effect.promise(() => signIn(handler));
+              const taskId = yield* Effect.promise(async () => {
+                const created = await send(handler, "POST", path, admin, {
+                  goal: "Investigate the outage",
+                  requestId: "adjustable-goal",
+                });
+                expect(created.status).toBe(200);
+                return ((await created.json()) as { taskId: string }).taskId;
+              });
+              yield* awaitIdle(taskId);
+              const taskPath = `${path}/${taskId}`;
+              const read = () =>
+                Effect.promise(async () =>
+                  decodeGoal(await (await send(handler, "GET", taskPath, admin)).json()),
+                );
+              const original = yield* read();
+              expect(original.status).toBe("failed");
+              expect(original.steps).toContainEqual(
+                expect.objectContaining({ id: "independent", attempt: 1, status: "failed" }),
+              );
+              const originalReviews = yield* Effect.promise(async () =>
+                (await send(handler, "GET", `/api/workbench/tasks/${taskId}/review`, admin)).json(),
+              );
+              expect(originalReviews).toMatchObject({ task: { reviews: [{ status: "open" }] } });
+              const adjustment = {
+                requestId: "redo-independent",
+                action: "redo",
+                stepId: "independent",
+                attempt: 1,
+                nodeId: "independent",
+                planVersionId: original.execution!.workflowVersionId!,
+                text: "Replace the independent research with current figures.",
+              };
+              const response = yield* Effect.promise(() =>
+                send(handler, "POST", `${taskPath}/adjustments`, admin, adjustment),
+              );
+              expect(response.status).toBe(202);
+              const receipt = yield* Effect.promise(() => response.json());
+              yield* Deferred.await(confirming);
+              expect((yield* read()).steps).toEqual(original.steps);
+              expect(yield* Effect.promise(() => readProjectChat(handler, admin))).toContainEqual(
+                expect.objectContaining({
+                  kind: "adjustment_request",
+                  taskId,
+                  step: { id: "independent", attempt: 1 },
+                  adjustment: expect.objectContaining({
+                    planVersionId: adjustment.planVersionId,
+                    affectedStepIds: ["independent"],
+                  }),
+                }),
+              );
+              return { taskId, original, originalReviews, adjustment, receipt };
+            }),
+          {
+            dbPath,
+            review: true,
+            failIndependent: true,
+            agentRequests,
+            beforeAdjustmentResult: Deferred.succeed(confirming, undefined).pipe(Effect.asVoid),
+          },
+        );
+        yield* withServer(
+          (handler, calls, awaitIdle) =>
+            Effect.gen(function* () {
+              const admin = yield* Effect.promise(() => signIn(handler));
+              const { taskId } = saved;
+              const taskPath = `${path}/${taskId}`;
+              yield* awaitIdle(taskId);
+              const current = yield* Effect.promise(async () =>
+                decodeGoal(await (await send(handler, "GET", taskPath, admin)).json()),
+              );
+              expect(current.steps).toEqual([
+                saved.original.steps[0],
+                expect.objectContaining({ id: "independent", status: "succeeded", attempt: 2 }),
+              ]);
+              const currentReviews = yield* Effect.promise(async () =>
+                (await send(handler, "GET", `/api/workbench/tasks/${taskId}/review`, admin)).json(),
+              );
+              expect(currentReviews).toMatchObject({
+                task: {
+                  reviews: (saved.originalReviews as { task: { reviews: unknown[] } }).task.reviews,
+                },
+              });
+              const duplicate = yield* Effect.promise(() =>
+                send(handler, "POST", `${taskPath}/adjustments`, admin, saved.adjustment),
+              );
+              expect(duplicate.status).toBe(202);
+              expect(yield* Effect.promise(() => duplicate.json())).toEqual(saved.receipt);
+              yield* awaitIdle(taskId);
+              expect(calls.filter((call) => call === "independent")).toEqual(["independent"]);
+              expect(
+                (yield* Effect.promise(() => readProjectChat(handler, admin))).filter((message) =>
+                  message.kind.startsWith("adjustment_"),
+                ),
+              ).toMatchObject([
+                { kind: "adjustment_request" },
+                {
+                  kind: "adjustment_confirmed",
+                  actorId: "root",
+                  text: "Redo the independent research.",
+                },
+              ]);
+            }),
+          { dbPath, reopen: true, agentRequests },
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
+    ),
+);
+
+it.effect(
+  "clarifies a project chat replan before creating a new pinned revision and delivery",
+  () =>
+    withServer(
+      (handler, calls, awaitIdle) =>
+        Effect.gen(function* () {
+          const admin = yield* Effect.promise(() => signIn(handler));
+          const taskId = yield* Effect.promise(async () => {
+            const created = await send(handler, "POST", path, admin, {
+              goal: "Investigate the outage",
+              requestId: "replan-goal",
+            });
+            expect(created.status).toBe(200);
+            return ((await created.json()) as { taskId: string }).taskId;
+          });
+          yield* awaitIdle(taskId);
+          const taskPath = `${path}/${taskId}`;
+          const read = () =>
+            Effect.promise(async () =>
+              decodeGoal(await (await send(handler, "GET", taskPath, admin)).json()),
+            );
+          const original = yield* read();
+          expect(original.status).toBe("completed");
+          const request = {
+            requestId: "replan-leaf",
+            action: "replan",
+            stepId: "leaf",
+            attempt: 1,
+            nodeId: "leaf",
+            planVersionId: original.execution!.workflowVersionId!,
+            text: "Include regional counts.",
+          };
+          const adjust = (input: typeof request & { clarifies?: string }) =>
+            Effect.promise(() => send(handler, "POST", `${taskPath}/adjustments`, admin, input));
+          expect((yield* adjust(request)).status).toBe(202);
+          yield* awaitIdle(taskId);
+          const waiting = yield* read();
+          expect(waiting).toMatchObject({
+            status: "completed",
+            result: original.result,
+            steps: original.steps,
+            adjustmentQuestion: { request, message: "Which region?" },
+          });
+          expect(calls.filter((call) => call === "leaf")).toEqual(["leaf"]);
+          const answered = {
+            ...request,
+            requestId: "region-answer",
+            clarifies: request.requestId,
+            text: "Use the Asia region.",
+          };
+          expect((yield* adjust(answered)).status).toBe(202);
+          yield* awaitIdle(taskId);
+          const changed = yield* read();
+          expect(changed.execution?.workflowVersionId).not.toBe(
+            original.execution?.workflowVersionId,
+          );
+          expect(changed.steps).toMatchObject([
+            {
+              id: "leaf",
+              attempt: 2,
+              input: "Research Asia outage counts",
+              expectedOutput: "Asia outage counts by region",
+            },
+          ]);
+          expect(changed.status).toBe("completed");
+          expect(changed.result?.id).not.toBe(original.result?.id);
+          expect(changed.adjustmentQuestion).toBeUndefined();
+          expect((yield* adjust({ ...answered, text: "Use Europe." })).status).toBe(409);
+          expect((yield* adjust({ ...request, requestId: "stale-replan" })).status).toBe(409);
+          const history = yield* Effect.promise(() => readProjectChat(handler, admin));
+          expect(history.map((entry) => entry.kind)).toEqual([
+            "user",
+            "workbench",
+            "delivery",
+            "adjustment_request",
+            "adjustment_clarification",
+            "adjustment_request",
+            "adjustment_confirmed",
+            "delivery",
+          ]);
+          expect(history.find((entry) => entry.kind === "adjustment_confirmed")).toMatchObject({
+            actorId: "root",
+            adjustment: {
+              planVersionId: request.planVersionId,
+              resultingPlanVersionId: changed.execution?.workflowVersionId,
+            },
+          });
+        }),
+      {
+        adjustmentOutput: (prompt) =>
+          prompt.includes("Use the Asia region.")
+            ? {
+                decision: "confirm",
+                message: "Use Asia counts for the research step.",
+                replacement: {
+                  input: "Research Asia outage counts",
+                  expectedOutput: "Asia outage counts by region",
+                },
+              }
+            : { decision: "clarify", message: "Which region?" },
+      },
+    ),
 );
 
 it.effect("retries only the staged conclusion after a formal result save failure", () => {

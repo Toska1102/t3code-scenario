@@ -47,6 +47,28 @@ export const SendWorkbenchDirectGoalMessage = Schema.Struct({
 const goalReviewRuleIds = Schema.optional(
   Schema.Array(Schema.String).check(Schema.isMaxLength(32)),
 );
+export const RequestWorkbenchGoalAdjustment = Schema.Struct({
+  requestId,
+  action: Schema.Literals(["redo", "replan"]),
+  stepId: Schema.String,
+  attempt: Schema.Int,
+  nodeId: Schema.String,
+  planVersionId: Schema.String,
+  text,
+  clarifies: Schema.optional(requestId),
+});
+export type RequestWorkbenchGoalAdjustment = typeof RequestWorkbenchGoalAdjustment.Type;
+
+export const WorkbenchGoalAdjustmentScope = Schema.Struct({
+  requestId,
+  action: RequestWorkbenchGoalAdjustment.fields.action,
+  nodeId: Schema.String,
+  planVersionId: Schema.String,
+  resultingPlanVersionId: Schema.optional(Schema.String),
+  affectedStepIds: Schema.Array(Schema.String),
+});
+export type WorkbenchGoalAdjustmentScope = typeof WorkbenchGoalAdjustmentScope.Type;
+
 export const WorkbenchGoalPlan = Schema.Struct({
   message: text,
   needsInput: Schema.Boolean,
@@ -197,6 +219,14 @@ export const WorkbenchGoalSnapshot = Schema.Struct({
   ]),
   message: Schema.String,
   replyPending: Schema.optional(Schema.Boolean),
+  adjustmentPending: Schema.optional(Schema.Boolean),
+  planRevised: Schema.optional(Schema.Boolean),
+  adjustmentQuestion: Schema.optional(
+    Schema.Struct({
+      request: RequestWorkbenchGoalAdjustment,
+      message: text,
+    }),
+  ),
   directAnswer: Schema.optional(Schema.Literal(true)),
   conversation: Schema.optional(Schema.Array(WorkbenchGoalMessage)),
   result: Schema.NullOr(Schema.Struct({ id: Schema.String, text: Schema.String })),

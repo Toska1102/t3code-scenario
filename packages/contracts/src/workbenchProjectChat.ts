@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { WorkbenchGoalAdjustmentScope } from "./workbenchGoals.ts";
 
 export const WorkbenchProjectChat = Schema.Struct({
   version: Schema.Literal(1),
@@ -21,7 +22,12 @@ export const WorkbenchProjectChat = Schema.Struct({
         "blocked",
         "review",
         "delivery",
+        "adjustment_request",
+        "adjustment_confirmed",
+        "adjustment_clarification",
+        "adjustment_failed",
       ]),
+      adjustment: Schema.optional(WorkbenchGoalAdjustmentScope),
       text: Schema.String,
       step: Schema.optional(Schema.Struct({ id: Schema.String, attempt: Schema.Number })),
     }),
