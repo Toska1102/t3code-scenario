@@ -8,12 +8,15 @@ import { ResourceMessage } from "../product-shell/ProductShell";
 import { TaskFileList, useTaskFileActions } from "../files/TaskFileActions";
 import { createTaskDetailClient } from "../workbench/task-detail/httpAdapter";
 import { TaskDetailPage } from "../workbench/task-detail/TaskDetailPage";
-import type { TaskDetailSnapshot } from "../workbench/task-detail/domain";
+import type { StepNode, TaskDetailSnapshot } from "../workbench/task-detail/domain";
+import { ActivityRail } from "../workbench/task-detail/ActivityRail";
+import { stepAttemptEvidence } from "../workbench/task-detail/attemptEvidence";
 import { productClient } from "./productClient";
 import type { ProductMounts, TaskMountContext } from "./productMounts";
 import { projectTaskRoute, useProjectTasks } from "./useProjectTasks";
 import { TaskDestinationSection } from "./TaskDestinationSection";
 import { RootGoalTask } from "./RootGoalTask";
+import { StepDetails } from "./RootGoalStepDetails";
 import { ManualRootConversation } from "./ManualRootConversation";
 import { RootGoalReview } from "./RootGoalReview";
 import { routeHref } from "./productRoutes";
@@ -102,6 +105,17 @@ export function ManualTask({
         selectedTaskId={taskId}
         ports={client.ports}
         readOnly
+        renderManualStepDetails={({ step, snapshot, close, select, retryActivity }) => (
+          <ManualStepDetails
+            key={JSON.stringify([snapshot.taskId, step.id, step.attempt])}
+            step={step}
+            snapshot={snapshot}
+            stepInput={client.stepInput}
+            close={close}
+            select={select}
+            retryActivity={retryActivity}
+          />
+        )}
         rootConversation={
           <ManualRootConversation key={taskId} project={project} snapshot={snapshot} />
         }
@@ -149,6 +163,86 @@ export function ManualTask({
         }
       />
     </div>
+  );
+}
+
+function ManualStepDetails({
+  step,
+  snapshot,
+  stepInput,
+  close,
+  select,
+  retryActivity,
+}: {
+  step: StepNode;
+  snapshot: TaskDetailSnapshot;
+  stepInput: ReturnType<typeof createTaskDetailClient>["stepInput"];
+  close: () => void;
+  select: (stepId: string) => void;
+  retryActivity: () => void;
+}) {
+  const t = useCopy();
+  const { taskId, conversations } = snapshot;
+  const { id, attempt } = step;
+  const hasThread = conversations.some(
+    ({ scope }) => scope.kind === "step-thread" && scope.stepId === id,
+  );
+  const readInput = useCallback(
+    (signal: AbortSignal) =>
+      hasThread ? stepInput(taskId, id, attempt, signal) : Promise.resolve(undefined),
+    [stepInput, taskId, id, attempt, hasThread],
+  );
+  const { resource, retry } = useResource(readInput);
+  const input = resource.status === "ready" ? resource.value : undefined;
+  return (
+    <StepDetails
+      title={step.title}
+      attempt={step.attempt}
+      byline={step.agentName || t("团队岗位", "Team role")}
+      input={input?.text}
+      inputNotice={hasThread && <ResourceMessage resource={resource} retry={retry} />}
+      output={step.output}
+      failed={step.status === "failed"}
+      message={step.failureSummary}
+      onClose={close}
+      activity={
+        <ManualStepActivity
+          step={step}
+          snapshot={snapshot}
+          close={close}
+          select={select}
+          retryActivity={retryActivity}
+        />
+      }
+    />
+  );
+}
+
+function ManualStepActivity({
+  step,
+  snapshot,
+  close,
+  select,
+  retryActivity,
+}: {
+  step: StepNode;
+  snapshot: TaskDetailSnapshot;
+  close: () => void;
+  select: (stepId: string) => void;
+  retryActivity: () => void;
+}) {
+  const evidence = stepAttemptEvidence(snapshot, step.id, step.attempt);
+  return (
+    <ActivityRail
+      activities={evidence.current?.activities ?? []}
+      agentTrail={evidence.current?.agentTrail}
+      attemptDetails={evidence}
+      stepIds={new Set([step.id])}
+      focusedStepId={null}
+      onJumpToStep={select}
+      onClearStepFocus={close}
+      onRetryAgentTrail={retryActivity}
+    />
   );
 }
 

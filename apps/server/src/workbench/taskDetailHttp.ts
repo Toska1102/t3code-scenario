@@ -119,7 +119,14 @@ export const layer = Layer.unwrap(
               if (
                 [...url.searchParams.keys()].some(
                   (key) =>
-                    !["kind", "stepId", "stepIndex", "afterPosition", "binding"].includes(key),
+                    ![
+                      "kind",
+                      "stepId",
+                      "attempt",
+                      "stepIndex",
+                      "afterPosition",
+                      "binding",
+                    ].includes(key),
                 ) ||
                 [...url.searchParams.keys()].some(
                   (key) => url.searchParams.getAll(key).length !== 1,
@@ -162,7 +169,18 @@ export const layer = Layer.unwrap(
                       ),
                     )
                   : undefined;
-              return yield* service.history(projectId, scope, cursor);
+              const attempt = url.searchParams.has("attempt")
+                ? cursorInteger(url.searchParams.get("attempt"))
+                : undefined;
+              if (
+                attempt !== undefined &&
+                (scope.kind !== "step-thread" || !Number.isSafeInteger(attempt) || attempt < 1)
+              )
+                return yield* new TaskDetail.TaskDetailError({
+                  status: 400,
+                  message: "Invalid step attempt",
+                });
+              return yield* service.history(projectId, scope, cursor, attempt);
             }),
           ),
         ),

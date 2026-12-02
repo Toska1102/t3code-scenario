@@ -88,10 +88,12 @@ export function createTaskDetailClient(
     scope: ConversationScope,
     cursor?: TaskDetailHistoryCursor,
     signal?: AbortSignal,
+    attempt?: number,
   ) {
     if (scope.kind === "project-assistant") throw new Error("内部任务会话只读，请返回项目助手。");
     const query = new URLSearchParams({ kind: scope.kind });
     if (scope.stepId !== null) query.set("stepId", scope.stepId);
+    if (attempt !== undefined) query.set("attempt", String(attempt));
     if (cursor) {
       query.set("stepIndex", String(cursor.stepIndex));
       query.set("afterPosition", String(cursor.afterPosition));
@@ -215,6 +217,20 @@ export function createTaskDetailClient(
   };
   return {
     snapshot,
+    async stepInput(
+      taskId: string,
+      stepId: string,
+      attempt: number | undefined,
+      signal: AbortSignal,
+    ) {
+      const { messages } = await readHistoryPage(
+        { taskId, kind: "step-thread", stepId },
+        undefined,
+        signal,
+        attempt,
+      );
+      return messages.find((message) => message.role === "user");
+    },
     tasks: (signal?: AbortSignal) => read<TaskSummary[]>(base, signal),
     async version(taskId: string, signal?: AbortSignal) {
       const value = await read<WorkflowDispatchDefinition["snapshot"]>(

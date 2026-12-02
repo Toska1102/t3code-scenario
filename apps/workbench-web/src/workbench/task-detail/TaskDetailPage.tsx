@@ -38,6 +38,13 @@ export interface TaskDetailPageProps {
     close: () => void,
     select: (id: string) => void,
   ) => ReactNode;
+  readonly renderManualStepDetails?: (input: {
+    step: StepNode;
+    snapshot: TaskDetailSnapshot;
+    close: () => void;
+    select: (id: string) => void;
+    retryActivity: () => void;
+  }) => ReactNode;
   readonly agentAvailability?: string;
   readonly onBackToProject: () => void;
   readonly onOpenAgentConnections?: () => void;
@@ -80,6 +87,7 @@ export function TaskDetailPage({
   goalSnapshot,
   goalHeader,
   renderGoalStepDetails,
+  renderManualStepDetails,
   agentAvailability,
   onBackToProject,
   onOpenAgentConnections,
@@ -341,8 +349,12 @@ export function TaskDetailPage({
   useLayoutEffect(() => {
     if (selectedStepId) selectedDetails.current?.scrollIntoView?.({ block: "nearest" });
   }, [selectedStepId]);
+  const manualStepSelected = Boolean(selectedStep && renderManualStepDetails);
   const selectedAttempt =
-    snapshot && selectedStep && (!renderGoalStepDetails || selectedStep.kind === "humanReview")
+    snapshot &&
+    selectedStep &&
+    !manualStepSelected &&
+    (!renderGoalStepDetails || selectedStep.kind === "humanReview")
       ? stepAttemptEvidence(snapshot, selectedStep.id, selectedStep.attempt)
       : undefined;
 
@@ -659,7 +671,7 @@ export function TaskDetailPage({
                         onSelectStep={(stepId) => focusStep(selectedTaskId, stepId)}
                       />
                     </div>
-                    {!renderGoalStepDetails && (
+                    {!renderGoalStepDetails && !manualStepSelected && (
                       <ActivityRail
                         feedTitle={t("{task} 运行活动", "{task} run activity", {
                           task: taskDisplayTitle(
@@ -687,44 +699,51 @@ export function TaskDetailPage({
                       />
                     )}
                   </section>
-                  {renderGoalStepDetails && selectedStep && (
+                  {(renderGoalStepDetails || renderManualStepDetails) && selectedStep && (
                     <section
                       ref={selectedDetails}
                       className="task-step-details"
                       aria-label={t("节点运行详情", "Node execution details")}
                     >
-                      {renderGoalStepDetails(
-                        selectedStep,
-                        () => focusStep(selectedTaskId, null),
-                        (id) => focusStep(selectedTaskId, id),
-                      ) ?? (
-                        <div className="task-gate-details">
-                          <div className="product-title-row">
-                            <h3>{selectedStep.title}</h3>
-                            <button
-                              type="button"
-                              className="product-button"
-                              onClick={() => focusStep(selectedTaskId, null)}
-                            >
-                              {t("收起运行详情", "Close execution details")}
-                            </button>
+                      {renderManualStepDetails?.({
+                        step: selectedStep,
+                        snapshot,
+                        close: () => focusStep(selectedTaskId, null),
+                        select: (id) => focusStep(selectedTaskId, id),
+                        retryActivity: () => setSnapshotAttempt((attempt) => attempt + 1),
+                      }) ??
+                        renderGoalStepDetails?.(
+                          selectedStep,
+                          () => focusStep(selectedTaskId, null),
+                          (id) => focusStep(selectedTaskId, id),
+                        ) ?? (
+                          <div className="task-gate-details">
+                            <div className="product-title-row">
+                              <h3>{selectedStep.title}</h3>
+                              <button
+                                type="button"
+                                className="product-button"
+                                onClick={() => focusStep(selectedTaskId, null)}
+                              >
+                                {t("收起运行详情", "Close execution details")}
+                              </button>
+                            </div>
+                            <p>
+                              {selectedStep.agentName} ·{" "}
+                              {selectedStep.status === "done"
+                                ? t("已完成", "Completed")
+                                : selectedStep.status === "waiting-review"
+                                  ? t("等待评审", "Waiting for review")
+                                  : t("待开始", "Pending")}
+                            </p>
+                            {selectedAttempt?.current && (
+                              <AttemptExecution evidence={selectedAttempt.current} />
+                            )}
+                            {selectedStep.kind === "humanReview" && reviewHref && (
+                              <a href={reviewHref}>{t("查看评审", "View reviews")}</a>
+                            )}
                           </div>
-                          <p>
-                            {selectedStep.agentName} ·{" "}
-                            {selectedStep.status === "done"
-                              ? t("已完成", "Completed")
-                              : selectedStep.status === "waiting-review"
-                                ? t("等待评审", "Waiting for review")
-                                : t("待开始", "Pending")}
-                          </p>
-                          {selectedAttempt?.current && (
-                            <AttemptExecution evidence={selectedAttempt.current} />
-                          )}
-                          {selectedStep.kind === "humanReview" && reviewHref && (
-                            <a href={reviewHref}>{t("查看评审", "View reviews")}</a>
-                          )}
-                        </div>
-                      )}
+                        )}
                     </section>
                   )}
                   {!renderGoalStepDetails &&

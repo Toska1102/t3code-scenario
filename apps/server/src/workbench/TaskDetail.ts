@@ -64,6 +64,7 @@ export class TaskDetail extends Context.Service<
       projectId: string,
       scope: TaskDetailScope,
       cursor?: TaskDetailHistoryCursor,
+      attempt?: number,
     ) => Effect.Effect<TaskDetailHistoryPage, TaskDetailError>;
     readonly send: (
       projectId: string,
@@ -251,6 +252,12 @@ const make = Effect.gen(function* () {
         agentName: node.agentName,
         kind: node.kind === "ask" ? ("humanReview" as const) : ("execution" as const),
         ...(node.expectedOutput && { expectedOutput: node.expectedOutput }),
+        ...(includeNativeActivity && actual?.result != null && { output: actual.result }),
+        ...(includeNativeActivity &&
+          actual?.status === "failed" &&
+          actual.detail && {
+            failureSummary: actual.detail,
+          }),
         ...(actual && { lastActivityAt: actual.endedAt ?? actual.startedAt }),
         attempt: Math.max(
           reviewState?.stepRuns[node.id]?.attempt ?? 1,
@@ -491,6 +498,7 @@ const make = Effect.gen(function* () {
   const targets = Effect.fn("TaskDetail.targets")(function* (
     projectId: string,
     scope: TaskDetailScope,
+    attempt?: number,
   ) {
     if (scope.projectId !== undefined && scope.projectId !== projectId) return yield* missing();
     const record = yield* task(projectId, scope.taskId);
@@ -506,16 +514,23 @@ const make = Effect.gen(function* () {
         !record.snapshot.steps.some((step) => step.id === scope.stepId))
     )
       return yield* missing();
-    return yield* linkedTargets(record, scope.stepId);
+    return yield* linkedTargets(record, scope.stepId, attempt);
   });
   const linkedTargets = Effect.fn("TaskDetail.linkedTargets")(function* (
     record: WorkbenchTask,
     stepId: string | null,
+    attempt?: number,
   ) {
     const detail = yield* runtime(record);
     return record.snapshot.steps.flatMap((step) => {
       if (stepId !== null && step.id !== stepId) return [];
-      const actual = latestAttempt(detail?.steps, `step/${step.id}`, "agent");
+      const name = `step/${step.id}`;
+      const actual =
+        attempt === undefined
+          ? latestAttempt(detail?.steps, name, "agent")
+          : detail?.steps.find(
+              (entry) => entry.kind === "agent" && attemptNumber(entry.name, name) === attempt,
+            );
       if (!actual || actual.threadId === null) return [];
       return [
         {
@@ -578,8 +593,8 @@ const make = Effect.gen(function* () {
         ),
       ).pipe(Effect.map((entries) => entries.flat()));
     }),
-    history: Effect.fn("TaskDetail.history")(function* (projectId, scope, cursor) {
-      const linked = yield* targets(projectId, scope);
+    history: Effect.fn("TaskDetail.history")(function* (projectId, scope, cursor, attempt) {
+      const linked = yield* targets(projectId, scope, attempt);
       const stepIndex = cursor?.stepIndex ?? 0;
       const target = linked[stepIndex];
       if (!target) {

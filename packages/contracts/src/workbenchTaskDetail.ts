@@ -151,6 +151,8 @@ export interface TaskDetailSnapshot {
       readonly agentName: string;
       readonly kind?: "execution" | "humanReview" | "delivery";
       readonly expectedOutput?: string;
+      readonly output?: Schema.Json;
+      readonly failureSummary?: string;
       readonly attempt?: number;
       readonly lastActivityAt?: string;
       readonly status: TaskDetailStepStatus;

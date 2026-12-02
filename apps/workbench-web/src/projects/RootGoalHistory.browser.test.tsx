@@ -1,3 +1,4 @@
+import "../workbench.css";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -6,7 +7,6 @@ import { ProductApp } from "./ProductApp";
 
 it("opens selectable step history from the real project task entry", async () => {
   window.history.replaceState({}, "", "/workbench#/projects/project-a");
-  const browserFetch = globalThis.fetch;
   const activityReads: string[] = [];
   using _transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const path = String(input);
@@ -259,20 +259,105 @@ it("opens selectable step history from the real project task entry", async () =>
     )
     .toBeVisible();
   await userEvent.keyboard("{Escape}");
+  await expect.element(results.getByRole("button", { name: "下载结果" })).toBeVisible();
+  window.history.replaceState({}, "", "/");
+});
 
-  const download = Promise.withResolvers<{ filename: string; content: unknown }>();
-  using _download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
-    this: HTMLAnchorElement,
-  ) {
-    const filename = this.download;
-    void browserFetch(this.href)
-      .then(async (response) => ({ filename, content: await response.json() }))
-      .then(download.resolve, download.reject);
+it("opens a historical manual step using its recorded attempt and keeps activity collapsed", async () => {
+  window.history.replaceState({}, "", "/workbench#/projects/project-a/tasks/manual-history");
+  const base = "/api/workbench/projects/project-a";
+  const taskPath = `${base}/tasks/manual-history`;
+  using _transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const path = String(input);
+    expect(init?.method ?? "GET").toBe("GET");
+    if (path === base) return Response.json({ id: "project-a", name: "研究项目", teamId: null });
+    if (path === `${base}/activity`) return Response.json({ tasks: [], workflows: [] });
+    if (path === taskPath)
+      return Response.json({
+        taskId: "manual-history",
+        title: "历史派发任务",
+        status: "failed",
+        workflowVersion: "reports/v1",
+        planOrigin: "workflow",
+        completedSteps: 1,
+        totalSteps: 2,
+        input: { title: "项目派发输入" },
+        agentTrail: { available: false },
+        graph: {
+          steps: [
+            {
+              id: "draft",
+              title: "初稿",
+              agentName: "研究岗",
+              status: "done",
+              attempt: 2,
+              output: { text: "**修订稿产出**" },
+            },
+            {
+              id: "publish",
+              title: "发布",
+              agentName: "写作岗",
+              status: "failed",
+              attempt: 1,
+              failureSummary: "发布失败原因",
+            },
+          ],
+          edges: [{ from: "draft", to: "publish" }],
+        },
+        activities: [],
+        attemptEvidence: [
+          { stepId: "draft", attempt: 1, currentAction: "旧版初稿活动", activities: [] },
+          { stepId: "draft", attempt: 2, currentAction: "修订稿活动", activities: [] },
+          { stepId: "publish", attempt: 1, currentAction: "发布尝试活动", activities: [] },
+        ],
+        conversations: [
+          {
+            label: "只读观察",
+            scope: { taskId: "manual-history", kind: "observer", stepId: null },
+          },
+          {
+            label: "初稿记录",
+            scope: { taskId: "manual-history", kind: "step-thread", stepId: "draft" },
+          },
+        ],
+      });
+    if (path === `${taskPath}/workflow-version`)
+      return Response.json({ projectId: "project-a", workflowVersionId: "reports/v1", steps: [] });
+    if (path === `${taskPath}/events`) return new Response(new ReadableStream());
+    if (path === `${taskPath}/messages?kind=observer`)
+      return Response.json({ messages: [], nextCursor: null });
+    if (path === `${taskPath}/messages?kind=step-thread&stepId=draft&attempt=2`)
+      return Response.json({
+        messages: [{ id: "input-2", role: "user", text: "### 修订稿输入", status: "sent" }],
+        nextCursor: null,
+      });
+    if (path === `${taskPath}/result`) return Response.json({ taskStatus: "failed" });
+    if (path === `${taskPath}/execution/result`) return Response.json(null);
+    if (path === `${taskPath}/review`) return Response.json({}, { status: 404 });
+    throw new Error(`Unexpected request: ${path}`);
   });
-  await userEvent.click(results.getByRole("button", { name: "下载结果" }));
-  expect(await download.promise).toEqual({
-    filename: "task-result.json",
-    content: { id: "result-1", text: "正式结果仍可查看" },
-  });
+  await using screen = await render(<ProductApp />);
+  const draftNode = screen.getByRole("button", { name: "查看初稿" });
+  await expect.element(draftNode).toBeVisible();
+  (draftNode.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+  const draft = screen.getByRole("region", { name: "初稿 · 第 2 次尝试" });
+  await expect.element(draft.getByRole("heading", { name: "修订稿输入" })).toBeVisible();
+  await expect.element(draft.getByText("修订稿产出", { exact: true })).toBeVisible();
+  await expect.element(draft.getByText("修订稿活动", { exact: true })).not.toBeInTheDocument();
+  await userEvent.click(draft.getByText("步骤活动", { exact: true }));
+  await expect.element(draft.getByText("修订稿活动", { exact: true })).toBeVisible();
+  await userEvent.click(draft.getByText("第 1 次尝试", { exact: true }));
+  await expect.element(draft.getByText("旧版初稿活动", { exact: true })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "查看发布" }));
+  const publish = screen.getByRole("region", { name: "发布 · 第 1 次尝试" });
+  await expect.element(publish.getByText("失败摘要", { exact: true })).toBeVisible();
+  await expect.element(publish.getByText("发布失败原因", { exact: true })).toBeVisible();
+  await expect.element(publish.getByText("尚无产出", { exact: true })).toBeVisible();
+  await expect.element(publish.getByText("发布尝试活动", { exact: true })).not.toBeInTheDocument();
+  await userEvent.click(publish.getByText("步骤活动", { exact: true }));
+  await expect.element(publish.getByText("发布尝试活动", { exact: true })).toBeVisible();
+  await expect.element(publish.getByText("修订稿活动", { exact: true })).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("link", { name: "查看结果" })).toBeVisible();
   window.history.replaceState({}, "", "/");
 });

@@ -636,6 +636,43 @@ it.effect(
           snapshot: { ...savedRecord.snapshot, workflowVersionId: "wrong-version" },
         });
         expect((yield* get("project-a", "/workflow-version")).status).toBe(503);
+        yield* seed("workbench/task/task-025", savedRecord);
+        yield* store.stepResult("run-025", "step/draft", "Old draft");
+        yield* store.stepEnded("run-025", "step/draft", "completed", null);
+        yield* store.stepStarted("run-025", "step/draft/attempt/2", "agent");
+        yield* store.stepThread(
+          "run-025",
+          "step/draft/attempt/2",
+          "thread-draft-2",
+          null,
+          "turn-2",
+        );
+        yield* store.stepResult("run-025", "step/draft/attempt/2", { text: "**Revised draft**" });
+        yield* store.stepEnded("run-025", "step/draft/attempt/2", "completed", null);
+        yield* store.stepEnded("run-025", "step/publish", "failed", "Publication failed");
+        const detail = yield* get("project-a");
+        expect(detail.status).toBe(200);
+        expect(yield* Effect.promise(() => detail.json())).toMatchObject({
+          graph: {
+            steps: [
+              { id: "draft", attempt: 2, output: { text: "**Revised draft**" } },
+              { id: "publish", attempt: 1, failureSummary: "Publication failed" },
+            ],
+          },
+        });
+        for (const [attempt, thread] of [
+          [1, "thread-draft"],
+          [2, "thread-draft-2"],
+        ] as const) {
+          const history = yield* get(
+            "project-a",
+            `/messages?kind=step-thread&stepId=draft&attempt=${attempt}`,
+          );
+          expect(history.status).toBe(200);
+          expect(yield* Effect.promise(() => history.json())).toMatchObject({
+            messages: [{ text: thread }],
+          });
+        }
       });
       yield* program.pipe(Effect.provide(Layer.mergeAll(database, NodeCrypto.layer)));
     }).pipe(Effect.provide(NodeServices.layer)),
