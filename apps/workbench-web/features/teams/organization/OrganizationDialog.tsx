@@ -4,12 +4,16 @@ import { ProductModal } from "../../../src/product-shell/ProductModal";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { useCopy } from "../../../src/i18n/LanguageProvider";
 import type { Translate } from "../../../src/i18n/copy";
-import type { ConfigurationImpact } from "@t3tools/contracts/workbenchOrganization";
+import type {
+  ConfigurationImpact,
+  SaveRolePromptRequest,
+  StoredOrganization,
+} from "@t3tools/contracts/workbenchOrganization";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { parseImportedOrganization, serializeOrganizationForExport } from "./organizationImport.ts";
 import { organizationLayout } from "./organizationLayout.ts";
 import { rebaseOrganization } from "./rebaseOrganization.ts";
-import type { StoredOrganization } from "../../../../../packages/workbench-core/src/teams/organization/SaveOrganization.ts";
+import { RolePromptField } from "./RolePromptField.tsx";
 import "./organization.css";
 import {
   MAX_LAYERS,
@@ -58,6 +62,7 @@ export interface OrganizationDialogProps {
   availableTools?: string[];
   availableModels?: string[];
   onSave: (payload: SaveOrganizationPayload) => Promise<SaveOrganizationResult>;
+  onSaveRolePrompt: (nodeId: string, input: SaveRolePromptRequest) => Promise<StoredOrganization>;
   onLoadLatest?: () => Promise<StoredOrganization>;
   onExportYaml?: (yaml: string) => void;
   onClose: () => void;
@@ -137,6 +142,13 @@ function assigneeLabel(
   };
 }
 
+function withRolePrompt(organization: OrganizationDraft, nodeId: string, prompt: string) {
+  return {
+    ...organization,
+    nodes: organization.nodes.map((node) => (node.id === nodeId ? { ...node, prompt } : node)),
+  };
+}
+
 export function OrganizationDialog(props: OrganizationDialogProps) {
   const t = useCopy();
   const {
@@ -195,6 +207,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
   const layers = useMemo(() => organizationLayers(draft), [draft]);
   const layout = useMemo(() => organizationLayout(draft), [draft]);
   const selected = selectedId ? (draft.nodes.find((n) => n.id === selectedId) ?? null) : null;
+  const savedNode = base.organization.nodes.find((node) => node.id === selectedId);
   const boundAgentCount = draft.nodes.filter((n) => n.assignee?.kind === "agent").length;
   const reportingParentIds = useMemo(
     () => new Set(draft.nodes.flatMap((node) => node.parentIds)),
@@ -401,6 +414,41 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
         "Latest revision merged. Review the draft before saving again.",
       ),
     );
+  }
+
+  async function saveRolePrompt(nodeId: string, input: SaveRolePromptRequest) {
+    if (!savedNode) {
+      updateNode(nodeId, { prompt: input.prompt });
+      return;
+    }
+    const stored = await props.onSaveRolePrompt(nodeId, input);
+    const savedBase = {
+      ...base,
+      organization: withRolePrompt(base.organization, nodeId, input.prompt),
+    };
+    const savedDraft = withRolePrompt(draft, nodeId, input.prompt);
+    const merged = rebaseOrganization(
+      savedBase,
+      { ...edited, organization: savedDraft },
+      stored,
+      false,
+    );
+    if (merged.conflicts.length > 0) {
+      setBase(savedBase);
+      setDraft(savedDraft);
+      setLatest(stored);
+      setStale(true);
+      return;
+    }
+    setBase(stored);
+    setDraft(merged.organization);
+    setTeamName(merged.team.name);
+    setTeamDescription(merged.team.description);
+    setParentLayerHints(
+      (current) => new Map([...current, ...organizationLayers(stored.organization)]),
+    );
+    setLatest(undefined);
+    setStale(false);
   }
 
   const save = async () => {
@@ -1043,6 +1091,15 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
               }}
               onRuleBlur={() => commitRuleDraft(selected.id)}
               onUpdate={(patch) => updateNode(selected.id, patch)}
+              promptField={
+                <RolePromptField
+                  value={selected.prompt}
+                  published={savedNode !== undefined}
+                  revision={base.revision}
+                  disabled={saving}
+                  onSave={(input) => saveRolePrompt(selected.id, input)}
+                />
+              }
               onDelete={() => {
                 setDeletePreview(previewNodeDeletion(draft, selected.id));
                 setDeleteCascade({});
@@ -1614,6 +1671,7 @@ function NodeForm(props: {
   onRuleChange: (text: string) => void;
   onRuleBlur: () => void;
   onUpdate: (patch: Partial<OrgNode>) => void;
+  promptField: React.ReactNode;
   onDelete: () => void;
 }) {
   const {
@@ -1818,22 +1876,7 @@ function NodeForm(props: {
         </div>
       </div>
 
-      <h3 style={{ fontSize: 23, fontWeight: 600, margin: "28px 0 12px" }}>
-        {t("岗位提示词", "Role prompt")}
-      </h3>
-      <textarea
-        aria-label={t("岗位提示词", "Role prompt")}
-        rows={12}
-        value={node.prompt}
-        onChange={(e) => onUpdate({ prompt: e.target.value })}
-        style={{
-          ...inputStyle,
-          border: `1px solid ${COLORS.link}`,
-          borderRadius: 10,
-          minHeight: 528,
-          resize: "vertical",
-        }}
-      />
+      {props.promptField}
 
       <div
         style={{

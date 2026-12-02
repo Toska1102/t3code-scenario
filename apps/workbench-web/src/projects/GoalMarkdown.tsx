@@ -1,5 +1,6 @@
 import { createElement, useMemo, type ReactNode } from "react";
 import { parseMessageMarkdown } from "@t3tools/shared/messageMarkdown";
+import "./goalMarkdown.css";
 
 const tags = new Set([
   "p",

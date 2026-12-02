@@ -21,6 +21,12 @@ import {
   type SaveOrganizationCommand,
   type StoredOrganization,
 } from "../../../../packages/workbench-core/src/teams/organization/SaveOrganization.ts";
+import {
+  RolePromptConflictError,
+  RolePromptRequestConflictError,
+  saveRolePrompt,
+  type SaveRolePromptCommand,
+} from "../../../../packages/workbench-core/src/teams/application/SaveRolePrompt.ts";
 import * as ServerConfig from "../config.ts";
 import { isSqliteBusy } from "./workbenchSqlite.ts";
 
@@ -44,6 +50,10 @@ export class OrganizationService extends Context.Service<
       command: SaveOrganizationCommand,
       actor: string,
     ) => Effect.Effect<{ revision: number }, OrganizationRequestError>;
+    readonly saveRolePrompt: (
+      command: SaveRolePromptCommand,
+      actor: string,
+    ) => Effect.Effect<StoredOrganization, OrganizationRequestError>;
     readonly impact: (
       target: ConfigurationImpactTarget,
     ) => Effect.Effect<ConfigurationImpact, OrganizationRequestError>;
@@ -58,6 +68,23 @@ const failure = (cause: unknown) => {
     return new OrganizationRequestError({
       status: 400,
       error: { code: "validation_failed", message: cause.message, issues: cause.issues },
+    });
+  }
+  if (cause instanceof RolePromptConflictError) {
+    return new OrganizationRequestError({
+      status: 409,
+      error: {
+        code: "prompt_conflict",
+        message: cause.message,
+        currentRevision: cause.currentRevision,
+        ...(cause.currentPrompt === undefined ? {} : { currentPrompt: cause.currentPrompt }),
+      },
+    });
+  }
+  if (cause instanceof RolePromptRequestConflictError) {
+    return new OrganizationRequestError({
+      status: 409,
+      error: { code: "request_conflict", message: cause.message },
     });
   }
   if (cause instanceof RevisionConflictError) {
@@ -128,12 +155,23 @@ const make = Effect.gen(function* () {
         catch: failure,
       }).pipe(Effect.retry(busyRetry)),
   );
+  const publishPrompt = Effect.fn("OrganizationService.saveRolePrompt")(
+    (command: SaveRolePromptCommand, actor: string) =>
+      Effect.tryPromise({
+        try: async () => {
+          const stored = await saveRolePrompt(openOrganizationRepository(db, actor), command);
+          if (!stored) throw notFound();
+          return stored;
+        },
+        catch: failure,
+      }).pipe(Effect.retry(busyRetry)),
+  );
   const impact = Effect.fn("OrganizationService.impact")((target: ConfigurationImpactTarget) =>
     Effect.try({ try: () => readConfigurationImpact(db, target), catch: failure }).pipe(
       Effect.retry(busyRetry),
     ),
   );
-  return OrganizationService.of({ load, save, impact });
+  return OrganizationService.of({ load, save, saveRolePrompt: publishPrompt, impact });
 });
 
 export const layer = Layer.effect(OrganizationService, make);

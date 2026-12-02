@@ -55,15 +55,67 @@
   margin-inline-start: 12px;
   white-space: nowrap;
 }
-.organization-dialog [data-role="node-form"] > h3 {
-  line-height: 31px;
-  margin: 24px 0 14px !important;
+.organization-prompt {
+  margin-block-start: 24px;
 }
-.organization-dialog [data-role="node-form"] > textarea {
+.organization-prompt > .product-title-row > h3 {
+  font-size: 23px;
+  font-weight: 600;
+}
+.organization-prompt-preview {
+  max-height: 12rem;
+  overflow: auto;
+  margin-top: 12px;
+  padding: 16px;
+  border: 1px solid var(--product-border);
+  border-radius: 10px;
+}
+.product-modal.role-prompt-modal[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 16px;
+  width: 960px;
+  height: min(720px, 90dvh);
+  padding: clamp(16px, 3vw, 32px);
+}
+.role-prompt-modal > header {
+  gap: 8px;
+}
+.role-prompt-modal > header > h2 {
+  margin-inline-end: auto;
+}
+.product-modal.role-prompt-fullscreen[open] {
+  box-sizing: border-box;
+  inset: 0;
+  margin: 0;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  border-radius: 0;
+}
+.role-prompt-content {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.role-prompt-content textarea {
+  box-sizing: border-box;
   display: block;
-  padding: 28px !important;
-  font-size: 21px !important;
-  line-height: 35px !important;
+  width: 100%;
+  height: 100%;
+  min-height: 8rem;
+  padding: 12px;
+  border: 1px solid var(--product-border);
+  border-radius: 10px;
+  background: #0a0f1a;
+  color: inherit;
+  font:
+    1rem/1.55 ui-monospace,
+    monospace;
+  resize: none;
+}
+.role-prompt-content:has([role="alert"]) textarea {
+  height: 50%;
 }
 .organization-dialog [data-role="node-form"] details > summary {
   display: flex;
@@ -82,7 +134,7 @@
   /* Keep the native listboxes and use the available height for their options. */
   padding-block: 2px !important;
 }
-.organization-dialog [data-role="node-form"] > textarea + div > div {
+.organization-dialog [data-role="node-form"] > .organization-prompt + div > div {
   min-width: 0;
 }
 .organization-dialog > footer {

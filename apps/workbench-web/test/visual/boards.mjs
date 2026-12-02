@@ -18,7 +18,7 @@ export const boards = [
       ["顶部导航", ".organization-dialog header"],
       ["组织汇报关系图", '.organization-dialog [data-role="canvas"]'],
       ["所选岗位配置", '.organization-dialog [data-role="node-form"]'],
-      ["岗位提示词 / 多行编辑器", '.organization-dialog textarea[aria-label="岗位提示词"]'],
+      ["岗位提示词 / Markdown 预览", ".organization-dialog .organization-prompt-preview"],
     ],
   },
   {

@@ -1,0 +1,145 @@
+import type { StoredOrganization } from "@t3tools/contracts/workbenchOrganization";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+import { render } from "../../test/render";
+import { ProductApp } from "./ProductApp";
+
+it("edits and saves one role prompt while keeping organization drafts and keyboard focus", async () => {
+  await page.viewport(1440, 1000);
+  window.history.replaceState({}, "", "/workbench#/");
+  const team = { id: "team-a", name: "研究团队", description: "Published description" };
+  const organizationPath = `/api/workbench/teams/${team.id}/organization`;
+  let stored: StoredOrganization = {
+    revision: 3,
+    team,
+    organization: {
+      rootNodeId: "root",
+      nodes: [
+        {
+          id: "root",
+          name: "Research lead",
+          type: "role",
+          responsibility: "Published duty",
+          assignee: null,
+          parentIds: [],
+          reviewRules: [],
+          prompt: "## Published prompt",
+          tools: null,
+          tokenLimit: null,
+          models: [],
+        },
+      ],
+    },
+  };
+  using _transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    switch (String(input)) {
+      case "/api/workbench/teams":
+        return Response.json({ teams: [team] });
+      case "/api/workbench/projects":
+        return Response.json({ projects: [] });
+      case "/api/workbench/summary":
+        return Response.json({ teams: 1, projects: 0, tasks: 0 });
+      case organizationPath:
+        return Response.json(stored);
+      case `${organizationPath}/nodes/root/prompt`: {
+        expect(init?.method).toBe("PUT");
+        const payload = JSON.parse(String(init?.body));
+        if (payload.expectedRevision !== stored.revision) {
+          return Response.json(
+            {
+              error: {
+                code: "prompt_conflict",
+                message: "Prompt conflict",
+                currentRevision: stored.revision,
+                currentPrompt: stored.organization.nodes[0]!.prompt,
+              },
+            },
+            { status: 409 },
+          );
+        }
+        expect(payload).toEqual({
+          requestId: expect.any(String),
+          expectedRevision: stored.revision,
+          prompt:
+            stored.revision === 3 ? "## Updated prompt\n\n**Exact text**" : "Conflicting draft",
+        });
+        stored = {
+          ...stored,
+          revision: stored.revision + 1,
+          organization: {
+            ...stored.organization,
+            nodes: [{ ...stored.organization.nodes[0]!, prompt: payload.prompt }],
+          },
+        };
+        return Response.json(stored);
+      }
+    }
+    throw new Error(`Unexpected request ${init?.method ?? "GET"} ${input}`);
+  });
+  await using screen = await render(
+    <ProductApp
+      mounts={{ loadOrganizationReferences: async () => ({ people: [], agentInstances: [] }) }}
+    />,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "组织架构" }));
+  const organization = screen.getByRole("dialog", { name: "组织架构" });
+  const node = organization.getByRole("button", { name: /Research lead/ });
+  await expect.element(node).toBeVisible();
+  (node.element() as HTMLButtonElement).focus();
+  await userEvent.keyboard("{Enter}");
+  const duty = organization.getByRole("textbox", { name: "职责", exact: true });
+  await userEvent.fill(duty, "Unpublished duty");
+  const openPrompt = organization.getByRole("button", { name: "打开岗位提示词" });
+  await userEvent.click(openPrompt);
+  const prompt = screen.getByRole("dialog", { name: "岗位提示词" });
+  await expect.element(prompt.getByRole("heading", { name: "Published prompt" })).toBeVisible();
+  await userEvent.click(prompt.getByRole("button", { name: "全屏" }));
+  const bounds = prompt.element().getBoundingClientRect();
+  expect(bounds.width).toBe(window.innerWidth);
+  expect(bounds.height).toBe(window.innerHeight);
+  await userEvent.click(prompt.getByRole("button", { name: "编辑", exact: true }));
+  const editor = prompt.getByRole("textbox", { name: "岗位提示词" });
+  await expect.element(editor).toHaveFocus();
+  await expect.element(editor).toHaveValue("## Published prompt");
+  await userEvent.fill(editor, "abandoned edit");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(prompt).not.toBeInTheDocument();
+  await expect.element(openPrompt).toHaveFocus();
+  await userEvent.click(openPrompt);
+  await userEvent.click(prompt.getByRole("button", { name: "编辑", exact: true }));
+  await expect.element(editor).toHaveValue("## Published prompt");
+  await userEvent.fill(editor, "## Updated prompt\n\n**Exact text**");
+  await userEvent.click(prompt.getByRole("button", { name: "保存", exact: true }));
+  await expect.element(prompt.getByRole("heading", { name: "Updated prompt" })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(duty).toHaveValue("Unpublished duty");
+  expect(stored.organization.nodes[0]!.responsibility).toBe("Published duty");
+  await userEvent.click(openPrompt);
+  await expect.element(prompt.getByRole("heading", { name: "Updated prompt" })).toBeVisible();
+  stored = {
+    ...stored,
+    revision: 5,
+    organization: {
+      ...stored.organization,
+      nodes: [{ ...stored.organization.nodes[0]!, prompt: "Remote prompt" }],
+    },
+  };
+  await userEvent.click(prompt.getByRole("button", { name: "编辑", exact: true }));
+  await userEvent.fill(editor, "Conflicting draft");
+  await userEvent.click(prompt.getByRole("button", { name: "保存", exact: true }));
+  const conflict = prompt.getByRole("alert");
+  await expect.element(conflict).toBeVisible();
+  expect(conflict.element().textContent).toContain("岗位提示词已被其他保存修改");
+  await expect.element(editor).toHaveValue("Conflicting draft");
+  await expect.element(prompt.getByText("Remote prompt", { exact: true })).toBeVisible();
+  await userEvent.click(prompt.getByRole("button", { name: "基于最新修订继续编辑" }));
+  await userEvent.click(prompt.getByRole("button", { name: "保存", exact: true }));
+  await expect.element(prompt.getByText("Conflicting draft", { exact: true })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await userEvent.keyboard("{Escape}");
+  await expect
+    .element(organization.getByRole("alertdialog", { name: "未保存的修改" }))
+    .toBeVisible();
+  await userEvent.click(organization.getByRole("button", { name: "继续编辑" }));
+  await expect.element(duty).toHaveValue("Unpublished duty");
+});
