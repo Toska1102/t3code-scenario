@@ -10,6 +10,7 @@ import {
   type SubmitWorkbenchGoal,
   type WorkbenchGoalEvidenceRead,
   type WorkbenchGoalEvidenceReference,
+  type ReadWorkbenchGoalEvidence,
   type WorkbenchGoalMessage,
   type TaskDetailSnapshot,
   type WorkbenchGoalStepActivity,
@@ -76,9 +77,10 @@ export const rootGoalClient = {
     taskId: string,
     reference: WorkbenchGoalEvidenceReference,
     signal: AbortSignal,
+    historical?: ReadWorkbenchGoalEvidence["historical"],
   ) {
     return readResponse<WorkbenchGoalEvidenceRead>(
-      await post(`${taskPath(projectId, taskId)}/evidence/read`, { reference }, signal),
+      await post(`${taskPath(projectId, taskId)}/evidence/read`, { reference, historical }, signal),
     );
   },
   async adjust(projectId: string, taskId: string, input: RequestWorkbenchGoalAdjustment) {

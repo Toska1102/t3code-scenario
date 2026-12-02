@@ -9,7 +9,7 @@ import {
   WorkbenchGoalPlan,
   type WorkbenchGoalEvidenceRead,
   type WorkbenchGoalEvidenceReference,
-  type WorkbenchGoalEvidenceRequest,
+  type ReadWorkbenchGoalEvidence,
   type WorkbenchGoalDetail,
   type TaskDetailSnapshot,
   WorkbenchGoalMaterialIds,
@@ -161,7 +161,7 @@ export class GoalExecution extends Context.Service<
       projectId: string,
       taskId: string,
       actor: string,
-      request: WorkbenchGoalEvidenceRequest,
+      request: ReadWorkbenchGoalEvidence,
       access?: { readonly allowMaterials: boolean },
     ) => Effect.Effect<WorkbenchGoalEvidenceRead, GoalError>;
     readonly retryDelivery: (projectId: string, taskId: string) => Effect.Effect<void, GoalError>;
@@ -597,7 +597,7 @@ const make = Effect.gen(function* () {
             (text) => projectComposerContextForProvider({ text, records: [] }),
           );
         }));
-      const sentPrompt = assembled?.text ?? prompt;
+      const sentPrompt = activity.sentInput ?? assembled?.text ?? prompt;
       const saveReceipt = (startsNewThread: boolean, sent = false) => {
         if (!assembled || !receiptStage) return Effect.void;
         const { budget, sources, omitted, roleMemory } = assembled;
@@ -675,12 +675,18 @@ const make = Effect.gen(function* () {
       if (
         activity !== stored ||
         activity.materialIds === undefined ||
-        (pinModel && !activity.startModel)
+        (pinModel && !activity.startModel) ||
+        (step && activity.sentInput === undefined)
       ) {
         activity = {
           ...activity,
           materialIds,
           ...(pinModel && { startModel: model }),
+          ...(step &&
+            activity.sentInput === undefined && {
+              sentInput: sentPrompt,
+              planVersionId: task.execution?.workflowVersionId,
+            }),
         };
         yield* persist(activity);
       }
@@ -1498,7 +1504,10 @@ const make = Effect.gen(function* () {
             let execution: ReturnType<typeof review.beginStep<GoalState["steps"][number]>>;
             let recovery: ReturnType<typeof recoverGoalEvidenceFromActivity>;
             const current = yield* change(taskId, (state) => {
+              const previous = state.steps.find((step) => step.id === entry.id);
+              const delivery = previous?.status === "succeeded" ? { ...previous } : undefined;
               execution = review.beginStep(state, entry.id, policy.gates);
+              if (execution && delivery) store.saveLeafDelivery(taskId, delivery);
               if (!execution) return;
               const { item } = execution;
               delete item.handoff;
@@ -1700,6 +1709,7 @@ const make = Effect.gen(function* () {
                 store.saveActivity(taskId, `${leafKey}/pre-provider`, {
                   attempt: 1,
                   preProviderFailure: { message: outcome.failure.message, time: failureTime },
+                  planVersionId: current.execution?.workflowVersionId,
                 });
               }
               if (
@@ -1712,6 +1722,7 @@ const make = Effect.gen(function* () {
                 settled.handoff = outcome.success.delivery.handoff;
                 if (outcome.success.delivery.blocks)
                   settled.blocks = outcome.success.delivery.blocks;
+                store.saveLeafDelivery(taskId, settled);
               }
             });
           }),
@@ -2001,7 +2012,7 @@ const make = Effect.gen(function* () {
       projectId,
       taskId,
       actor,
-      { reference, range },
+      { reference, range, historical },
       access,
     ) {
       const task = yield* scopedTask(projectId, taskId);
@@ -2019,17 +2030,25 @@ const make = Effect.gen(function* () {
           message: "File read permission is required to read material evidence.",
         });
       }
-      const result = yield* evidence.read(
-        task,
-        yield* io(() => review.get(taskId)),
-        reference,
-        range,
-      );
-      const current = yield* scopedTask(projectId, taskId);
       const reviewed = yield* io(() => review.get(taskId));
+      if (historical) {
+        const currentAttempt = reviewed?.stepRuns[historical.stepId]?.attempt;
+        if (currentAttempt === undefined || historical.attempt >= currentAttempt)
+          return yield* invalidEvidence();
+        const { selected, source } = yield* io(() => ({
+          selected: store.leafDelivery(task, historical.stepId, historical.attempt),
+          source: store.leafDelivery(task, reference.stepId, reference.attempt),
+        }));
+        const result = yield* evidence.readHistorical(task, reference, selected, source, range);
+        yield* scopedTask(projectId, taskId);
+        return result;
+      }
+      const result = yield* evidence.read(task, reviewed, reference, range);
+      const current = yield* scopedTask(projectId, taskId);
+      const latestReview = yield* io(() => review.get(taskId));
       if (
         outputVersion(current) !== outputVersion(task) ||
-        reviewed?.stepRuns[reference.stepId]?.attempt !== reference.attempt
+        latestReview?.stepRuns[reference.stepId]?.attempt !== reference.attempt
       )
         return yield* invalidEvidence();
       return result;

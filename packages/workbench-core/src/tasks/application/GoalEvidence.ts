@@ -42,15 +42,17 @@ type RegisteredHandoff = Handoff<{
   readonly version?: 2 | undefined;
   readonly recoveredFromAttempt?: number | undefined;
 };
-type Step = {
+type DeliverySource = {
+  readonly output?: string | undefined;
+  readonly blocks?: readonly Block[] | undefined;
+  readonly handoff?: RegisteredHandoff | undefined;
+};
+type Step = DeliverySource & {
   readonly id: string;
   readonly attempt: number;
   readonly status: string;
   readonly dependsOn: readonly string[];
   readonly expectedOutput: string;
-  readonly output?: string | undefined;
-  readonly blocks?: readonly Block[] | undefined;
-  readonly handoff?: RegisteredHandoff | undefined;
 };
 interface EvidenceTask {
   readonly projectId: string;
@@ -62,6 +64,10 @@ interface EvidenceTask {
 }
 
 const excerptLimit = 2_000;
+const excerptEnd = (reference: GoalEvidenceReference) =>
+  reference.blockId === undefined
+    ? reference.end
+    : Math.min(reference.end, reference.start + excerptLimit);
 const current = (step: Step, reviewed: WorkbenchTaskReviewState | undefined) =>
   step.status === "succeeded" &&
   Boolean(step.output) &&
@@ -84,20 +90,17 @@ export function createGoalEvidence<Error>(ports: {
   readonly invalid: (reason?: string, cause?: Error) => Error;
 }) {
   const { digest, invalid, material, sameReference, validReference } = ports;
-  const resolve = Effect.fn("WorkbenchGoals.resolveEvidence")(function* (
+  const excerpt = Effect.fn("WorkbenchGoals.evidenceExcerpt")(function* (
     task: EvidenceTask,
-    reviewed: WorkbenchTaskReviewState | undefined,
     reference: GoalEvidenceReference,
+    step: DeliverySource,
     range: Range = {
       start: reference.start,
-      end:
-        reference.blockId === undefined
-          ? reference.end
-          : Math.min(reference.end, reference.start + excerptLimit),
+      end: excerptEnd(reference),
     },
+    registeredQuote?: string,
   ) {
     const length = range.end - range.start;
-    const step = task.steps.find((item) => item.id === reference.stepId);
     if (
       !validReference(reference) ||
       !Number.isSafeInteger(range.start) ||
@@ -107,10 +110,7 @@ export function createGoalEvidence<Error>(ports: {
       length > excerptLimit ||
       reference.projectId !== task.projectId ||
       reference.taskId !== task.taskId ||
-      !step ||
-      step.attempt !== reference.attempt ||
-      !current(step, reviewed) ||
-      (reference.version === 2 && reference.sourceRevision !== task.revision)
+      step.output === undefined
     )
       return yield* Effect.fail(invalid());
     let source: { text: string; digest: string };
@@ -123,13 +123,15 @@ export function createGoalEvidence<Error>(ports: {
     } else {
       source =
         reference.materialId === undefined
-          ? { text: step.output!, digest: digest(step.output!) }
+          ? { text: step.output, digest: digest(step.output) }
           : yield* material(task, reference.materialId);
     }
     if (
       reference.digest !== source.digest ||
       reference.end > source.text.length ||
-      range.end > source.text.length
+      range.end > source.text.length ||
+      (registeredQuote !== undefined &&
+        source.text.slice(reference.start, excerptEnd(reference)) !== registeredQuote)
     )
       return yield* Effect.fail(invalid());
     return {
@@ -139,6 +141,42 @@ export function createGoalEvidence<Error>(ports: {
       omittedBefore: range.start > 0,
       omittedAfter: range.end < source.text.length,
     };
+  });
+
+  const resolve = Effect.fn("WorkbenchGoals.resolveEvidence")(function* (
+    task: EvidenceTask,
+    reviewed: WorkbenchTaskReviewState | undefined,
+    reference: GoalEvidenceReference,
+    range?: Range,
+  ) {
+    const step = task.steps.find((item) => item.id === reference.stepId);
+    if (
+      !step ||
+      step.attempt !== reference.attempt ||
+      !current(step, reviewed) ||
+      (reference.version === 2 && reference.sourceRevision !== task.revision)
+    )
+      return yield* Effect.fail(invalid());
+    return yield* excerpt(task, reference, step, range);
+  });
+
+  const readHistorical = Effect.fn("WorkbenchGoals.readHistoricalEvidence")(function* (
+    task: EvidenceTask,
+    reference: GoalEvidenceReference,
+    selected: DeliverySource | undefined,
+    source: DeliverySource | undefined,
+    range?: Range,
+  ) {
+    const registered = selected?.handoff?.evidence.find((entry) =>
+      sameReference(entry.reference, reference),
+    );
+    if (
+      !registered ||
+      !source?.handoff?.evidence.some((entry) => sameReference(entry.reference, reference)) ||
+      (range && (range.start < reference.start || range.end > reference.end))
+    )
+      return yield* Effect.fail(invalid());
+    return yield* excerpt(task, reference, source, range, registered.quote);
   });
 
   const read = Effect.fn("WorkbenchGoals.readRegisteredEvidence")(function* (
@@ -302,5 +340,5 @@ export function createGoalEvidence<Error>(ports: {
       }
     }
   });
-  return { read, bind, verify };
+  return { read, readHistorical, bind, verify };
 }

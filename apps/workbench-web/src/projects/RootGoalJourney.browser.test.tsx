@@ -18,10 +18,40 @@ it("submits a project goal once and opens its scoped root conversation and saved
   window.history.replaceState({}, "", "/");
   const writes: { path: string; body: unknown }[] = [];
   const activityReads: string[] = [];
+  const citations = [
+    { stance: "opposes", stepId: "research", blockId: "old-counter", text: "**旧反证**" },
+    { stance: "supports", stepId: "source", blockId: "old-source", text: "**旧来源**" },
+  ].map(({ stance, stepId, blockId, text }) => ({
+    stance,
+    text,
+    reference: {
+      projectId: project.id,
+      taskId: "older-task",
+      stepId,
+      attempt: 1,
+      blockId,
+      start: 0,
+      end: text.length,
+      digest: "0".repeat(64),
+      version: 2,
+      sourceRevision: 1,
+    },
+  }));
   let finished = false;
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const path = String(input);
     if (path.includes("/steps/research/activity?")) activityReads.push(path);
+    if (path.endsWith("/goals/older-task/evidence/read")) {
+      const body = JSON.parse(String(init?.body));
+      const citation = citations.find(
+        ({ reference }) => reference.blockId === body.reference.blockId,
+      )!;
+      expect(body).toEqual({
+        reference: citation.reference,
+        historical: { stepId: "research", attempt: 1 },
+      });
+      return Response.json({ ...citation, range: { start: 0, end: citation.text.length } });
+    }
     if (init?.method === "POST") {
       writes.push({ path, body: JSON.parse(String(init.body)) });
       if (path.endsWith("/messages")) {
@@ -57,6 +87,7 @@ it("submits a project goal once and opens its scoped root conversation and saved
             taskId: "older-task",
             stepId: "review/research",
             attempt,
+            outputAttempts: { research: attempt },
             assignedReviewerId: "reviewer",
             decidedByActorId: "reviewer",
             status: "approved",
@@ -105,8 +136,16 @@ it("submits a project goal once and opens its scoped root conversation and saved
         nextCursor: null,
         attemptDetails: {
           input: "第一次尝试的调研要求",
+          sentInput: "发送的输入\n\n  **保留原文**",
           output: "第一次尝试的报告",
           failureSummary: "第一次尝试的错误摘要",
+          handoff: {
+            question: "调研",
+            conclusions: ["旧结论"],
+            measurements: [],
+            unresolved: [],
+            evidence: citations.map(({ stance, reference }) => ({ stance, reference })),
+          },
         },
       });
     if (
@@ -201,7 +240,11 @@ it("submits a project goal once and opens its scoped root conversation and saved
   await expect
     .element(screen.getByRole("region", { name: "评审 review/research · 尝试 2", exact: true }))
     .toHaveFocus();
-  await userEvent.click(chat.getByRole("link", { name: "查看步骤尝试" }));
+  const oldReview = screen.getByRole("region", {
+    name: "评审 review/research · 尝试 1",
+    exact: true,
+  });
+  await userEvent.click(oldReview.getByRole("link", { name: "查看 research · 第 1 次尝试" }));
   const attempt = screen.getByRole("region", { name: "节点运行详情" });
   await expect.element(attempt).toHaveFocus();
   await expect
@@ -214,6 +257,21 @@ it("submits a project goal once and opens its scoped root conversation and saved
   await expect.element(details.getByText("失败摘要", { exact: true })).toBeVisible();
   await expect.element(details.getByText("第一次尝试的错误摘要", { exact: true })).toBeVisible();
   await expect.element(attempt.getByText("仅第二次尝试的产出")).not.toBeInTheDocument();
+  await userEvent.click(attempt.getByText("已发送的执行输入", { exact: true }));
+  expect(attempt.getByText("发送的输入", { exact: false }).element().textContent).toBe(
+    "发送的输入\n\n  **保留原文**",
+  );
+  const evidence = attempt.getByRole("region", { name: "证据引用" });
+  await userEvent.click(evidence.getByRole("button", { name: /反证.*old-counter/ }));
+  await expect.element(evidence.getByText("旧反证", { exact: true })).toBeVisible();
+  await userEvent.click(evidence.getByRole("button", { name: /支持证据.*old-source/ }));
+  await expect.element(evidence.getByText("旧来源", { exact: true })).toBeVisible();
+  await expect
+    .element(evidence.getByRole("link", { name: "查看来源步骤" }))
+    .toHaveAttribute(
+      "href",
+      "#/projects/project-a/goals/older-task?section=step&step=source&attempt=1",
+    );
   expect(activityReads).toEqual([]);
   await userEvent.click(attempt.getByText("步骤活动", { exact: true }));
   await expect.element(attempt.getByText("第一次尝试的活动", { exact: true })).toBeVisible();

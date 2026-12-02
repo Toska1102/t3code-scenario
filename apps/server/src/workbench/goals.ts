@@ -7,7 +7,7 @@ import {
   RequestWorkbenchGoalAdjustment,
   SendWorkbenchDirectGoalMessage,
   SubmitWorkbenchGoal,
-  WorkbenchGoalEvidenceRequest,
+  ReadWorkbenchGoalEvidence,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -126,7 +126,7 @@ const adjust = Effect.gen(function* () {
 const readEvidence = Effect.gen(function* () {
   const { subject } = yield* WorkbenchActor.WorkbenchActor;
   const { projectId, taskId } = yield* HttpRouter.params;
-  const request = yield* body(WorkbenchGoalEvidenceRequest);
+  const request = yield* body(ReadWorkbenchGoalEvidence);
   const scopes = yield* WorkbenchAdminScopes;
   const goals = yield* WorkbenchGoals;
   return json(

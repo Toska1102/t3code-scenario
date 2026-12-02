@@ -1585,6 +1585,226 @@ it.effect("preserves a manual save made during role memory extraction across res
   ).pipe(Effect.provide(NodeServices.layer)),
 );
 
+it.effect("reads the sent input and registered citations after a goal replan", () => {
+  const originalInput = "Research **original** counts.\n\n  Keep indentation.";
+  const amendedInput = "Research only amended counts.";
+  const paragraph = "## Original reading\n\n- 42 kWh";
+  const report = "**Counterevidence**\n\n  Calibration overdue.";
+  const taskPrompts: Array<{ stage: string; prompt: string }> = [];
+  return withServer(
+    (handler, _calls, awaitIdle, persisted) =>
+      Effect.gen(function* () {
+        const admin = yield* Effect.promise(() => signIn(handler));
+        const taskId = yield* Effect.promise(async () => {
+          const response = await send(handler, "POST", path, admin, {
+            goal: "Compare readings",
+            requestId: "historical-evidence-replan",
+          });
+          expect(response.status).toBe(200);
+          return ((await response.json()) as { taskId: string }).taskId;
+        });
+        yield* awaitIdle(taskId);
+        const taskPath = `${path}/${taskId}`;
+        const initial = persisted().get(taskId);
+        expect(initial.status).toBe("completed");
+        const planVersionId = initial.execution!.workflowVersionId!;
+        const [own, upstream] = initial.steps[1]!.handoff!.evidence.map(
+          ({ reference }) => reference,
+        );
+        expect(upstream).toMatchObject({ stepId: "leaf", attempt: 1, blockId: "reading" });
+        const latestReport = persisted().leafActivity(taskId, "report", 1)!;
+        // Simulate an accepted report from before activity rows carried registered handoffs.
+        delete latestReport.activity.registeredHandoff;
+        yield* sqliteEffect(() =>
+          persisted().saveActivity(taskId, latestReport.key, latestReport.activity),
+        ).pipe(TestClock.withLive);
+        const response = yield* Effect.promise(() =>
+          send(handler, "POST", `${taskPath}/adjustments`, admin, {
+            requestId: "change-reading-plan",
+            action: "replan",
+            stepId: "leaf",
+            nodeId: "leaf",
+            attempt: 1,
+            planVersionId,
+            text: amendedInput,
+          }),
+        );
+        expect(response.status).toBe(202);
+        yield* awaitIdle(taskId);
+        const current = persisted().get(taskId);
+        expect(current.status).toBe("completed");
+        expect(current.steps).toMatchObject([
+          { id: "leaf", input: amendedInput, attempt: 2 },
+          { id: "report", attempt: 2 },
+        ]);
+        yield* Effect.promise(async () => {
+          const history = (stepId: string) =>
+            send(
+              handler,
+              "GET",
+              `${taskPath}/steps/${stepId}/messages?expectedAttempt=2&historicalAttempt=1`,
+              admin,
+            );
+          const [reading, summary] = await Promise.all([history("leaf"), history("report")]);
+          expect(reading.status).toBe(200);
+          expect(summary.status).toBe(200);
+          expect.soft(await reading.json()).toMatchObject({
+            attemptDetails: {
+              input: originalInput,
+              sentInput: taskPrompts.find(({ stage }) => stage === "leaf")!.prompt,
+              planVersionId,
+              output: paragraph,
+            },
+          });
+          expect.soft(await summary.json()).toMatchObject({
+            attemptDetails: {
+              output: report,
+              handoff: {
+                evidence: [
+                  { stance: "opposes", reference: own },
+                  { stance: "supports", reference: upstream },
+                ],
+              },
+            },
+          });
+          const evidencePath = `${taskPath}/evidence/read`;
+          const historical = { stepId: "report", attempt: 1 };
+          const currentReference = current.steps[1]!.handoff!.evidence[1]!.reference;
+          const currentRead = await send(handler, "POST", evidencePath, admin, {
+            reference: currentReference,
+          });
+          expect(currentRead.status).toBe(200);
+          expect(await currentRead.json()).toMatchObject({
+            reference: currentReference,
+            text: "Amended reading",
+          });
+          for (const [reference, text] of [
+            [own, report],
+            [upstream, paragraph],
+          ] as const) {
+            const read = await send(handler, "POST", evidencePath, admin, {
+              reference,
+              historical,
+            });
+            expect.soft(read.status).toBe(200);
+            expect.soft(await read.json()).toMatchObject({ reference, text });
+            expect((await send(handler, "POST", evidencePath, admin, { reference })).status).toBe(
+              422,
+            );
+          }
+          expect(
+            (await send(handler, "POST", evidencePath, undefined, { reference: own, historical }))
+              .status,
+          ).toBe(401);
+          for (const body of [
+            { reference: own, historical: { stepId: "leaf", attempt: 1 } },
+            { reference: own, historical: { stepId: "report", attempt: 2 } },
+            { reference: { ...upstream, attempt: 2 }, historical },
+            { reference: currentReference, historical },
+            { reference: upstream, historical, range: { start: 0, end: upstream!.end + 1 } },
+            { reference: { ...upstream, digest: "0".repeat(64) }, historical },
+            {
+              reference: { ...upstream, sourceRevision: upstream!.sourceRevision! + 1 },
+              historical,
+            },
+          ]) {
+            expect((await send(handler, "POST", evidencePath, admin, body)).status).toBe(422);
+          }
+          const wrongProject = evidencePath.replace("project-1", "other-project");
+          expect(
+            (await send(handler, "POST", wrongProject, admin, { reference: own, historical }))
+              .status,
+          ).toBe(404);
+        });
+        const oldReading = persisted().leafActivity(taskId, "leaf", 1)!;
+        delete oldReading.activity.planVersionId;
+        delete oldReading.activity.sentInput;
+        yield* sqliteEffect(() =>
+          persisted().saveActivity(taskId, oldReading.key, oldReading.activity),
+        ).pipe(TestClock.withLive);
+        yield* Effect.promise(async () => {
+          const legacy = await send(
+            handler,
+            "GET",
+            `${taskPath}/steps/leaf/messages?expectedAttempt=2&historicalAttempt=1`,
+            admin,
+          );
+          expect(legacy.status).toBe(200);
+          const { attemptDetails } = await legacy.json();
+          expect(attemptDetails.input).toBe(originalInput);
+          expect(attemptDetails.sentInput).toBeUndefined();
+        });
+      }),
+    {
+      taskPrompts,
+      adjustmentOutput: () => ({
+        decision: "confirm",
+        message: "Use amended counts.",
+        replacement: { input: amendedInput, expectedOutput: "Amended readings" },
+      }),
+      goalOutput(stage, prompt) {
+        if (stage === "plan")
+          return {
+            message: "Delegate",
+            needsInput: false,
+            steps: [
+              {
+                id: "leaf",
+                nodeId: "leaf",
+                input: originalInput,
+                dependsOn: [],
+                expectedOutput: "Readings",
+                taskType: "research",
+              },
+              {
+                id: "report",
+                nodeId: "leaf",
+                input: "Compare readings",
+                dependsOn: ["leaf"],
+                expectedOutput: "Comparison",
+                taskType: "research",
+              },
+            ],
+          };
+        if (stage !== "leaf" && stage !== "report") return;
+        const upstream = JSON.parse(/^Upstream outputs: (.+)$/m.exec(prompt)![1]!);
+        const ownId = stage === "leaf" ? "reading" : "calibration";
+        return {
+          version: 2,
+          needsInput: false,
+          blocks: [
+            {
+              id: ownId,
+              markdown:
+                stage === "leaf"
+                  ? prompt.includes(amendedInput)
+                    ? "Amended reading"
+                    : paragraph
+                  : report,
+            },
+          ],
+          handoff: {
+            conclusions: ["Check calibration"],
+            measurements: [],
+            unresolved: [],
+            evidence:
+              stage === "leaf"
+                ? [{ kind: "paragraph", stance: "supports", blockId: ownId }]
+                : [
+                    { kind: "paragraph", stance: "opposes", blockId: ownId },
+                    {
+                      kind: "dependency",
+                      stance: "supports",
+                      reference: upstream[0].handoff.evidence[0].reference,
+                    },
+                  ],
+          },
+        };
+      },
+    },
+  );
+});
+
 it.effect("reads a persisted goal's leaf history through authenticated project scope", () =>
   withServer(async (handler, calls) => {
     const admin = await signIn(handler);

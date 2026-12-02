@@ -7,7 +7,7 @@ import * as Scope from "effect/Scope";
 import type {
   WorkbenchGoalDetail,
   WorkbenchGoalEvidenceRead,
-  WorkbenchGoalEvidenceRequest,
+  ReadWorkbenchGoalEvidence,
   WorkbenchPinnedGoalPlan,
   SubmitWorkbenchGoal,
   SendWorkbenchDirectGoalMessage,
@@ -46,7 +46,7 @@ export class WorkbenchGoals extends Context.Service<
       projectId: string,
       taskId: string,
       actor: string,
-      request: WorkbenchGoalEvidenceRequest,
+      request: ReadWorkbenchGoalEvidence,
       access?: { readonly allowMaterials: boolean },
     ) => Effect.Effect<WorkbenchGoalEvidenceRead, GoalError>;
     readonly retryDelivery: (projectId: string, taskId: string) => Effect.Effect<void, GoalError>;

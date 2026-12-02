@@ -11,7 +11,7 @@ import {
 } from "../tasks/workbenchReviewClient";
 import { isGoalHandoff, RootGoalEvidence } from "./RootGoalEvidence";
 import type { RootGoalSnapshot } from "./rootGoalClient";
-import type { TaskDestination } from "./productRoutes";
+import { routeHref, type TaskDestination } from "./productRoutes";
 import { TaskDestinationSection } from "./TaskDestinationSection";
 import { useResource } from "./useResource";
 import { ResourceMessage } from "../product-shell/ProductShell";
@@ -304,6 +304,24 @@ export function RootGoalReview({
                       </>
                     )}
                   </dl>
+                  {snapshot.steps &&
+                    Object.entries(record.outputAttempts ?? {}).map(([stepId, attempt]) => (
+                      <a
+                        key={stepId}
+                        className="product-button"
+                        href={routeHref({
+                          page: "goal-task",
+                          projectId,
+                          taskId: snapshot.taskId,
+                          destination: { section: "step", stepId, attempt },
+                        })}
+                      >
+                        {t("查看 {step} · 第 {attempt} 次尝试", "View {step} · Attempt {attempt}", {
+                          step: stepId,
+                          attempt,
+                        })}
+                      </a>
+                    ))}
                 </TaskDestinationSection>
               </li>
             ))}

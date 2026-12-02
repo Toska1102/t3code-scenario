@@ -90,6 +90,7 @@ export function RootGoalStepDetails({
       );
     return () => controller.abort();
   }, [projectId, taskId, stepId, expectedAttempt, historicalAttempt, historyRevision]);
+  const handoff = historicalAttempt === undefined ? step.handoff : attemptDetails?.handoff;
   return (
     <StepDetails
       title={title}
@@ -121,12 +122,19 @@ export function RootGoalStepDetails({
       }
     >
       <div className="root-goal-section min-w-0 p-6">
-        {historicalAttempt === undefined && isGoalHandoff(step.handoff) && (
+        {historicalAttempt !== undefined && attemptDetails?.sentInput !== undefined && (
+          <details>
+            <summary>{t("已发送的执行输入", "Sent execution input")}</summary>
+            <pre className="whitespace-pre-wrap break-words">{attemptDetails.sentInput}</pre>
+          </details>
+        )}
+        {isGoalHandoff(handoff) && (
           <RootGoalEvidence
             projectId={projectId}
             taskId={taskId}
             stepId={stepId}
-            handoff={step.handoff}
+            handoff={handoff}
+            historicalAttempt={historicalAttempt}
             onSelectStep={onSelectStep}
           />
         )}
