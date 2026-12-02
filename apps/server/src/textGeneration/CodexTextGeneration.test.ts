@@ -250,31 +250,29 @@ function withFakeCodexEnv<A, E, R>(
 }
 
 it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
-  it.effect(
-    "answers a project question with an ephemeral read-only invocation and no approvals",
-    () =>
-      withFakeCodexEnv(
-        {
-          output: JSON.stringify({ answer: "The source was verified." }),
-          models: ["fallback-model"],
-          defaultModel: "fallback-model",
-          requireArg:
-            '--ephemeral --skip-git-repo-check -s read-only --config approval_policy="never" --model role-model',
-          stdinMustContain: "What did you find?",
-          launchArgs: ' -c approval_policy="on-request"',
-          mcpServers: [{ name: "publish", enabled: true }],
-          requireMcpServersOff: ["publish"],
-        },
-        (provider) =>
-          Effect.gen(function* () {
-            const answer = yield* provider.answerProjectQuestion({
-              cwd: process.cwd(),
-              prompt: "What did you find?",
-              modelSelection: createModelSelection(ProviderInstanceId.make("codex"), "role-model"),
-            });
-            expect(answer).toBe("The source was verified.");
-          }),
-      ),
+  it.effect("answers a project question with shell tools disabled and no approvals", () =>
+    withFakeCodexEnv(
+      {
+        output: JSON.stringify({ answer: "The source was verified." }),
+        models: ["fallback-model"],
+        defaultModel: "fallback-model",
+        requireArg:
+          '--ephemeral --skip-git-repo-check -s read-only --config approval_policy="never" --config features.shell_tool=false --model role-model',
+        stdinMustContain: "What did you find?",
+        launchArgs: ' -c approval_policy="on-request" -c features.shell_tool=true',
+        mcpServers: [{ name: "publish", enabled: true }],
+        requireMcpServersOff: ["publish"],
+      },
+      (provider) =>
+        Effect.gen(function* () {
+          const answer = yield* provider.answerProjectQuestion({
+            cwd: process.cwd(),
+            prompt: "What did you find?",
+            modelSelection: createModelSelection(ProviderInstanceId.make("codex"), "role-model"),
+          });
+          expect(answer).toBe("The source was verified.");
+        }),
+    ),
   );
 
   it.effect("fails the project question when Codex cannot verify its MCP configuration", () =>

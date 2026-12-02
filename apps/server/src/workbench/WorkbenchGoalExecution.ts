@@ -297,7 +297,7 @@ const make = Effect.gen(function* () {
   const agents = yield* WorkflowAgents;
   const files = yield* WorkbenchFiles;
   const evidence = makeGoalEvidence(files);
-  const binding = yield* makeRoleBinding;
+  const { resolveWorkflow: binding } = yield* makeRoleBinding;
   const io = <Value>(action: () => Value) =>
     Effect.try({ try: action, catch: storageFailure }).pipe(
       Effect.retry({

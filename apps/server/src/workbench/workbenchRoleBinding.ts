@@ -2,7 +2,7 @@ import { ProviderInstanceId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { isModelDispatchable } from "../../../../packages/workbench-core/src/agents/domain/AgentAvailability.ts";
 import type { OrgNode } from "../../../../packages/workbench-core/src/teams/organization/Organization.ts";
-import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkflowProviderChecks from "../workflows/WorkflowProviderChecks.ts";
 import * as T3AgentDeltaFile from "./t3AgentDeltaFile.ts";
@@ -13,11 +13,11 @@ const invalid = (message: string) =>
   new GoalError({ status: 422, code: "not_executable", message });
 
 export const makeRoleBinding = Effect.gen(function* () {
-  const providers = yield* ProviderRegistry;
+  const providers = yield* ProviderRegistry.ProviderRegistry;
   const settings = yield* ServerSettings.ServerSettingsService;
   const agentDeltas = yield* T3AgentDeltaFile.T3AgentDeltaFile;
   const checks = yield* WorkflowProviderChecks.make;
-  return Effect.fn("WorkbenchRoleBinding.resolve")(function* (node: OrgNode | undefined) {
+  const resolve = Effect.fn("WorkbenchRoleBinding.resolve")(function* (node: OrgNode | undefined) {
     if (
       !node ||
       node.type !== "role" ||
@@ -51,7 +51,13 @@ export const makeRoleBinding = Effect.gen(function* () {
         `Role ${node.name} has an unavailable provider or model. Restore its connection and reply here to retry.`,
       );
     }
-    if (node.tools !== null || node.tokenLimit !== null) {
+    return model;
+  });
+  const resolveWorkflow = Effect.fn("WorkbenchRoleBinding.resolveWorkflow")(function* (
+    node: OrgNode | undefined,
+  ) {
+    const model = yield* resolve(node);
+    if (node && (node.tools !== null || node.tokenLimit !== null)) {
       const issues = yield* checks.checkStep({
         step: node.id,
         instanceId: model.instanceId,
@@ -67,4 +73,5 @@ export const makeRoleBinding = Effect.gen(function* () {
     }
     return model;
   });
+  return { resolve, resolveWorkflow };
 });

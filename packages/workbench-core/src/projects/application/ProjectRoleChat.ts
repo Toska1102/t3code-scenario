@@ -33,7 +33,15 @@ export class RoleChatAnswerFailed extends Schema.TaggedError<RoleChatAnswerFaile
 ) {}
 export class RoleChatStorageFailed extends Schema.TaggedError<RoleChatStorageFailed>()(
   "RoleChatStorageFailed",
-  errorFields,
+  {
+    ...errorFields,
+    operation: Schema.String,
+    projectId: Schema.optional(Schema.String),
+    requestId: Schema.optional(Schema.String),
+    messageId: Schema.optional(Schema.String),
+    taskId: Schema.optional(Schema.String),
+    roleId: Schema.optional(Schema.String),
+  },
 ) {}
 
 export const ProjectRoleChatError = Schema.Union([

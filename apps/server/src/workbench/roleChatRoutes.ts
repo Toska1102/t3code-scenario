@@ -7,7 +7,7 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import type { ProjectRoleChatError } from "../../../../packages/workbench-core/src/projects/application/ProjectRoleChat.ts";
 import { layerAuthenticatedExecutionAdmin, layerAuthenticatedTaskReader } from "./auth.ts";
-import { WorkbenchRoleChat } from "./WorkbenchRoleChat.ts";
+import * as WorkbenchRoleChat from "./WorkbenchRoleChat.ts";
 import { decodeWorkbenchBody } from "./workbenchRequest.ts";
 
 const json = (body: unknown, status = 200) =>
@@ -30,7 +30,7 @@ const roles = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
   const kind = new URL(request.url, "http://localhost").searchParams.get("kind");
   return json(
-    yield* (yield* WorkbenchRoleChat).roles(
+    yield* (yield* WorkbenchRoleChat.WorkbenchRoleChat).roles(
       projectId!,
       kind === "feedback" ? "feedback" : "question",
     ),
@@ -46,12 +46,15 @@ const submit = Effect.gen(function* () {
       { error: { code: "invalid_request", message: "Invalid project chat message." } },
       400,
     );
-  return json(yield* (yield* WorkbenchRoleChat).submit(projectId!, subject, input.success), 202);
+  return json(
+    yield* (yield* WorkbenchRoleChat.WorkbenchRoleChat).submit(projectId!, subject, input.success),
+    202,
+  );
 }).pipe(Effect.catch(respond));
 
 const path = "/api/workbench/projects/:projectId/chat";
 export const layer = Layer.unwrap(
-  Effect.map(WorkbenchRoleChat, (chat) =>
+  Effect.map(WorkbenchRoleChat.WorkbenchRoleChat, (chat) =>
     Layer.mergeAll(
       HttpRouter.addAll([HttpRouter.route("GET", `${path}/roles`, roles)]).pipe(
         Layer.provide(layerAuthenticatedTaskReader),
@@ -59,6 +62,6 @@ export const layer = Layer.unwrap(
       HttpRouter.addAll([HttpRouter.route("POST", path, submit)]).pipe(
         Layer.provide(layerAuthenticatedExecutionAdmin),
       ),
-    ).pipe(HttpRouter.provideRequest(Layer.succeed(WorkbenchRoleChat, chat))),
+    ).pipe(HttpRouter.provideRequest(Layer.succeed(WorkbenchRoleChat.WorkbenchRoleChat, chat))),
   ),
 );

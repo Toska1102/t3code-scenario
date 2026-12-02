@@ -3,7 +3,6 @@ import {
   WORKBENCH_EXECUTOR_NAME,
   GOAL_EXECUTOR_NAME,
   MANUAL_ROOT_CONVERSATION_ORIGIN,
-  ROLE_CHAT_ORIGIN,
 } from "@t3tools/contracts";
 
 export const isManualRootThread = (
@@ -14,7 +13,6 @@ export const isWorkbenchThread = (thread: Pick<OrchestrationV2ThreadShell, "work
   isManualRootThread(thread) ||
   thread?.workflowRun?.workflow === WORKBENCH_EXECUTOR_NAME ||
   thread?.workflowRun?.workflow === GOAL_EXECUTOR_NAME ||
-  thread?.workflowRun?.workflow === ROLE_CHAT_ORIGIN ||
   thread?.workflowRun?.workflow === "workbench-goal";
 
 export const refusalMessage =

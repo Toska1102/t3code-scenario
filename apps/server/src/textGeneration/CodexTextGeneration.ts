@@ -326,7 +326,9 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           "--skip-git-repo-check",
           "-s",
           "read-only",
-          ...(operation === "answerProjectQuestion" ? ["--config", 'approval_policy="never"'] : []),
+          ...(operation === "answerProjectQuestion"
+            ? ["--config", 'approval_policy="never"', "--config", "features.shell_tool=false"]
+            : []),
           "--model",
           model,
           "--config",

@@ -119,6 +119,8 @@ export interface TranscriptionPostProcessingResult {
 }
 
 export interface ProviderTextGeneration {
+  /** The question runner can honor a role's explicit empty tool allowlist. */
+  readonly supportsToolFreeProjectQuestions?: boolean;
   /** Bounded, non-interactive generation for Workbench role chat. */
   readonly answerProjectQuestion?: (input: {
     cwd: string;
