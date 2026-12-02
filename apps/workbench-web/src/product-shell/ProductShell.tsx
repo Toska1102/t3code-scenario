@@ -5,7 +5,7 @@ import { LanguageSelect, useCopy } from "../i18n/LanguageProvider";
 import { routeHref, type ProductRoute } from "../projects/productRoutes";
 import type { Resource } from "../projects/useResource";
 import { DesktopQuitHint } from "./DesktopQuitHint";
-import { DesktopSettings } from "./DesktopSettings";
+import { Preferences } from "./Preferences";
 import "./productShell.css";
 
 const BreadcrumbTarget = createContext<HTMLElement | null>(null);
@@ -57,18 +57,15 @@ export function ProductShell({
             {t("Agent 连接", "Agent connections")}{" "}
             <small>{agentStatus ?? t("未检测", "Unchecked")}</small>
           </button>
-          {bridge ? (
-            <button type="button" className="product-button" onClick={() => setSettingsOpen(true)}>
-              {t("偏好设置", "Preferences")}
-            </button>
-          ) : (
-            <LanguageSelect />
-          )}
+          {!bridge && <LanguageSelect />}
+          <button type="button" className="product-button" onClick={() => setSettingsOpen(true)}>
+            {t("偏好设置", "Preferences")}
+          </button>
         </div>
       </header>
       <BreadcrumbTarget.Provider value={breadcrumbTarget}>{children}</BreadcrumbTarget.Provider>
       {bridge && <DesktopQuitHint />}
-      {settingsOpen && <DesktopSettings onClose={() => setSettingsOpen(false)} />}
+      {settingsOpen && <Preferences onClose={() => setSettingsOpen(false)} />}
     </div>
   );
 }

@@ -12,14 +12,14 @@ const PAD = 56;
 const RIGHT_PAD = 53;
 
 const STATUS_STYLE: Record<StepStatus, string> = {
-  done: "border-emerald-400/70 text-white",
-  running: "border-cyan-300 text-white",
-  failed: "border-red-400/80 text-white",
-  blocked: "border-amber-400/70 text-white",
-  "waiting-input": "border-amber-400/70 text-white",
-  "waiting-review": "border-amber-400/70 text-white",
-  cancelled: "border-[#2A384B] text-[#9AA8BC]",
-  pending: "border-[#2A384B] text-[#9AA8BC]",
+  done: "border-success text-foreground",
+  running: "border-accent text-foreground",
+  failed: "border-destructive text-foreground",
+  blocked: "border-warning text-foreground",
+  "waiting-input": "border-warning text-foreground",
+  "waiting-review": "border-warning text-foreground",
+  cancelled: "border-border text-muted-foreground",
+  pending: "border-border text-muted-foreground",
 };
 
 function StepNodeView({
@@ -42,6 +42,7 @@ function StepNodeView({
   nodeHeight: number;
 }) {
   const t = useCopy();
+  const statusId = useId();
   const statuses: Record<StepStatus, string> = {
     done: t("已完成", "Completed"),
     running: t("进行中", "Running"),
@@ -49,7 +50,7 @@ function StepNodeView({
     blocked: t("等待前置步骤", "Waiting for dependencies"),
     pending: t("待开始", "Pending"),
     "waiting-input": t("等待补充信息", "Waiting for input"),
-    "waiting-review": t("等待评审人决定", "Waiting for a review decision"),
+    "waiting-review": t("待评审", "Awaiting review"),
     cancelled: t("已取消", "Cancelled"),
   };
   const kind =
@@ -66,7 +67,9 @@ function StepNodeView({
       data-step-id={step.id}
       aria-pressed={selected}
       aria-label={t("查看{step}", "View {step}", { step: step.title })}
+      aria-describedby={statusId}
       data-selected={selected ? "true" : "false"}
+      data-status={step.status}
       onClick={() => onSelect(step.id)}
       style={{
         left: `${(x / canvasWidth) * 100}%`,
@@ -75,16 +78,21 @@ function StepNodeView({
         height: nodeHeight,
       }}
       className={cn(
-        "task-step-node absolute rounded-xl border px-6 py-3 text-left transition-colors",
+        "task-step-node absolute rounded-xl border px-6 py-3 text-left",
         STATUS_STYLE[step.status],
       )}
     >
       <span className="block truncate text-sm font-medium">{step.title}</span>
-      <span className="mt-1.5 block truncate text-xs text-[#9AA8BC]">
-        {[kind, step.agentName, statuses[step.status]].filter(Boolean).join(" · ")}
+      <span id={statusId} className="mt-1.5 flex gap-1.5 text-xs text-muted-foreground">
+        <span className="min-w-0 truncate">
+          {[kind, step.agentName].filter(Boolean).join(" · ")}
+        </span>
+        <span className="shrink-0">{statuses[step.status]}</span>
       </span>
       {step.expectedOutput && (
-        <span className="mt-1 block truncate text-xs text-[#9AA8BC]">{step.expectedOutput}</span>
+        <span className="mt-1 block truncate text-xs text-muted-foreground">
+          {step.expectedOutput}
+        </span>
       )}
     </button>
   );
@@ -138,7 +146,7 @@ export function StepGraph({
   return (
     <div
       className={cn(
-        "task-step-graph relative flex-1 overflow-auto bg-[#0c1723]",
+        "task-step-graph relative flex-1 overflow-auto bg-inset",
         compact && "task-step-graph-compact",
       )}
       style={{
@@ -177,7 +185,7 @@ export function StepGraph({
               <path
                 d="M2 2 12 8 2 14"
                 fill="none"
-                stroke="#4caf88"
+                stroke="var(--product-success)"
                 strokeWidth="3"
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -198,7 +206,7 @@ export function StepGraph({
                 key={`${from.step.id}-${to.step.id}`}
                 d={`M ${x1} ${y1} C ${mid} ${y1}, ${mid} ${y2}, ${x2} ${y2}`}
                 fill="none"
-                stroke="#4caf88"
+                stroke="var(--product-success)"
                 strokeWidth={3}
                 strokeLinecap="round"
                 markerEnd={`url(#${arrowId})`}

@@ -2,8 +2,8 @@
   min-height: 100dvh;
   display: grid;
   place-items: center;
-  background: #0a0f1a;
-  color: #f3f4f7;
+  background: var(--product-background);
+  color: var(--product-foreground);
   font-family: Inter, system-ui, sans-serif;
 }
 .workbench-session form {
@@ -12,8 +12,8 @@
   gap: 1.25rem;
   width: min(27rem, 92vw);
   padding: 2rem;
-  background: #121d2e;
-  border: 1px solid #2a384b;
+  background: var(--product-card);
+  border: 1px solid var(--product-border);
   border-radius: 0.75rem;
 }
 .workbench-session h1,
@@ -25,19 +25,19 @@
   gap: 0.5rem;
 }
 .workbench-session input {
-  background: #0a0f1a;
+  background: var(--product-background);
   color: inherit;
-  border: 1px solid #526476;
+  border: 1px solid var(--product-control-border);
   padding: 0.75rem;
   border-radius: 0.4rem;
   font: inherit;
 }
 .workbench-session button {
   justify-self: end;
-  color: #0a0f1a;
+  color: var(--product-on-accent);
   border: 0;
   border-radius: 0.4rem;
-  background: #1addff;
+  background: var(--product-accent);
   padding: 0.625rem 1.25rem;
   cursor: pointer;
   font: inherit;
@@ -61,10 +61,10 @@
 .workbench-language select {
   max-width: 10rem;
   padding: 0.5rem;
-  border: 1px solid #526476;
+  border: 1px solid var(--product-control-border);
   border-radius: 0.4rem;
   color: inherit;
-  background: #0a0f1a;
+  background: var(--product-background);
   font: inherit;
 }
 .workbench-language select.workbench-language-picker {
@@ -72,7 +72,7 @@
   block-size: 45px;
   padding-block: 0;
   padding-inline: 12px;
-  border-color: #2a384b;
+  border-color: var(--product-control-border);
   border-radius: 12.5px;
 }
 @supports (appearance: base-select) {
@@ -95,11 +95,11 @@
     overflow-y: auto;
     margin-block: 4px;
     padding: 4px;
-    background: #101927;
-    color: #f3f4f7;
-    border: 1px solid #2a384b;
+    background: var(--product-surface);
+    color: var(--product-foreground);
+    border: 1px solid var(--product-border);
     border-radius: 12.5px;
-    box-shadow: 0 10px 24px #0006;
+    box-shadow: 0 10px 24px var(--product-shadow);
   }
   .workbench-language-picker option {
     gap: 6px;
@@ -108,11 +108,11 @@
     overflow-wrap: anywhere;
   }
   .workbench-language-picker option:is(:hover, :focus, :checked) {
-    background: #1a2939;
+    background: var(--product-hover);
   }
 }
 .workbench-session [role="alert"] {
-  color: #ffbaad;
+  color: var(--product-error);
 }
 
 .product-project-detail .product-project-title {
@@ -178,8 +178,8 @@
   margin: 0 0 20px;
 }
 .product-project-detail .product-workflow-grid .product-confirmed {
-  color: #1cca5b;
-  border-color: #1cca5b4d;
+  color: var(--product-success);
+  border-color: var(--product-success);
 }
 @media (min-width: 1201px) {
   .product-project-detail .product-workflow-grid .product-title-row {
@@ -204,17 +204,23 @@
   overflow-wrap: anywhere;
 }
 .product-shell .product-task-status[data-status="completed"] {
-  color: #1cca5b;
-  background: #1cca5b1a;
-  border-color: #1cca5b4d;
+  color: var(--product-success);
+  background: var(--product-success-surface);
+  border-color: var(--product-success);
 }
 .product-shell .product-task-status:is([data-status="waiting_review"], [data-review]) {
-  color: #ffcf66;
-  background: #ffcf661a;
-  border-color: #ffcf6666;
+  color: var(--product-warning);
+  background: var(--product-warning-surface);
+  border-color: var(--product-warning);
+}
+.product-shell .product-task-status[data-status="failed"] {
+  color: var(--product-error);
+  background: var(--product-error-surface);
+  border-color: var(--product-error);
 }
 .product-task-status:is(
     [data-status="completed"],
+    [data-status="failed"],
     [data-status="waiting_review"],
     [data-review]
   )::before {

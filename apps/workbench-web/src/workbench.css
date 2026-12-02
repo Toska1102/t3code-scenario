@@ -3,15 +3,81 @@
 @import "tailwindcss/utilities.css" layer(utilities);
 @source "./";
 
-body {
-  margin: 0;
-  background: #0a0f1a;
+:root {
+  color-scheme: dark;
+  accent-color: var(--product-accent);
+  --product-background: #0a0f1a;
+  --product-surface: #101927;
+  --product-card: #121d2e;
+  --product-inset: #0d1725;
+  --product-hover: #16233a;
+  --product-grid: #192536;
+  --product-border: #2a384b;
+  --product-control-border: #64768a;
+  --product-foreground: #f3f4f7;
+  --product-muted: #9aa8bc;
+  --product-accent: #1addff;
+  --product-on-accent: #0a0f1a;
+  --product-success: #53d889;
+  --product-warning: #ffcf66;
+  --product-error: #ff9292;
+  --product-danger: #812e32;
+  --product-danger-hover: #a03d40;
+  --product-on-danger: #fff;
+  --product-backdrop: #04080eb3;
+  --product-shadow: #0006;
+
+  --product-accent-border: color-mix(in srgb, var(--product-accent) 55%, var(--product-border));
+  --product-accent-surface: color-mix(in srgb, var(--product-accent) 12%, var(--product-card));
+  --product-success-surface: color-mix(in srgb, var(--product-success) 12%, var(--product-card));
+  --product-warning-surface: color-mix(in srgb, var(--product-warning) 14%, var(--product-card));
+  --product-error-surface: color-mix(in srgb, var(--product-error) 12%, var(--product-card));
 }
 
-@theme {
-  --color-foreground: #f3f4f7;
-  --color-muted-foreground: #9aa8bc;
-  --color-destructive: #f87171;
-  --color-success: #6ee7b7;
-  --color-warning: #fcd34d;
+:root[data-workbench-theme="light"] {
+  color-scheme: light;
+  --product-background: #f3f6fa;
+  --product-surface: #eaf0f7;
+  --product-card: #fff;
+  --product-inset: #edf2f8;
+  --product-hover: #e0e9f3;
+  --product-grid: #dce5ef;
+  --product-border: #c6d1de;
+  --product-control-border: #738499;
+  --product-foreground: #17253a;
+  --product-muted: #4b5d73;
+  --product-accent: #00687d;
+  --product-on-accent: #fff;
+  --product-success: #14643e;
+  --product-warning: #805400;
+  --product-error: #a72835;
+  --product-danger: #a72835;
+  --product-danger-hover: #891e2b;
+  --product-backdrop: #22324680;
+  --product-shadow: #22324633;
+}
+
+body {
+  margin: 0;
+  background: var(--product-background);
+  color: var(--product-foreground);
+}
+
+:focus-visible {
+  outline: 2px solid var(--product-accent);
+}
+
+@theme inline {
+  --color-foreground: var(--product-foreground);
+  --color-muted-foreground: var(--product-muted);
+  --color-destructive: var(--product-error);
+  --color-success: var(--product-success);
+  --color-warning: var(--product-warning);
+  --color-background: var(--product-background);
+  --color-surface: var(--product-surface);
+  --color-inset: var(--product-inset);
+  --color-hover: var(--product-hover);
+  --color-border: var(--product-border);
+  --color-accent: var(--product-accent);
+  --color-control-border: var(--product-control-border);
 }

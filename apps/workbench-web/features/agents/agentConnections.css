@@ -8,23 +8,22 @@
   border: 0;
   border-radius: 15px;
   box-shadow:
-    0 10px 12px #0000001a,
-    0 4px 2px #0000001a;
-  background: #0a0f1a;
-  color: #f3f4f7;
+    0 10px 12px var(--product-shadow),
+    0 4px 2px var(--product-shadow);
+  background: var(--product-background);
+  color: var(--product-foreground);
   font:
     17.5px/1.5 Inter,
     system-ui,
     sans-serif;
-  color-scheme: dark;
 }
 .agent-connections-dialog::backdrop {
-  background: rgb(3 7 13 / 75%);
+  background: var(--product-backdrop);
 }
 .agent-connections-dialog .agent-connections-frame {
   gap: 0;
   padding: 1px;
-  border: 1px solid #2a384b;
+  border: 1px solid var(--product-border);
 }
 .agent-dialog-title {
   font-size: 20px;
@@ -33,7 +32,7 @@
   font-weight: 600;
 }
 .agent-connections-dialog input::placeholder {
-  color: #9aa8bc;
+  color: var(--product-muted);
   opacity: 1;
 }
 .agent-connections-body {
@@ -62,7 +61,7 @@
   box-sizing: border-box;
 }
 .agent-connections-dialog :focus-visible {
-  outline: 2px solid #1addff;
+  outline: 2px solid var(--product-accent);
   outline-offset: 3px;
 }
 .agent-launch-fields {
@@ -78,7 +77,7 @@
   padding: 0;
   border: 0;
   background: transparent;
-  color: #9aa8bc;
+  color: var(--product-muted);
   cursor: pointer;
 }
 .agent-detail-header {
@@ -143,7 +142,7 @@
 }
 .agent-connections-sidebar .agent-sidebar-hint {
   margin-block-start: auto;
-  color: #9aa8bc;
+  color: var(--product-muted);
   font-size: 15px;
   line-height: 20px;
 }
@@ -160,16 +159,16 @@
   width: 100%;
   min-height: 82.5px;
   padding: 13.75px 16.25px 11.25px;
-  border: 1px solid #2a384b;
+  border: 1px solid var(--product-border);
   border-radius: 15px;
-  background: #121d2e;
+  background: var(--product-card);
   color: inherit;
   text-align: start;
   cursor: pointer;
 }
 .agent-summary-item[aria-current="true"] {
-  border-color: rgb(26 221 255 / 50%);
-  background: rgb(26 221 255 / 10%);
+  border-color: var(--product-accent-border);
+  background: var(--product-accent-surface);
 }
 .agent-summary-heading {
   display: flex;
@@ -192,15 +191,15 @@
   overflow-wrap: anywhere;
 }
 .agent-summary-source {
-  color: #9aa8bc;
+  color: var(--product-muted);
   font-size: 15px;
   line-height: 20px;
   overflow-wrap: anywhere;
 }
 .agent-default-badge {
-  border: 1px solid rgb(26 221 255 / 40%);
+  border: 1px solid var(--product-accent-border);
   border-radius: 5px;
-  color: #1addff;
+  color: var(--product-accent);
   padding-inline: 6.25px;
   font-size: 12.5px;
   line-height: 25px;
@@ -253,7 +252,7 @@
 .agent-connections-dialog .agent-launch-field {
   display: grid;
   gap: 7.5px;
-  color: #9aa8bc;
+  color: var(--product-muted);
   font-size: 15px;
   font-weight: 500;
   line-height: 20px;
@@ -274,7 +273,7 @@
   display: flex;
   align-items: center;
   gap: 7.5px;
-  color: #9aa8bc;
+  color: var(--product-muted);
   font-size: 15px;
   line-height: 20px;
   white-space: nowrap;
@@ -306,7 +305,7 @@
 }
 .agent-model-scroll {
   overflow-x: auto;
-  border: 1px solid #2a384b;
+  border: 1px solid var(--product-border);
   border-radius: 15px;
   padding: 1px;
 }
@@ -320,7 +319,7 @@
   line-height: 25px;
 }
 .agent-model-table th {
-  color: #9aa8bc;
+  color: var(--product-muted);
   font: inherit;
   font-weight: 500;
   height: 60px;
@@ -332,7 +331,7 @@
 }
 .agent-model-table td {
   height: 75px;
-  border-top: 1px solid #2a384b;
+  border-top: 1px solid var(--product-border);
 }
 .agent-connections-dialog .agent-model-favorite {
   display: inline-grid;

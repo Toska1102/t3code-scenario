@@ -9,6 +9,10 @@ afterAll(async () => {
   await commands.stopWorkbenchLanguageServer();
 });
 
+it("switches the Workbench theme in Preferences and restores it on reopening", async () => {
+  await commands.verifyWorkbenchTheme(origin);
+});
+
 it("restores and switches the production workbench language in Chromium", async () => {
   await commands.verifyWorkbenchLanguage(origin);
 });

@@ -5,7 +5,7 @@
     sans-serif;
 }
 .task-sidebar {
-  background: #101a29;
+  background: var(--product-surface);
 }
 .task-sidebar h2,
 .task-sidebar dl,
@@ -30,11 +30,11 @@
   cursor: pointer;
 }
 .task-sidebar [data-task-id]:not(:hover) {
-  background: #121d2e;
+  background: var(--product-card);
 }
-.task-sidebar [data-task-id].border-cyan-300\/70 {
-  background: #1addff1a;
-  border-color: #1addff80;
+.task-sidebar [data-task-id][aria-current="true"] {
+  background: var(--product-accent-surface);
+  border-color: var(--product-accent-border);
 }
 .task-sidebar [data-task-id] > span:first-child > span:first-child {
   white-space: normal;
@@ -74,15 +74,15 @@
 .task-sidebar dl button {
   min-height: 45px;
   padding: 6px 16px;
-  background: #0a0f1a;
-  color: #f3f4f7;
+  background: var(--product-background);
+  color: var(--product-foreground);
   border-radius: 12.5px;
   font-size: 17.5px;
   font-weight: 500;
   line-height: 25px;
 }
 .task-sidebar dl button:enabled:hover {
-  border-color: #526476;
+  border-color: var(--product-control-border);
 }
 .task-sidebar dl button:enabled,
 .task-sidebar section > div > button:enabled,
@@ -103,7 +103,7 @@
   line-height: 20px;
 }
 .task-sidebar section > div > button {
-  color: #1addff;
+  color: var(--product-accent);
 }
 .task-sidebar section > div > button:enabled:hover,
 .task-project-settings:hover {
@@ -111,7 +111,7 @@
 }
 .task-project-settings {
   margin-top: 8px;
-  color: #9aa8bc;
+  color: var(--product-muted);
 }
 .task-main {
   --task-toolbar-height: 65px;
@@ -131,8 +131,8 @@
   align-items: center;
   margin: 0;
   padding-bottom: 0;
-  border-color: #1addff;
-  color: #1addff;
+  border-color: var(--product-accent);
+  color: var(--product-accent);
   font-size: 17.5px;
 }
 .task-toolbar > div > span {
@@ -147,14 +147,14 @@
   min-height: 45px;
   padding: 4px 16px;
   border-radius: 12.5px;
-  background: #0a0f1a;
-  color: #f3f4f7;
+  background: var(--product-background);
+  color: var(--product-foreground);
   font-size: 17.5px;
   font-weight: 500;
   line-height: 25px;
 }
 .task-toolbar > div > :is(a, button:enabled):hover {
-  border-color: #526476;
+  border-color: var(--product-control-border);
 }
 .task-toolbar > div > button:enabled {
   cursor: pointer;
@@ -174,7 +174,7 @@
   margin-inline-start: 0;
 }
 .task-destination-links a {
-  color: #9aa8bc;
+  color: var(--product-muted);
   font-size: 15px;
   line-height: 20px;
 }
@@ -189,9 +189,9 @@
   flex-shrink: 0;
   min-height: 566px;
   padding: 1px;
-  border: 1px solid #2a384b;
+  border: 1px solid var(--product-border);
   border-radius: 15px;
-  background: #0f152466;
+  background: var(--product-inset);
   overflow: hidden;
 }
 .task-step-canvas {
@@ -212,26 +212,22 @@
   line-height: 20px;
 }
 .task-step-graph {
-  background-color: #0d1725;
+  background-color: var(--product-inset);
   background-image:
-    linear-gradient(#192536 1px, transparent 1px),
-    linear-gradient(90deg, #192536 1px, transparent 1px);
+    linear-gradient(var(--product-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--product-grid) 1px, transparent 1px);
   background-position: 32px 32px;
   background-size: 48px 48px;
 }
 .task-step-node {
-  background: #162335;
+  background: var(--product-hover);
   cursor: pointer;
 }
-.task-step-node.border-emerald-400\/70 {
-  border-color: #327458;
-}
 .task-step-node[data-selected="true"] {
-  background: #152e3d;
-  border-color: #35d5eb;
+  background: var(--product-accent-surface);
 }
 .task-step-node:focus-visible {
-  outline: 2px solid #1addff;
+  outline: 2px solid var(--product-accent);
   outline-offset: 4px;
 }
 .task-step-node::before,
@@ -241,7 +237,7 @@
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  background: #70839a;
+  background: var(--product-muted);
   transform: translateY(-50%);
   pointer-events: none;
   content: "";
@@ -252,9 +248,9 @@
 .task-step-node::after {
   inset-inline-end: -5px;
 }
-.task-step-node.border-emerald-400\/70::before,
-.task-step-node.border-emerald-400\/70::after {
-  background: #70ca9b;
+.task-step-node[data-status="done"]::before,
+.task-step-node[data-status="done"]::after {
+  background: var(--product-success);
 }
 .task-step-node > span:first-child {
   font-size: 24px;
@@ -267,7 +263,7 @@
 }
 .task-progress-panel > aside {
   width: 356px;
-  border-left: 1px solid #2a384b;
+  border-left: 1px solid var(--product-border);
   border-top: 0;
   background: transparent;
 }
@@ -288,7 +284,7 @@
 }
 .task-progress-panel > aside h3 {
   margin: 0;
-  color: #9aa8bc;
+  color: var(--product-muted);
   font-weight: 600;
 }
 .task-progress-panel > aside > div:first-child {
@@ -317,7 +313,7 @@
   left: 50%;
   width: 1px;
   height: 27.5px;
-  background: #23272f;
+  background: var(--product-hover);
   content: "";
 }
 .task-progress-panel > aside > ol > li > div > p {
@@ -332,7 +328,7 @@
   overflow-wrap: anywhere;
 }
 .task-progress-panel > aside button[data-activity-id]:hover {
-  color: #1addff;
+  color: var(--product-accent);
   text-decoration: underline;
 }
 .task-run-view {
@@ -402,7 +398,7 @@
   max-width: min(24%, 120px);
   padding-top: 10px;
   text-align: center;
-  color: #9aa8bc;
+  color: var(--product-muted);
   font-size: 15px;
   line-height: 20px;
   overflow-wrap: anywhere;
@@ -410,10 +406,10 @@
 .task-chat-bubble {
   min-width: 0;
   max-width: 80%;
-  border: 1px solid #2a384b;
+  border: 1px solid var(--product-border);
   border-radius: 15px;
   padding: 12.5px 18px;
-  background: #121d2e;
+  background: var(--product-card);
   line-height: 29px;
   overflow-wrap: anywhere;
 }
@@ -422,10 +418,10 @@
 }
 .task-chat-history > li[data-role="user"] .task-chat-bubble {
   border-color: transparent;
-  background: #1addff26;
+  background: var(--product-accent-surface);
 }
 .task-chat-history .task-chat-bubble[data-failed] {
-  border-color: #f87171b3;
+  border-color: var(--product-error);
 }
 .task-chat-composer {
   display: grid;
@@ -449,9 +445,9 @@
   align-items: flex-end;
   gap: 10px;
   padding: 11.25px;
-  border: 1px solid #2a384b;
+  border: 1px solid var(--product-border);
   border-radius: 15px;
-  background: #0a0f1a;
+  background: var(--product-background);
 }
 .task-chat-input .task-chat-text {
   flex: 1;
@@ -465,12 +461,12 @@
   border-radius: 12.5px;
   padding: 10px;
   background: transparent;
-  color: #f3f4f7;
+  color: var(--product-foreground);
   font: inherit;
   line-height: 25px;
 }
 .task-chat-input textarea::placeholder {
-  color: #9aa8bc;
+  color: var(--product-muted);
 }
 .task-chat-input .product-button {
   min-height: 45px;
@@ -483,9 +479,9 @@
   flex: none;
   align-items: center;
   gap: 10px;
-  background: #1addff;
-  color: #0a0f1a;
-  border: 1px solid #1addff;
+  background: var(--product-accent);
+  color: var(--product-on-accent);
+  border: 1px solid var(--product-accent);
   border-radius: 12.5px;
   font: inherit;
   font-weight: 500;
@@ -525,7 +521,7 @@
   .task-progress-panel > aside {
     width: 100%;
     border-left: 0;
-    border-top: 1px solid #2a384b;
+    border-top: 1px solid var(--product-border);
   }
 }
 @media (max-width: 767px) {
@@ -594,7 +590,7 @@
   flex-shrink: 0;
   justify-content: space-between;
   padding: 8px 12px;
-  border-block-end: 1px solid #2a384b;
+  border-block-end: 1px solid var(--product-border);
 }
 .task-side-actions {
   display: flex;
@@ -620,8 +616,8 @@
   flex-shrink: 0;
   width: clamp(260px, 23vw, 350px);
   overflow-y: auto;
-  background: #101a29;
-  border-inline-end: 1px solid #2a384b;
+  background: var(--product-surface);
+  border-inline-end: 1px solid var(--product-border);
 }
 .task-detail-side-layout > [hidden] {
   display: none;
@@ -633,8 +629,8 @@
   display: flex;
   overflow: hidden;
   overflow-wrap: anywhere;
-  border-inline-start: 1px solid #2a384b;
-  background: #101a29;
+  border-inline-start: 1px solid var(--product-border);
+  background: var(--product-surface);
 }
 @media (max-width: 1023px) {
   .task-side-controls > .product-button {
@@ -648,11 +644,11 @@
     inset-inline-end: 0;
     width: min(400px, 90vw);
     z-index: 5;
-    box-shadow: -8px 0 24px #0005;
+    box-shadow: -8px 0 24px var(--product-shadow);
   }
   .task-detail-side-layout > .task-sidebar {
     inset-inline: 0 auto;
-    box-shadow: 8px 0 24px #0005;
+    box-shadow: 8px 0 24px var(--product-shadow);
   }
 }
 
@@ -660,7 +656,7 @@
   position: sticky;
   inset-block-start: 0;
   z-index: 2;
-  background: #0a0f1a;
+  background: var(--product-background);
 }
 .goal-result-bar {
   display: flex;
@@ -669,7 +665,7 @@
   gap: 8px 16px;
   min-height: 52px;
   padding-block: 8px;
-  border-block-end: 1px solid #2a384b;
+  border-block-end: 1px solid var(--product-border);
   font-size: 14px;
 }
 .goal-result-bar h2,
@@ -716,7 +712,7 @@
 .task-step-details {
   margin-block-start: 12px;
   scroll-margin-block-start: 72px;
-  border: 1px solid #2a384b;
+  border: 1px solid var(--product-border);
   border-radius: 10px;
 }
 .task-gate-details {
@@ -738,12 +734,12 @@
   align-items: baseline;
   gap: 4px 10px;
   padding: 12px 16px;
-  border-block-end: 1px solid #2a384b;
+  border-block-end: 1px solid var(--product-border);
 }
 .goal-thread-header span,
 .goal-thread-speaker,
 .goal-thread-status {
-  color: #9aa8bc;
+  color: var(--product-muted);
   font-size: 12px;
 }
 .goal-thread-history {
@@ -763,14 +759,14 @@
   justify-self: start;
   max-width: 94%;
   min-width: 0;
-  border: 1px solid #2a384b;
+  border: 1px solid var(--product-border);
   border-radius: 10px;
-  background: #151f30;
+  background: var(--product-surface);
   padding: 8px 10px;
 }
 .goal-thread-messages > li[data-role="user"] {
   justify-self: end;
-  background: #142938;
+  background: var(--product-accent-surface);
 }
 .goal-thread-speaker {
   margin: 0 0 4px;
@@ -800,7 +796,7 @@
 }
 .task-markdown :where(pre, code) {
   border-radius: 4px;
-  background: #0b1421;
+  background: var(--product-inset);
   font-family: ui-monospace, monospace;
 }
 .task-markdown pre,
@@ -809,13 +805,13 @@
   padding: 4px 6px;
 }
 .task-markdown :where(th, td, blockquote) {
-  border: 1px solid #2a384b;
+  border: 1px solid var(--product-border);
 }
 .task-markdown blockquote {
   padding: 4px 8px;
 }
 .task-markdown a {
-  color: #77d7eb;
+  color: var(--product-accent);
   text-decoration: underline;
 }
 .goal-thread-status {

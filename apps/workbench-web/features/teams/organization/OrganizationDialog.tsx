@@ -65,21 +65,21 @@ export interface OrganizationDialogProps {
 
 // 画板取色
 const COLORS = {
-  page: "rgb(10, 15, 26)",
-  nav: "rgb(16, 25, 39)",
-  card: "rgb(16, 26, 41)",
-  canvas: "rgb(13, 23, 37)",
-  nodeBg: "rgb(22, 35, 53)",
-  nodeSelectedBg: "rgb(21, 46, 61)",
-  border: "rgb(42, 56, 75)",
-  nodeBorder: "rgb(57, 80, 104)",
-  accent: "rgb(26, 221, 255)",
-  connector: "rgb(82, 199, 217)",
-  reportingEdge: "#5598ac",
-  text: "rgb(243, 244, 247)",
-  muted: "rgb(154, 168, 188)",
-  danger: "rgb(239, 67, 67)",
-  link: "rgb(69, 96, 118)",
+  page: "var(--product-background)",
+  nav: "var(--product-surface)",
+  card: "var(--product-card)",
+  canvas: "var(--product-inset)",
+  nodeBg: "var(--product-hover)",
+  nodeSelectedBg: "var(--product-accent-surface)",
+  border: "var(--product-border)",
+  nodeBorder: "var(--product-control-border)",
+  accent: "var(--product-accent)",
+  connector: "var(--product-accent)",
+  reportingEdge: "var(--product-accent)",
+  text: "var(--product-foreground)",
+  muted: "var(--product-muted)",
+  danger: "var(--product-error)",
+  link: "var(--product-control-border)",
 };
 
 const DEFAULT_TOOLS = ["读取文件", "写入文件", "执行命令", "网络检索"];
@@ -499,7 +499,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
     width: "100%",
     boxSizing: "border-box",
     background: COLORS.page,
-    border: `1px solid ${COLORS.border}`,
+    border: "1px solid var(--product-control-border)",
     borderRadius: 12.5,
     color: COLORS.text,
     font: "400 17.5px Inter, system-ui, sans-serif",
@@ -563,7 +563,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
           style={{
             width: 35,
             height: 35,
-            border: "1.5px solid rgba(26, 221, 255, 0.4)",
+            border: "1.5px solid var(--product-accent-border)",
             borderRadius: 12.5,
             display: "grid",
             placeItems: "center",
@@ -1163,7 +1163,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
           style={{
             background: COLORS.accent,
             borderRadius: 12.5,
-            color: "rgb(4, 12, 20)",
+            color: "var(--product-on-accent)",
             height: 50,
             padding: "0 21px",
             fontSize: 17.5,
@@ -1183,7 +1183,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
           style={{
             position: "fixed",
             inset: 0,
-            background: "rgba(4, 10, 18, 0.7)",
+            background: "var(--product-backdrop)",
             display: "grid",
             placeItems: "center",
             zIndex: 60,
@@ -1346,9 +1346,9 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
                 disabled={unresolvedOrphans}
                 style={{
                   opacity: unresolvedOrphans ? 0.6 : 1,
-                  background: COLORS.danger,
+                  background: "var(--product-danger)",
                   borderRadius: 12.5,
-                  color: "#fff",
+                  color: "var(--product-on-danger)",
                   height: 45,
                   padding: "0 17px",
                   fontSize: 17.5,
@@ -1493,7 +1493,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
               style={{
                 background: COLORS.accent,
                 borderRadius: 12.5,
-                color: "rgb(4, 12, 20)",
+                color: "var(--product-on-accent)",
                 height: 45,
                 padding: "0 17px",
                 fontSize: 17.5,
@@ -1531,7 +1531,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
           style={{
             position: "fixed",
             inset: 0,
-            background: "rgba(4, 10, 18, 0.7)",
+            background: "var(--product-backdrop)",
             display: "grid",
             placeItems: "center",
             zIndex: 70,
@@ -1578,9 +1578,9 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
                   onClose();
                 }}
                 style={{
-                  background: COLORS.danger,
+                  background: "var(--product-danger)",
                   borderRadius: 12.5,
-                  color: "#fff",
+                  color: "var(--product-on-danger)",
                   height: 45,
                   padding: "0 17px",
                   fontSize: 17.5,

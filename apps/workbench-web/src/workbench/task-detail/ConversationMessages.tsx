@@ -30,15 +30,17 @@ export function ConversationMessages({
             )}
             {message.materials}
             {message.textTruncated && (
-              <p className="mt-1 text-xs text-[#9AA8BC]">{t("记录已截断", "Record truncated")}</p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {t("记录已截断", "Record truncated")}
+              </p>
             )}
             {onRetry && message.status === "failed" && (
               <div className="mt-1 flex items-center gap-2">
-                <span className="text-xs text-red-300">{t("发送失败", "Send failed")}</span>
+                <span className="text-xs text-destructive">{t("发送失败", "Send failed")}</span>
                 <button
                   type="button"
                   onClick={() => onRetry(message)}
-                  className="rounded-md border border-[#2A384B] px-2 py-0.5 text-xs text-[#F3F4F7] hover:bg-[#16233A]"
+                  className="rounded-md border border-border px-2 py-0.5 text-xs text-foreground hover:bg-hover"
                 >
                   {t("重试", "Retry")}
                 </button>

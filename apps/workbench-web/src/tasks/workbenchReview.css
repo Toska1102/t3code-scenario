@@ -1,8 +1,6 @@
-/* Ticket 07 review surfaces. Static classes only; dark palette follows 04-01. */
-
 .task-review {
-  background: #0d131f;
-  color: #dbe4f5;
+  background: var(--product-inset);
+  color: var(--product-foreground);
   font-family: system-ui, sans-serif;
   padding: 24px;
   display: flex;
@@ -22,7 +20,7 @@
 }
 
 .task-review-progress {
-  color: #3fb96f;
+  color: var(--product-success);
   font-size: 13px;
 }
 
@@ -45,8 +43,8 @@
 }
 
 .review-diagram {
-  background: #101827;
-  border: 1px solid #1f2b40;
+  background: var(--product-surface);
+  border: 1px solid var(--product-border);
   border-radius: 12px;
   overflow: auto;
 }
@@ -59,30 +57,30 @@
 
 .review-diagram-edge {
   fill: none;
-  stroke: #3fb96f;
+  stroke: var(--product-success);
   stroke-width: 1.5;
   opacity: 0.7;
 }
 
 .review-diagram-node rect {
-  fill: #16233a;
+  fill: var(--product-hover);
   stroke-width: 1.5;
 }
 
 .review-diagram-step-title {
-  fill: #eaf0fb;
+  fill: var(--product-foreground);
   font-size: 13px;
 }
 
 .review-diagram-step-meta {
-  fill: #8fa3c2;
+  fill: var(--product-muted);
   font-size: 11px;
 }
 
 .review-decision,
 .review-queue {
-  background: #101827;
-  border: 1px solid #1f2b40;
+  background: var(--product-surface);
+  border: 1px solid var(--product-border);
   border-radius: 12px;
   padding: 16px;
 }
@@ -97,19 +95,19 @@
 }
 
 .review-attempt {
-  color: #8fa3c2;
+  color: var(--product-muted);
   font-weight: 400;
 }
 
 .review-deputy {
-  color: #e2b93b;
+  color: var(--product-warning);
   font-size: 12px;
   font-weight: 400;
 }
 
 .review-count {
-  background: #e2b93b;
-  color: #101827;
+  background: var(--product-warning-surface);
+  color: var(--product-warning);
   border-radius: 999px;
   font-size: 11px;
   padding: 1px 8px;
@@ -129,9 +127,9 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  background: #16233a;
-  color: #dbe4f5;
-  border: 1px solid #1f2b40;
+  background: var(--product-hover);
+  color: var(--product-foreground);
+  border: 1px solid var(--product-border);
   border-radius: 8px;
   padding: 8px 10px;
   cursor: pointer;
@@ -139,16 +137,16 @@
 }
 
 .review-queue button:focus-visible {
-  outline: 2px solid #4cc3dd;
+  outline: 2px solid var(--product-accent);
 }
 
 .review-queue-status {
-  color: #e2b93b;
+  color: var(--product-warning);
   font-size: 12px;
 }
 
 .review-queue-attempt {
-  color: #8fa3c2;
+  color: var(--product-muted);
   font-size: 12px;
 }
 
@@ -161,14 +159,14 @@
 
 .review-fields label {
   font-size: 12px;
-  color: #8fa3c2;
+  color: var(--product-muted);
 }
 
 .review-fields textarea,
 .review-fields select {
-  background: #16233a;
-  color: #dbe4f5;
-  border: 1px solid #1f2b40;
+  background: var(--product-hover);
+  color: var(--product-foreground);
+  border: 1px solid var(--product-control-border);
   border-radius: 8px;
   padding: 8px;
   font: inherit;
@@ -176,7 +174,7 @@
 
 .review-fields textarea:focus-visible,
 .review-fields select:focus-visible {
-  outline: 2px solid #4cc3dd;
+  outline: 2px solid var(--product-accent);
 }
 
 .review-actions {
@@ -187,14 +185,14 @@
 
 .review-actions button {
   border-radius: 8px;
-  border: 1px solid #1f2b40;
+  border: 1px solid var(--product-border);
   padding: 6px 16px;
   font: inherit;
   cursor: pointer;
 }
 
 .review-actions button:focus-visible {
-  outline: 2px solid #4cc3dd;
+  outline: 2px solid var(--product-accent);
 }
 
 .review-actions button:disabled {
@@ -203,35 +201,35 @@
 }
 
 .review-approve {
-  background: #1d5c3a;
-  color: #d6f5e2;
+  background: var(--product-success-surface);
+  color: var(--product-success);
 }
 
 .review-return {
-  background: #5c3520;
-  color: #f5ddcf;
+  background: var(--product-warning-surface);
+  color: var(--product-warning);
 }
 
 .review-impact {
   font-size: 12px;
-  color: #8fa3c2;
+  color: var(--product-muted);
   margin: 4px 0 0;
 }
 
 .review-note {
   font-size: 12px;
-  color: #5b6b84;
+  color: var(--product-muted);
   margin: 8px 0 0;
 }
 
 .review-error {
-  color: #e06c5f;
+  color: var(--product-error);
   font-size: 13px;
   margin: 8px 0 0;
 }
 
 .review-empty {
-  color: #5b6b84;
+  color: var(--product-muted);
   font-size: 13px;
 }
 
@@ -243,7 +241,7 @@
 }
 
 .review-record dt {
-  color: #8fa3c2;
+  color: var(--product-muted);
   font-size: 12px;
 }
 
@@ -253,7 +251,7 @@
 }
 
 .task-review-legend {
-  color: #5b6b84;
+  color: var(--product-muted);
   font-size: 12px;
   margin: 0;
 }

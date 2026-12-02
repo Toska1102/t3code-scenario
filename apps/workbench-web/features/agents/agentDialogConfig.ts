@@ -4,17 +4,17 @@ import type {
 } from "../../../../packages/workbench-core/src/agents/domain/AgentAvailability.ts";
 
 export const AGENT_DIALOG_PALETTE = {
-  pageBackground: "#0a0f1a",
-  surface: "#101927",
-  card: "#121d2e",
-  field: "#0a0f1a",
-  border: "#2a384b",
-  text: "#f3f4f7",
-  muted: "#9aa8bc",
-  accent: "#1addff",
-  green: "#1cca5b",
-  amber: "#ffcf66",
-  red: "#e25b5b",
+  pageBackground: "var(--product-background)",
+  surface: "var(--product-surface)",
+  card: "var(--product-card)",
+  field: "var(--product-background)",
+  border: "var(--product-border)",
+  text: "var(--product-foreground)",
+  muted: "var(--product-muted)",
+  accent: "var(--product-accent)",
+  green: "var(--product-success)",
+  amber: "var(--product-warning)",
+  red: "var(--product-error)",
 } as const;
 
 /** Provider-specific launch defaults, shown when the field is empty. */

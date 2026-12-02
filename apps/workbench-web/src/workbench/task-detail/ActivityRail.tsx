@@ -35,16 +35,16 @@ export function ActivityRail({
   const reason = agentTrailReason(agentTrail, t);
 
   return (
-    <aside className="flex w-full shrink-0 flex-col border-t border-[#2A384B] bg-[#0D1524] xl:w-[300px] xl:border-t-0 xl:border-l">
+    <aside className="flex w-full shrink-0 flex-col border-t border-border bg-inset xl:w-[300px] xl:border-t-0 xl:border-l">
       <div className="flex items-center justify-between px-5 pt-5">
-        <h3 className="text-sm font-medium text-[#F3F4F7]">
+        <h3 className="text-sm font-medium text-foreground">
           {focusedStepId !== null ? t("已聚焦步骤活动", "Focused step activity") : feedTitle}
         </h3>
         {focusedStepId !== null ? (
           <button
             type="button"
             onClick={onClearStepFocus}
-            className="rounded-md border border-[#2A384B] px-3 py-1 text-xs text-[#F3F4F7] hover:bg-[#16233A]"
+            className="rounded-md border border-border px-3 py-1 text-xs text-foreground hover:bg-hover"
           >
             {t("查看全部活动", "View all activity")}
           </button>
@@ -62,13 +62,13 @@ export function ActivityRail({
         </section>
       )}
       {reason !== undefined ? (
-        <div className="mx-5 mt-3 rounded-lg border border-amber-400/50 bg-amber-400/10 p-3 text-sm text-amber-200">
+        <div className="mx-5 mt-3 rounded-lg border border-warning bg-[var(--product-warning-surface)] p-3 text-sm text-warning">
           <p>{reason}</p>
           <button
             type="button"
             onClick={onRetryAgentTrail}
             disabled={retrying}
-            className="mt-2 rounded-md border border-[#2A384B] px-3 py-1 text-xs text-[#F3F4F7] hover:bg-[#16233A]"
+            className="mt-2 rounded-md border border-border px-3 py-1 text-xs text-foreground hover:bg-hover"
           >
             {retrying
               ? t("正在重试 AgentTrail…", "Retrying AgentTrail…")
@@ -77,11 +77,11 @@ export function ActivityRail({
         </div>
       ) : null}
       <div role="status" aria-live="polite">
-        {retryFeedback && <p className="mx-5 mt-2 text-sm text-[#C4D2DF]">{retryFeedback}</p>}
+        {retryFeedback && <p className="mx-5 mt-2 text-sm text-foreground">{retryFeedback}</p>}
       </div>
       <ol className="m-0 mt-2 shrink-0 list-none px-5 pb-5">
         {activities.length === 0 ? (
-          <li className="pt-2 text-xs text-[#9AA8BC]">
+          <li className="pt-2 text-xs text-muted-foreground">
             {t("该步骤暂无活动", "No activity for this step yet")}
           </li>
         ) : null}
@@ -92,7 +92,7 @@ export function ActivityRail({
               <span
                 className={cn(
                   "task-activity-dot h-2.5 w-2.5 shrink-0 rounded-full",
-                  activity.kind === "conversation" ? "bg-cyan-300" : "bg-[#23272F]",
+                  activity.kind === "conversation" ? "bg-accent" : "bg-hover",
                 )}
               />
               <div className="min-w-0 flex-1">
@@ -102,17 +102,17 @@ export function ActivityRail({
                     data-activity-id={activity.id}
                     data-step-id={activity.stepId}
                     onClick={() => onJumpToStep(activity.stepId as string)}
-                    className="text-left text-sm font-medium text-[#F3F4F7] hover:text-cyan-300"
+                    className="text-left text-sm font-medium text-foreground hover:text-accent"
                   >
                     {activity.title}
                   </button>
                 ) : (
                   <span
                     data-activity-id={activity.id}
-                    className="cursor-default text-left text-sm font-medium text-[#F3F4F7]"
+                    className="cursor-default text-left text-sm font-medium text-foreground"
                   >
                     {activity.title}
-                    <span className="ml-2 text-xs text-[#9AA8BC]">
+                    <span className="ml-2 text-xs text-muted-foreground">
                       {t("活动未关联步骤", "Activity is not linked to a step")}
                     </span>
                     {agentTrail?.available && (
@@ -167,7 +167,7 @@ function agentTrailReason(agentTrail: AgentTrailStatus | undefined, t: ReturnTyp
 function LinkedAgentTrail() {
   const t = useCopy();
   return (
-    <p className="mt-2 text-xs text-[#C4D2DF]">
+    <p className="mt-2 text-xs text-foreground">
       {t("AgentTrail 已关联此尝试。", "AgentTrail is linked to this attempt.")}
     </p>
   );
@@ -177,7 +177,7 @@ function ActivityMetadata({ activity }: { activity: ActivityItem }) {
   const t = useCopy();
   const source = activity.kind === "agenttrail" ? "AgentTrail" : "T3";
   return (
-    <p className="mt-0.5 text-xs text-[#9AA8BC]">
+    <p className="mt-0.5 text-xs text-muted-foreground">
       {source} · {activity.time}
       {activity.actor !== source && ` · ${activity.actor}`}
       {activity.attempt !== undefined &&
@@ -203,7 +203,7 @@ export function AttemptExecution({
     unknown,
   };
   return (
-    <div className="mt-2 space-y-1 text-xs text-[#C4D2DF]">
+    <div className="mt-2 space-y-1 text-xs text-foreground">
       <p className="font-medium">{t("T3 执行记录", "T3 execution evidence")}</p>
       <dl className="space-y-1">
         <div className="flex justify-between gap-3">
@@ -238,14 +238,14 @@ function AttemptHistory({
   const t = useCopy();
   if (attempt === 1) return null;
   return (
-    <section className="mx-5 mb-5 space-y-2 border-t border-[#2A384B] pt-3 text-sm">
+    <section className="mx-5 mb-5 space-y-2 border-t border-border pt-3 text-sm">
       <h4 className="font-medium">{t("尝试历史", "Attempt history")}</h4>
       {history.length === 0 ? (
-        <p className="text-xs text-[#9AA8BC]">
+        <p className="text-xs text-muted-foreground">
           {t("历史尝试的证据不可用。", "Attempt history is unavailable.")}
         </p>
       ) : attempt !== undefined && history.length < attempt - 1 ? (
-        <p className="text-xs text-[#9AA8BC]">
+        <p className="text-xs text-muted-foreground">
           {t("部分历史尝试的证据不可用。", "Evidence is unavailable for some earlier attempts.")}
         </p>
       ) : null}
@@ -258,7 +258,7 @@ function AttemptHistory({
           {evidence.agentTrail?.available ? (
             <LinkedAgentTrail />
           ) : (
-            <p className="mt-2 text-xs text-[#9AA8BC]">
+            <p className="mt-2 text-xs text-muted-foreground">
               {agentTrailReason(evidence.agentTrail, t)}
             </p>
           )}

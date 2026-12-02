@@ -120,6 +120,54 @@ describe("TaskDetailPage (04.01)", () => {
     expect(options).toEqual(["项目助手", "只读观察"]);
   });
 
+  it("keeps failure and review colors when their steps are selected", async () => {
+    await using setupResult = await setup((ports) => {
+      const snapshot = ports.snapshots.get("t24")!;
+      ports.snapshots.set("t24", {
+        ...snapshot,
+        graph: {
+          ...snapshot.graph,
+          steps: snapshot.graph.steps.map((step) => {
+            if (step.id === "step-review-24") return { ...step, status: "failed" };
+            if (step.id === "step-recheck-24") return { ...step, status: "waiting-review" };
+            return step;
+          }),
+        },
+      });
+    }, true);
+    const { screen } = setupResult;
+    const user = userEvent.setup();
+    await user.click(screen.getByTitle("t24", { exact: true }).first());
+    const failed = screen.getByRole("button", { name: "查看初审简历", exact: true });
+    const review = screen.getByRole("button", { name: "查看复核审核建议", exact: true });
+    await expect.element(failed).toBeInTheDocument();
+    await expect.element(review).toBeInTheDocument();
+    expect(failed.element().textContent).toContain("失败");
+    expect(review.element().textContent).toContain("待评审");
+    const root = document.documentElement;
+    using _theme = { [Symbol.dispose]: () => delete root.dataset.workbenchTheme };
+    for (const [theme, width] of [
+      ["dark", 1440],
+      ["light", 320],
+    ] as const) {
+      root.dataset.workbenchTheme = theme;
+      await browserPage.viewport(width, 900);
+      const failureColor = getComputedStyle(failed.element()).borderTopColor;
+      const reviewColor = getComputedStyle(review.element()).borderTopColor;
+      expect(failureColor).not.toEqual(reviewColor);
+      await user.click(failed);
+      await expect.element(failed).toHaveAttribute("aria-pressed", "true");
+      await expect
+        .poll(() => getComputedStyle(failed.element()).borderTopColor)
+        .toEqual(failureColor);
+      await user.click(review);
+      await expect.element(review).toHaveAttribute("aria-pressed", "true");
+      await expect
+        .poll(() => getComputedStyle(review.element()).borderTopColor)
+        .toEqual(reviewColor);
+    }
+  });
+
   it("preserves per-conversation drafts across conversation and task switches", async () => {
     const demo = buildDemoProject();
     const ports = createDemoPorts(demo);

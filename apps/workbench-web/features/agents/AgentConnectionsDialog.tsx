@@ -436,7 +436,7 @@ function AgentSummaryList({
       style={{
         width: 360,
         flexShrink: 0,
-        background: "#101a29",
+        background: P.surface,
         borderRight: `1px solid ${P.border}`,
         padding: 20,
         display: "flex",
@@ -513,8 +513,8 @@ function StatusBadge({ instance }: { instance: AgentInstanceView }) {
       className="agent-status-badge"
       style={{
         color,
-        background: `${color}1a`,
-        borderColor: `${color}${color === P.amber ? "66" : "4d"}`,
+        background: `color-mix(in srgb, ${color} 12%, ${P.card})`,
+        borderColor: color,
       }}
     >
       <span aria-hidden />
@@ -1094,7 +1094,7 @@ function Switch({
         height: 30,
         borderRadius: 999,
         border: "none",
-        background: checked ? P.accent : "#23272f",
+        background: checked ? P.accent : "var(--product-control-border)",
         position: "relative",
         cursor: "pointer",
         padding: 0,
@@ -1110,7 +1110,7 @@ function Switch({
           height: 25,
           borderRadius: "50%",
           background: P.pageBackground,
-          boxShadow: "0 10px 12px #0000001a, 0 4px 2px #0000001a",
+          boxShadow: "0 2px 4px var(--product-shadow)",
           transition: "left 120ms ease",
         }}
       />
@@ -1144,7 +1144,7 @@ const cardTitleStyle: CSSProperties = {
 const hintStyle: CSSProperties = { margin: 0, fontSize: 15, lineHeight: "20px", color: P.muted };
 const inputStyle: CSSProperties = {
   background: P.field,
-  border: `1px solid ${P.border}`,
+  border: "1px solid var(--product-control-border)",
   borderRadius: 12.5,
   color: P.text,
   padding: "10px 15px",
@@ -1168,7 +1168,7 @@ const ghostButtonStyle: CSSProperties = {
 const primaryButtonStyle: CSSProperties = {
   ...ghostButtonStyle,
   background: P.accent,
-  color: P.surface,
+  color: "var(--product-on-accent)",
   borderColor: P.accent,
   fontWeight: 600,
 };

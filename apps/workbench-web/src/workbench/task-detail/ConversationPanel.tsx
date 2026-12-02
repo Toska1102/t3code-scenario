@@ -50,7 +50,7 @@ export function ConversationPanel({
     <section className="task-conversations flex min-h-0 flex-1 flex-col">
       <div className="task-conversations-header">
         <div className="flex min-w-0 items-center gap-3">
-          <h3 className="text-sm font-medium text-[#F3F4F7]">{t("会话", "Conversations")}</h3>
+          <h3 className="text-sm font-medium text-foreground">{t("会话", "Conversations")}</h3>
           <select
             aria-label={t("切换会话", "Switch conversation")}
             value={activeScopeKey}
@@ -60,7 +60,7 @@ export function ConversationPanel({
               );
               if (next) onScopeChange(next.scope);
             }}
-            className="rounded-md border border-[#2A384B] bg-[#101A29] px-3 py-1.5 text-sm text-[#F3F4F7]"
+            className="rounded-md border border-border bg-surface px-3 py-1.5 text-sm text-foreground"
           >
             {conversations.map((conversation) => (
               <option
@@ -79,7 +79,7 @@ export function ConversationPanel({
             ))}
           </select>
         </div>
-        <p className="task-conversations-hint text-[#9AA8BC]">
+        <p className="task-conversations-hint text-muted-foreground">
           {t(
             "切换任务时，进度、活动、评审与会话一起切换",
             "Progress, activity, reviews and conversations switch together with the task.",
@@ -117,7 +117,7 @@ export function ConversationPanel({
               />
             </form>
           ) : (
-            <p className="py-4 text-sm text-[#9AA8BC]">
+            <p className="py-4 text-sm text-muted-foreground">
               {conversations.some((conversation) => isRootConversation(conversation.scope))
                 ? t(
                     "只读记录。如需补充信息，请切换到根节点会话。",

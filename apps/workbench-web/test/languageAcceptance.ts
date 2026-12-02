@@ -1,12 +1,19 @@
 import { createServer, type ViteDevServer } from "vite-plus";
 import type { BrowserCommandContext } from "vite-plus/test/node";
 import * as NodeAssert from "node:assert/strict";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Playwright needs a temporary browser profile on disk.
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Playwright accepts the profile directory as a native path.
+import * as NodePath from "node:path";
+import type { Route } from "playwright";
 
 declare module "vite-plus/test/browser" {
   interface BrowserCommands {
     startWorkbenchLanguageServer(): Promise<string>;
     stopWorkbenchLanguageServer(): Promise<void>;
     verifyWorkbenchLanguage(origin: string): Promise<void>;
+    verifyWorkbenchTheme(origin: string): Promise<void>;
   }
 }
 
@@ -25,6 +32,96 @@ export const languageCommands = {
   async stopWorkbenchLanguageServer() {
     await server?.close();
     server = undefined;
+  },
+  async verifyWorkbenchTheme(context: BrowserCommandContext, origin: string) {
+    const browserType = context.context.browser()!.browserType();
+    const profilePath = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "workbench-theme-"));
+    await using _profile = {
+      [Symbol.asyncDispose]: () => NodeFSP.rm(profilePath, { recursive: true, force: true }),
+    };
+    async function serveFixture(route: Route) {
+      switch (new URL(route.request().url()).pathname) {
+        case "/api/auth/session":
+          return route.fulfill({ json: { authenticated: true } });
+        case "/api/workbench/teams":
+          return route.fulfill({ json: { teams: [{ id: "one", name: "Research" }] } });
+        case "/api/workbench/projects":
+          return route.fulfill({ json: { projects: [] } });
+        case "/api/workbench/agents":
+          return route.fulfill({ json: { totalCount: 0, availableCount: 0 } });
+        case "/api/workbench/summary":
+          return route.fulfill({ json: { teams: 1, projects: 0, tasks: 0 } });
+        default:
+          return route.fulfill({ status: 404, json: {} });
+      }
+    }
+    const url = new URL("/index.html", origin).href;
+    let darkBackground: string;
+    {
+      const profile = await browserType.launchPersistentContext(profilePath, { locale: "en-US" });
+      await using _cleanup = { [Symbol.asyncDispose]: () => profile.close() };
+      await profile.route("**/api/**", serveFixture);
+      const page = profile.pages()[0]!;
+      await page.goto(url);
+      await page.getByRole("heading", { name: "Team overview" }).waitFor();
+      darkBackground = await page
+        .locator(".product-shell")
+        .evaluate((shell) => getComputedStyle(shell).backgroundColor);
+      const preferences = page.getByRole("button", { name: "Preferences" });
+      NodeAssert.ok(await preferences.isVisible(), "Preferences is available in the browser");
+      await preferences.click();
+      const dialog = page.getByRole("dialog", { name: "Preferences" });
+      const theme = dialog.getByRole("combobox", { name: "Theme" });
+      NodeAssert.equal(await theme.inputValue(), "dark");
+      await theme.selectOption("light");
+      NodeAssert.equal(
+        await dialog.evaluate((element) => getComputedStyle(element).colorScheme),
+        "light",
+      );
+      NodeAssert.notEqual(
+        await page
+          .locator(".product-shell")
+          .evaluate((shell) => getComputedStyle(shell).backgroundColor),
+        darkBackground,
+      );
+    }
+
+    const profile = await browserType.launchPersistentContext(profilePath, { locale: "en-US" });
+    await using _cleanup = { [Symbol.asyncDispose]: () => profile.close() };
+    await profile.route("**/api/**", serveFixture);
+    const reopened = profile.pages()[0]!;
+    await reopened.goto(url);
+    await reopened.getByRole("heading", { name: "Team overview" }).waitFor();
+    NodeAssert.equal(
+      await reopened.locator("html").evaluate((root) => getComputedStyle(root).colorScheme),
+      "light",
+    );
+    for (const width of [1440, 768, 390, 320]) {
+      await reopened.setViewportSize({ width, height: 900 });
+      await reopened.getByRole("button", { name: "Preferences" }).click();
+      const settings = reopened.getByRole("dialog", { name: "Preferences" });
+      const picker = settings.getByRole("combobox", { name: "Theme" });
+      NodeAssert.equal(await picker.inputValue(), "light");
+      NodeAssert.equal(
+        await picker.evaluate((control) => getComputedStyle(control).colorScheme),
+        "light",
+      );
+      NodeAssert.ok(
+        await reopened.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      );
+      await reopened.keyboard.press("Escape");
+      await settings.waitFor({ state: "hidden" });
+    }
+    await reopened.getByRole("button", { name: "Preferences" }).click();
+    await reopened.getByRole("combobox", { name: "Theme" }).selectOption("dark");
+    await reopened.reload();
+    await reopened.getByRole("heading", { name: "Team overview" }).waitFor();
+    NodeAssert.equal(
+      await reopened
+        .locator(".product-shell")
+        .evaluate((shell) => getComputedStyle(shell).backgroundColor),
+      darkBackground,
+    );
   },
   async verifyWorkbenchLanguage(context: BrowserCommandContext, origin: string) {
     const browser = context.context.browser()!;
