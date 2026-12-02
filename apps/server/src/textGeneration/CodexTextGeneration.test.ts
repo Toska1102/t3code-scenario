@@ -270,7 +270,7 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
             prompt: "What did you find?",
             modelSelection: createModelSelection(ProviderInstanceId.make("codex"), "role-model"),
           });
-          expect(answer).toBe("The source was verified.");
+          expect(answer).toEqual({ answer: "The source was verified." });
         }),
     ),
   );

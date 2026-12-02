@@ -354,16 +354,6 @@ const layerWorkbenchGoalExecutionProvided = WorkbenchGoalExecution.layer.pipe(
   Layer.provide(GoalStore.layerDatabase),
   Layer.provide(layerWorkbenchAgentThreads),
 );
-const layerWorkbenchRoleChat = WorkbenchRoleChat.layer.pipe(
-  Layer.provide(WorkflowStore.layer),
-  Layer.provide(WorkbenchDispatchStore.layer),
-  Layer.provide(layerKeyValues),
-  Layer.provide(WorkbenchAgentDeltas.layerConfig),
-  Layer.provide(GoalProject.layer.pipe(Layer.provide(layerProjectService))),
-  Layer.provide(GoalStore.layerPersistence),
-  Layer.provide(GoalStore.layerDatabase),
-  Layer.provide(layerWorkbenchAgentThreads),
-);
 const withWorkbenchExecution = <A, E, R>(layer: Layer.Layer<A, E, R>) =>
   layer.pipe(
     Layer.provide(layerWorkbenchGoalExecutionProvided),
@@ -381,11 +371,22 @@ const withWorkbenchExecution = <A, E, R>(layer: Layer.Layer<A, E, R>) =>
     Layer.provide(PeerMcpClient.layer.pipe(Layer.provideMerge(PeerLinks.layer))),
   );
 const layerWorkflowsProvided = withWorkbenchExecution(WorkflowRuntime.layer);
-
 const layerWorkbenchGoalsProvided = WorkbenchGoals.layer.pipe(
   Layer.provide(layerWorkflowsProvided),
   Layer.provide(layerWorkbenchGoalExecutionProvided),
 );
+const layerWorkbenchRoleChat = WorkbenchRoleChat.layer.pipe(
+  Layer.provide(WorkflowStore.layer),
+  Layer.provide(WorkbenchDispatchStore.layer),
+  Layer.provide(layerKeyValues),
+  Layer.provide(WorkbenchAgentDeltas.layerConfig),
+  Layer.provide(GoalProject.layer.pipe(Layer.provide(layerProjectService))),
+  Layer.provide(GoalStore.layerPersistence),
+  Layer.provide(GoalStore.layerDatabase),
+  Layer.provide(layerWorkbenchAgentThreads),
+  Layer.provide(layerWorkbenchGoalsProvided),
+);
+
 const layerManualRootConversation = ManualRootConversation.layer.pipe(
   Layer.provide(WorkflowStore.layer),
   Layer.provide(WorkbenchDispatchStore.layer),

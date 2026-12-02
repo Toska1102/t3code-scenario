@@ -11,7 +11,11 @@ interface RoleChatInput {
 
 export type ProjectRoleChatInput = RoleChatInput &
   (
-    | { readonly kind: "question"; readonly task?: ProjectChatTaskAnchor | undefined }
+    | {
+        readonly kind: "question";
+        readonly task?: ProjectChatTaskAnchor | undefined;
+        readonly replyTo?: string | undefined;
+      }
     | {
         readonly kind: "feedback";
         readonly task: ProjectChatTaskAnchor;
@@ -32,8 +36,26 @@ interface RoleChatMessageFields {
 export type RoleChatMessage = RoleChatMessageFields &
   (
     | { readonly kind: "role_question" | "role_feedback" }
-    | { readonly kind: "role_reply" | "role_failed"; readonly questionId: string }
+    | {
+        readonly kind: "role_reply" | "role_failed";
+        readonly questionId: string;
+        readonly action?: RoleChatReplyAction | undefined;
+      }
   );
+
+/** Structured outcome of a role reply: a card the UI can act on without re-reading the text. */
+export interface RoleChatReplyAction {
+  readonly kind: "draft" | "start" | "preview" | "suggestions";
+  readonly planVersionId?: string;
+  readonly items?:
+    | readonly {
+        readonly taskId: string;
+        readonly stepId?: string;
+        readonly target: string;
+        readonly source?: string;
+      }[]
+    | undefined;
+}
 
 export interface ProjectRoleFeedback {
   readonly version: 1;

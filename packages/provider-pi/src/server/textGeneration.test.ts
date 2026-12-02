@@ -84,7 +84,9 @@ it.effect.each([false, true])(
   "runs tool-free Pi text generation (structured memory: %s)",
   (memory) =>
     Effect.gen(function* () {
-      const output = memory ? { operation: "skip" } : { answer: "The source was verified." };
+      const output: unknown = memory
+        ? { operation: "skip" }
+        : { answer: "The source was verified." };
       const pi = yield* makeFakePi(JSON.stringify(output));
       const launches: Array<ReadonlyArray<string>> = [];
       const spawner = ChildProcessSpawner.make((command) => {
@@ -107,7 +109,9 @@ it.effect.each([false, true])(
         });
         assert.deepEqual(result, output);
       } else {
-        assert.equal(yield* provider.answerProjectQuestion(request), "The source was verified.");
+        assert.deepEqual(yield* provider.answerProjectQuestion(request), {
+          answer: "The source was verified.",
+        });
       }
       assert.deepEqual(
         launches.map((args) =>

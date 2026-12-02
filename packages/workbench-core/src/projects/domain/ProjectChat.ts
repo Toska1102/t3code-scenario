@@ -57,6 +57,7 @@ type GoalChatState = {
         readonly actorId: string;
         readonly text: string;
         readonly step?: { readonly id: string; readonly attempt: number } | undefined;
+        readonly preview?: { readonly planVersionId: string } | undefined;
       }[]
     | undefined;
 };
@@ -115,6 +116,9 @@ export function goalChatMessages(
         ...(message.role === "assistant" && kind !== "workbench" && actorName && { actorName }),
         text: message.text,
         ...(kind === "delivery" && { resultId: message.id }),
+        ...(message.preview && {
+          action: { kind: "preview", planVersionId: message.preview.planVersionId } as const,
+        }),
         ...(message.step ? { step: message.step } : step && { step }),
       } as const;
     });

@@ -18,6 +18,7 @@ import { RoleChatComposer } from "./RoleChatComposer";
 import { productClient, type Project } from "./productClient";
 import { routeHref } from "./productRoutes";
 import { adjustmentActionLabel } from "./RootGoalAdjustment";
+import { rootGoalClient } from "./rootGoalClient";
 import { useResource } from "./useResource";
 
 function useProjectChat(projectId: string, routeKey: string) {
@@ -97,13 +98,191 @@ const stepScopeKey = (taskId: string, stepId: string, attempt: number) =>
 
 type StepPin = { taskId: string; stepId: string; attempt: number };
 
+function useRootRole(projectId: string, teamId: string | null) {
+  const load = useCallback(
+    async (signal: AbortSignal) => {
+      if (!teamId) return undefined;
+      const { organization } = await productClient.organization(teamId, signal);
+      const root = organization.nodes.find((node) => node.id === organization.rootNodeId);
+      return root ? { id: root.id, name: root.name } : undefined;
+    },
+    [teamId],
+  );
+  return useResource(load, projectId);
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+/**
+ * The awaiting-start preview card: the only object a natural-language start
+ * confirmation anchors to. The button sends the exact application start command
+ * through the same root role queue, carrying the card's supplied version.
+ */
+function PreviewCardActions({
+  projectId,
+  teamId,
+  replyTo,
+  onSent,
+}: {
+  projectId: string;
+  teamId: string | null;
+  replyTo: string;
+  onSent: () => void;
+}) {
+  const t = useCopy();
+  const { resource: root } = useRootRole(projectId, teamId);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const role = root.status === "ready" ? root.value : undefined;
+  async function confirm() {
+    if (busy || !role) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      await productClient.submitRoleChat(projectId, {
+        kind: "question",
+        requestId: SecureRandom.uuidV4Unsafe(),
+        roleId: role.id,
+        text: t("按这一版启动", "Start this version"),
+        replyTo,
+      });
+      onSent();
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : t("发送失败，请重试。", "Could not send. Try again."),
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <p>
+      <button
+        type="button"
+        className="product-button product-primary"
+        disabled={busy || !role}
+        onClick={confirm}
+      >
+        {busy ? t("确认中…", "Confirming…") : t("确认启动", "Start")}
+      </button>
+      {error && (
+        <span className="product-error" role="alert">
+          {error}
+        </span>
+      )}
+    </p>
+  );
+}
+
+/**
+ * Project-level suggestions list per-task, per-step proposals. Each item is
+ * confirmed individually through the task's existing adjustment endpoint; the
+ * anchor comes from the task's current read, never from the card text.
+ */
+function SuggestionCard({
+  projectId,
+  messageId,
+  items,
+  onSent,
+}: {
+  projectId: string;
+  messageId: string;
+  items: readonly {
+    readonly taskId: string;
+    readonly stepId?: string | undefined;
+    readonly target: string;
+    readonly source?: string | undefined;
+  }[];
+  onSent: () => void;
+}) {
+  const t = useCopy();
+  const [busy, setBusy] = useState<number>();
+  const [error, setError] = useState<string>();
+  async function confirmItem(
+    index: number,
+    item: {
+      readonly taskId: string;
+      readonly stepId?: string | undefined;
+      readonly target: string;
+    },
+  ) {
+    if (busy !== undefined || !item.stepId) return;
+    setBusy(index);
+    setError(undefined);
+    try {
+      const goal = await rootGoalClient.read(projectId, item.taskId, new AbortController().signal);
+      const planVersionId = goal.execution?.workflowVersionId;
+      const step = goal.steps.map(asRecord).find((entry) => entry?.id === item.stepId);
+      const attempt = step?.attempt;
+      const nodeId = step?.nodeId;
+      if (!planVersionId || typeof attempt !== "number" || typeof nodeId !== "string")
+        throw new Error(
+          t(
+            "任务步骤或版本已变化，请打开任务后重试。",
+            "The task step or version changed. Open the task and retry.",
+          ),
+        );
+      await rootGoalClient.adjust(projectId, item.taskId, {
+        requestId: `${messageId}/${index}`,
+        action: "redo",
+        stepId: item.stepId,
+        attempt,
+        nodeId,
+        planVersionId,
+        text: item.target,
+      });
+      onSent();
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : t("调整未提交，请重试。", "Could not submit. Try again."),
+      );
+    } finally {
+      setBusy(undefined);
+    }
+  }
+  return (
+    <ol className="product-muted">
+      {items.map((item, index) => (
+        <li key={`${messageId}/${item.taskId}:${item.stepId ?? "task"}`}>
+          {t("任务 {task}", "Task {task}", { task: item.taskId })}
+          {item.stepId && t(" · 步骤 {step}", " · Step {step}", { step: item.stepId })} ·{" "}
+          {item.target}
+          {item.source && t("（来源 {source}）", " (Source {source})", { source: item.source })}
+          {item.stepId && (
+            <button
+              type="button"
+              className="product-button"
+              disabled={busy !== undefined}
+              onClick={() => confirmItem(index, item)}
+            >
+              {busy === index ? t("提交中…", "Submitting…") : t("确认修改", "Apply")}
+            </button>
+          )}
+        </li>
+      ))}
+      {error && (
+        <p className="product-error" role="alert">
+          {error}
+        </p>
+      )}
+    </ol>
+  );
+}
+
 function readStoredPin(projectId: string): StepPin | undefined {
   try {
     const value: unknown = JSON.parse(
       sessionStorage.getItem(`workbench:router-pin:${projectId}`) ?? "null",
     );
-    return (
-      value &&
+    return value &&
       typeof value === "object" &&
       "taskId" in value &&
       typeof value.taskId === "string" &&
@@ -111,27 +290,21 @@ function readStoredPin(projectId: string): StepPin | undefined {
       typeof value.stepId === "string" &&
       "attempt" in value &&
       typeof value.attempt === "number"
-        ? { taskId: value.taskId, stepId: value.stepId, attempt: value.attempt }
-        : undefined
-    );
+      ? { taskId: value.taskId, stepId: value.stepId, attempt: value.attempt }
+      : undefined;
   } catch {
     return undefined;
   }
 }
 
 function useProjectRouterState(projectId: string) {
-  const [pinnedStep, setPinnedStep] = useState<StepPin | undefined>(() =>
-    readStoredPin(projectId),
-  );
+  const [pinnedStep, setPinnedStep] = useState<StepPin | undefined>(() => readStoredPin(projectId));
   return {
     pinnedStep,
     pinStep(scope: StepPin | undefined) {
       setPinnedStep(scope);
       try {
-        sessionStorage.setItem(
-          `workbench:router-pin:${projectId}`,
-          JSON.stringify(scope ?? null),
-        );
+        sessionStorage.setItem(`workbench:router-pin:${projectId}`, JSON.stringify(scope ?? null));
       } catch {}
     },
   };
@@ -175,7 +348,10 @@ function clearForeignDraft(text: string) {
   try {
     for (let index = sessionStorage.length - 1; index >= 0; index--) {
       const key = sessionStorage.key(index);
-      if (!key || !(key.startsWith("workbench:root-draft:") || key.startsWith("workbench:router-draft:")))
+      if (
+        !key ||
+        !(key.startsWith("workbench:root-draft:") || key.startsWith("workbench:router-draft:"))
+      )
         continue;
       const value: unknown = JSON.parse(sessionStorage.getItem(key) ?? "null");
       const stored =
@@ -234,10 +410,13 @@ function storeStoredDraft(key: string, text: string) {
 function RouterOrdinaryComposer({
   projectId,
   teamId,
+  task,
   onSent,
 }: {
   projectId: string;
   teamId: string | null;
+  /** Explicit object anchor (e.g. the draft route) — the server treats it as the target. */
+  task?: SubmitWorkbenchRoleChat["task"];
   onSent: () => void;
 }) {
   const t = useCopy();
@@ -246,16 +425,7 @@ function RouterOrdinaryComposer({
   const [requestId, setRequestId] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const load = useCallback(
-    async (signal: AbortSignal) => {
-      if (!teamId) return undefined;
-      const { organization } = await productClient.organization(teamId, signal);
-      const root = organization.nodes.find((node) => node.id === organization.rootNodeId);
-      return root ? { id: root.id, name: root.name } : undefined;
-    },
-    [teamId],
-  );
-  const { resource, retry } = useResource(load, projectId);
+  const { resource, retry } = useRootRole(projectId, teamId);
   const root = resource.status === "ready" ? resource.value : undefined;
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -270,6 +440,7 @@ function RouterOrdinaryComposer({
         requestId: pending,
         roleId: root.id,
         text: text.trim(),
+        ...(task && { task }),
       });
       setText("");
       storeStoredDraft(storageKey, "");
@@ -370,10 +541,13 @@ export function ProjectChat({
   onNewTaskOpen,
   taskActions,
   stepScopes,
+  routerComposer,
   children,
 }: {
   project?: Project;
   task?: SubmitWorkbenchRoleChat["task"];
+  /** Render the root Router composer alongside the task (draft editing on the goal route). */
+  routerComposer?: boolean;
   taskTitle?: string;
   onNewTask?: () => void;
   onNewTaskOpen?: boolean;
@@ -557,6 +731,17 @@ export function ProjectChat({
                   {message.kind === "role_feedback" && <p>{t("已保存反馈", "Feedback saved")}</p>}
                   {message.kind === "review" && <p>{t("已请求评审", "Review requested")}</p>}
                   {message.kind === "blocked" && <p>{t("任务受阻", "Task blocked")}</p>}
+                  {message.kind === "workbench" &&
+                    project &&
+                    "action" in message &&
+                    message.action?.kind === "preview" && (
+                      <PreviewCardActions
+                        projectId={message.projectId}
+                        teamId={project.teamId}
+                        replyTo={message.id}
+                        onSent={refresh}
+                      />
+                    )}
                   {"adjustment" in message && message.adjustment && (
                     <>
                       <p>{adjustmentActionLabel(t, message.adjustment.action)}</p>
@@ -594,6 +779,17 @@ export function ProjectChat({
                     </p>
                   )}
                   <GoalMarkdown text={message.text} />
+                  {project &&
+                    "action" in message &&
+                    message.action?.kind === "suggestions" &&
+                    message.action.items && (
+                      <SuggestionCard
+                        projectId={message.projectId}
+                        messageId={message.id}
+                        items={message.action.items}
+                        onSent={refresh}
+                      />
+                    )}
                   {message.taskId && (
                     <a
                       href={routeHref({
@@ -629,10 +825,11 @@ export function ProjectChat({
         />
       )}
       {projectScope ? null : children}
-      {project && (projectScope || !task) && (
+      {project && (projectScope || !task || routerComposer) && (
         <RouterOrdinaryComposer
           projectId={project.id}
           teamId={project.teamId}
+          {...(task && { task })}
           onSent={refresh}
         />
       )}

@@ -8,6 +8,7 @@ import type {
   ProjectRoleChatInput,
   ProjectRoleFeedback,
   RoleChatMessage,
+  RoleChatReplyAction,
 } from "../domain/ProjectRoleChat.ts";
 
 const errorFields = { message: Schema.String, cause: Schema.optional(Schema.Unknown) };
@@ -66,12 +67,22 @@ export interface RoleQuestion {
   readonly directory: string | null;
   readonly taskContext?: string;
   readonly history?: readonly { kind: string; name: string; text: string }[];
+  /** True only for the project's configured root role: only Router answers may carry actions. */
+  readonly router?: boolean;
+  /** Set for a root question anchored to a goal task; the layer decides whether it is a draft. */
+  readonly draftAnchor?: string;
 }
 
 export interface RoleChatReceipt {
   readonly actorId: string;
   readonly input: ProjectRoleChatInput;
   readonly messageId: string;
+}
+
+export interface RoleChatReplyText {
+  readonly text: string;
+  readonly taskId?: string;
+  readonly action?: RoleChatReplyAction;
 }
 
 export interface RoleChatStore {
@@ -94,6 +105,8 @@ export interface RoleChatStore {
     | undefined
   >;
   readonly finish: (messageId: string, message: RoleChatMessage) => Result<void>;
+  /** Appends a message without a queued question, e.g. an action receipt. */
+  readonly record: (message: RoleChatMessage) => Result<void>;
   readonly feedback: (projectId: string) => Result<readonly ProjectRoleFeedback[]>;
 }
 
@@ -105,7 +118,7 @@ export function createProjectRoleChat(ports: {
         teamId: string;
         revision: number;
         project: string | null;
-        organization: { readonly nodes: readonly OrgNode[] };
+        organization: { readonly rootNodeId: string | null; readonly nodes: readonly OrgNode[] };
       }
     | undefined
   >;
@@ -116,7 +129,7 @@ export function createProjectRoleChat(ports: {
     roleId: string,
   ) => Result<{ summary?: string; taskTeamId?: string; taskType?: string }>;
   bind: (role: OrgNode) => Result<RoleModel>;
-  reply: (question: RoleQuestion) => Result<string>;
+  reply: (question: RoleQuestion) => Result<string | RoleChatReplyText>;
 }) {
   const { store } = ports;
   const roles = Effect.fn("ProjectRoleChat.roles")(function* (
@@ -214,6 +227,16 @@ export function createProjectRoleChat(ports: {
               rolePrompt: role.prompt,
               model: yield* ports.bind(role),
               directory: context.project,
+              // Only the current organization root is the Router; other roles stay pure ask/answer.
+              ...(input.kind === "question" &&
+                !input.task &&
+                context.organization.rootNodeId === role.id && { router: true }),
+              ...(input.kind === "question" &&
+                input.task &&
+                !input.task.taskKind &&
+                context.organization.rootNodeId === role.id && {
+                  draftAnchor: input.task.taskId,
+                }),
               ...(task?.summary && { taskContext: task.summary }),
             },
           }),
@@ -234,34 +257,68 @@ export function createProjectRoleChat(ports: {
           )
         : ports.reply(question),
     );
+    const text =
+      result._tag === "Failure"
+        ? result.failure.message
+        : typeof result.success === "string"
+          ? result.success
+          : result.success.text;
     yield* store.finish(id, {
       ...question.message,
       id: `${id}/answer`,
       questionId: id,
       actorId: result._tag === "Success" ? question.message.roleId : "workbench",
       kind: result._tag === "Success" ? "role_reply" : "role_failed",
-      text: result._tag === "Success" ? result.success : result.failure.message,
+      text,
+      ...(result._tag === "Success" &&
+        typeof result.success === "object" && {
+          ...(result.success.taskId && { taskId: result.success.taskId }),
+          ...(result.success.action && { action: result.success.action }),
+        }),
     });
   });
 
-  return { roles, submit, answer, pending: store.pending, feedback: store.feedback };
+  return {
+    roles,
+    submit,
+    answer,
+    accept: store.accept,
+    finish: store.finish,
+    record: store.record,
+    receipt: store.receipt,
+    pending: store.pending,
+    feedback: store.feedback,
+  };
 }
 
 const isAiRole = (role: OrgNode) => role.type === "role" && role.assignee?.kind === "agent";
+
+/**
+ * Whether a stored chat receipt was created by a different request: a retry that
+ * reuses a requestId for another message must fail instead of replaying. One
+ * comparison shared by every submit path so conflict semantics cannot drift.
+ */
+export const roleChatReceiptConflicts = (
+  saved: RoleChatReceipt,
+  actorId: string,
+  input: ProjectRoleChatInput,
+): boolean =>
+  saved.actorId !== actorId ||
+  saved.input.kind !== input.kind ||
+  saved.input.roleId !== input.roleId ||
+  saved.input.text !== input.text ||
+  saved.input.task?.taskId !== input.task?.taskId ||
+  saved.input.task?.taskKind !== input.task?.taskKind ||
+  (saved.input.kind === "question" &&
+    input.kind === "question" &&
+    saved.input.replyTo !== input.replyTo);
 
 const checkReceipt = Effect.fn("ProjectRoleChat.checkReceipt")(function* (
   saved: RoleChatReceipt,
   actorId: string,
   input: ProjectRoleChatInput,
 ) {
-  if (
-    saved.actorId !== actorId ||
-    saved.input.kind !== input.kind ||
-    saved.input.roleId !== input.roleId ||
-    saved.input.text !== input.text ||
-    saved.input.task?.taskId !== input.task?.taskId ||
-    saved.input.task?.taskKind !== input.task?.taskKind
-  )
+  if (roleChatReceiptConflicts(saved, actorId, input))
     return yield* new RoleChatRequestConflict({
       message: "This request ID already belongs to another chat message.",
     });

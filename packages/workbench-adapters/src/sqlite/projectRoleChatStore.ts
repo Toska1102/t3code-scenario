@@ -166,6 +166,10 @@ export function openProjectRoleChatStore(
       transaction("finish", { projectId: message.projectId, messageId: id }, () => {
         if (Number(clearQuestion.run(id).changes) > 0) chat.append(message);
       }),
+    record: (message) =>
+      io("finish", { projectId: message.projectId, messageId: message.id }, () =>
+        chat.append(message),
+      ),
     feedback: (projectId) =>
       io("feedback", { projectId }, () =>
         (readFeedback.all(projectId) as { feedback: string }[]).map(
