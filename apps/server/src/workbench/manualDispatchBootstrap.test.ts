@@ -7,7 +7,7 @@ import { createWorkbenchReviewService } from "../../../../packages/workbench-cor
 import * as ServerSettings from "../serverSettings.ts";
 import * as Workflows from "../workflows/Workflows.ts";
 import { WorkbenchDispatch } from "./WorkbenchDispatch.ts";
-import { WorkbenchRuntimeReviews } from "./WorkbenchRuntimeReviews.ts";
+import { make, WorkbenchRuntimeReviews } from "./WorkbenchRuntimeReviews.ts";
 import { layerRecovery } from "./manualDispatchBootstrap.ts";
 
 it.effect("review notification recovery runs even when dispatch recovery is unavailable", () =>
@@ -28,7 +28,10 @@ it.effect("review notification recovery runs even when dispatch recovery is unav
         ),
         Layer.provide(
           Layer.mock(WorkbenchRuntimeReviews)({
-            service: createWorkbenchReviewService({ store: createWorkbenchReviewMemoryStore() }),
+            ...make(
+              createWorkbenchReviewService({ store: createWorkbenchReviewMemoryStore() }),
+              Effect.succeed([]),
+            ),
             wakePending: () =>
               Effect.sync(() => {
                 awakened++;

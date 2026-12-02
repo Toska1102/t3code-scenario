@@ -94,7 +94,12 @@ export interface GoalState extends Omit<Mutable<WorkbenchGoalSnapshot>, "steps">
   rework?: Record<string, { review: WorkbenchReviewRecord; output?: string }>;
   evidenceRecoveryAttempts?: Record<string, number>;
   planSaved: boolean;
-  pendingResult?: { text: string; actorId: string; outputVersion?: string };
+  pendingResult?: {
+    text: string;
+    actorId: string;
+    outputVersion?: string;
+    blockerEvent?: readonly [number, "pending_delivery", number];
+  };
   retryDelivery?: boolean;
   reviewVersion?: number;
   runIds?: Record<string, string>;

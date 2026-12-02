@@ -226,7 +226,7 @@ const make = Effect.gen(function* () {
       })),
     ];
     const reviewState = Option.isSome(runtimeReviews)
-      ? yield* runtimeReviews.value.read(taskId, record.projectId)
+      ? yield* runtimeReviews.value.read(taskId)
       : undefined;
     const currentSteps = new Map(
       nodes.map((node) => {

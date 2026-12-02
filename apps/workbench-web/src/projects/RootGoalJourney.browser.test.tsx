@@ -103,6 +103,11 @@ it("submits a project goal once and opens its scoped root conversation and saved
           { id: "old-result", role: "assistant", text: "第一次尝试的运行记录", status: "sent" },
         ],
         nextCursor: null,
+        attemptDetails: {
+          input: "第一次尝试的调研要求",
+          output: "第一次尝试的报告",
+          failureSummary: "第一次尝试的错误摘要",
+        },
       });
     if (
       path.endsWith(
@@ -203,6 +208,11 @@ it("submits a project goal once and opens its scoped root conversation and saved
     .element(attempt.getByRole("heading", { name: "招聘调研 · 第 1 次尝试", exact: true }))
     .toBeVisible();
   await expect.element(attempt.getByText("第一次尝试的运行记录", { exact: true })).toBeVisible();
+  const details = attempt.getByRole("region", { name: "步骤输入与产出" });
+  await expect.element(details.getByText("第一次尝试的调研要求", { exact: true })).toBeVisible();
+  await expect.element(details.getByText("第一次尝试的报告", { exact: true })).toBeVisible();
+  await expect.element(details.getByText("失败摘要", { exact: true })).toBeVisible();
+  await expect.element(details.getByText("第一次尝试的错误摘要", { exact: true })).toBeVisible();
   await expect.element(attempt.getByText("仅第二次尝试的产出")).not.toBeInTheDocument();
   expect(activityReads).toEqual([]);
   await userEvent.click(attempt.getByText("步骤活动", { exact: true }));

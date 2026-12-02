@@ -33,18 +33,18 @@ export function readTaskDetailSnapshot(input: unknown, taskId: string): TaskDeta
   return value as TaskDetailSnapshot;
 }
 
-export async function readTaskHistory(
+export async function readTaskHistory<Page extends TaskDetailHistoryPage = TaskDetailHistoryPage>(
   path: string,
   transport: typeof fetch = workbenchFetch,
   signal?: AbortSignal,
-  onPage?: (messages: readonly ChatMessage[]) => void,
+  onPage?: (messages: readonly ChatMessage[], page: Page) => void,
 ) {
   const [base, search] = path.split("?");
   const query = new URLSearchParams(search);
   const messages = new Map<string, ChatMessage>();
   const cursors = new Set<string>();
   for (;;) {
-    const page = await readResponse<TaskDetailHistoryPage>(
+    const page = await readResponse<Page>(
       await transport(`${base}${query.size ? `?${query}` : ""}`, {
         credentials: "same-origin",
         cache: "no-store",
@@ -55,7 +55,7 @@ export async function readTaskHistory(
     if (!Array.isArray(page.messages) || !("nextCursor" in page))
       throw new Error("会话记录不完整，请重试。");
     for (const message of page.messages) messages.set(message.id, message);
-    onPage?.(page.messages);
+    onPage?.(page.messages, page);
     if (page.nextCursor === null) return [...messages.values()];
     const cursor = JSON.stringify(page.nextCursor);
     if (cursors.has(cursor)) throw new Error("会话分页未前进，请重新读取。");

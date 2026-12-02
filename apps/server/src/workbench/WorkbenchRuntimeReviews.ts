@@ -9,6 +9,8 @@ import { openProjectChatStore } from "../../../../packages/workbench-adapters/sr
 import { createWorkbenchReviewSqliteStore } from "../../../../packages/workbench-adapters/src/sqlite/workbenchReviewSqliteStore.ts";
 import {
   createWorkbenchReviewService,
+  type DecideReviewActor,
+  type DecideReviewInput,
   type WorkbenchReviewService,
 } from "../../../../packages/workbench-core/src/tasks/workbenchReviewService.ts";
 import type {
@@ -66,14 +68,21 @@ export const make = (
   tasks: Effect.Effect<ReadonlyArray<WorkbenchTask>>,
   chat?: {
     readonly task: WorkbenchDispatchStore["Service"]["get"];
-    readonly transaction: <A>(projectId: string, action: () => A, taskId: string) => A;
+    readonly transaction: <A>(
+      projectId: string,
+      action: (reviews: WorkbenchReviewService) => A,
+    ) => A;
   },
 ) => ({
   service,
-  read: Effect.fn("WorkbenchRuntimeReviews.read")(function* (taskId: string, projectId: string) {
-    const read = () => service.getTask(taskId);
-    return yield* sqliteEffect(() => (chat ? chat.transaction(projectId, read, taskId) : read()));
-  }),
+  read: Effect.fn("WorkbenchRuntimeReviews.read")((taskId: string) =>
+    sqliteEffect(() => service.getTask(taskId)),
+  ),
+  decideReview(projectId: string | undefined, input: DecideReviewInput, actor: DecideReviewActor) {
+    return chat && projectId !== undefined
+      ? chat.transaction(projectId, (reviews) => reviews.decideReview(input, actor))
+      : service.decideReview(input, actor);
+  },
   ensure: Effect.fn("WorkbenchRuntimeReviews.ensure")(function* (
     taskId: string,
     snapshot: ExecutionSnapshot,
@@ -82,24 +91,26 @@ export const make = (
     if (reviews.length === 0 || service.getTask(taskId)) return;
     if (reviews.some((review) => !review.reviewerId))
       return yield* Effect.die(new Error("The manual review has no assigned reviewer."));
-    yield* sqliteEffect(() =>
-      service.createTask({
-        taskId,
-        steps: [
-          ...snapshot.steps.map((step) => ({
-            stepId: step.id,
-            dependsOn: step.dependsOn ?? [],
-            executor: step.name,
-          })),
-          ...reviews.map((review) => ({
-            stepId: reviewIdOf(review),
-            dependsOn: review.dependsOn ?? [review.stepId],
-            executor: review.title,
-            reviewerId: review.reviewerId!,
-          })),
-        ],
-      }),
-    );
+    yield* sqliteEffect(() => {
+      const create = (reviewService: WorkbenchReviewService) =>
+        reviewService.createTask({
+          taskId,
+          steps: [
+            ...snapshot.steps.map((step) => ({
+              stepId: step.id,
+              dependsOn: step.dependsOn ?? [],
+              executor: step.name,
+            })),
+            ...reviews.map((review) => ({
+              stepId: reviewIdOf(review),
+              dependsOn: review.dependsOn ?? [review.stepId],
+              executor: review.title,
+              reviewerId: review.reviewerId!,
+            })),
+          ],
+        });
+      return chat ? chat.transaction(snapshot.projectId, create) : create(service);
+    });
   }),
   complete: Effect.fn("WorkbenchRuntimeReviews.complete")(function* (
     taskId: string,
@@ -107,15 +118,15 @@ export const make = (
     attempt: number,
   ) {
     const task = chat ? yield* chat.task(taskId).pipe(Effect.option) : Option.none();
-    const complete = () => {
-      const state = service.getTask(taskId);
+    const complete = (reviews: WorkbenchReviewService) => {
+      const state = reviews.getTask(taskId);
       if (!state || (state.stepRuns[stepId]?.attempt ?? 0) > attempt) return;
-      service.completeStep({ taskId, stepId, attempt });
+      reviews.completeStep({ taskId, stepId, attempt });
     };
     yield* sqliteEffect(() =>
       chat && Option.isSome(task)
-        ? chat.transaction(task.value.projectId, complete, taskId)
-        : complete(),
+        ? chat.transaction(task.value.projectId, complete)
+        : complete(service),
     );
   }),
   decision: Effect.fn("WorkbenchRuntimeReviews.decision")(function* (
@@ -223,15 +234,22 @@ export const layer = Layer.effect(
     const chat = createProjectChat(openProjectChatStore(database));
     return make(createWorkbenchReviewService({ store, localReviewerId }), tasks.unsettled, {
       task: tasks.get,
-      transaction(projectId, action, taskId) {
+      transaction(projectId, action) {
+        const reviews = createWorkbenchReviewService({
+          store,
+          localReviewerId,
+          onEvent(event) {
+            if (event.type !== "review.opened") return;
+            const record = event.payload;
+            const gate = store
+              .getTask(record.taskId)
+              ?.task.steps.find((step) => step.stepId === record.stepId);
+            if (gate) chat.recordManualReview(projectId, record, gate.executor);
+          },
+        });
         database.exec("BEGIN IMMEDIATE");
         try {
-          const result = action();
-          const state = store.getTask(taskId);
-          for (const record of state?.reviews ?? []) {
-            const gate = state?.task.steps.find((step) => step.stepId === record.stepId);
-            if (gate) chat.recordManualReview(projectId, record, gate.executor);
-          }
+          const result = action(reviews);
           database.exec("COMMIT");
           return result;
         } catch (error) {

@@ -6,7 +6,6 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Schedule from "effect/Schedule";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
@@ -24,7 +23,6 @@ import type {
   WorkbenchReviewAppResponse,
   WorkbenchReviewOperationFailed,
 } from "./workbenchReviewApp.ts";
-import { isSqliteBusy } from "./workbenchSqlite.ts";
 
 const authenticateAdmin = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
@@ -55,11 +53,6 @@ const authenticateAdmin = Effect.gen(function* () {
 const respond = Effect.fn("WorkbenchReviewHttp.respond")(
   (action: Effect.Effect<WorkbenchReviewAppResponse<unknown>, WorkbenchReviewOperationFailed>) =>
     action.pipe(
-      Effect.retry({
-        while: (error) => isSqliteBusy(error.cause),
-        schedule: Schedule.spaced("25 millis"),
-        times: 200,
-      }),
       Effect.map((response) =>
         HttpServerResponse.jsonUnsafe(response.body, {
           status: response.status,
@@ -84,11 +77,7 @@ const withAdmin = <Requirements>(
     }),
   );
 
-export function createWorkbenchReviewHttpLayer(deps: {
-  app: WorkbenchReviewApp;
-  onDecision?: Effect.Effect<void>;
-}) {
-  const { app } = deps;
+export function createWorkbenchReviewHttpLayer({ app }: { app: WorkbenchReviewApp }) {
   return HttpRouter.addAll(
     [
       HttpRouter.route(
@@ -128,12 +117,7 @@ export function createWorkbenchReviewHttpLayer(deps: {
                       { status: 400 },
                     ),
                   ),
-                onSuccess: (body) =>
-                  respond(app.handleDecide({ authenticatedUserId, body })).pipe(
-                    Effect.tap((response) =>
-                      response.status === 200 ? (deps.onDecision ?? Effect.void) : Effect.void,
-                    ),
-                  ),
+                onSuccess: (body) => respond(app.handleDecide({ authenticatedUserId, body })),
               }),
             );
           }),

@@ -13,6 +13,7 @@ import {
   type WorkbenchGoalMessage,
   type TaskDetailSnapshot,
   type WorkbenchGoalStepActivity,
+  type WorkbenchGoalStepHistoryPage,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { readTaskDetailSnapshot, readTaskHistory } from "../workbench/task-detail/httpAdapter";
@@ -105,12 +106,12 @@ export const rootGoalClient = {
     stepId: string,
     attempt: number,
     signal: AbortSignal,
-    onPage: (messages: readonly ChatMessage[]) => void,
+    onPage: (messages: readonly ChatMessage[], page: WorkbenchGoalStepHistoryPage) => void,
     historicalAttempt?: number,
   ) {
     const query = new URLSearchParams({ expectedAttempt: String(attempt) });
     if (historicalAttempt !== undefined) query.set("historicalAttempt", String(historicalAttempt));
-    return readTaskHistory(
+    return readTaskHistory<WorkbenchGoalStepHistoryPage>(
       `${taskPath(projectId, taskId)}/steps/${encodeURIComponent(stepId)}/messages?${query}`,
       workbenchFetch,
       signal,
