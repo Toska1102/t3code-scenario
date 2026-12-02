@@ -112,10 +112,57 @@ const putPrompt = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
   const input = yield* decodeBody(request, Schema.decodeUnknownEffect(SaveRolePromptRequest));
   const service = yield* OrganizationService.OrganizationService;
-  return json(
-    yield* service.saveRolePrompt({ ...input, teamId: teamId!, nodeId: nodeId! }, subject),
+  const result = yield* service.saveRolePrompt(
+    { ...input, teamId: teamId!, nodeId: nodeId! },
+    subject,
   );
-}).pipe(Effect.catchTags({ OrganizationRequestError: respond }));
+  switch (result.kind) {
+    case "saved":
+      return json(result.stored);
+    case "promptChanged":
+      return json(
+        {
+          error: {
+            code: "prompt_conflict",
+            message: "The role prompt changed since you opened this revision.",
+            currentRevision: result.currentRevision,
+            currentPrompt: result.currentPrompt,
+          },
+        },
+        409,
+      );
+    case "requestReused":
+      return json(
+        {
+          error: {
+            code: "request_conflict",
+            message: "This prompt save request ID was already used with different content.",
+          },
+        },
+        409,
+      );
+    case "teamMissing":
+      return json({ error: { code: "not_found", message: "The team was not found." } }, 404);
+  }
+}).pipe(
+  Effect.catchTags({
+    OrganizationRequestError: respond,
+    RolePromptStorageError: ({ cause }) =>
+      Effect.logError("Organization storage failed", cause).pipe(
+        Effect.as(
+          json(
+            {
+              error: {
+                code: "internal_error",
+                message: "The organization could not be read or saved.",
+              },
+            },
+            500,
+          ),
+        ),
+      ),
+  }),
+);
 
 const organizationImpact = Effect.gen(function* () {
   const { subject } = yield* WorkbenchActor.WorkbenchActor;

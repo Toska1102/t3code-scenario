@@ -497,6 +497,12 @@ it.effect("saves a role prompt on the latest organization and reports same-field
     };
     expect(await saved.json()).toEqual(expected);
     expect(await (await send(handler, "PUT", promptPath, admin, update)).json()).toEqual(expected);
+    const reused = await send(handler, "PUT", promptPath, admin, {
+      ...update,
+      prompt: "Different content",
+    });
+    expect(reused.status).toBe(409);
+    expect(await reused.json()).toMatchObject({ error: { code: "request_conflict" } });
     const stale = await send(handler, "PUT", promptPath, admin, {
       ...update,
       requestId: "prompt-2",

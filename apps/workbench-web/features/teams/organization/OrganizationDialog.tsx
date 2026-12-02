@@ -208,6 +208,12 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
   const layout = useMemo(() => organizationLayout(draft), [draft]);
   const selected = selectedId ? (draft.nodes.find((n) => n.id === selectedId) ?? null) : null;
   const savedNode = base.organization.nodes.find((node) => node.id === selectedId);
+  const latestNode = latest?.organization.nodes.find((node) => node.id === selectedId);
+  // Draft conflicts can hold back the organization base after the prompt itself is saved.
+  const promptRevision =
+    latest && latestNode && latestNode.prompt === savedNode?.prompt
+      ? latest.revision
+      : base.revision;
   const boundAgentCount = draft.nodes.filter((n) => n.assignee?.kind === "agent").length;
   const reportingParentIds = useMemo(
     () => new Set(draft.nodes.flatMap((node) => node.parentIds)),
@@ -417,10 +423,6 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
   }
 
   async function saveRolePrompt(nodeId: string, input: SaveRolePromptRequest) {
-    if (!savedNode) {
-      updateNode(nodeId, { prompt: input.prompt });
-      return;
-    }
     const stored = await props.onSaveRolePrompt(nodeId, input);
     const savedBase = {
       ...base,
@@ -1092,13 +1094,33 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
               onRuleBlur={() => commitRuleDraft(selected.id)}
               onUpdate={(patch) => updateNode(selected.id, patch)}
               promptField={
-                <RolePromptField
-                  value={selected.prompt}
-                  published={savedNode !== undefined}
-                  revision={base.revision}
-                  disabled={saving}
-                  onSave={(input) => saveRolePrompt(selected.id, input)}
-                />
+                savedNode ? (
+                  <RolePromptField
+                    value={selected.prompt}
+                    revision={promptRevision}
+                    disabled={saving}
+                    onSave={(input) => saveRolePrompt(selected.id, input)}
+                  />
+                ) : (
+                  <div>
+                    <label htmlFor={`prompt-${selected.id}`} style={labelStyle}>
+                      {t("初始岗位提示词", "Initial role prompt")}
+                    </label>
+                    <textarea
+                      id={`prompt-${selected.id}`}
+                      rows={4}
+                      value={selected.prompt}
+                      onChange={(event) => updateNode(selected.id, { prompt: event.target.value })}
+                      style={inputStyle}
+                    />
+                    <p className="product-muted">
+                      {t(
+                        "保存团队时会创建此岗位并保存提示词。",
+                        "Save team to create this role with its prompt.",
+                      )}
+                    </p>
+                  </div>
+                )
               }
               onDelete={() => {
                 setDeletePreview(previewNodeDeletion(draft, selected.id));

@@ -5,10 +5,7 @@ import {
   type OrganizationRepository,
   type StoredOrganization,
 } from "../../../workbench-core/src/teams/organization/SaveOrganization.ts";
-import {
-  RolePromptRequestConflictError,
-  type RolePromptRepository,
-} from "../../../workbench-core/src/teams/application/SaveRolePrompt.ts";
+import type { RolePromptRepository } from "../../../workbench-core/src/teams/application/SaveRolePrompt.ts";
 
 type TeamRow = { name: string; description: string | null };
 type SnapshotRow = { revision: number; snapshot: string };
@@ -131,7 +128,7 @@ export function openOrganizationRepository(db: NodeSqlite.DatabaseSync, actor: s
       const { teamId, nodeId, requestId, expectedRevision, prompt } = command;
       return transaction(() => {
         const team = teamById.get(teamId) as TeamRow | undefined;
-        if (!team) return null;
+        if (!team) return { kind: "teamMissing" };
         const receipt = promptReceipt.get(teamId, requestId) as
           | { node_id: string; base_revision: number; revision: number }
           | undefined;
@@ -145,9 +142,9 @@ export function openOrganizationRepository(db: NodeSqlite.DatabaseSync, actor: s
             receipt.base_revision !== expectedRevision ||
             savedPrompt !== prompt
           ) {
-            throw new RolePromptRequestConflictError();
+            return { kind: "requestReused" };
           }
-          return saved;
+          return { kind: "saved", stored: saved };
         }
         const row = latest.get(teamId) as SnapshotRow | undefined;
         const current = row ? decode(row) : initial(teamId, team);
@@ -157,12 +154,19 @@ export function openOrganizationRepository(db: NodeSqlite.DatabaseSync, actor: s
             : expectedRevision === 0
               ? initial(teamId, team)
               : readSqliteOrganizationRevision(db, teamId, expectedRevision);
-        const organization = merge(base, current);
+        const result = merge(base, current);
+        if (!result.ok) {
+          return {
+            kind: "promptChanged",
+            currentRevision: current.revision,
+            currentPrompt: result.currentPrompt,
+          };
+        }
         const revision = current.revision + 1;
-        const snapshot = { team: current.team, organization };
+        const snapshot = { team: current.team, organization: result.organization };
         insert.run(teamId, revision, JSON.stringify(snapshot), actor);
         recordPromptReceipt.run(teamId, requestId, nodeId, expectedRevision, revision);
-        return { ...snapshot, revision };
+        return { kind: "saved", stored: { ...snapshot, revision } };
       });
     },
   } satisfies OrganizationRepository &

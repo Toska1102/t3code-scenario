@@ -22,10 +22,9 @@ import {
   type StoredOrganization,
 } from "../../../../packages/workbench-core/src/teams/organization/SaveOrganization.ts";
 import {
-  RolePromptConflictError,
-  RolePromptRequestConflictError,
   saveRolePrompt,
   type SaveRolePromptCommand,
+  type SaveRolePromptResult,
 } from "../../../../packages/workbench-core/src/teams/application/SaveRolePrompt.ts";
 import * as ServerConfig from "../config.ts";
 import { isSqliteBusy } from "./workbenchSqlite.ts";
@@ -37,6 +36,11 @@ export class OrganizationRequestError extends Schema.TaggedError<OrganizationReq
     error: OrganizationFailure.fields.error,
     cause: Schema.optional(Schema.Defect()),
   },
+) {}
+
+export class RolePromptStorageError extends Schema.TaggedError<RolePromptStorageError>()(
+  "RolePromptStorageError",
+  { cause: Schema.Defect() },
 ) {}
 
 export class OrganizationService extends Context.Service<
@@ -53,7 +57,7 @@ export class OrganizationService extends Context.Service<
     readonly saveRolePrompt: (
       command: SaveRolePromptCommand,
       actor: string,
-    ) => Effect.Effect<StoredOrganization, OrganizationRequestError>;
+    ) => Effect.Effect<SaveRolePromptResult, RolePromptStorageError>;
     readonly impact: (
       target: ConfigurationImpactTarget,
     ) => Effect.Effect<ConfigurationImpact, OrganizationRequestError>;
@@ -68,23 +72,6 @@ const failure = (cause: unknown) => {
     return new OrganizationRequestError({
       status: 400,
       error: { code: "validation_failed", message: cause.message, issues: cause.issues },
-    });
-  }
-  if (cause instanceof RolePromptConflictError) {
-    return new OrganizationRequestError({
-      status: 409,
-      error: {
-        code: "prompt_conflict",
-        message: cause.message,
-        currentRevision: cause.currentRevision,
-        ...(cause.currentPrompt === undefined ? {} : { currentPrompt: cause.currentPrompt }),
-      },
-    });
-  }
-  if (cause instanceof RolePromptRequestConflictError) {
-    return new OrganizationRequestError({
-      status: 409,
-      error: { code: "request_conflict", message: cause.message },
     });
   }
   if (cause instanceof RevisionConflictError) {
@@ -125,7 +112,7 @@ const make = Effect.gen(function* () {
   const service = (actor: string) =>
     createOrganizationService({ repository: openOrganizationRepository(db, actor) });
   const busyRetry = {
-    while: (error: OrganizationRequestError) => isSqliteBusy(error.cause),
+    while: (error: { readonly cause?: unknown }) => isSqliteBusy(error.cause),
     schedule: Schedule.spaced("25 millis"),
     times: 200,
   };
@@ -158,12 +145,8 @@ const make = Effect.gen(function* () {
   const publishPrompt = Effect.fn("OrganizationService.saveRolePrompt")(
     (command: SaveRolePromptCommand, actor: string) =>
       Effect.tryPromise({
-        try: async () => {
-          const stored = await saveRolePrompt(openOrganizationRepository(db, actor), command);
-          if (!stored) throw notFound();
-          return stored;
-        },
-        catch: failure,
+        try: () => saveRolePrompt(openOrganizationRepository(db, actor), command),
+        catch: (cause) => new RolePromptStorageError({ cause }),
       }).pipe(Effect.retry(busyRetry)),
   );
   const impact = Effect.fn("OrganizationService.impact")((target: ConfigurationImpactTarget) =>

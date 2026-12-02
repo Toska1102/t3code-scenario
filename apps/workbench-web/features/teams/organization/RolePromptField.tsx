@@ -8,7 +8,6 @@ import { isOrganizationHttpError, type OrganizationHttpError } from "./organizat
 
 type RolePromptFieldProps = {
   value: string;
-  published: boolean;
   revision: number;
   disabled: boolean;
   onSave: (input: SaveRolePromptRequest) => Promise<void>;
@@ -52,7 +51,6 @@ export function RolePromptField(props: RolePromptFieldProps) {
 
 function RolePromptDialog({
   value,
-  published,
   revision,
   onSave,
   onClose,
@@ -172,14 +170,6 @@ function RolePromptDialog({
         )}
       </div>
       <footer className="product-actions">
-        {edit && !published && (
-          <span className="product-muted">
-            {t(
-              "新岗位的提示词随组织草稿发布。",
-              "This new role’s prompt is published with the organization draft.",
-            )}
-          </span>
-        )}
         {edit && (
           <button className="product-button" type="button" disabled={saving} onClick={cancelEdit}>
             {t("取消编辑", "Cancel editing")}

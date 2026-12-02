@@ -39,12 +39,18 @@ it("edits and saves one role prompt while keeping organization drafts and keyboa
         return Response.json({ projects: [] });
       case "/api/workbench/summary":
         return Response.json({ teams: 1, projects: 0, tasks: 0 });
-      case organizationPath:
-        return Response.json(stored);
+      case organizationPath: {
+        if (init?.method !== "PUT") return Response.json(stored);
+        const payload = JSON.parse(String(init.body));
+        expect(payload.expectedRevision).toBe(8);
+        stored = { ...stored, ...payload, revision: 9 };
+        return Response.json({ revision: stored.revision });
+      }
       case `${organizationPath}/nodes/root/prompt`: {
         expect(init?.method).toBe("PUT");
         const payload = JSON.parse(String(init?.body));
-        if (payload.expectedRevision !== stored.revision) {
+        const expectedRevision = stored.revision === 4 ? 3 : stored.revision;
+        if (payload.expectedRevision !== expectedRevision) {
           return Response.json(
             {
               error: {
@@ -59,9 +65,13 @@ it("edits and saves one role prompt while keeping organization drafts and keyboa
         }
         expect(payload).toEqual({
           requestId: expect.any(String),
-          expectedRevision: stored.revision,
+          expectedRevision,
           prompt:
-            stored.revision === 3 ? "## Updated prompt\n\n**Exact text**" : "Conflicting draft",
+            stored.revision === 4
+              ? "## Updated prompt\n\n**Exact text**"
+              : stored.revision === 5
+                ? "## Saved again"
+                : "Conflicting draft",
         });
         stored = {
           ...stored,
@@ -109,16 +119,39 @@ it("edits and saves one role prompt while keeping organization drafts and keyboa
   await userEvent.click(prompt.getByRole("button", { name: "编辑", exact: true }));
   await expect.element(editor).toHaveValue("## Published prompt");
   await userEvent.fill(editor, "## Updated prompt\n\n**Exact text**");
+  stored = {
+    ...stored,
+    revision: 4,
+    organization: {
+      ...stored.organization,
+      nodes: [{ ...stored.organization.nodes[0]!, responsibility: "Remote duty" }],
+    },
+  };
   await userEvent.click(prompt.getByRole("button", { name: "保存", exact: true }));
   await expect.element(prompt.getByRole("heading", { name: "Updated prompt" })).toBeVisible();
   await userEvent.keyboard("{Escape}");
   await expect.element(duty).toHaveValue("Unpublished duty");
-  expect(stored.organization.nodes[0]!.responsibility).toBe("Published duty");
+  expect(stored.organization.nodes[0]!.responsibility).toBe("Remote duty");
+  await userEvent.click(organization.getByRole("button", { name: "添加节点" }));
+  const initialPrompt = organization.getByRole("textbox", { name: "初始岗位提示词" });
+  await userEvent.fill(initialPrompt, "## New role prompt");
+  await expect.element(openPrompt).not.toBeInTheDocument();
+  expect(stored.organization.nodes).toHaveLength(1);
+  await userEvent.click(node);
   await userEvent.click(openPrompt);
   await expect.element(prompt.getByRole("heading", { name: "Updated prompt" })).toBeVisible();
+  await userEvent.click(prompt.getByRole("button", { name: "编辑", exact: true }));
+  await userEvent.fill(editor, "## Saved again");
+  await userEvent.click(prompt.getByRole("button", { name: "保存", exact: true }));
+  await expect.element(prompt.getByRole("heading", { name: "Saved again" })).toBeVisible();
+  expect(stored.revision).toBe(6);
+  expect(stored.organization.nodes).toHaveLength(1);
+  await userEvent.keyboard("{Escape}");
+  await expect.element(duty).toHaveValue("Unpublished duty");
+  await userEvent.click(openPrompt);
   stored = {
     ...stored,
-    revision: 5,
+    revision: 7,
     organization: {
       ...stored.organization,
       nodes: [{ ...stored.organization.nodes[0]!, prompt: "Remote prompt" }],
@@ -134,6 +167,7 @@ it("edits and saves one role prompt while keeping organization drafts and keyboa
   await expect.element(prompt.getByText("Remote prompt", { exact: true })).toBeVisible();
   await userEvent.click(prompt.getByRole("button", { name: "基于最新修订继续编辑" }));
   await userEvent.click(prompt.getByRole("button", { name: "保存", exact: true }));
+  await expect.element(prompt.getByRole("button", { name: "编辑", exact: true })).toBeVisible();
   await expect.element(prompt.getByText("Conflicting draft", { exact: true })).toBeVisible();
   await userEvent.keyboard("{Escape}");
   await userEvent.keyboard("{Escape}");
@@ -142,4 +176,18 @@ it("edits and saves one role prompt while keeping organization drafts and keyboa
     .toBeVisible();
   await userEvent.click(organization.getByRole("button", { name: "继续编辑" }));
   await expect.element(duty).toHaveValue("Unpublished duty");
+  await userEvent.click(organization.getByRole("button", { name: /新岗位/ }));
+  expect(stored.organization.nodes[0]!.responsibility).toBe("Remote duty");
+  await userEvent.click(organization.getByRole("button", { name: "冲突处采用最新修改" }));
+  await expect.element(initialPrompt).toHaveValue("## New role prompt");
+  await userEvent.click(organization.getByRole("button", { name: "保存团队" }));
+  await expect.element(organization).not.toBeInTheDocument();
+  expect(stored.organization.nodes).toEqual([
+    expect.objectContaining({
+      id: "root",
+      responsibility: "Remote duty",
+      prompt: "Conflicting draft",
+    }),
+    expect.objectContaining({ name: "新岗位", prompt: "## New role prompt" }),
+  ]);
 });
