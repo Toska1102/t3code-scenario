@@ -177,8 +177,7 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
       version_id TEXT PRIMARY KEY, snapshot TEXT NOT NULL
     );`);
 
-  const chatStore = openProjectChatStore(database);
-  const chat = createProjectChat(chatStore);
+  const chat = createProjectChat(openProjectChatStore(database));
 
   function transaction<Value>(action: () => Value) {
     database.exec("BEGIN IMMEDIATE");
@@ -274,7 +273,7 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
     get,
     hasGoalNotice: chat.hasGoalNotice,
     recordGoalNotice: chat.recordGoalNotice,
-    appendChatMessage: chatStore.append,
+    recordAdjustment: chat.recordAdjustment,
     context,
     pinPlan(state: GoalState, context: GoalContext) {
       const snapshot = planSnapshot(state, context);
@@ -294,9 +293,18 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
       state.execution = { ...state.execution, workflowVersionId: versionId };
       return versionId;
     },
-    pinnedPlan(state: GoalState) {
-      const versionId = state.execution?.workflowVersionId;
+    pinnedPlan(state: GoalState, versionId = state.execution?.workflowVersionId) {
       if (!state.planSaved || !versionId) return undefined;
+      if (
+        versionId !== state.execution?.workflowVersionId &&
+        !state.messages.some(({ adjustment }) => {
+          const revised = adjustment?.outcome?.resultingPlanVersionId;
+          return (
+            revised && (versionId === revised || versionId === adjustment.request.planVersionId)
+          );
+        })
+      )
+        return undefined;
       const row = database
         .prepare("SELECT snapshot FROM workbench_goal_versions WHERE version_id = ?")
         .get(versionId) as { snapshot: string } | undefined;

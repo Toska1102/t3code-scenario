@@ -82,7 +82,9 @@ const submit = Effect.gen(function* () {
 const read = Effect.fn("WorkbenchGoalsHttp.read")(
   function* (kind: "goal" | "plan") {
     const request = yield* HttpServerRequest.HttpServerRequest;
-    if (new URL(request.url, "http://localhost").search)
+    const query = new URL(request.url, "http://localhost").searchParams;
+    const versionId = query.get("versionId");
+    if (query.size > 0 && (kind !== "plan" || query.size !== 1 || !versionId))
       return yield* new GoalError({
         status: 400,
         code: "invalid_request",
@@ -92,7 +94,7 @@ const read = Effect.fn("WorkbenchGoalsHttp.read")(
     const goals = yield* WorkbenchGoals;
     return json(
       kind === "plan"
-        ? yield* goals.pinnedPlan(projectId!, taskId!)
+        ? yield* goals.pinnedPlan(projectId!, taskId!, versionId ?? undefined)
         : yield* goals.get(projectId!, taskId!),
     );
   },

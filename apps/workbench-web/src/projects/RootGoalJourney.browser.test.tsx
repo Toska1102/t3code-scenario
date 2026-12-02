@@ -213,14 +213,35 @@ it("sends a scoped plan change from project chat and resumes a root clarificatio
     text: "增加区域数据",
   };
   let question: { request: typeof request; message: string } | undefined;
+  const revisedVersionId = "goal-plan/revised";
+  let revised = false;
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const path = String(input);
     if (init?.method === "POST") {
       expect(path).toBe("/api/workbench/projects/project-a/goals/adjust-task/adjustments");
       const body = JSON.parse(String(init.body));
       writes.push(body);
-      question = { request: body, message: "请问是哪个区域？" };
+      revised = Boolean(body.clarifies);
+      question = revised ? undefined : { request: body, message: "请问是哪个区域？" };
       return Response.json({ taskId: "adjust-task", requestId: body.requestId }, { status: 202 });
+    }
+    if (path.includes("/goals/adjust-task/plan?")) {
+      const versionId = new URL(path, window.location.origin).searchParams.get("versionId");
+      expect([request.planVersionId, revisedVersionId]).toContain(versionId);
+      return Response.json({
+        versionId,
+        organizationRevision: 1,
+        steps: [
+          {
+            id: "research",
+            nodeId: "research-role",
+            input: versionId === revisedVersionId ? "调研亚洲招聘数据" : "调研招聘数据",
+            dependsOn: [],
+            expectedOutput: "报告",
+            taskType: "research",
+          },
+        ],
+      });
     }
     if (path.endsWith("/goals/adjust-task"))
       return Response.json({
@@ -232,14 +253,15 @@ it("sends a scoped plan change from project chat and resumes a root clarificatio
         execution: {
           executorName: "workbench-root-goal",
           executorVersion: 1,
-          workflowVersionId: "goal-plan/current",
+          workflowVersionId: revised ? revisedVersionId : request.planVersionId,
         },
+        ...(revised && { originalPlanVersionId: request.planVersionId }),
         steps: [
           {
             id: "research",
             title: "招聘调研步骤",
             nodeId: "research-role",
-            attempt: 2,
+            attempt: revised ? 3 : 2,
             status: "succeeded",
           },
         ],
@@ -280,6 +302,13 @@ it("sends a scoped plan change from project chat and resumes a root clarificatio
     clarifies: (writes[0] as typeof request).requestId,
     text: "亚洲地区",
   });
+  await userEvent.click(reloaded.getByRole("button", { name: "查看当前计划" }));
+  const currentPlan = reloaded.getByRole("dialog", { name: "当前执行计划" });
+  await expect.element(currentPlan.getByText("调研亚洲招聘数据", { exact: true })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await userEvent.click(reloaded.getByRole("button", { name: "查看原始计划" }));
+  const originalPlan = reloaded.getByRole("dialog", { name: "原始执行计划（只读）" });
+  await expect.element(originalPlan.getByText("调研招聘数据", { exact: true })).toBeVisible();
 });
 
 it("recovers a task read and retries a failed root message without changing its request or exposing leaf chat", async () => {

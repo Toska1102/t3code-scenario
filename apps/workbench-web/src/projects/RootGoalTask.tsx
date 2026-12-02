@@ -166,12 +166,14 @@ export function RootGoalTask({
   const [revision, setRevision] = useState(0);
   const [settledRevision, setSettledRevision] = useState(-1);
   const [openedResult, setOpenedResult] = useState<{ value: unknown }>();
-  const [planOpen, setPlanOpen] = useState(false);
+  const [planOpen, setPlanOpen] = useState<"original" | "current" | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [retryingSave, setRetryingSave] = useState(false);
   const [saveError, setSaveError] = useState<string>();
   const saving = useRef(false);
   const versionId = snapshot?.execution?.workflowVersionId;
+  const originalPlanVersionId = snapshot?.originalPlanVersionId ?? versionId;
+  const selectedPlanVersionId = planOpen === "original" ? originalPlanVersionId : versionId;
   function refresh() {
     setRevision((value) => value + 1);
   }
@@ -308,11 +310,22 @@ export function RootGoalTask({
         taskListNotice={<ResourceMessage resource={activity.resource} retry={activity.retry} />}
         goalHeader={
           <>
-            {versionId && (
-              <button type="button" className="product-button" onClick={() => setPlanOpen(true)}>
-                {snapshot?.planRevised
-                  ? t("查看当前计划", "View current plan")
-                  : t("查看原始计划", "View original plan")}
+            {snapshot?.originalPlanVersionId && versionId && (
+              <button
+                type="button"
+                className="product-button"
+                onClick={() => setPlanOpen("current")}
+              >
+                {t("查看当前计划", "View current plan")}
+              </button>
+            )}
+            {originalPlanVersionId && (
+              <button
+                type="button"
+                className="product-button"
+                onClick={() => setPlanOpen("original")}
+              >
+                {t("查看原始计划", "View original plan")}
               </button>
             )}
             <button
@@ -523,14 +536,14 @@ export function RootGoalTask({
         reviewHref={routeHref({ ...taskRoute, destination: { section: "review" } })}
         resultsHref={routeHref({ ...taskRoute, destination: { section: "results" } })}
       />
-      {planOpen && versionId && (
+      {planOpen && selectedPlanVersionId && (
         <PinnedGoalPlan
-          key={versionId}
+          key={selectedPlanVersionId}
           projectId={project.id}
           taskId={taskId}
-          versionId={versionId}
-          revised={snapshot?.planRevised === true}
-          onClose={() => setPlanOpen(false)}
+          versionId={selectedPlanVersionId}
+          revised={planOpen === "current"}
+          onClose={() => setPlanOpen(null)}
         />
       )}
       {openedResult && (

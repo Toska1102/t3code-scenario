@@ -22,6 +22,52 @@ export interface GoalAdjustment {
 }
 
 type AdjustmentStep = { readonly id: string; readonly nodeId: string; readonly attempt: number };
+type StepPlan = { readonly input: string; readonly expectedOutput: string };
+
+export type GoalAdjustmentDecision = {
+  readonly decision: "confirm" | "clarify" | "failed";
+  readonly message: string;
+  readonly replacement?: StepPlan | undefined;
+};
+
+export function adjustmentConversation(
+  adjustment: GoalAdjustment,
+  find: (requestId: string) => GoalAdjustment | undefined,
+) {
+  const conversation = [];
+  for (let entry: GoalAdjustment | undefined = adjustment; entry;) {
+    conversation.push({
+      intent: entry.request.text,
+      ...(entry.outcome?.kind === "clarification" && { question: entry.outcome.message }),
+    });
+    entry = entry.request.clarifies ? find(entry.request.clarifies) : undefined;
+  }
+  return conversation.reverse();
+}
+
+export function failedGoalAdjustment(message: string) {
+  return { kind: "failed", message } as const;
+}
+
+export function decideGoalAdjustment(
+  adjustment: GoalAdjustment,
+  target: StepPlan,
+  decision: GoalAdjustmentDecision,
+): { outcome: NonNullable<GoalAdjustment["outcome"]>; replacement?: StepPlan } {
+  if (decision.decision === "failed") return { outcome: failedGoalAdjustment(decision.message) };
+  if (decision.decision === "clarify")
+    return { outcome: { kind: "clarification", message: decision.message } };
+  const outcome = { kind: "confirmed", message: decision.message } as const;
+  if (adjustment.request.action === "redo") return { outcome };
+  const { replacement } = decision;
+  if (
+    !replacement?.input.trim() ||
+    !replacement.expectedOutput.trim() ||
+    (replacement.input === target.input && replacement.expectedOutput === target.expectedOutput)
+  )
+    return { outcome: failedGoalAdjustment("The root role did not supply a changed step plan.") };
+  return { outcome, replacement };
+}
 
 export function currentAdjustmentStep<Step extends AdjustmentStep>(
   request: GoalAdjustmentRequest,

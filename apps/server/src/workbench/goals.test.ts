@@ -1485,7 +1485,7 @@ it.effect("keeps the root blocker and task anchor after reopening the project ch
 );
 
 it.effect(
-  "resumes a project chat redo after restart and preserves the independent review branch",
+  "resumes a project chat redo after restart and preserves the approved sibling branch",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1496,7 +1496,7 @@ it.effect(
         const agentRequests = new Map<string, string>();
         const confirming = yield* Deferred.make<void>();
         const saved = yield* withServer(
-          (handler, _calls, awaitIdle) =>
+          (handler, _calls, awaitIdle, _store, _beforeNextActivityRead, reviewerToken) =>
             Effect.gen(function* () {
               const admin = yield* Effect.promise(() => signIn(handler));
               const taskId = yield* Effect.promise(async () => {
@@ -1513,15 +1513,43 @@ it.effect(
                 Effect.promise(async () =>
                   decodeGoal(await (await send(handler, "GET", taskPath, admin)).json()),
                 );
+              const reviewPath = `/api/workbench/tasks/${taskId}/review`;
+              const readReviews = async () =>
+                (await send(handler, "GET", reviewPath, admin)).json();
+              const pending = yield* Effect.promise(readReviews);
+              expect(pending).toMatchObject({ task: { reviews: [{ status: "open" }] } });
+              const [sibling] = (
+                pending as { task: { reviews: { stepId: string; attempt: number }[] } }
+              ).task.reviews;
+              const approval = yield* Effect.promise(() =>
+                handler(
+                  new Request("http://127.0.0.1/api/workbench/reviews/decide", {
+                    method: "POST",
+                    headers: {
+                      authorization: `Bearer ${reviewerToken()}`,
+                      "content-type": "application/json",
+                    },
+                    body: JSON.stringify({
+                      taskId,
+                      stepId: sibling!.stepId,
+                      attempt: sibling!.attempt,
+                      decision: "approve",
+                      requestId: "approve-sibling-before-redo",
+                    }),
+                  }),
+                ),
+              );
+              expect(approval.status).toBe(200);
+              yield* awaitIdle(taskId);
+              const originalReviews = yield* Effect.promise(readReviews);
+              expect(originalReviews).toMatchObject({
+                task: { reviews: [{ status: "approved" }] },
+              });
               const original = yield* read();
               expect(original.status).toBe("failed");
               expect(original.steps).toContainEqual(
                 expect.objectContaining({ id: "independent", attempt: 1, status: "failed" }),
               );
-              const originalReviews = yield* Effect.promise(async () =>
-                (await send(handler, "GET", `/api/workbench/tasks/${taskId}/review`, admin)).json(),
-              );
-              expect(originalReviews).toMatchObject({ task: { reviews: [{ status: "open" }] } });
               const adjustment = {
                 requestId: "redo-independent",
                 action: "redo",
@@ -1576,11 +1604,9 @@ it.effect(
               const currentReviews = yield* Effect.promise(async () =>
                 (await send(handler, "GET", `/api/workbench/tasks/${taskId}/review`, admin)).json(),
               );
-              expect(currentReviews).toMatchObject({
-                task: {
-                  reviews: (saved.originalReviews as { task: { reviews: unknown[] } }).task.reviews,
-                },
-              });
+              expect((currentReviews as { task: { reviews: unknown[] } }).task.reviews).toEqual(
+                (saved.originalReviews as { task: { reviews: unknown[] } }).task.reviews,
+              );
               const duplicate = yield* Effect.promise(() =>
                 send(handler, "POST", `${taskPath}/adjustments`, admin, saved.adjustment),
               );
@@ -1630,6 +1656,11 @@ it.effect(
             );
           const original = yield* read();
           expect(original.status).toBe("completed");
+          const originalPlan = yield* Effect.promise(async () => {
+            const response = await send(handler, "GET", `${taskPath}/plan`, admin);
+            expect(response.status).toBe(200);
+            return response.json();
+          });
           const request = {
             requestId: "replan-leaf",
             action: "replan",
@@ -1674,6 +1705,19 @@ it.effect(
           expect(changed.status).toBe("completed");
           expect(changed.result?.id).not.toBe(original.result?.id);
           expect(changed.adjustmentQuestion).toBeUndefined();
+          yield* Effect.promise(async () => {
+            const current = await send(handler, "GET", `${taskPath}/plan`, admin);
+            expect(current.status).toBe(200);
+            expect(await current.json()).toMatchObject({
+              versionId: changed.execution?.workflowVersionId,
+              steps: [{ input: "Research Asia outage counts" }],
+            });
+            const query = new URLSearchParams({ versionId: request.planVersionId });
+            const historical = await send(handler, "GET", `${taskPath}/plan?${query}`, admin);
+            expect(historical.status).toBe(200);
+            expect(await historical.json()).toEqual(originalPlan);
+          });
+          expect(changed.originalPlanVersionId).toBe(request.planVersionId);
           expect((yield* adjust({ ...answered, text: "Use Europe." })).status).toBe(409);
           expect((yield* adjust({ ...request, requestId: "stale-replan" })).status).toBe(409);
           const history = yield* Effect.promise(() => readProjectChat(handler, admin));

@@ -32,6 +32,7 @@ export class WorkbenchGoals extends Context.Service<
     readonly pinnedPlan: (
       projectId: string,
       taskId: string,
+      versionId?: string,
     ) => Effect.Effect<WorkbenchPinnedGoalPlan, GoalError>;
     readonly message: (
       projectId: string,

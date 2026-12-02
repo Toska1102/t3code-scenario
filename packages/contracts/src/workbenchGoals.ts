@@ -220,7 +220,7 @@ export const WorkbenchGoalSnapshot = Schema.Struct({
   message: Schema.String,
   replyPending: Schema.optional(Schema.Boolean),
   adjustmentPending: Schema.optional(Schema.Boolean),
-  planRevised: Schema.optional(Schema.Boolean),
+  originalPlanVersionId: Schema.optional(Schema.String),
   adjustmentQuestion: Schema.optional(
     Schema.Struct({
       request: RequestWorkbenchGoalAdjustment,

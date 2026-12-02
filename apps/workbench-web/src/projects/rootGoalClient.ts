@@ -38,7 +38,7 @@ export interface RootGoalSnapshot {
   canEditReviewRequirements?: boolean;
   replyPending?: boolean;
   adjustmentPending?: boolean;
-  planRevised?: boolean;
+  originalPlanVersionId?: string;
   adjustmentQuestion?: typeof WorkbenchGoalSnapshot.Type.adjustmentQuestion;
   directAnswer?: true;
   conversation?: readonly WorkbenchGoalMessage[];
@@ -75,8 +75,9 @@ export const rootGoalClient = {
     await readResponse(await post(`${taskPath(projectId, taskId)}/result/retry`, {}));
   },
   async pinnedPlan(projectId: string, taskId: string, versionId: string, signal: AbortSignal) {
+    const query = new URLSearchParams({ versionId });
     const value = await readResponse<unknown>(
-      await workbenchFetch(`${taskPath(projectId, taskId)}/plan`, {
+      await workbenchFetch(`${taskPath(projectId, taskId)}/plan?${query}`, {
         credentials: "include",
         cache: "no-store",
         signal,
@@ -175,7 +176,9 @@ export const rootGoalClient = {
       }),
       ...(result.replyPending === true && { replyPending: true }),
       ...(result.adjustmentPending === true && { adjustmentPending: true }),
-      ...(result.planRevised === true && { planRevised: true }),
+      ...(typeof result.originalPlanVersionId === "string" && {
+        originalPlanVersionId: result.originalPlanVersionId,
+      }),
       ...(isAdjustmentQuestion(result.adjustmentQuestion) && {
         adjustmentQuestion: result.adjustmentQuestion,
       }),

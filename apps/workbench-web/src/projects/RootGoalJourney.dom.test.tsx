@@ -430,7 +430,7 @@ it("opens the pinned goal plan and retries the pending formal result from the re
       saved = true;
       return Response.json({ taskId: "task-a" }, { status: 202 });
     }
-    if (path.endsWith("/goals/task-a/plan"))
+    if (path.endsWith("/goals/task-a/plan?versionId=goal-plan%2Foriginal"))
       return Response.json({
         versionId: "goal-plan/original",
         organizationRevision: 7,

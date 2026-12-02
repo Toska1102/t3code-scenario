@@ -32,6 +32,9 @@ export function createProjectChat(store: ProjectChatStore) {
     recordGoalNotice(...notice: Parameters<typeof goalChatNotice>) {
       store.append(goalChatNotice(...notice));
     },
+    recordAdjustment(...adjustment: Parameters<typeof adjustmentChatMessage>) {
+      store.append(adjustmentChatMessage(...adjustment));
+    },
     recordManualReview(
       projectId: string,
       record: { taskId: string; stepId: string; attempt: number },
