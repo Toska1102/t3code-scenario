@@ -726,7 +726,7 @@ it.effect.each([
           result: null,
           message: expect.stringContaining("cannot enforce"),
         });
-        expect(agents.calls.map((input) => input.origin.step)).toEqual(["plan"]);
+        expect(agents.calls.map((input) => input.origin.step)).toEqual(["plan", "proactive"]);
       }),
     ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
   }),
@@ -856,7 +856,7 @@ it.effect.each(["root", "research"])("refuses a capability node as the %s execut
           message: expect.stringContaining("role"),
         });
         expect(agents.calls.map((input) => input.origin.step)).toEqual(
-          target === "root" ? [] : ["plan"],
+          target === "root" ? [] : ["plan", "proactive"],
         );
       }),
     ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
@@ -4243,9 +4243,9 @@ it.effect.each([
           expect(yield* goals.pinnedPlan("project-1", taskId).pipe(Effect.flip)).toMatchObject({
             status: 404,
           });
-          expect(agents.calls.map((input) => input.origin.step)).toEqual(
-            issue === "unassigned reviewer" ? [] : ["plan"],
-          );
+          const planningCalls = issue === "unassigned reviewer" ? [] : ["plan"];
+          if (issue === "failed turn") planningCalls.push("proactive");
+          expect(agents.calls.map((input) => input.origin.step)).toEqual(planningCalls);
           const receipts = openGoalStore(db).contextReceipts(taskId);
           if (issue === "unassigned reviewer") {
             expect(receipts).toHaveLength(0);
@@ -4370,7 +4370,9 @@ it.effect.each([
           status: label === "unknown review rule" ? "waiting_input" : "failed",
           result: null,
         });
-        expect(agents.calls.map((item) => item.origin.step)).toEqual(["plan"]);
+        expect(agents.calls.map((item) => item.origin.step)).toEqual(
+          label === "unknown review rule" ? ["plan"] : ["plan", "proactive"],
+        );
       }),
     ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
   }),
