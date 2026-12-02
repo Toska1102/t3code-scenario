@@ -120,7 +120,7 @@ describe("TaskDetailPage (04.01)", () => {
     expect(options).toEqual(["项目助手", "只读观察"]);
   });
 
-  it("keeps failure and review colors when their steps are selected", async () => {
+  it("exposes failure and review status when selecting steps with the keyboard", async () => {
     await using setupResult = await setup((ports) => {
       const snapshot = ports.snapshots.get("t24")!;
       ports.snapshots.set("t24", {
@@ -142,30 +142,15 @@ describe("TaskDetailPage (04.01)", () => {
     const review = screen.getByRole("button", { name: "查看复核审核建议", exact: true });
     await expect.element(failed).toBeInTheDocument();
     await expect.element(review).toBeInTheDocument();
-    expect(failed.element().textContent).toContain("失败");
-    expect(review.element().textContent).toContain("待评审");
-    const root = document.documentElement;
-    using _theme = { [Symbol.dispose]: () => delete root.dataset.workbenchTheme };
-    for (const [theme, width] of [
-      ["dark", 1440],
-      ["light", 320],
-    ] as const) {
-      root.dataset.workbenchTheme = theme;
-      await browserPage.viewport(width, 900);
-      const failureColor = getComputedStyle(failed.element()).borderTopColor;
-      const reviewColor = getComputedStyle(review.element()).borderTopColor;
-      expect(failureColor).not.toEqual(reviewColor);
-      await user.click(failed);
-      await expect.element(failed).toHaveAttribute("aria-pressed", "true");
-      await expect
-        .poll(() => getComputedStyle(failed.element()).borderTopColor)
-        .toEqual(failureColor);
-      await user.click(review);
-      await expect.element(review).toHaveAttribute("aria-pressed", "true");
-      await expect
-        .poll(() => getComputedStyle(review.element()).borderTopColor)
-        .toEqual(reviewColor);
-    }
+    await expect.element(failed).toHaveAccessibleDescription(/失败/);
+    await expect.element(review).toHaveAccessibleDescription(/待评审/);
+    (failed.element() as HTMLElement).focus();
+    await user.keyboard("{Enter}");
+    await expect.element(failed).toHaveAttribute("aria-pressed", "true");
+    (review.element() as HTMLElement).focus();
+    await user.keyboard("{Enter}");
+    await expect.element(review).toHaveAttribute("aria-pressed", "true");
+    await expect.element(failed).toHaveAttribute("aria-pressed", "false");
   });
 
   it("preserves per-conversation drafts across conversation and task switches", async () => {

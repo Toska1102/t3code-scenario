@@ -213,11 +213,6 @@
   background: var(--product-warning-surface);
   border-color: var(--product-warning);
 }
-.product-shell .product-task-status[data-status="failed"] {
-  color: var(--product-error);
-  background: var(--product-error-surface);
-  border-color: var(--product-error);
-}
 .product-task-status:is(
     [data-status="completed"],
     [data-status="failed"],

@@ -78,7 +78,7 @@ function StepNodeView({
         height: nodeHeight,
       }}
       className={cn(
-        "task-step-node absolute rounded-xl border px-6 py-3 text-left",
+        "task-step-node absolute rounded-xl border px-6 py-3 text-left aria-pressed:ring-2 aria-pressed:ring-(--product-accent)",
         STATUS_STYLE[step.status],
       )}
     >
