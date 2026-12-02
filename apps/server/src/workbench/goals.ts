@@ -115,7 +115,13 @@ const adjust = Effect.gen(function* () {
     yield* (yield* WorkbenchGoals).adjust(projectId!, taskId!, subject, input, access),
     202,
   );
-}).pipe(Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }));
+}).pipe(
+  Effect.catchTags({
+    GoalError: (error) => Effect.succeed(respond(error)),
+    GoalAdjustmentRejection: ({ code, message }) =>
+      Effect.succeed(json({ error: { code, message } }, code === "not_executable" ? 422 : 409)),
+  }),
+);
 
 const readEvidence = Effect.gen(function* () {
   const { subject } = yield* WorkbenchActor.WorkbenchActor;

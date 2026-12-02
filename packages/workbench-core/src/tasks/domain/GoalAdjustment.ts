@@ -45,6 +45,20 @@ export function adjustmentConversation(
   return conversation.reverse();
 }
 
+export function goalDeliveryIdentity(
+  taskId: string,
+  messages: readonly { readonly requestId: string; readonly adjustment?: GoalAdjustment }[],
+  requestKey: (requestId: string) => string,
+) {
+  const confirmation = messages.findLast(
+    (entry) => entry.adjustment?.outcome?.kind === "confirmed",
+  );
+  const baseId = `goal-result-${taskId}`;
+  return confirmation
+    ? { resultId: `${baseId}-${requestKey(confirmation.requestId)}`, replace: true }
+    : { resultId: baseId, replace: false };
+}
+
 export function failedGoalAdjustment(message: string) {
   return { kind: "failed", message } as const;
 }

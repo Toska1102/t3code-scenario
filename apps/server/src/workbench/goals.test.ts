@@ -220,6 +220,7 @@ const withServer = <Value>(
     roleStarts?: Map<string, { model: string | undefined; prompt: string }>;
     failFollowup?: boolean;
     failLeaf?: boolean;
+    beforeLeafResult?: (starts: number) => Effect.Effect<void, WorkflowAgentError>;
     failIndependent?: boolean;
     agentRequests?: Map<string, string>;
     beforeProactiveResult?: Effect.Effect<void>;
@@ -261,22 +262,24 @@ const withServer = <Value>(
           );
           return { threadId: input.thread ?? `thread-${input.origin.step}`, turnId: input.key };
         }),
-      result: (turn) => {
+      result: Effect.fnUntraced(function* (turn) {
         if (requests.get(turn.turnId) === "role-question") {
           if (options.beforeRoleResult)
-            return options.beforeRoleResult.pipe(Effect.andThen(Effect.never));
+            return yield* options.beforeRoleResult.pipe(Effect.andThen(Effect.never));
           if (options.failRoleAnswer)
-            return Effect.fail(new WorkflowAgentError({ reason: "Provider disconnected" }));
-          return Effect.succeed({
+            return yield* Effect.fail(new WorkflowAgentError({ reason: "Provider disconnected" }));
+          return {
             ending: "completed" as const,
             detail: "",
             reply: "I verified the sources.",
-          });
+          };
         }
+        if (requests.get(turn.turnId) === "leaf" && options.beforeLeafResult)
+          yield* options.beforeLeafResult(calls.filter((stage) => stage === "leaf").length);
         if (requests.get(turn.turnId) === "adjustment") {
           if (options.beforeAdjustmentResult)
-            return options.beforeAdjustmentResult.pipe(Effect.andThen(Effect.never));
-          return Effect.succeed({
+            return yield* options.beforeAdjustmentResult.pipe(Effect.andThen(Effect.never));
+          return {
             ending: "completed" as const,
             detail: "",
             reply: "",
@@ -284,9 +287,10 @@ const withServer = <Value>(
               decision: "confirm",
               message: "Redo the independent research.",
             },
-          });
+          };
         }
-        return requests.get(turn.turnId) === "proactive-blocker" && options.beforeProactiveResult
+        return yield* requests.get(turn.turnId) === "proactive-blocker" &&
+        options.beforeProactiveResult
           ? options.beforeProactiveResult.pipe(Effect.andThen(Effect.never))
           : options.failFollowup && requests.get(turn.turnId) === "message"
             ? Effect.fail(new WorkflowAgentError({ reason: "Follow-up provider unavailable" }))
@@ -341,7 +345,7 @@ const withServer = <Value>(
                               ? "The research branch is blocked. Reconnect its provider to retry."
                               : "Formal team report",
                 });
-      },
+      }),
       interrupt: () => Effect.succeed("ended" as const),
     }),
   );
@@ -1865,6 +1869,141 @@ it.effect("keeps the root blocker and task anchor after reopening the project ch
             expect(yield* Effect.promise(() => readProjectChat(handler, admin))).toEqual(history);
           }),
         { dbPath, reopen: true, agentRequests },
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  ),
+);
+
+it.effect("confirms a queued redo after a running leaf fails and redrives it after restart", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const paths = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "workbench-queued-redo-" });
+      const dbPath = paths.join(directory, "workbench.sqlite");
+      const agentRequests = new Map<string, string>();
+      const running = yield* Deferred.make<void>();
+      const failLeaf = yield* Deferred.make<void>();
+      const retrying = yield* Deferred.make<void>();
+      const { taskId, adjustment, receipt } = yield* withServer(
+        (handler, calls, awaitIdle) =>
+          Effect.gen(function* () {
+            const admin = yield* Effect.promise(() => signIn(handler));
+            const created = yield* Effect.promise(() =>
+              send(handler, "POST", path, admin, {
+                goal: "Investigate the outage",
+                requestId: "running-goal",
+              }),
+            );
+            expect(created.status).toBe(200);
+            const { taskId } = (yield* Effect.promise(() => created.json())) as { taskId: string };
+            const taskPath = `${path}/${taskId}`;
+            const read = () =>
+              Effect.promise(async () =>
+                decodeGoal(await (await send(handler, "GET", taskPath, admin)).json()),
+              );
+            yield* Deferred.await(running);
+            const original = yield* read();
+            expect(original.steps).toContainEqual(
+              expect.objectContaining({ id: "leaf", status: "running", attempt: 1 }),
+            );
+            const adjustment = {
+              requestId: "redo-running-leaf",
+              action: "redo",
+              stepId: "leaf",
+              attempt: 1,
+              nodeId: "leaf",
+              planVersionId: original.execution!.workflowVersionId!,
+              text: "Redo the research using current figures.",
+            };
+            const accepted = yield* Effect.promise(() =>
+              send(handler, "POST", `${taskPath}/adjustments`, admin, adjustment),
+            );
+            expect(accepted.status).toBe(202);
+            const receipt = yield* Effect.promise(() => accepted.json());
+            expect((yield* read()).adjustmentPending).toBe(true);
+            yield* Deferred.succeed(failLeaf, undefined);
+            expect(
+              yield* Effect.raceFirst(
+                Deferred.await(retrying).pipe(Effect.as("redo started")),
+                awaitIdle(taskId).pipe(Effect.as("worker stopped")),
+              ),
+            ).toBe("redo started");
+            expect(calls.filter((stage) => stage === "adjustment")).toEqual(["adjustment"]);
+            expect((yield* read()).steps).toContainEqual(
+              expect.objectContaining({ id: "leaf", status: "running", attempt: 2 }),
+            );
+            return { taskId, adjustment, receipt };
+          }),
+        {
+          dbPath,
+          agentRequests,
+          beforeLeafResult: (starts) =>
+            starts === 1
+              ? Deferred.succeed(running, undefined).pipe(
+                  Effect.andThen(Deferred.await(failLeaf)),
+                  Effect.andThen(Effect.fail(new WorkflowAgentError({ reason: "Leaf failed" }))),
+                )
+              : Deferred.succeed(retrying, undefined).pipe(Effect.andThen(Effect.never)),
+        },
+      );
+      yield* withServer(
+        (handler, calls, awaitIdle) =>
+          Effect.gen(function* () {
+            const admin = yield* Effect.promise(() => signIn(handler));
+            yield* awaitIdle(taskId);
+            const taskPath = `${path}/${taskId}`;
+            const current = yield* Effect.promise(async () =>
+              decodeGoal(await (await send(handler, "GET", taskPath, admin)).json()),
+            );
+            expect(current.status).toBe("completed");
+            expect(current.steps).toContainEqual(
+              expect.objectContaining({ id: "leaf", status: "succeeded", attempt: 2 }),
+            );
+            const duplicate = yield* Effect.promise(() =>
+              send(handler, "POST", `${taskPath}/adjustments`, admin, adjustment),
+            );
+            expect(duplicate.status).toBe(202);
+            expect(yield* Effect.promise(() => duplicate.json())).toEqual(receipt);
+            yield* awaitIdle(taskId);
+            expect(calls).not.toContain("adjustment");
+            const refused = yield* Effect.promise(() =>
+              send(handler, "POST", `${taskPath}/adjustments`, admin, {
+                ...adjustment,
+                requestId: "redo-with-invalid-confirmation",
+                attempt: 2,
+              }),
+            );
+            expect(refused.status).toBe(202);
+            yield* awaitIdle(taskId);
+            const afterRefusal = yield* Effect.promise(async () =>
+              decodeGoal(await (await send(handler, "GET", taskPath, admin)).json()),
+            );
+            expect(afterRefusal.result).toEqual(current.result);
+            expect(afterRefusal.steps).toEqual(current.steps);
+            expect(afterRefusal.adjustmentPending).toBeUndefined();
+            expect(
+              (yield* Effect.promise(() => readProjectChat(handler, admin))).filter((message) =>
+                message.kind.startsWith("adjustment_"),
+              ),
+            ).toMatchObject([
+              { kind: "adjustment_request", adjustment: { requestId: adjustment.requestId } },
+              {
+                kind: "adjustment_confirmed",
+                actorId: "root",
+                adjustment: { requestId: adjustment.requestId },
+              },
+              {
+                kind: "adjustment_request",
+                adjustment: { requestId: "redo-with-invalid-confirmation" },
+              },
+              {
+                kind: "adjustment_failed",
+                adjustment: { requestId: "redo-with-invalid-confirmation" },
+              },
+            ]);
+          }),
+        { dbPath, reopen: true, agentRequests, adjustmentOutput: () => ({}) },
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   ),
