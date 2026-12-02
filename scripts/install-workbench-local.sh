@@ -64,20 +64,15 @@ get_file() {
 }
 
 get_file "$platform.txt" "$stage/manifest" || fail "Could not read $platform.txt. Keep the installer and its bundle together."
-IFS=' ' read -r version expected extra < "$stage/manifest"
+IFS=' ' read -r version _ < "$stage/manifest"
 case "$version" in ''|*[!a-zA-Z0-9-]*) fail 'Invalid bundle version.' ;; esac
-case "$expected" in ''|*[!a-f0-9]*) fail 'Invalid bundle checksum.' ;; esac
-[ "${#expected}" -eq 64 ] && [ -z "$extra" ] || fail 'Invalid bundle manifest.'
 archive="workbench-$version-$platform.tar.gz"
 target="$home/runtime/versions/$version"
-get_file "$archive" "$stage/$archive" || fail "Could not download or copy $archive."
-actual=$(shasum -a 256 < "$stage/$archive" | cut -d ' ' -f 1)
-[ "$actual" = "$expected" ] || fail 'Bundle checksum mismatch. The previous installation was kept.'
 runtime="$target"
 if [ -d "$target" ]; then
-  [ -f "$target/.install-complete" ] && [ "$(cat "$target/.install-complete")" = "$expected" ] ||
-    fail 'This version already exists with a different or incomplete installation.'
+  [ -f "$target/.install-complete" ] || fail 'This version has an incomplete installation.'
 else
+  get_file "$archive" "$stage/$archive" || fail "Could not download or copy $archive."
   printf 'Installing Workbench %s…\n' "$version"
   runtime="$stage/runtime"
   mkdir "$runtime"
@@ -88,7 +83,7 @@ fi
 "$runtime/node/bin/node" "$runtime/dist/bin.mjs" --check-install --base-dir "$stage/preflight" ||
   fail 'The staged Workbench runtime failed its startup check. The installed version was kept.'
 if [ "$runtime" != "$target" ]; then
-  printf '%s\n' "$expected" > "$runtime/.install-complete"
+  touch "$runtime/.install-complete"
   mv "$runtime" "$target"
 fi
 

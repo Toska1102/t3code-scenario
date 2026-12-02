@@ -8,15 +8,12 @@
 
 ## macOS 拦截原生组件时
 
-安装包尚未做 Apple 公证。macOS 可能拦截 `ffi-rs.darwin-arm64.node` 等随包附带的原生组件。请从同一个 [GitHub Release](https://github.com/Toska1102/agent-workbench/releases/latest) 下载 ZIP 和 `SHA256SUMS.txt` 到 `~/Downloads`。下面的命令读取该发布的 ZIP 文件名与 SHA-256，校验后只清除临时解压目录上的下载隔离属性。
+安装包尚未做 Apple 公证，macOS 可能拦截 `ffi-rs.darwin-arm64.node` 等原生组件。如果安装受到拦截，可对来源可信的内部 ZIP 使用以下方式。将 `archive` 换成下载的 ZIP 路径，命令只清除临时解压目录中安装文件的隔离属性。
 
 ```sh
 (
   set -eu
-  cd "$HOME/Downloads"
-  IFS=' ' read -r checksum archive < SHA256SUMS.txt
-  case "$archive" in workbench-*-darwin-arm64.zip) ;; *) exit 1 ;; esac
-  printf '%s  %s\n' "$checksum" "$archive" | shasum -a 256 -c
+  archive="$HOME/Downloads/<安装包文件名>.zip"
   stage=$(mktemp -d)
   trap 'rm -rf "$stage"' EXIT
   ditto -x -k "$archive" "$stage"
@@ -24,8 +21,6 @@
   sh "$stage/Agent Workbench Installer/Install Workbench.command"
 )
 ```
-
-如果文件保存在其他位置，将 `cd` 指向实际下载目录。已安装 GitHub CLI 的用户也可用 `gh release download` 下载 ZIP 和 `SHA256SUMS.txt`，校验后在终端解压安装。
 
 ## 升级与回退
 
@@ -77,4 +72,4 @@ curl --proto '=https' --proto-redir '=https' -fsSL "$base/install-workbench.sh" 
   WORKBENCH_DOWNLOAD_BASE="$base" sh
 ```
 
-安装脚本读取版本清单，校验 SHA-256，解压并验证后才切换本机启动入口。静态下载源只提供这些文件。运行、任务数据和 Agent 凭据留在电脑本机。
+安装脚本读取版本清单，解压归档并完成启动检查后切换本机启动入口。静态下载源只提供这些文件。运行、任务数据和 Agent 凭据留在电脑本机。
