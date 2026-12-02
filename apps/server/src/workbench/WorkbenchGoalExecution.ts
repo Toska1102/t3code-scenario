@@ -1566,6 +1566,7 @@ const make = Effect.gen(function* () {
               upstream,
               rework,
               recovery,
+              retryReplies: recovery ? messages.map(({ text }) => text) : [],
               materialIds: current.materialIds ?? [],
             });
             const adjustment = current.messages.findLast(

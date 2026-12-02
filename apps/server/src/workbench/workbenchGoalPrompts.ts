@@ -96,6 +96,7 @@ export const goalLeafSections = (input: {
   upstream: readonly unknown[];
   rework?: unknown;
   recovery?: ReturnType<typeof recoverGoalEvidence> | undefined;
+  retryReplies: readonly string[];
 }) => [
   {
     source: "role_handbook",
@@ -115,14 +116,10 @@ export const goalLeafSections = (input: {
       ]
     : []),
   { source: "dependencies", text: `Upstream outputs: ${jsonText(input.upstream)}` },
-  ...(input.materialIds.length
-    ? [
-        {
-          source: "material_ids",
-          text: `Attached material IDs (attachment order): ${jsonText(input.materialIds)}`,
-        },
-      ]
-    : []),
+  {
+    source: "material_ids",
+    text: `Authorized attachment IDs (attachment order): ${jsonText(input.materialIds)}. Use kind=material only with an ID from this list. Filenames and URLs are not attachment IDs.`,
+  },
   ...(input.rework
     ? [
         {
@@ -135,7 +132,7 @@ export const goalLeafSections = (input: {
     ? [
         {
           source: "evidence_recovery",
-          text: `Rebind the evidence from the saved failed attempt ${input.recovery.attempt}. Use these original paragraphs unchanged and preserve their IDs. For each prior evidence item, in order and with its original stance, cite a source that actually supports it. If an item has no source, return needsInput=true and name its item number and the source needed. Saved paragraphs: ${jsonText(input.recovery.blocks)}\nPrior handoff: ${jsonText(input.recovery.handoff)}`,
+          text: `Rebind the evidence from the saved failed attempt ${input.recovery.attempt}. Use these original paragraphs unchanged and preserve their IDs. For each prior evidence item, in order and with its original stance, cite a source that actually supports it. If an item has no source, return needsInput=true and name its item number and the source needed.${input.retryReplies.length ? `\nUser guidance for this evidence retry: ${jsonText(input.retryReplies)}` : ""}\nSaved paragraphs: ${jsonText(input.recovery.blocks)}\nPrior handoff: ${jsonText(input.recovery.handoff)}`,
         },
       ]
     : []),

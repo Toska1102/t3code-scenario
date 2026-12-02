@@ -3797,6 +3797,7 @@ it.effect.each(["recoverable", "missing source", "v2 retry", "failed rebinding"]
         ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
         yield* fs.copyFile(original, copy);
         const answer = "The original calibration log confirms the meter calibration was overdue.";
+        const retryText = "Rebind the research evidence using the authorized source paragraphs.";
         let changeDraft = mode === "failed rebinding";
         const recoveryAgents = scriptedAgents((input) => {
           if (input.origin.step === "clarification-answer")
@@ -3805,6 +3806,7 @@ it.effect.each(["recoverable", "missing source", "v2 retry", "failed rebinding"]
               answers: [{ stepId: "H3", input: answer }],
             });
           if (input.origin.step !== "H3") return Effect.succeed("Accepted output");
+          if (mode === "v2 retry") expect(input.prompt).toContain(retryText);
           expect(input.prompt).toContain(
             `"id":"${paragraphId(1)}","markdown":"The source reports 42 kWh at Site A."`,
           );
@@ -3847,7 +3849,7 @@ it.effect.each(["recoverable", "missing source", "v2 retry", "failed rebinding"]
             const goals = yield* WorkbenchGoals;
             const retry = {
               requestId: "recover-h3",
-              text: "Rebind the research evidence and continue.",
+              text: retryText,
             };
             yield* goals.message("project-1", taskId, "admin", retry);
             yield* goals.awaitIdle(taskId);
