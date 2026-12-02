@@ -76,7 +76,8 @@ export function createProjectRoleChat(ports: {
     projectId: string,
     task: ProjectChatTaskAnchor,
     kind: ProjectRoleChatInput["kind"],
-  ) => Result<string | undefined>;
+    roleId: string,
+  ) => Result<{ summary?: string; taskTeamId?: string; taskType?: string }>;
   bind: (role: OrgNode) => Result<RoleModel>;
   reply: (question: RoleQuestion) => Result<string>;
 }) {
@@ -122,7 +123,7 @@ export function createProjectRoleChat(ports: {
             ? "Select an AI role in this project."
             : "Select an executable AI role in this project.",
       });
-    const taskContext = input.task && (yield* ports.task(projectId, input.task, input.kind));
+    const task = input.task && (yield* ports.task(projectId, input.task, input.kind, role.id));
     const id = ports.messageId(projectId, input.requestId);
     const message: RoleChatMessage = {
       id,
@@ -149,6 +150,8 @@ export function createProjectRoleChat(ports: {
               roleId: role.id,
               actorId,
               task: input.task,
+              ...(task?.taskTeamId && { taskTeamId: task.taskTeamId }),
+              ...(task?.taskType && { taskType: task.taskType }),
               text: input.text,
               createdAt: DateTime.formatIso(yield* DateTime.now),
             },
@@ -159,7 +162,7 @@ export function createProjectRoleChat(ports: {
               rolePrompt: role.prompt,
               model: yield* ports.bind(role),
               directory: context.project,
-              ...(taskContext && { taskContext }),
+              ...(task?.summary && { taskContext: task.summary }),
             },
           }),
     });

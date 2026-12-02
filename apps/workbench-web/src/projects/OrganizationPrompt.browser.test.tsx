@@ -251,7 +251,13 @@ it("edits and withdraws role memory in fullscreen while preserving other drafts"
       revision: 1,
       organizationRevision: 3,
       content: "## Check the sources",
-      source: { kind: "manual", actor: "owner" },
+      source: {
+        kind: "feedback",
+        actor: "owner",
+        id: "feedback-1",
+        projectId: "project-a",
+        taskId: "original-task",
+      },
       withdrawsRevision: null,
     },
   ];
@@ -263,7 +269,7 @@ it("edits and withdraws role memory in fullscreen while preserving other drafts"
       revision: previous.revision + 1,
       organizationRevision: stored.revision,
       content,
-      source: previous.source,
+      source: { kind: "manual", actor: "owner" },
       withdrawsRevision: content === null ? previous.revision : null,
     });
   }
@@ -316,7 +322,10 @@ it("edits and withdraws role memory in fullscreen while preserving other drafts"
   await userEvent.click(openMemory);
   const dialog = screen.getByRole("dialog", { name: "岗位记忆" });
   await expect.element(dialog.getByRole("heading", { name: "Check the sources" })).toBeVisible();
-  await expect.element(dialog.getByText("手动编辑", { exact: true })).toBeVisible();
+  await expect.element(dialog.getByText("用户反馈", { exact: true })).toBeVisible();
+  await expect
+    .element(dialog.getByRole("link", { name: "查看来源任务" }))
+    .toHaveAttribute("href", "#/projects/project-a/goals/original-task");
   await userEvent.click(dialog.getByRole("button", { name: "全屏" }));
   expect(dialog.element().getBoundingClientRect().width).toBe(window.innerWidth);
   await userEvent.click(dialog.getByRole("button", { name: "编辑", exact: true }));

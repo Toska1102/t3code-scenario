@@ -4,6 +4,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -24,6 +25,7 @@ import { GoalProject } from "./goalProjectLocation.ts";
 import { WorkbenchDispatchStore } from "./WorkbenchDispatchStore.ts";
 import { GoalDatabase, GoalError, GoalPersistence } from "./WorkbenchGoalStore.ts";
 import { makeRoleBinding } from "./workbenchRoleBinding.ts";
+import { makeRoleMemoryWorker } from "./workbenchRoleMemoryWorker.ts";
 import { isSqliteBusy } from "./workbenchSqlite.ts";
 
 type Chat = ReturnType<typeof createProjectRoleChat>;
@@ -67,7 +69,7 @@ const replyFailure = (message: string, cause?: unknown) =>
   });
 
 const make = Effect.gen(function* () {
-  const { database } = yield* GoalDatabase;
+  const { database, roleMemoryEvents } = yield* GoalDatabase;
   const agents = yield* WorkflowAgents;
   const workspaces = yield* GoalProject;
   const manual = yield* WorkbenchDispatchStore;
@@ -102,13 +104,14 @@ const make = Effect.gen(function* () {
     projectId: string,
     anchor: ProjectChatTaskAnchor,
     kind: ProjectRoleChatInput["kind"],
+    roleId: string,
   ) {
     if (anchor.taskKind === "manual") {
       const task = yield* manual.get(anchor.taskId).pipe(Effect.mapError(missingTask));
       if (task.projectId !== projectId) return yield* missingTask();
-      if (kind === "feedback") return;
+      if (kind === "feedback") return { taskTeamId: task.snapshot.teamId };
       const summary = `Task: ${(task.input.title ?? task.taskId).slice(0, 1_000)}\nTask status: ${task.status}`;
-      if (!task.runId) return summary;
+      if (!task.runId) return { summary };
       const run = yield* workflows.runByKey(task.executorName, task.dispatchKey);
       if (run?.run_id !== task.runId || Number(run.version) !== task.executorVersion)
         return yield* new ProjectRoleChatError({
@@ -127,7 +130,7 @@ const make = Effect.gen(function* () {
           const excerpt = step.result_json ?? step.detail;
           return `${step.name}: ${step.status}${excerpt ? ` · ${excerpt.slice(0, 500)}` : ""}`;
         });
-      return [summary, ...attempts].join("\n");
+      return { summary: [summary, ...attempts].join("\n") };
     }
     const task = yield* Effect.try({
       try: () => goals.get(anchor.taskId),
@@ -141,8 +144,18 @@ const make = Effect.gen(function* () {
             }),
     });
     if (task.projectId !== projectId) return yield* missingTask();
-    if (kind === "feedback") return;
-    return `Task: ${task.goal.slice(0, 1_000)}\nTask status: ${task.status}`;
+    if (kind === "feedback") {
+      const types = new Set(
+        task.steps.filter((step) => step.nodeId === roleId).map((step) => step.taskType),
+      );
+      const taskType = types.size === 1 ? types.values().next().value : undefined;
+      const taskTeamId = task.executionContext?.teamId ?? task.teamId;
+      return {
+        ...(taskTeamId && { taskTeamId }),
+        ...(taskType && { taskType }),
+      };
+    }
+    return { summary: `Task: ${task.goal.slice(0, 1_000)}\nTask status: ${task.status}` };
   });
   const reply = Effect.fn("WorkbenchRoleChat.reply")(function* ({
     message,
@@ -243,10 +256,26 @@ const make = Effect.gen(function* () {
         ),
       { onlyIfMissing: true },
     );
-  const recover = Effect.flatMap(chat.pending, (pending) =>
-    Effect.forEach(pending, run, { discard: true }),
-  );
+  const learning = makeRoleMemoryWorker({ database, agents, workspaces, bind, context });
+  const runMemory = (id: string) =>
+    FiberMap.run(
+      active,
+      `memory/${id}`,
+      learning
+        .process(id)
+        .pipe(Effect.catch((error) => Effect.logError("Role memory work remains pending", error))),
+      { onlyIfMissing: true },
+    );
+  const recover = Effect.gen(function* () {
+    yield* Effect.forEach(yield* chat.pending, run, { discard: true });
+    yield* Effect.forEach(yield* learning.pending, runMemory, { discard: true });
+  });
   const changes = yield* settings.subscribeChanges;
+  const memoryEvents = yield* PubSub.subscribe(roleMemoryEvents);
+  yield* Stream.fromSubscription(memoryEvents).pipe(
+    Stream.runForEach((id) => runMemory(id).pipe(Effect.asVoid)),
+    Effect.forkScoped,
+  );
   yield* recover;
   yield* changes.pipe(
     Stream.runForEach(() =>
@@ -263,6 +292,7 @@ const make = Effect.gen(function* () {
   ) {
     const receipt = yield* chat.submit(projectId, actorId, input);
     if (input.kind === "question") yield* run(receipt.messageId);
+    else yield* runMemory(receipt.messageId);
     return receipt;
   });
   return WorkbenchRoleChat.of({

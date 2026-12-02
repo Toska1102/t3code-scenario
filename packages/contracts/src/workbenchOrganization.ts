@@ -105,7 +105,19 @@ const roleMemoryRevision = Schema.Struct({
   revision,
   organizationRevision: revision,
   content: Schema.NullOr(Schema.String),
-  source: Schema.Struct({ kind: Schema.Literal("manual"), actor: Schema.String }),
+  source: Schema.Union([
+    Schema.Struct({ kind: Schema.Literal("manual"), actor: Schema.String }),
+    Schema.Struct({
+      kind: Schema.Literals(["feedback", "retrospective"]),
+      id: Schema.String,
+      actor: Schema.String,
+      projectId: Schema.String,
+      taskId: Schema.String,
+      taskKind: Schema.optional(Schema.Literal("manual")),
+      stepId: Schema.optional(Schema.String),
+      attempt: Schema.optional(Schema.Number),
+    }),
+  ]),
   withdrawsRevision: Schema.NullOr(revision),
 });
 export type RoleMemoryRevision = typeof roleMemoryRevision.Type;

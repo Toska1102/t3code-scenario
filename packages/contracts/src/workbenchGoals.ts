@@ -1,7 +1,9 @@
 import * as Schema from "effect/Schema";
 import type { TaskDetailAttemptEvidence, TaskDetailSnapshot } from "./workbenchTaskDetail.ts";
 
-export interface WorkbenchGoalStepActivity extends TaskDetailAttemptEvidence {}
+export interface WorkbenchGoalStepActivity extends TaskDetailAttemptEvidence {
+  readonly roleMemory?: { readonly revision: number; readonly entryIds: readonly string[] };
+}
 
 const text = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(100_000));
 const requestId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200));

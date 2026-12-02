@@ -3,6 +3,7 @@ import * as NodeSqlite from "node:sqlite";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import {
   type WorkbenchGoalHandoff,
@@ -17,6 +18,8 @@ import {
 } from "@t3tools/contracts";
 import { OrganizationDraft } from "@t3tools/contracts/workbenchOrganization";
 import { openProjectChatStore } from "../../../../packages/workbench-adapters/src/sqlite/projectChatStore.ts";
+import { openRoleMemoryLearningStore } from "../../../../packages/workbench-adapters/src/sqlite/roleMemoryLearningStore.ts";
+import { openRoleMemoryRevisions } from "../../../../packages/workbench-adapters/src/sqlite/roleMemoryRevisions.ts";
 import { createWorkbenchReviewSqliteStore } from "../../../../packages/workbench-adapters/src/sqlite/workbenchReviewSqliteStore.ts";
 import { createGoalReviews } from "../../../../packages/workbench-core/src/tasks/application/GoalReviews.ts";
 import { createProjectChat } from "../../../../packages/workbench-core/src/projects/application/ProjectChat.ts";
@@ -50,8 +53,14 @@ export const storageFailure = (cause: unknown) =>
 
 export class GoalDatabase extends Context.Service<
   GoalDatabase,
-  { readonly database: NodeSqlite.DatabaseSync }
+  {
+    readonly database: NodeSqlite.DatabaseSync;
+    readonly roleMemoryEvents: PubSub.PubSub<string>;
+  }
 >()("t3/workbench/WorkbenchGoalStore/GoalDatabase") {}
+
+export const makeGoalDatabase = (database: NodeSqlite.DatabaseSync) =>
+  Effect.map(PubSub.unbounded<string>(), (roleMemoryEvents) => ({ database, roleMemoryEvents }));
 
 export const layerDatabase = Layer.effect(
   GoalDatabase,
@@ -61,7 +70,7 @@ export const layerDatabase = Layer.effect(
       Effect.sync(() => new NodeSqlite.DatabaseSync(dbPath)),
       (db) => Effect.sync(() => db.close()),
     );
-    return { database };
+    return yield* makeGoalDatabase(database);
   }),
 ).pipe(Layer.provide(layerSchema));
 
@@ -138,6 +147,7 @@ export interface GoalActivity {
   materialIds?: readonly string[];
   coldRebuild?: boolean;
   startModel?: AgentModel;
+  memoryRevision?: number;
 }
 
 export const goalKey = (value: unknown) => hashTelemetryId(JSON.stringify(value));
@@ -174,6 +184,8 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
       version_id TEXT PRIMARY KEY, snapshot TEXT NOT NULL
     );`);
 
+  const learning = openRoleMemoryLearningStore(database);
+  const readMemoryRevision = openRoleMemoryRevisions(database);
   const chat = createProjectChat(openProjectChatStore(database));
 
   function transaction<Value>(action: () => Value) {
@@ -271,6 +283,28 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
     hasGoalNotice: chat.hasGoalNotice,
     recordGoalNotice: chat.recordGoalNotice,
     context,
+    roleMemory(projectId: string, teamId: string, nodeId: string, revision?: number) {
+      if (revision === 0) return;
+      const memory = readMemoryRevision(teamId, nodeId, revision);
+      if (revision !== undefined || !memory) return memory;
+      try {
+        const live = context(projectId);
+        if (
+          live.teamId === teamId &&
+          live.organization.nodes.some(
+            (node) => node.id === nodeId && node.assignee?.kind === "agent",
+          )
+        )
+          return memory;
+      } catch (error) {
+        if (
+          !isGoalError(error) ||
+          !["project_unbound", "organization_missing"].includes(error.code)
+        )
+          throw error;
+      }
+      return undefined;
+    },
     pinPlan(state: GoalState, context: GoalContext) {
       const snapshot = planSnapshot(state, context);
       const versionId = `goal-plan/${goalKey(snapshot)}`;
@@ -470,6 +504,13 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
           SET receipt = json_set(receipt, '$.usage', json(?)) WHERE task_id = ? AND activity_key = ? AND attempt = ?`)
         .run(JSON.stringify(usage), taskId, key, attempt);
     },
+    contextReceipt(taskId: string, key: string, attempt: number) {
+      const row = database
+        .prepare(`SELECT receipt FROM workbench_goal_context_receipts
+        WHERE task_id = ? AND activity_key = ? AND attempt = ?`)
+        .get(taskId, key, attempt) as { receipt: string } | undefined;
+      return row && (JSON.parse(row.receipt) as WorkbenchContextReceipt);
+    },
     contextReceipts(taskId: string) {
       get(taskId);
       const rows = database
@@ -531,7 +572,7 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
     complete(taskId: string, validate: (state: GoalState) => void) {
       return transaction(() => {
         const state = get(taskId);
-        if (state.status === "cancelled" || state.result || !state.pendingResult) return state;
+        if (state.status === "cancelled" || state.result || !state.pendingResult) return [];
         validate(state);
         const previous = { ...state };
         const { text, actorId } = state.pendingResult;
@@ -552,7 +593,34 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
         state.status = "completed";
         recordGoalMessage(state, { id: result.id, role: "assistant", text: result.text, actorId });
         chat.recordGoalChange(previous, state);
-        return write(state);
+        write(state);
+        const context = state.executionContext!;
+        return state.steps.map((step) => {
+          const id = `goal-retrospective/${taskId}/${step.id}/${step.attempt}`;
+          learning.enqueue({
+            source: {
+              kind: "retrospective",
+              id,
+              actor: step.nodeId,
+              projectId: state.projectId,
+              taskId,
+              stepId: step.id,
+              attempt: step.attempt,
+            },
+            teamId: context.teamId,
+            nodeId: step.nodeId,
+            roleName: context.organization.nodes.find((node) => node.id === step.nodeId)!.name,
+            text: JSON.stringify({
+              taskType: step.taskType,
+              attempt: step.attempt,
+              expectedOutput: step.expectedOutput,
+              outcome: step.handoff ?? step.output,
+              reviewFeedback: state.rework?.[step.id]?.review.reason,
+            }),
+            taskType: step.taskType,
+          });
+          return id;
+        });
       });
     },
   };

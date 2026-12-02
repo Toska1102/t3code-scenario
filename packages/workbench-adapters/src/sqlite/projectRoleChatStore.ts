@@ -9,6 +9,7 @@ import {
 } from "../../../workbench-core/src/projects/application/ProjectRoleChat.ts";
 import type { ProjectRoleFeedback } from "../../../workbench-core/src/projects/domain/ProjectRoleChat.ts";
 import { openProjectChatStore } from "./projectChatStore.ts";
+import { openRoleMemoryLearningStore } from "./roleMemoryLearningStore.ts";
 import { isWorkbenchHidden } from "./tombstones.ts";
 
 const isRoleChatError = Schema.is(ProjectRoleChatError);
@@ -18,6 +19,7 @@ export function openProjectRoleChatStore(
   currentContext: (projectId: string) => { teamId: string; revision: number } | undefined,
 ): RoleChatStore {
   const chat = openProjectChatStore(database);
+  const learning = openRoleMemoryLearningStore(database);
   database.exec(`
     CREATE TABLE IF NOT EXISTS workbench_project_role_chat (
       message_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, request_id TEXT NOT NULL,
@@ -121,6 +123,23 @@ export function openProjectRoleChatStore(
           feedback ? JSON.stringify(feedback) : null,
         );
         chat.append(message, feedback?.createdAt);
+        if (feedback && feedback.taskTeamId === feedback.teamId) {
+          learning.enqueue({
+            source: {
+              kind: "feedback",
+              id: feedback.id,
+              actor: feedback.actorId,
+              projectId: feedback.projectId,
+              taskId: feedback.task.taskId,
+              ...(feedback.task.taskKind && { taskKind: feedback.task.taskKind }),
+            },
+            teamId: feedback.teamId,
+            nodeId: feedback.roleId,
+            roleName: message.roleName,
+            text: feedback.text,
+            ...(feedback.taskType && { taskType: feedback.taskType }),
+          });
+        }
         return saved;
       }),
     pending: io(() => (pending.all() as { message_id: string }[]).map((row) => row.message_id)),

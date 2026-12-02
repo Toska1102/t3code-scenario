@@ -8,6 +8,7 @@ import { useCallback, useState } from "react";
 import { useCopy } from "../../../src/i18n/LanguageProvider";
 import { ResourceMessage } from "../../../src/product-shell/ProductShell";
 import { GoalMarkdown } from "../../../src/projects/GoalMarkdown";
+import { routeHref } from "../../../src/projects/productRoutes";
 import { useResource } from "../../../src/projects/useResource";
 import { OrganizationTextField } from "./OrganizationTextField.tsx";
 
@@ -26,12 +27,37 @@ type RoleMemoryFieldProps = {
 
 function RevisionDetails({ record }: { record: RoleMemoryRevision }) {
   const t = useCopy();
-  const source = { manual: t("手动编辑", "Manual edit") }[record.source.kind];
+  const { source } = record;
+  const label = {
+    manual: t("手动编辑", "Manual edit"),
+    feedback: t("用户反馈", "User feedback"),
+    retrospective: t("任务复盘", "Task retrospective"),
+  }[source.kind];
   return (
     <p className="product-muted">
       <span>{t("版本 {version}", "Version {version}", { version: record.revision })}</span>
       {" · "}
-      <span>{source}</span>
+      <span>{label}</span>
+      {source.kind !== "manual" && (
+        <>
+          {" · "}
+          <a
+            href={routeHref({
+              page: source.taskKind === "manual" ? "task" : "goal-task",
+              projectId: source.projectId,
+              taskId: source.taskId,
+              ...(source.stepId &&
+                source.attempt !== undefined && {
+                  destination: { section: "step", stepId: source.stepId, attempt: source.attempt },
+                }),
+            })}
+            target="_blank"
+            rel="noreferrer"
+          >
+            {t("查看来源任务", "View source task")}
+          </a>
+        </>
+      )}
       {" · "}
       <span>
         {t("组织修订 {revision}", "Organization revision {revision}", {

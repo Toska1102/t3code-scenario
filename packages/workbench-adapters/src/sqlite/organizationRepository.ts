@@ -7,21 +7,15 @@ import {
 } from "../../../workbench-core/src/teams/organization/SaveOrganization.ts";
 import type { RolePromptRepository } from "../../../workbench-core/src/teams/application/SaveRolePrompt.ts";
 import type { RoleMemoryRepository } from "../../../workbench-core/src/teams/application/RoleMemory.ts";
-import type { RoleMemoryRevision } from "../../../workbench-core/src/teams/domain/RoleMemory.ts";
+import {
+  decodeMemory,
+  memoryColumns,
+  openRoleMemoryRevisions,
+  type MemoryRow,
+} from "./roleMemoryRevisions.ts";
 
 type TeamRow = { name: string; description: string | null };
 type SnapshotRow = { revision: number; snapshot: string };
-type MemoryRow = Omit<RoleMemoryRevision, "source"> & { source: string; nodeId: string };
-
-function decodeMemory({
-  revision,
-  organizationRevision,
-  content,
-  source,
-  withdrawsRevision,
-}: MemoryRow): RoleMemoryRevision {
-  return { revision, organizationRevision, content, source: JSON.parse(source), withdrawsRevision };
-}
 
 function decode(row: SnapshotRow): StoredOrganization {
   return { ...JSON.parse(row.snapshot), revision: row.revision };
@@ -57,22 +51,8 @@ export function openOrganizationRepository(db: NodeSqlite.DatabaseSync, actor: s
     revision INTEGER NOT NULL,
     PRIMARY KEY(team_id, request_id),
     FOREIGN KEY(team_id, revision) REFERENCES workbench_organization_revisions(team_id, revision)
-  ) WITHOUT ROWID;
-  CREATE TABLE IF NOT EXISTS workbench_role_memory_revisions (
-    team_id TEXT NOT NULL REFERENCES workbench_teams(id),
-    node_id TEXT NOT NULL,
-    revision INTEGER NOT NULL,
-    organization_revision INTEGER NOT NULL,
-    request_id TEXT NOT NULL,
-    content TEXT,
-    source TEXT NOT NULL,
-    withdraws_revision INTEGER,
-    PRIMARY KEY(team_id, node_id, revision),
-    UNIQUE(team_id, request_id),
-    FOREIGN KEY(team_id, organization_revision) REFERENCES workbench_organization_revisions(team_id, revision)
-  ) WITHOUT ROWID;
-  CREATE INDEX IF NOT EXISTS workbench_role_memory_by_organization_revision
-    ON workbench_role_memory_revisions(team_id, organization_revision)`);
+  ) WITHOUT ROWID`);
+  const readMemoryRevision = openRoleMemoryRevisions(db);
   const teamById = db.prepare(`SELECT name, description FROM workbench_teams t WHERE id = ?
     AND NOT EXISTS (SELECT 1 FROM workbench_tombstones d WHERE d.kind = 'team' AND d.id = t.id)`);
   const latest = db.prepare(
@@ -89,10 +69,6 @@ export function openOrganizationRepository(db: NodeSqlite.DatabaseSync, actor: s
     FROM workbench_role_prompt_receipts WHERE team_id = ? AND request_id = ?`);
   const recordPromptReceipt = db.prepare(`INSERT INTO workbench_role_prompt_receipts
     (team_id, request_id, node_id, base_revision, revision) VALUES (?, ?, ?, ?, ?)`);
-  const memoryColumns = `node_id AS nodeId, revision, organization_revision AS organizationRevision,
-    content, source, withdraws_revision AS withdrawsRevision`;
-  const currentMemory = db.prepare(`SELECT ${memoryColumns} FROM workbench_role_memory_revisions
-    WHERE team_id = ? AND node_id = ? ORDER BY revision DESC LIMIT 1`);
   const memoryHistory = db.prepare(`SELECT ${memoryColumns} FROM workbench_role_memory_revisions
     WHERE team_id = ? AND node_id = ? AND revision < ? ORDER BY revision DESC LIMIT ?`);
   const memoryChanges = db.prepare(`SELECT ${memoryColumns} FROM workbench_role_memory_revisions
@@ -158,9 +134,10 @@ export function openOrganizationRepository(db: NodeSqlite.DatabaseSync, actor: s
   function roleMemoryStore(teamId: string, nodeId: string) {
     return {
       loadOrganization: () => loadCurrent(teamId),
-      loadCurrentRevision: () => {
-        const row = currentMemory.get(teamId, nodeId) as MemoryRow | undefined;
-        return row && decodeMemory(row);
+      loadCurrentRevision: () => readMemoryRevision(teamId, nodeId),
+      loadReceipt: (requestId: string) => {
+        const row = memoryReceipt.get(teamId, requestId) as MemoryRow | undefined;
+        return row && { ...decodeMemory(row), nodeId: row.nodeId };
       },
     };
   }
@@ -236,10 +213,6 @@ export function openOrganizationRepository(db: NodeSqlite.DatabaseSync, actor: s
       return transaction(() =>
         operation({
           ...roleMemoryStore(teamId, nodeId),
-          loadReceipt: (requestId) => {
-            const row = memoryReceipt.get(teamId, requestId) as MemoryRow | undefined;
-            return row && { ...decodeMemory(row), nodeId: row.nodeId };
-          },
           loadOrganizationRevision: (revision) =>
             readSqliteOrganizationRevision(db, teamId, revision),
           insertOrganizationRevision: (stored) => insertRevision(teamId, stored),
@@ -251,7 +224,7 @@ export function openOrganizationRepository(db: NodeSqlite.DatabaseSync, actor: s
               record.organizationRevision,
               requestId,
               record.content,
-              JSON.stringify(record.source),
+              JSON.stringify({ ...record.source, entries: record.entries }),
               record.withdrawsRevision,
             );
           },

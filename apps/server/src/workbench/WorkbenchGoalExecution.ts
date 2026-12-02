@@ -27,6 +27,7 @@ import { assembleContinuityContext } from "../../../../packages/workbench-core/s
 import { assemblePlanningContext } from "../../../../packages/workbench-core/src/tasks/application/PlanningContext.ts";
 import {
   assembleContext,
+  includeRoleMemory,
   type OutputCoverage,
   type WorkbenchContextReceipt,
 } from "../../../../packages/workbench-core/src/tasks/application/ContextBudget.ts";
@@ -68,7 +69,9 @@ import {
   goalStepClarifications,
 } from "./workbenchGoalPrompts.ts";
 import { invalidEvidence, makeGoalEvidence } from "./goalEvidence.ts";
+import * as PubSub from "effect/PubSub";
 import {
+  GoalDatabase,
   GoalPersistence,
   GoalError,
   layerPersistence,
@@ -293,6 +296,7 @@ const evidenceCoverage = ({
 
 const make = Effect.gen(function* () {
   const { store, review } = yield* GoalPersistence;
+  const { roleMemoryEvents } = yield* GoalDatabase;
   const workspaces = yield* GoalProject;
   const agents = yield* WorkflowAgents;
   const files = yield* WorkbenchFiles;
@@ -499,11 +503,36 @@ const make = Effect.gen(function* () {
             expand: (text) => projectComposerContextForProvider({ text, records: [] }),
           })
         : undefined;
-      const assembled = planningContext ?? continuityContext ?? options?.context;
+      const baseContext = planningContext ?? continuityContext ?? options?.context;
+      const step = options?.evidence?.step;
+      const assembled =
+        baseContext &&
+        (yield* Effect.gen(function* () {
+          if (stage === "synthesis-extract") return { ...baseContext, roleMemory: undefined };
+          const pinned =
+            activity.memoryRevision ??
+            (step && key.startsWith("leaf/")
+              ? yield* io(
+                  () =>
+                    store.leafActivity(taskId, step.id, step.attempt, 0)?.activity.memoryRevision,
+                )
+              : undefined);
+          const memory = yield* io(() =>
+            store.roleMemory(task.projectId, context.teamId, node.id, pinned),
+          );
+          if (activity.memoryRevision === undefined)
+            activity = { ...activity, memoryRevision: memory?.revision ?? 0 };
+          return includeRoleMemory(
+            baseContext,
+            memory,
+            task.steps.find((item) => item.id === step?.id)?.taskType,
+            (text) => projectComposerContextForProvider({ text, records: [] }),
+          );
+        }));
       const sentPrompt = assembled?.text ?? prompt;
-      const saveReceipt = (startsNewThread: boolean) => {
+      const saveReceipt = (startsNewThread: boolean, sent = false) => {
         if (!assembled || !receiptStage) return Effect.void;
-        const { budget, sources, omitted } = assembled;
+        const { budget, sources, omitted, roleMemory } = assembled;
         return io(() =>
           store.saveContextReceipt(taskId, activityKey, activity.attempt, {
             ...receiptStage,
@@ -522,6 +551,7 @@ const make = Effect.gen(function* () {
             budget,
             sources,
             omitted,
+            ...(sent && roleMemory && { roleMemory }),
             ...(budget.remainingChars < 0 ? { failure: "input_budget" } : {}),
           }),
         );
@@ -574,7 +604,11 @@ const make = Effect.gen(function* () {
         );
       }
       const pinModel = continuityStage !== undefined || stage === "proactive";
-      if (activity.materialIds === undefined || (pinModel && !activity.startModel)) {
+      if (
+        activity !== stored ||
+        activity.materialIds === undefined ||
+        (pinModel && !activity.startModel)
+      ) {
         activity = {
           ...activity,
           materialIds,
@@ -630,6 +664,8 @@ const make = Effect.gen(function* () {
         ),
       );
       turn = yield* register(start);
+      if (assembled?.roleMemory)
+        yield* saveReceipt(thread === undefined || activity.coldRebuild === true, true);
       activity = { ...activity, turn };
       const rootThread = root ? turn.threadId : undefined;
       yield* persist(activity, rootThread);
@@ -705,7 +741,7 @@ const make = Effect.gen(function* () {
       const checkedVersion = outputVersion(task);
       const reviewed = yield* io(() => review.get(taskId));
       yield* evidence.verify(task, reviewed, task.steps);
-      yield* io(() =>
+      const recorded = yield* io(() =>
         store.complete(taskId, (state) => {
           store.verifyPlan(state);
           const nodes = state.executionContext?.organization.nodes;
@@ -728,6 +764,7 @@ const make = Effect.gen(function* () {
           }
         }),
       );
+      yield* PubSub.publishAll(roleMemoryEvents, recorded);
     });
     yield* verifyAndSave.pipe(
       Effect.catch((error) =>
