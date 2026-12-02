@@ -2,6 +2,8 @@ import * as Schema from "effect/Schema";
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { WorkbenchGoalAdjustmentScope } from "./workbenchGoals.ts";
 
+export const ROLE_MEMORY_ORIGIN = "t3-workbench/role-chat";
+
 const chatTask = Schema.Struct({
   taskId: Schema.NonEmptyString,
   taskKind: Schema.optional(Schema.Literal("manual")),

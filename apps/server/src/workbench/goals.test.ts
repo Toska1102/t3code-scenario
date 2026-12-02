@@ -1,5 +1,8 @@
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as RoleChatRoutes from "./roleChatRoutes.ts";
+import * as OrganizationRoutes from "./organization.ts";
+import * as Organization from "./OrganizationService.ts";
+import { roleMemoryPath } from "@t3tools/contracts/workbenchOrganization";
 import * as RoleChat from "./WorkbenchRoleChat.ts";
 import * as DispatchStore from "./WorkbenchDispatchStore.ts";
 import { KeyValues, layerKeyValues } from "../workflows/stepServices.ts";
@@ -13,6 +16,7 @@ import {
   MessageId,
   OrchestrationV2ProjectedTurnItem,
   ProjectId,
+  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
@@ -99,7 +103,10 @@ const fixtures = (review: boolean, roleChat: boolean) =>
       const sql = yield* SqlClient.SqlClient;
       yield* sql`INSERT INTO workbench_teams VALUES ('team-1','team-request','Team','','','','admin','admin')`;
       yield* sql`INSERT INTO workbench_projects VALUES ('project-1','project-request','team-1','Project','/tmp/goal-http','','','admin','admin')`;
-      yield* sql`CREATE TABLE workbench_organization_revisions (team_id TEXT, revision INTEGER, snapshot TEXT)`;
+      yield* sql`INSERT INTO workbench_projects VALUES ('project-2','project-request-2','team-1','Later project','/tmp/goal-http','','','admin','admin')`;
+      yield* sql`INSERT INTO workbench_teams VALUES ('team-2','team-request-2','Other team','','','','admin','admin')`;
+      yield* sql`INSERT INTO workbench_projects VALUES ('project-3','project-request-3','team-2','Other team project','/tmp/goal-http','','','admin','admin')`;
+      yield* sql`CREATE TABLE workbench_organization_revisions (team_id TEXT, revision INTEGER, snapshot TEXT, saved_by TEXT, PRIMARY KEY(team_id, revision))`;
       const role = (id: string, parentIds: string[]) => ({
         id,
         parentIds,
@@ -114,6 +121,7 @@ const fixtures = (review: boolean, roleChat: boolean) =>
         reviewRules: [],
       });
       const snapshot = JSON.stringify({
+        team: { name: "Team", description: "" },
         organization: {
           rootNodeId: "root",
           nodes: [
@@ -152,7 +160,8 @@ const fixtures = (review: boolean, roleChat: boolean) =>
           ],
         },
       });
-      yield* sql`INSERT INTO workbench_organization_revisions VALUES ('team-1',1,${snapshot})`;
+      yield* sql`INSERT INTO workbench_organization_revisions VALUES ('team-1',1,${snapshot},'admin')`;
+      yield* sql`INSERT INTO workbench_organization_revisions VALUES ('team-2',1,${snapshot},'admin')`;
     }),
   );
 
@@ -227,6 +236,10 @@ const withServer = <Value>(
     question?: boolean;
     roleChat?: boolean;
     historicalManualTask?: boolean;
+    memoryOutput?: (prompt: string) => Schema.Json;
+    onMemoryResult?: (prompt: string) => Effect.Effect<void>;
+    taskPrompts?: { stage: string; prompt: string }[];
+    goalOutput?: (stage: string, prompt: string) => Schema.Json | undefined;
     beforeRoleResult?: Effect.Effect<void>;
     workflowQuestions?: string[];
     failRoleAnswer?: boolean;
@@ -257,6 +270,8 @@ const withServer = <Value>(
   let persisted: ReturnType<typeof GoalStore.openGoalStore>;
   let reviewerToken: string;
   const requests = options.agentRequests ?? new Map<string, string>();
+  const memoryPrompts = new Map<string, string>();
+  const goalOutputs = new Map<string, Schema.Json | undefined>();
   let beforeActivityRead: (() => void) | undefined;
   const adjustmentPrompts = new Map<string, string>();
   const agents = Layer.succeed(
@@ -264,9 +279,13 @@ const withServer = <Value>(
     WorkflowAgents.of({
       start: (input) =>
         Effect.sync(() => {
-          calls.push(input.origin.step);
+          if (input.origin.step === "role-memory") memoryPrompts.set(input.key, input.prompt);
+          else calls.push(input.origin.step);
           if (input.origin.step === "role-question") options.workflowQuestions?.push(input.key);
           if (input.origin.step === "adjustment") adjustmentPrompts.set(input.key, input.prompt);
+          if (options.goalOutput)
+            goalOutputs.set(input.key, options.goalOutput(input.origin.step, input.prompt));
+          options.taskPrompts?.push({ stage: input.origin.step, prompt: input.prompt });
           requests.set(
             input.key,
             input.origin.step === "proactive" && input.prompt.includes("is blocked")
@@ -279,6 +298,20 @@ const withServer = <Value>(
           return { threadId: input.thread ?? `thread-${input.origin.step}`, turnId: input.key };
         }),
       result: Effect.fnUntraced(function* (turn) {
+        const memoryPrompt = memoryPrompts.get(turn.turnId);
+        if (memoryPrompt !== undefined) {
+          yield* options.onMemoryResult?.(memoryPrompt) ?? Effect.void;
+          return {
+            ending: "completed" as const,
+            detail: "",
+            reply: "",
+            output: {
+              operation: options.memoryOutput
+                ? options.memoryOutput(memoryPrompt)
+                : { kind: "skip" },
+            },
+          };
+        }
         if (requests.get(turn.turnId) === "leaf" && options.beforeLeafResult)
           yield* options.beforeLeafResult(calls.filter((stage) => stage === "leaf").length);
         if (requests.get(turn.turnId) === "adjustment") {
@@ -308,7 +341,8 @@ const withServer = <Value>(
                   detail: "",
                   reply: "",
                   output:
-                    requests.get(turn.turnId) === "plan"
+                    goalOutputs.get(turn.turnId) ??
+                    (requests.get(turn.turnId) === "plan"
                       ? options.question && calls.filter((stage) => stage === "plan").length === 1
                         ? { message: "Which region?", needsInput: true, steps: [] }
                         : {
@@ -353,7 +387,7 @@ const withServer = <Value>(
                                 ? "The report is ready but could not be saved. Retry saving it."
                                 : (options.synthesisOutput?.(
                                     calls.filter((stage) => stage === "synthesis").length,
-                                  ) ?? "Formal team report"),
+                                  ) ?? "Formal team report")),
                 });
       }),
       interrupt: () => Effect.succeed("ended" as const),
@@ -565,6 +599,7 @@ const withServer = <Value>(
     WorkbenchBootstrap.layer,
     ...(options.roleChat
       ? [
+          OrganizationRoutes.layer.pipe(Layer.provide(Organization.layer)),
           Layer.unwrap(
             Effect.map(RoleChat.WorkbenchRoleChat, (service) => {
               roleChat = service;
@@ -580,6 +615,7 @@ const withServer = <Value>(
             Layer.provide(GoalStore.layerDatabase),
             Layer.provide(questionProvider),
             Layer.provide(providers),
+            Layer.provide(agents),
             Layer.provide(
               Layer.unwrap(
                 Effect.map(ServerConfig.ServerConfig, (config) =>
@@ -707,12 +743,13 @@ const signIn = async (handler: (request: Request) => Promise<Response>, token = 
 async function advanceLeafAttempt(
   store: ReturnType<typeof GoalStore.openGoalStore>,
   taskId: string,
+  stepId = "leaf",
 ) {
   await expect
     .poll(() => {
       try {
         store.mutate(taskId, (goal) => {
-          goal.steps[0]!.attempt = 2;
+          goal.steps.find((step) => step.id === stepId)!.attempt = 2;
         });
         return true;
       } catch (error) {
@@ -1024,6 +1061,432 @@ it.effect("settles an interrupted role question and preserves feedback", () =>
             expect(calls).toEqual(["role-question"]);
           }),
         { dbPath, reopen: true, roleChat: true, roleStarts },
+      );
+    }),
+  ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("retries recorded feedback once and honors withdrawal and manual saves", () => {
+  let extractionAttempts = 0;
+  return withServer(
+    (handler, _calls, awaitGoal, _store, _before, _token, roleChat) =>
+      Effect.gen(function* () {
+        const admin = yield* Effect.promise(() => signIn(handler));
+        const taskId = yield* Effect.promise(async () => {
+          const response = await send(handler, "POST", path, admin, {
+            requestId: "memory-source",
+            goal: "Inspect confidential Project Cedar records",
+          });
+          expect(response.status).toBe(200);
+          return ((await response.json()) as { taskId: string }).taskId;
+        });
+        yield* awaitGoal(taskId);
+        const memoryPath = roleMemoryPath("team-1", "leaf");
+        const feedback = {
+          kind: "feedback",
+          requestId: "memory-feedback",
+          roleId: "leaf",
+          task: { taskId },
+          text: `For Cedar, cite the original report before citing a summary.\n${"\\".repeat(80_000)}\nEnd of the recorded feedback.`,
+        };
+        const submit = () => send(handler, "POST", chatPath, admin, feedback);
+        const accepted = yield* Effect.promise(async () => {
+          const response = await submit();
+          expect(response.status).toBe(202);
+          return (await response.json()) as { messageId: string };
+        });
+        yield* roleChat().awaitIdle;
+        yield* Effect.promise(async () => {
+          expect(await (await send(handler, "GET", memoryPath, admin)).json()).toEqual({
+            current: null,
+          });
+          expect(await readProjectChat(handler, admin)).toContainEqual(
+            expect.objectContaining({ id: `${accepted.messageId}/memory-failed`, taskId }),
+          );
+          expect(await (await submit()).json()).toEqual(accepted);
+        });
+        yield* roleChat().awaitIdle;
+        yield* Effect.promise(async () => {
+          const memory = await send(handler, "GET", memoryPath, admin);
+          expect(memory.status).toBe(200);
+          expect(await memory.json()).toMatchObject({
+            current: {
+              revision: 1,
+              organizationRevision: 1,
+              content: "Cite primary sources before summaries.",
+              source: { kind: "feedback", id: accepted.messageId, projectId: "project-1", taskId },
+            },
+          });
+          const withdraw = await send(handler, "PUT", memoryPath, admin, {
+            requestId: "withdraw-learned",
+            expectedRevision: 1,
+            content: null,
+          });
+          expect(withdraw.status).toBe(200);
+          expect(await (await submit()).json()).toEqual(accepted);
+        });
+        yield* roleChat().awaitIdle;
+        yield* Effect.promise(async () => {
+          expect(await (await send(handler, "GET", memoryPath, admin)).json()).toMatchObject({
+            current: { revision: 2, content: null, withdrawsRevision: 1 },
+          });
+          const saved = await send(handler, "PUT", memoryPath, admin, {
+            requestId: "manual-after-withdrawal",
+            expectedRevision: 2,
+            content: "Check the publication date.",
+          });
+          expect(saved.status).toBe(200);
+          expect(await saved.json()).toMatchObject({
+            memory: { current: { revision: 3, content: "Check the publication date." } },
+          });
+          const history = await send(handler, "GET", `${memoryPath}?beforeRevision=4`, admin);
+          expect(await history.json()).toMatchObject({
+            revisions: [
+              { revision: 3 },
+              { revision: 2 },
+              { revision: 1, source: { id: accepted.messageId } },
+            ],
+          });
+          const chat = await readProjectChat(handler, admin);
+          expect(chat.filter((message) => message.kind === "role_feedback")).toEqual([
+            expect.objectContaining({ id: accepted.messageId, text: feedback.text, taskId }),
+          ]);
+          expect(extractionAttempts).toBe(2);
+        });
+      }),
+    {
+      roleChat: true,
+      memoryOutput: (prompt) => {
+        if (!prompt.includes("cite the original report")) return { kind: "skip" };
+        expect(prompt).toContain("Recorded source:");
+        expect(prompt).not.toContain("End of the recorded feedback.");
+        expect(prompt.length).toBeLessThan(PROVIDER_SEND_TURN_MAX_INPUT_CHARS);
+        extractionAttempts++;
+        return extractionAttempts === 1
+          ? null
+          : { kind: "add", content: "Cite primary sources before summaries." };
+      },
+    },
+  );
+});
+
+it.effect("learns from the recorded task retrospective while preserving the original attempt", () =>
+  Effect.gen(function* () {
+    const extracted = yield* Deferred.make<void>();
+    yield* withServer(
+      (handler, _calls, awaitGoal, _store, _before, _token, roleChat) =>
+        Effect.gen(function* () {
+          const admin = yield* Effect.promise(() => signIn(handler));
+          const taskId = yield* Effect.promise(async () => {
+            const response = await send(handler, "POST", path, admin, {
+              requestId: "retrospective-source",
+              goal: "Prepare a project-specific source review",
+            });
+            expect(response.status).toBe(200);
+            return ((await response.json()) as { taskId: string }).taskId;
+          });
+          yield* awaitGoal(taskId);
+          yield* Deferred.await(extracted);
+          yield* roleChat().awaitIdle;
+          yield* Effect.promise(async () => {
+            const memory = await send(handler, "GET", roleMemoryPath("team-1", "leaf"), admin);
+            expect(memory.status).toBe(200);
+            expect(await memory.json()).toMatchObject({
+              current: {
+                content: "Identify the evidence that supports each finding.",
+                source: {
+                  kind: "retrospective",
+                  projectId: "project-1",
+                  taskId,
+                  stepId: "leaf",
+                  attempt: 1,
+                },
+              },
+            });
+            const response = await send(handler, "GET", `${path}/${taskId}`, admin);
+            expect(decodeGoal(await response.json())).toMatchObject({
+              status: "completed",
+              steps: [{ id: "leaf", attempt: 1, output: "Internal leaf evidence" }],
+            });
+          });
+        }),
+      {
+        roleChat: true,
+        memoryOutput: (prompt) => {
+          expect(prompt).toContain("Internal leaf evidence");
+          return { kind: "add", content: "Identify the evidence that supports each finding." };
+        },
+        onMemoryResult: () => Deferred.succeed(extracted, undefined).pipe(Effect.asVoid),
+      },
+    );
+  }),
+);
+
+it.effect(
+  "uses fitting role memory across projects and receipts list only the entries sent",
+  () => {
+    const taskPrompts: { stage: string; prompt: string }[] = [];
+    const prompts = (stage: string) =>
+      taskPrompts.filter((turn) => turn.stage === stage).map(({ prompt }) => prompt);
+    return withServer(
+      (handler, _calls, awaitGoal, _store, _before, _token, roleChat) =>
+        Effect.gen(function* () {
+          const admin = yield* Effect.promise(() => signIn(handler));
+          const goal = async (projectId: string) => {
+            const response = await send(
+              handler,
+              "POST",
+              `/api/workbench/projects/${projectId}/goals`,
+              admin,
+              {
+                requestId: "budget-goal",
+                goal: "Research the figures in the original report",
+              },
+            );
+            expect(response.status).toBe(200);
+            return ((await response.json()) as { taskId: string }).taskId;
+          };
+          const sourceTaskId = yield* Effect.promise(() => goal("project-1"));
+          yield* awaitGoal(sourceTaskId);
+          const feedback = yield* Effect.promise(async () => {
+            const manual = await send(handler, "PUT", roleMemoryPath("team-1", "leaf"), admin, {
+              requestId: "too-large-memory",
+              expectedRevision: 0,
+              content: "Oversized private-free guidance ".repeat(
+                PROVIDER_SEND_TURN_MAX_INPUT_CHARS / 20,
+              ),
+            });
+            expect(manual.status).toBe(200);
+            const response = await send(handler, "POST", chatPath, admin, {
+              kind: "feedback",
+              requestId: "budget-feedback",
+              roleId: "leaf",
+              task: { taskId: sourceTaskId },
+              text: "Prefer the latest edition of the original report in Cedar.",
+            });
+            expect(response.status).toBe(202);
+            return (await response.json()) as { messageId: string };
+          });
+          yield* roleChat().awaitIdle;
+          const laterTaskId = yield* Effect.promise(() => goal("project-2"));
+          yield* awaitGoal(laterTaskId);
+          const guidance = "Check the edition of a primary source before quoting it.";
+          expect(prompts("leaf")[1]).toContain(guidance);
+          expect(prompts("leaf")[1]).not.toContain("Oversized private-free guidance");
+          expect(prompts("leaf")[1]).not.toContain("Cedar");
+          expect(prompts("plan")[1]).not.toContain(guidance);
+          yield* Effect.promise(async () => {
+            const response = await send(
+              handler,
+              "GET",
+              `/api/workbench/projects/project-2/goals/${laterTaskId}/steps/leaf/activity`,
+              admin,
+            );
+            expect(response.status).toBe(200);
+            expect(await response.json()).toMatchObject({
+              roleMemory: { revision: 2, entryIds: [feedback.messageId] },
+            });
+          });
+          const otherTask = yield* Effect.promise(() => goal("project-3"));
+          yield* awaitGoal(otherTask);
+          expect(prompts("leaf")[2]).not.toContain(guidance);
+        }),
+      {
+        roleChat: true,
+        taskPrompts,
+        memoryOutput: (prompt) =>
+          prompt.includes("latest edition")
+            ? { kind: "add", content: "Check the edition of a primary source before quoting it." }
+            : { kind: "skip" },
+      },
+    );
+  },
+);
+
+it.effect(
+  "reads memory sent before an evidence continuation on the exact historical attempt",
+  () => {
+    const guidance = `Keep the research scope explicit. ${"x".repeat(106_000)}`;
+    const evidence = `Published meter readings. ${"a".repeat(2_000)}`;
+    const taskPrompts: { stage: string; prompt: string }[] = [];
+    return withServer(
+      (handler, _calls, awaitGoal, persisted) =>
+        Effect.gen(function* () {
+          const admin = yield* Effect.promise(() => signIn(handler));
+          const taskId = yield* Effect.promise(async () => {
+            const saved = await send(handler, "PUT", roleMemoryPath("team-1", "leaf"), admin, {
+              requestId: "continuation-memory",
+              expectedRevision: 0,
+              content: guidance,
+            });
+            expect(saved.status).toBe(200);
+            const response = await send(handler, "POST", path, admin, {
+              requestId: "continuation-goal",
+              goal: "Report the measured usage",
+            });
+            expect(response.status).toBe(200);
+            return ((await response.json()) as { taskId: string }).taskId;
+          });
+          yield* awaitGoal(taskId);
+          yield* Effect.promise(async () => {
+            const task = decodeGoal(
+              await (await send(handler, "GET", `${path}/${taskId}`, admin)).json(),
+            );
+            expect(task.status).toBe("completed");
+            const leaf = taskPrompts.filter(({ stage }) => stage === "leaf");
+            expect(leaf).toHaveLength(2);
+            expect(leaf[0]?.prompt).toContain(guidance);
+            expect(leaf[1]?.prompt).toContain("Authorized excerpts:");
+            expect(leaf[1]?.prompt).not.toContain(guidance);
+            const activityPath = `${path}/${taskId}/steps/leaf/activity`;
+            const current = await send(handler, "GET", activityPath, admin);
+            expect(current.status).toBe(200);
+            expect(await current.json()).toMatchObject({
+              attempt: 1,
+              roleMemory: { revision: 1, entryIds: ["manual/1"] },
+            });
+            await advanceLeafAttempt(persisted(), taskId, "leaf");
+            const newer = await send(handler, "GET", `${activityPath}?expectedAttempt=2`, admin);
+            expect(newer.status).toBe(200);
+            expect(await newer.json()).not.toHaveProperty("roleMemory");
+            const historical = await send(
+              handler,
+              "GET",
+              `${activityPath}?expectedAttempt=2&historicalAttempt=1`,
+              admin,
+            );
+            expect(historical.status).toBe(200);
+            expect(await historical.json()).toMatchObject({
+              attempt: 1,
+              roleMemory: { revision: 1, entryIds: ["manual/1"] },
+            });
+          });
+        }),
+      {
+        roleChat: true,
+        taskPrompts,
+        goalOutput: (stage, prompt) => {
+          if (stage === "plan") {
+            return {
+              message: "Delegate",
+              needsInput: false,
+              steps: ["source", "leaf"].map((id) => ({
+                id,
+                nodeId: "leaf",
+                input: "Research",
+                dependsOn: id === "leaf" ? ["source"] : [],
+                expectedOutput: "Evidence",
+                taskType: "research",
+              })),
+            };
+          }
+          if (stage === "source") {
+            return {
+              needsInput: false,
+              text: evidence,
+              handoff: {
+                conclusions: ["Published figures are available"],
+                measurements: [],
+                unresolved: [],
+                evidence: [
+                  { kind: "own-output", stance: "supports", quote: "Published meter readings." },
+                ],
+              },
+            };
+          }
+          if (stage === "leaf" && !prompt.includes("Authorized excerpts:")) {
+            const upstream = JSON.parse(prompt.split("Upstream outputs: ")[1]!.split("\n")[0]!);
+            return {
+              needsInput: false,
+              text: "Read the measurements in full",
+              evidenceRequests: Array.from({ length: 4 }, (_, start) => ({
+                reference: upstream[0].handoff.evidence[0].reference,
+                range: { start, end: start + 2_000 },
+              })),
+            };
+          }
+          return undefined;
+        },
+      },
+    );
+  },
+);
+
+it.effect("preserves a manual save made during role memory extraction across restart", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "workbench-memory-conflict-" });
+      const dbPath = `${directory}/state.sqlite`;
+      const extracting = yield* Deferred.make<void>();
+      const finish = yield* Deferred.make<void>();
+      const memoryPath = roleMemoryPath("team-1", "leaf");
+      const feedbackText = "Use a checklist when comparing reports.";
+      yield* withServer(
+        (handler, _calls, awaitGoal, _store, _before, _token, roleChat) =>
+          Effect.gen(function* () {
+            const admin = yield* Effect.promise(() => signIn(handler));
+            const feedback = yield* Effect.promise(async () => {
+              const response = await send(handler, "POST", path, admin, {
+                requestId: "conflict-goal",
+                goal: "Compare evidence",
+              });
+              expect(response.status).toBe(200);
+              const { taskId } = (await response.json()) as { taskId: string };
+              return {
+                kind: "feedback",
+                requestId: "conflict-feedback",
+                roleId: "leaf",
+                task: { taskId },
+                text: feedbackText,
+              };
+            });
+            yield* awaitGoal(feedback.task.taskId);
+            const sent = yield* Effect.promise(() =>
+              send(handler, "POST", chatPath, admin, feedback),
+            );
+            expect(sent.status).toBe(202);
+            yield* Deferred.await(extracting);
+            const saved = yield* Effect.promise(() =>
+              send(handler, "PUT", memoryPath, admin, {
+                requestId: "manual-wins",
+                expectedRevision: 0,
+                content: "Compare sources using their published methodology.",
+              }),
+            );
+            expect(saved.status).toBe(200);
+            yield* Deferred.succeed(finish, undefined);
+            yield* roleChat().awaitIdle;
+          }),
+        {
+          dbPath,
+          roleChat: true,
+          memoryOutput: (prompt) =>
+            prompt.includes(feedbackText)
+              ? { kind: "add", content: "Make a checklist." }
+              : { kind: "skip" },
+          onMemoryResult: (prompt) =>
+            prompt.includes(feedbackText)
+              ? Deferred.succeed(extracting, undefined).pipe(Effect.andThen(Deferred.await(finish)))
+              : Effect.void,
+        },
+      );
+      yield* withServer(
+        async (handler) => {
+          const admin = await signIn(handler);
+          const history = await send(handler, "GET", `${memoryPath}?beforeRevision=3`, admin);
+          expect(history.status).toBe(200);
+          expect(await history.json()).toMatchObject({
+            revisions: [
+              {
+                revision: 1,
+                content: "Compare sources using their published methodology.",
+                source: { kind: "manual" },
+              },
+            ],
+          });
+        },
+        { dbPath, reopen: true, roleChat: true },
       );
     }),
   ).pipe(Effect.provide(NodeServices.layer)),
@@ -2297,7 +2760,7 @@ it.effect(
   () => {
     let rejectedWrite: "checkpoint" | "plan" | undefined;
     return withServer(
-      (handler, calls, awaitIdle) =>
+      (handler, calls, awaitIdle, _persisted, _beforeNextActivityRead, _reviewerToken, roleChat) =>
         Effect.gen(function* () {
           const admin = yield* Effect.promise(() => signIn(handler));
           const taskId = yield* Effect.promise(async () => {
@@ -2352,6 +2815,7 @@ it.effect(
             }),
           );
           expect(feedback.status).toBe(202);
+          yield* roleChat().awaitIdle;
           expect((yield* adjust({ ...request, requestId: "other-adjustment" })).status).toBe(409);
           expect((yield* read()).adjustmentQuestion).toEqual(waiting.adjustmentQuestion);
           const answered = {
@@ -2427,10 +2891,15 @@ it.effect(
             "adjustment_request",
             "adjustment_clarification",
             "role_feedback",
+            "workbench",
             "adjustment_request",
             "adjustment_confirmed",
             "delivery",
           ]);
+          expect(history[6]).toMatchObject({
+            kind: "workbench",
+            text: expect.stringContaining("Could not extract role memory"),
+          });
           expect(history.find((entry) => entry.kind === "adjustment_confirmed")).toMatchObject({
             actorId: "root",
             adjustment: {

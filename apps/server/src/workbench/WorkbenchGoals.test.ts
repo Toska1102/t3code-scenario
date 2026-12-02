@@ -48,7 +48,13 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as T3AgentDeltaFile from "./t3AgentDeltaFile.ts";
 import { GoalProject } from "./goalProjectLocation.ts";
 import { ProjectOperationError } from "../project/ProjectService.ts";
-import { followupKey, openGoalStore, GoalDatabase, type GoalState } from "./WorkbenchGoalStore.ts";
+import {
+  followupKey,
+  openGoalStore,
+  GoalDatabase,
+  makeGoalDatabase,
+  type GoalState,
+} from "./WorkbenchGoalStore.ts";
 import * as Files from "./files/WorkbenchFiles.ts";
 import * as WorkflowStore from "../workflows/WorkflowStore.ts";
 import { layerTasks } from "./files/bootstrap.ts";
@@ -583,10 +589,11 @@ const withGoals = <Value, Error>(
       const fs = yield* FileSystem.FileSystem;
       const root =
         typeof storageRoot === "string" ? storageRoot : yield* fs.makeTempDirectoryScoped();
+      const database = Layer.effect(GoalDatabase, makeGoalDatabase(db));
       const fileLayer = Files.layerAt({ storageRoot: root }).pipe(
         Layer.provide(layerTasks),
         Layer.provide(WorkflowStore.layer),
-        Layer.provide(Layer.succeed(GoalDatabase, { database: db })),
+        Layer.provide(database),
         Layer.provide(
           Layer.mock(WorkbenchDispatchStore)({
             get: (taskId) => Effect.fail(new WorkbenchTaskNotFound({ taskId })),
@@ -609,7 +616,7 @@ const withGoals = <Value, Error>(
                 : () => Effect.succeed(ProjectId.make("t3-project-1")),
           }),
         ),
-        Layer.provide(Layer.succeed(GoalDatabase, { database: db })),
+        Layer.provide(database),
         Layer.provide(Layer.succeed(WorkflowAgents, agents)),
         Layer.provide(providerLayer),
         Layer.provideMerge(agentPreferences),
@@ -4133,7 +4140,7 @@ it.effect.each([
           }).pipe(
             Effect.provide(
               GoalStepDetails.layer.pipe(
-                Layer.provide(Layer.succeed(GoalDatabase, { database: db })),
+                Layer.provide(Layer.effect(GoalDatabase, makeGoalDatabase(db))),
                 Layer.provide(Layer.mock(GoalProject)({})),
                 Layer.provide(Layer.mock(TaskDetailThreads.TaskDetailThreads)({})),
               ),

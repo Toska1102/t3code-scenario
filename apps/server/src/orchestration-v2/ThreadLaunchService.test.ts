@@ -21,6 +21,7 @@ import {
   EnvironmentId,
   GitCommandError,
   MANUAL_ROOT_CONVERSATION_ORIGIN,
+  ROLE_MEMORY_ORIGIN,
   MessageId,
   NodeId,
   RunId,
@@ -561,6 +562,7 @@ it.effect.each([
   { workflow: "workbench-root-goal", step: "root" },
   { workflow: "workbench-root-goal", step: "worker" },
   { workflow: MANUAL_ROOT_CONVERSATION_ORIGIN, step: "root" },
+  { workflow: ROLE_MEMORY_ORIGIN, step: "role-memory" },
 ])(
   "rejects native messages to a guessed internal $workflow/$step thread without recording a command",
   ({ workflow, step }) => {

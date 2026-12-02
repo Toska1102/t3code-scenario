@@ -12,6 +12,7 @@ import {
 } from "../../../workbench-core/src/projects/application/ProjectRoleChat.ts";
 import type { ProjectRoleFeedback } from "../../../workbench-core/src/projects/domain/ProjectRoleChat.ts";
 import { openProjectChatStore } from "./projectChatStore.ts";
+import { openRoleMemoryLearningStore } from "./roleMemoryLearningStore.ts";
 import { isWorkbenchHidden } from "./tombstones.ts";
 
 const isRoleChatError = Schema.is(ProjectRoleChatError);
@@ -21,6 +22,7 @@ export function openProjectRoleChatStore(
   currentContext: (projectId: string) => { teamId: string; revision: number } | undefined,
 ): RoleChatStore {
   const chat = openProjectChatStore(database);
+  const learning = openRoleMemoryLearningStore(database);
   database.exec(`
     CREATE TABLE IF NOT EXISTS workbench_project_role_chat (
       message_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, request_id TEXT NOT NULL,
@@ -107,7 +109,7 @@ export function openProjectRoleChatStore(
     receipt: (projectId, requestId) =>
       io("receipt", { projectId, requestId }, () => receipt(projectId, requestId)),
     accept: (entry) => {
-      const { message, question, feedback, receipt: saved } = entry;
+      const { message, question, feedback, learning: event, receipt: saved } = entry;
       const { projectId } = message;
       return transaction("accept", { projectId, messageId: message.id }, () => {
         const previous = receipt(projectId, saved.input.requestId);
@@ -136,6 +138,7 @@ export function openProjectRoleChatStore(
           feedback ? JSON.stringify(feedback) : null,
         );
         chat.append(message, feedback?.createdAt);
+        if (event) learning.enqueue(event);
         return saved;
       });
     },

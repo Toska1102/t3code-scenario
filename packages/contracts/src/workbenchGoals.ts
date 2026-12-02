@@ -5,7 +5,9 @@ import type {
   TaskDetailSnapshot,
 } from "./workbenchTaskDetail.ts";
 
-export interface WorkbenchGoalStepActivity extends TaskDetailAttemptEvidence {}
+export interface WorkbenchGoalStepActivity extends TaskDetailAttemptEvidence {
+  readonly roleMemory?: { readonly revision: number; readonly entryIds: readonly string[] };
+}
 
 export interface WorkbenchGoalStepHistoryPage extends TaskDetailHistoryPage {
   readonly attemptDetails?: {

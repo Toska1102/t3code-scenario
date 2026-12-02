@@ -30,6 +30,7 @@ import { assembleContinuityContext } from "../../../../packages/workbench-core/s
 import { assemblePlanningContext } from "../../../../packages/workbench-core/src/tasks/application/PlanningContext.ts";
 import {
   assembleContext,
+  includeRoleMemory,
   type OutputCoverage,
   type WorkbenchContextReceipt,
 } from "../../../../packages/workbench-core/src/tasks/application/ContextBudget.ts";
@@ -39,6 +40,8 @@ import {
 } from "../../../../packages/workbench-core/src/tasks/application/DeliveryContext.ts";
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import { selectRoleMemory } from "../../../../packages/workbench-core/src/teams/application/RoleMemory.ts";
+import type { RoleMemorySourceEvent } from "../../../../packages/workbench-core/src/teams/application/RoleMemoryLearning.ts";
 import {
   validateOrganization,
   type OrgNode,
@@ -88,7 +91,9 @@ import {
   makeGoalEvidence,
   recoverGoalEvidenceFromActivity,
 } from "./goalEvidence.ts";
+import * as PubSub from "effect/PubSub";
 import {
+  GoalDatabase,
   GoalPersistence,
   GoalError,
   layerPersistence,
@@ -336,6 +341,7 @@ const evidenceCoverage = ({
 const make = Effect.gen(function* () {
   const { store, review } = yield* GoalPersistence;
   const localReviewerId = yield* LocalWorkbenchUser.LocalWorkbenchUser;
+  const { roleMemoryEvents } = yield* GoalDatabase;
   const workspaces = yield* GoalProject;
   const agents = yield* WorkflowAgents;
   const files = yield* WorkbenchFiles;
@@ -565,11 +571,35 @@ const make = Effect.gen(function* () {
             expand: (text) => projectComposerContextForProvider({ text, records: [] }),
           })
         : undefined;
-      const assembled = planningContext ?? continuityContext ?? options?.context;
+      const baseContext = planningContext ?? continuityContext ?? options?.context;
+      const step = options?.evidence?.step;
+      const assembled =
+        baseContext &&
+        (yield* Effect.gen(function* () {
+          if (stage === "synthesis-extract") return { ...baseContext, roleMemory: undefined };
+          const pinned =
+            activity.memoryRevision ??
+            (step && key.startsWith("leaf/")
+              ? yield* io(
+                  () =>
+                    store.leafActivity(taskId, step.id, step.attempt, 0)?.activity.memoryRevision,
+                )
+              : undefined);
+          const memory = yield* io(() =>
+            store.roleMemory(task.projectId, context.teamId, node.id, pinned),
+          );
+          if (activity.memoryRevision === undefined)
+            activity = { ...activity, memoryRevision: memory?.revision ?? 0 };
+          return includeRoleMemory(
+            baseContext,
+            selectRoleMemory(memory, task.steps.find((item) => item.id === step?.id)?.taskType),
+            (text) => projectComposerContextForProvider({ text, records: [] }),
+          );
+        }));
       const sentPrompt = assembled?.text ?? prompt;
-      const saveReceipt = (startsNewThread: boolean) => {
+      const saveReceipt = (startsNewThread: boolean, sent = false) => {
         if (!assembled || !receiptStage) return Effect.void;
-        const { budget, sources, omitted } = assembled;
+        const { budget, sources, omitted, roleMemory } = assembled;
         return io(() =>
           store.saveContextReceipt(taskId, activityKey, activity.attempt, {
             ...receiptStage,
@@ -588,6 +618,7 @@ const make = Effect.gen(function* () {
             budget,
             sources,
             omitted,
+            ...(sent && roleMemory && { roleMemory }),
             ...(budget.remainingChars < 0 ? { failure: "input_budget" } : {}),
           }),
         );
@@ -640,7 +671,11 @@ const make = Effect.gen(function* () {
         );
       }
       const pinModel = continuityStage !== undefined || stage === "proactive";
-      if (activity.materialIds === undefined || (pinModel && !activity.startModel)) {
+      if (
+        activity !== stored ||
+        activity.materialIds === undefined ||
+        (pinModel && !activity.startModel)
+      ) {
         activity = {
           ...activity,
           materialIds,
@@ -696,6 +731,8 @@ const make = Effect.gen(function* () {
         ),
       );
       turn = yield* register(start);
+      if (assembled?.roleMemory)
+        yield* saveReceipt(thread === undefined || activity.coldRebuild === true, true);
       activity = { ...activity, turn };
       const rootThread = root ? turn.threadId : undefined;
       yield* persist(activity, rootThread);
@@ -771,11 +808,12 @@ const make = Effect.gen(function* () {
       const checkedVersion = outputVersion(task);
       const reviewed = yield* io(() => review.get(taskId));
       yield* evidence.verify(task, reviewed, task.steps);
-      yield* io(() =>
+      const recorded = yield* io(() =>
         store.complete(taskId, (state) => {
           store.verifyPlan(state);
-          const nodes = state.executionContext?.organization.nodes;
-          if (!nodes) throw invalid("The organization pinned for delivery is missing.");
+          const context = state.executionContext;
+          if (!context) throw invalid("The organization pinned for delivery is missing.");
+          const { nodes } = context.organization;
           const policy = goalReviewGates(
             state.steps,
             nodes,
@@ -803,9 +841,32 @@ const make = Effect.gen(function* () {
               "The saved conclusion needs current subtask outputs and approvals before it can be delivered.",
             );
           }
-          return goalDeliveryIdentity(taskId, state.messages, goalKey);
+          const events = state.steps.map((step): RoleMemorySourceEvent => ({
+            source: {
+              kind: "retrospective",
+              id: `goal-retrospective/${taskId}/${step.id}/${step.attempt}`,
+              actor: step.nodeId,
+              projectId: state.projectId,
+              taskId,
+              stepId: step.id,
+              attempt: step.attempt,
+            },
+            teamId: context.teamId,
+            nodeId: step.nodeId,
+            roleName: nodes.find((node) => node.id === step.nodeId)!.name,
+            text: JSON.stringify({
+              taskType: step.taskType,
+              attempt: step.attempt,
+              expectedOutput: step.expectedOutput,
+              outcome: step.handoff ?? step.output,
+              reviewFeedback: state.rework?.[step.id]?.review.reason,
+            }),
+            taskType: step.taskType,
+          }));
+          return { ...goalDeliveryIdentity(taskId, state.messages, goalKey), events };
         }),
       );
+      yield* PubSub.publishAll(roleMemoryEvents, recorded);
     });
     return yield* verifyAndSave.pipe(
       Effect.catch((error) =>

@@ -43,6 +43,8 @@ export interface ProjectRoleFeedback {
   readonly roleId: string;
   readonly actorId: string;
   readonly task: ProjectChatTaskAnchor;
+  readonly taskTeamId?: string;
+  readonly taskType?: string;
   readonly text: string;
   readonly createdAt: string;
 }

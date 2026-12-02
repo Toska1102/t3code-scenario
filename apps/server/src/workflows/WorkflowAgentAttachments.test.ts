@@ -32,7 +32,7 @@ import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import WorkflowsMigration from "../persistence/Migrations/110_Workflows.ts";
 import * as DispatchStore from "../workbench/WorkbenchDispatchStore.ts";
-import { GoalDatabase, openGoalStore } from "../workbench/WorkbenchGoalStore.ts";
+import { GoalDatabase, makeGoalDatabase, openGoalStore } from "../workbench/WorkbenchGoalStore.ts";
 import * as Files from "../workbench/files/WorkbenchFiles.ts";
 import { layerTasks } from "../workbench/files/bootstrap.ts";
 import { layerKeyValues } from "./stepServices.ts";
@@ -434,7 +434,7 @@ it.effect(
         WorkflowStore.layer,
         SqliteWorkbenchStore.layer,
         DispatchStore.layer.pipe(Layer.provide(layerKeyValues)),
-        Layer.succeed(GoalDatabase, { database: goalDatabase }),
+        Layer.effect(GoalDatabase, makeGoalDatabase(goalDatabase)),
       ).pipe(Layer.provide(database), Layer.provide(NodeCrypto.layer));
       yield* Effect.gen(function* () {
         const projects = yield* ProjectRepository.ProjectRepository;

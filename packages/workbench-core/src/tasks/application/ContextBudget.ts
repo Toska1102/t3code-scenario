@@ -1,3 +1,5 @@
+import type { RankedRoleMemory } from "../../teams/application/RoleMemory.ts";
+
 interface ContextSection {
   readonly source: string;
   readonly text: string;
@@ -30,6 +32,7 @@ export type WorkbenchContextReceipt = {
   readonly budget: ReturnType<typeof assembleContext>["budget"];
   readonly sources: ReturnType<typeof assembleContext>["sources"];
   readonly omitted: ReturnType<typeof assembleContext>["omitted"];
+  readonly roleMemory?: { readonly revision: number; readonly entryIds: readonly string[] };
   readonly failure?:
     | "input_budget"
     | "workspace"
@@ -82,5 +85,49 @@ export function assembleContext(input: {
     },
     sources: input.sections.map(({ source, text }) => ({ source, chars: text.length })),
     omitted: input.omitted,
+  };
+}
+
+export function includeRoleMemory(
+  base: ReturnType<typeof assembleContext>,
+  memory: RankedRoleMemory | undefined,
+  expand: (text: string) => string,
+) {
+  if (!memory?.entries.length) return { ...base, roleMemory: undefined };
+  const heading =
+    "Reusable role guidance (apply where consistent with task instructions, decisions, and evidence):";
+  const source = "role_memory";
+  const omitted = [...base.omitted];
+  const entryIds: string[] = [];
+  let guidance = "";
+  let context = base;
+  for (const entry of memory.entries) {
+    const addition = `\n${entry.content}`;
+    const next = guidance ? guidance + addition : heading + addition;
+    if (next.length + 1 <= base.budget.limitChars - base.budget.assembledChars) {
+      const candidate = assembleContext({
+        sections: [
+          { source: "", text: base.text },
+          { source, text: next },
+        ],
+        omitted,
+        limit: base.budget.limitChars,
+        reservedChars: base.budget.reservedChars,
+        expand,
+      });
+      if (candidate.budget.remainingChars >= 0) {
+        guidance = next;
+        context = candidate;
+        entryIds.push(entry.id);
+        continue;
+      }
+    }
+    omitted.push({ source, chars: entry.content.length, reason: "stage_budget" });
+  }
+  return {
+    ...context,
+    sources: entryIds.length ? [...base.sources, { source, chars: guidance.length }] : base.sources,
+    omitted,
+    roleMemory: entryIds.length ? { revision: memory.revision, entryIds } : undefined,
   };
 }

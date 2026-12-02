@@ -359,8 +359,10 @@ const layerWorkbenchRoleChat = WorkbenchRoleChat.layer.pipe(
   Layer.provide(WorkbenchDispatchStore.layer),
   Layer.provide(layerKeyValues),
   Layer.provide(WorkbenchAgentDeltas.layerConfig),
+  Layer.provide(GoalProject.layer.pipe(Layer.provide(layerProjectService))),
   Layer.provide(GoalStore.layerPersistence),
   Layer.provide(GoalStore.layerDatabase),
+  Layer.provide(layerWorkbenchAgentThreads),
 );
 const withWorkbenchExecution = <A, E, R>(layer: Layer.Layer<A, E, R>) =>
   layer.pipe(

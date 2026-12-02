@@ -56,7 +56,7 @@ import { authorizeWorkbenchStart, makeWorkbenchExecutor } from "../workflows/wor
 import * as ManualDispatch from "./ManualDispatch.ts";
 import * as ManualRootConversation from "./ManualRootConversation.ts";
 import * as ManualRootRoutes from "./manualRootRoutes.ts";
-import { GoalDatabase } from "./WorkbenchGoalStore.ts";
+import { GoalDatabase, makeGoalDatabase } from "./WorkbenchGoalStore.ts";
 import { GoalProject } from "./goalProjectLocation.ts";
 import * as T3AgentDeltaFile from "./t3AgentDeltaFile.ts";
 import * as WorkbenchDispatch from "./WorkbenchDispatch.ts";
@@ -506,7 +506,7 @@ const harness = Effect.fnUntraced(function* (
     );
     const rootConversation = ManualRootConversation.layer.pipe(
       Layer.provide(WorkflowStore.layer),
-      Layer.provide(Layer.succeed(GoalDatabase, { database: db })),
+      Layer.provide(Layer.effect(GoalDatabase, makeGoalDatabase(db))),
       Layer.provide(Layer.succeed(WorkflowAgents.WorkflowAgents, agents)),
     );
     const context = yield* Layer.build(

@@ -165,6 +165,16 @@ const make = Effect.gen(function* () {
             : undefined;
         const latest = yield* readStep(projectId, taskId, stepId, pinned.step.attempt);
         if (latest.binding !== pinned.binding) return yield* stepChanged();
+        const roleMemory = yield* Effect.try({
+          try: () => store.leafRoleMemory(taskId, stepId, historicalAttempt ?? pinned.step.attempt),
+          catch: unavailable,
+        });
+        const details = (
+          input: Parameters<typeof attemptEvidence>[0],
+        ): WorkbenchGoalStepActivity => ({
+          ...attemptEvidence(input),
+          ...(roleMemory && { roleMemory }),
+        });
         if (older && historicalAttempt !== undefined) {
           const failure = older.activity.preProviderFailure;
           const recordedAt =
@@ -172,7 +182,7 @@ const make = Effect.gen(function* () {
             Option.getOrUndefined(
               Option.map(DateTime.make(turn?.startedAt ?? ""), DateTime.formatIso),
             );
-          return attemptEvidence({
+          return details({
             stepId,
             attempt: historicalAttempt,
             status: failure ? "failed" : "superseded",
@@ -232,7 +242,7 @@ const make = Effect.gen(function* () {
           DateTime.make(currentTurn?.startedAt ?? ""),
           DateTime.formatIso,
         );
-        return attemptEvidence({
+        return details({
           stepId,
           attempt: step.attempt,
           status,
