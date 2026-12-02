@@ -14,6 +14,7 @@ import type { ProductMounts, TaskMountContext } from "./productMounts";
 import { projectTaskRoute, useProjectTasks } from "./useProjectTasks";
 import { TaskDestinationSection } from "./TaskDestinationSection";
 import { RootGoalTask } from "./RootGoalTask";
+import { ProjectChat } from "./ProjectChat";
 import { ManualRootConversation } from "./ManualRootConversation";
 import { RootGoalReview } from "./RootGoalReview";
 import { routeHref } from "./productRoutes";
@@ -117,7 +118,14 @@ export function ManualTask({
         onOpenAgentConnections={openAgents}
         onOpenProjectSettings={() => navigate({ page: "settings", projectId: project.id })}
         {...(version.teamId ? { onOpenOrganization: () => openOrganization(version.teamId) } : {})}
-        onNewTask={() => navigate({ page: "project", projectId: project.id, section: "assistant" })}
+        projectChat={
+          <ProjectChat
+            taskTitle={snapshot.title}
+            onNewTask={() =>
+              navigate({ page: "project", projectId: project.id, section: "assistant" })
+            }
+          />
+        }
         reviewSlot={
           <RootGoalReview
             projectId={project.id}

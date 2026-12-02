@@ -1,5 +1,6 @@
 import { useCopy } from "../i18n/LanguageProvider";
 import { RootGoalComposer } from "./RootGoalComposer";
+import { ProjectChat } from "./ProjectChat";
 import type { ProductMountContext, ProductMounts } from "./productMounts";
 
 function ProjectAssistant({ project, onClose }: Pick<ProductMountContext, "project" | "onClose">) {
@@ -14,7 +15,11 @@ function ProjectAssistant({ project, onClose }: Pick<ProductMountContext, "proje
           {t("返回项目", "Back to project")}
         </button>
       </div>
-      <RootGoalComposer project={project} />
+      <section aria-label={t("项目群聊", "Project chat")}>
+        <ProjectChat>
+          <RootGoalComposer project={project} />
+        </ProjectChat>
+      </section>
     </main>
   );
 }

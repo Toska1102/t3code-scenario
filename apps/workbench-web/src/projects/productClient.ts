@@ -1,3 +1,5 @@
+import { WorkbenchProjectChat } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { workbenchFetch } from "../http";
 import type { ConfigurationImpact } from "@t3tools/contracts/workbenchOrganization";
 
@@ -52,6 +54,8 @@ export async function readResponse<Body>(response: Response): Promise<Body> {
   return body as Body;
 }
 
+const decodeProjectChat = Schema.decodeUnknownSync(WorkbenchProjectChat);
+
 export function createProductClient(transport: typeof fetch = workbenchFetch) {
   function send(path: string, options?: RequestInit) {
     return transport(`/api/workbench${path}`, {
@@ -88,6 +92,10 @@ export function createProductClient(transport: typeof fetch = workbenchFetch) {
     },
     project: (id: string, signal?: AbortSignal) =>
       request<Project>(`/projects/${encodeURIComponent(id)}`, { signal: signal ?? null }),
+    projectChat: (id: string, signal: AbortSignal) =>
+      request<unknown>(`/projects/${encodeURIComponent(id)}/chat`, { signal }).then(
+        decodeProjectChat,
+      ),
     projectActivity: (id: string, signal?: AbortSignal) =>
       request<
         import("../../../../packages/workbench-contracts/src/projectActivity").ProjectActivity

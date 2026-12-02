@@ -1,5 +1,6 @@
 import { workbenchFileOwnerId } from "./files/fileOwner.ts";
 import * as Context from "effect/Context";
+import type { WorkbenchProjectChat } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
@@ -42,11 +43,7 @@ import {
   validateOrganization,
   type OrgNode,
 } from "../../../../packages/workbench-core/src/teams/organization/Organization.ts";
-import { createWorkbenchReviewSqliteStore } from "../../../../packages/workbench-adapters/src/sqlite/workbenchReviewSqliteStore.ts";
-import {
-  createGoalReviews,
-  hasReadyGoalStep,
-} from "../../../../packages/workbench-core/src/tasks/application/GoalReviews.ts";
+import { hasReadyGoalStep } from "../../../../packages/workbench-core/src/tasks/application/GoalReviews.ts";
 import { layersOf } from "../../../../packages/workbench-core/src/tasks/domain/ExecutionLayers.ts";
 import {
   gateId,
@@ -79,12 +76,13 @@ import {
 } from "./workbenchGoalPrompts.ts";
 import { invalidEvidence, makeGoalEvidence } from "./goalEvidence.ts";
 import {
-  GoalDatabase,
+  GoalPersistence,
   GoalError,
+  layerPersistence,
+  storageFailure,
   followupKey,
   goalKey,
   goalTaskId,
-  openGoalStore,
   pendingFollowup,
   recordGoalMessage,
   sameGoalReviewRequirements,
@@ -122,6 +120,7 @@ export class GoalExecution extends Context.Service<
       projectId: string,
       taskId: string,
     ) => Effect.Effect<WorkbenchGoalDetail, GoalError>;
+    readonly projectChat: (projectId: string) => Effect.Effect<WorkbenchProjectChat, GoalError>;
     readonly pinnedPlan: (
       projectId: string,
       taskId: string,
@@ -189,15 +188,6 @@ export const GoalExecutionOutcome = Schema.Struct({
 });
 
 const isGoalError = Schema.is(GoalError);
-const storageFailure = (cause: unknown) =>
-  isGoalError(cause)
-    ? cause
-    : new GoalError({
-        status: 500,
-        code: "storage_failed",
-        message: "Goal storage failed. Retry in this conversation; saved outputs will be reused.",
-        cause,
-      });
 const invalid = (message: string) =>
   new GoalError({ status: 422, code: "not_executable", message });
 const cancelled = () =>
@@ -310,11 +300,7 @@ const evidenceCoverage = ({
 });
 
 const make = Effect.gen(function* () {
-  const { database } = yield* GoalDatabase;
-  const store = yield* Effect.try({ try: () => openGoalStore(database), catch: storageFailure });
-  const review = createGoalReviews(
-    createWorkbenchReviewSqliteStore(database, { busyTimeoutMs: 0, joinTransaction: true }),
-  );
+  const { store, review } = yield* GoalPersistence;
   const workspaces = yield* GoalProject;
   const agents = yield* WorkflowAgents;
   const files = yield* WorkbenchFiles;
@@ -1031,6 +1017,7 @@ const make = Effect.gen(function* () {
     if (!task.planSaved) {
       task = yield* change(taskId, (state) => {
         state.status = "planning";
+        state.chatRoot = { id: root.id, name: root.name };
       });
       const incoming = task.messages.filter((item) => !item.handled);
       const requirements =
@@ -1419,6 +1406,13 @@ const make = Effect.gen(function* () {
                 outcome._tag === "Failure" ? { error: outcome.failure.message } : outcome.success,
               );
               const settled = state.steps.find((step) => step.id === item.id);
+              if (settled?.attempt === attempt && settled.status === "failed" && settled.message) {
+                store.recordGoalNotice(state, {
+                  kind: "blocked",
+                  text: settled.message,
+                  step: { id: settled.id, attempt },
+                });
+              }
               if (
                 settled?.attempt === attempt &&
                 settled.status === "succeeded" &&
@@ -1675,6 +1669,16 @@ const make = Effect.gen(function* () {
       return task;
     });
   return GoalExecution.of({
+    projectChat: Effect.fn("GoalExecution.projectChat")(function* (projectId) {
+      const chat = yield* io(() => store.projectChat(projectId));
+      if (!chat)
+        return yield* new GoalError({
+          status: 404,
+          code: "not_found",
+          message: "The project was not found.",
+        });
+      return chat;
+    }),
     readEvidence: Effect.fn("WorkbenchGoals.readEvidence")(function* (
       projectId,
       taskId,
@@ -2155,4 +2159,4 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(GoalExecution, make);
+export const layer = Layer.effect(GoalExecution, make).pipe(Layer.provide(layerPersistence));

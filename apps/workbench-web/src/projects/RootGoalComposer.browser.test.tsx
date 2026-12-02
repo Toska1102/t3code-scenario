@@ -5,6 +5,7 @@ import { render } from "../../test/render";
 import { rootGoalUploadBrowser } from "../../test/rootGoalUploadBrowser";
 import { RootGoalComposer } from "./RootGoalComposer";
 import { RootGoalTask } from "./RootGoalTask";
+import { ProjectChatScope } from "./ProjectChat";
 import { parseProductRoute } from "./productRoutes";
 
 let fixture: Awaited<ReturnType<typeof rootGoalUploadBrowser>>;
@@ -17,6 +18,14 @@ beforeAll(async () => {
 afterAll(async () => {
   await fixture?.[Symbol.asyncDispose]();
 });
+
+function renderTask(taskId: string) {
+  return render(
+    <ProjectChatScope projectId={fixture.project.id}>
+      <RootGoalTask project={fixture.project} taskId={taskId} />
+    </ProjectChatScope>,
+  );
+}
 
 async function downloadAttachments(container: HTMLElement) {
   const downloads: Promise<{ name: string; text: string }>[] = [];
@@ -45,7 +54,7 @@ it("shows a direct answer in the task conversation without a formal deliverable"
   await expect.element(screen.getByRole("link", { name: "最近提交的目标任务" })).toBeVisible();
   const route = parseProductRoute(window.location.hash);
   if (route.page !== "goal-task") throw new Error("Goal submission did not navigate to its task.");
-  await using task = await render(<RootGoalTask project={fixture.project} taskId={route.taskId} />);
+  await using task = await renderTask(route.taskId);
   await expect.element(task.getByText("42", { exact: true })).toBeVisible();
   await expect.element(task.getByText("工作台", { exact: true })).toBeVisible();
   await expect.element(task.getByRole("link", { name: "预览结果" })).not.toBeInTheDocument();
@@ -81,13 +90,15 @@ it("delivers browser-selected file bytes through real goal HTTP, file storage an
     expect(delivery.bytes).toEqual([originalBytes]);
   }
   {
-    await using screen = await render(<RootGoalTask project={fixture.project} taskId={taskId} />);
+    await using screen = await renderTask(taskId);
     await expect.element(screen.getByRole("textbox", { name: "发给root" })).toBeVisible();
+    await userEvent.click(screen.getByText("任务会话记录", { exact: true }));
+    await expect.element(screen.getByRole("list", { name: "已提交附件" })).toBeVisible();
     expect(await downloadAttachments(screen.container)).toEqual([
       { name: "预算.txt", text: originalBytes },
     ]);
     const composer = screen.getByRole("textbox", { name: "发给root" });
-    const card = await screen.getByRole("complementary", { name: "任务会话" }).element();
+    const card = await screen.getByRole("region", { name: "项目群聊" }).element();
     const main = await screen.getByRole("main").element();
     expect(card.getBoundingClientRect().left).toBeGreaterThanOrEqual(
       main.getBoundingClientRect().right - 1,
@@ -117,8 +128,10 @@ it("delivers browser-selected file bytes through real goal HTTP, file storage an
     }
   }
   {
-    await using screen = await render(<RootGoalTask project={fixture.project} taskId={taskId} />);
+    await using screen = await renderTask(taskId);
     await expect.element(screen.getByRole("textbox", { name: "发给root" })).toBeVisible();
+    await userEvent.click(screen.getByText("任务会话记录", { exact: true }));
+    await expect.element(screen.getByRole("list", { name: "已提交附件" }).nth(1)).toBeVisible();
     expect(await downloadAttachments(screen.container)).toEqual([
       { name: "预算.txt", text: originalBytes },
       { name: "补充.txt", text: clarificationBytes },

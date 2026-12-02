@@ -168,6 +168,15 @@ it("handles exact open root reviews and reloads only persisted root-user convers
     expect(requests.every((request) => !("actorId" in request))).toBe(true);
   }
   await using screen = await renderDom(<ProductApp />);
+  const legacy = await vi.waitFor(() => {
+    const summary = screen.container.querySelector<HTMLDetailsElement>(".project-chat-legacy");
+    expect(summary).not.toBeNull();
+    return summary!;
+  });
+  await act(async () => {
+    legacy.open = true;
+    legacy.dispatchEvent(new Event("toggle"));
+  });
   await vi.waitFor(() =>
     expect(screen.container.querySelector('[aria-label="任务会话记录"]')?.textContent).toContain(
       "上海",
@@ -175,8 +184,8 @@ it("handles exact open root reviews and reloads only persisted root-user convers
   );
   const transcript = screen.container.querySelector('[aria-label="任务会话记录"]')!;
   expect(transcript.textContent).toContain("请补充地区");
-  expect(transcript.querySelector('[title="original-author"]')).not.toBeNull();
-  expect(transcript.querySelector('[title="answer-author"]')).not.toBeNull();
+  expect(transcript.querySelector('[data-actor-id="original-author"]')).not.toBeNull();
+  expect(transcript.querySelector('[data-actor-id="answer-author"]')).not.toBeNull();
   expect(transcript.textContent).not.toContain("Internal leaf output");
   const downloads = transcript.querySelectorAll('ul[aria-label="已提交附件"] button');
   expect([...downloads].map((button) => button.textContent)).toEqual([

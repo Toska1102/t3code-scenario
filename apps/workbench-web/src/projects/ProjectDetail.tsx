@@ -9,6 +9,7 @@ import type { ProductMounts, ProjectTask } from "./productMounts";
 import { routeHref, type TaskDestination } from "./productRoutes";
 import { useResource } from "./useResource";
 import { RootGoalComposer } from "./RootGoalComposer";
+import { ProjectChat } from "./ProjectChat";
 import { TaskDestinationSection } from "./TaskDestinationSection";
 import { rootStatus } from "./RootGoalContent";
 import { projectTaskRoute, useProjectTasks } from "./useProjectTasks";
@@ -282,9 +283,11 @@ export function ProjectDetail({
             <TaskDestinationSection
               active={focusAssistant === true}
               className="min-w-0"
-              label={t("项目助手", "Project assistant")}
+              label={t("项目群聊", "Project chat")}
             >
-              <RootGoalComposer project={resource.value.project} organizationRefresh={refresh} />
+              <ProjectChat>
+                <RootGoalComposer project={resource.value.project} organizationRefresh={refresh} />
+              </ProjectChat>
             </TaskDestinationSection>
           </div>
         </>

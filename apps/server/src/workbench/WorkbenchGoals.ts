@@ -8,6 +8,7 @@ import type {
   WorkbenchGoalDetail,
   WorkbenchGoalEvidenceRead,
   WorkbenchGoalEvidenceRequest,
+  WorkbenchProjectChat,
   WorkbenchPinnedGoalPlan,
   SubmitWorkbenchGoal,
   SendWorkbenchDirectGoalMessage,
@@ -29,6 +30,7 @@ export class WorkbenchGoals extends Context.Service<
       projectId: string,
       taskId: string,
     ) => Effect.Effect<WorkbenchGoalDetail, GoalError>;
+    readonly projectChat: (projectId: string) => Effect.Effect<WorkbenchProjectChat, GoalError>;
     readonly pinnedPlan: (
       projectId: string,
       taskId: string,
@@ -173,6 +175,7 @@ const make = Effect.gen(function* () {
   yield* wakePending;
   return WorkbenchGoals.of({
     get: execution.get,
+    projectChat: execution.projectChat,
     cancelWaiting: Effect.fn("WorkbenchGoals.cancelWaiting")(function* (projectId, taskId) {
       const task = yield* execution.state(taskId);
       const runId = task.execution?.runId;

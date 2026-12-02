@@ -6,6 +6,7 @@ import { useWorkbenchIdentity } from "../WorkbenchSession";
 import { AgentsMount, CreateTeamDialog, OrganizationMount } from "./ProductDialogs";
 import { CapabilityPage } from "./CapabilityPage";
 import { ProjectDetail } from "./ProjectDetail";
+import { ProjectChatScope } from "./ProjectChat";
 import { ProjectEditor } from "./ProjectEditor";
 import { ProjectList } from "./ProjectList";
 import type { ProductMounts } from "./productMounts";
@@ -128,6 +129,49 @@ export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: Pro
               ...(route.page === "create" ? route : sourceScope),
               page: "projects" as const,
             };
+  const projectId = "projectId" in contentRoute ? contentRoute.projectId : undefined;
+  const content = (
+    <div className="product-route-content" key={hash}>
+      {contentRoute.page === "home" ? (
+        <TeamHome
+          onOrganization={organization}
+          onCreateTeam={() => setDialog({ page: "create-team" })}
+          refresh={revision}
+        />
+      ) : contentRoute.page === "projects" ? (
+        <ProjectList scope={contentRoute} onOrganization={organization} refresh={revision} />
+      ) : contentRoute.page === "create" ? (
+        <ProjectEditor scope={contentRoute} cancelHref={back && routeHref(back)} />
+      ) : contentRoute.page === "settings" ? (
+        <ProjectEditor projectId={contentRoute.projectId} scope={sourceScope} />
+      ) : contentRoute.page === "project" ? (
+        <ProjectDetail
+          projectId={contentRoute.projectId}
+          focusTasks={contentRoute.section === "tasks"}
+          focusAssistant={contentRoute.section === "assistant"}
+          focusTaskId={contentRoute.focusTaskId}
+          refresh={revision}
+          mounts={mounts}
+          onOrganization={organization}
+          onSettings={() => {
+            window.location.hash = routeHref({
+              page: "settings",
+              projectId: contentRoute.projectId,
+            });
+          }}
+        />
+      ) : contentRoute.page === "not-found" ? (
+        <main className="product-workspace">
+          <h1>{t("页面不存在", "Page not found")}</h1>
+          <a className="product-button" href={routeHref({ page: "home" })}>
+            {t("返回团队首页", "Back to team home")}
+          </a>
+        </main>
+      ) : (
+        <CapabilityPage route={contentRoute} mounts={mounts} identity={identity} />
+      )}
+    </div>
+  );
   return (
     <ProductShell
       onAgents={openAgents}
@@ -145,46 +189,13 @@ export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: Pro
           : t("Agent 团队工作台 / 项目", "Agent Team Workbench / Projects")
       }
     >
-      <div className="product-route-content" key={hash}>
-        {contentRoute.page === "home" ? (
-          <TeamHome
-            onOrganization={organization}
-            onCreateTeam={() => setDialog({ page: "create-team" })}
-            refresh={revision}
-          />
-        ) : contentRoute.page === "projects" ? (
-          <ProjectList scope={contentRoute} onOrganization={organization} refresh={revision} />
-        ) : contentRoute.page === "create" ? (
-          <ProjectEditor scope={contentRoute} cancelHref={back && routeHref(back)} />
-        ) : contentRoute.page === "settings" ? (
-          <ProjectEditor projectId={contentRoute.projectId} scope={sourceScope} />
-        ) : contentRoute.page === "project" ? (
-          <ProjectDetail
-            projectId={contentRoute.projectId}
-            focusTasks={contentRoute.section === "tasks"}
-            focusAssistant={contentRoute.section === "assistant"}
-            focusTaskId={contentRoute.focusTaskId}
-            refresh={revision}
-            mounts={mounts}
-            onOrganization={organization}
-            onSettings={() => {
-              window.location.hash = routeHref({
-                page: "settings",
-                projectId: contentRoute.projectId,
-              });
-            }}
-          />
-        ) : contentRoute.page === "not-found" ? (
-          <main className="product-workspace">
-            <h1>{t("页面不存在", "Page not found")}</h1>
-            <a className="product-button" href={routeHref({ page: "home" })}>
-              {t("返回团队首页", "Back to team home")}
-            </a>
-          </main>
-        ) : (
-          <CapabilityPage route={contentRoute} mounts={mounts} identity={identity} />
-        )}
-      </div>
+      {projectId && contentRoute.page !== "settings" ? (
+        <ProjectChatScope key={projectId} projectId={projectId} routeKey={hash}>
+          {content}
+        </ProjectChatScope>
+      ) : (
+        content
+      )}
       {dialog?.page === "organization" && (
         <OrganizationMount
           teamId={dialog.teamId}

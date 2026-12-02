@@ -5,12 +5,15 @@ export type Resource<Value> =
   | { status: "ready"; value: Value }
   | { status: "failed"; message: string };
 
-export function useResource<Value>(load: (signal: AbortSignal) => Promise<Value>, refresh = 0) {
+export function useResource<Value>(
+  load: (signal: AbortSignal) => Promise<Value>,
+  refresh: number | string = 0,
+) {
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<{
     load: typeof load;
     attempt: number;
-    refresh: number;
+    refresh: number | string;
     resource: Resource<Value>;
   }>();
   useEffect(() => {
@@ -37,5 +40,6 @@ export function useResource<Value>(load: (signal: AbortSignal) => Promise<Value>
   }, [load, attempt, refresh]);
   const resource: Resource<Value> =
     result?.load === load && result.attempt === attempt ? result.resource : { status: "loading" };
-  return { resource, retry: () => setAttempt((value) => value + 1) };
+  const pending = result?.load !== load || result.attempt !== attempt || result.refresh !== refresh;
+  return { resource, pending, retry: () => setAttempt((value) => value + 1) };
 }

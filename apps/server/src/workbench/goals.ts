@@ -110,6 +110,11 @@ const message = Effect.gen(function* () {
   return json(yield* goals.message(projectId!, taskId!, subject, input, access));
 }).pipe(Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }));
 
+const readProjectChat = Effect.gen(function* () {
+  const { projectId } = yield* HttpRouter.params;
+  return json(yield* (yield* WorkbenchGoals).projectChat(projectId!));
+}).pipe(Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }));
+
 const readEvidence = Effect.gen(function* () {
   const { subject } = yield* WorkbenchActor.WorkbenchActor;
   const { projectId, taskId } = yield* HttpRouter.params;
@@ -141,6 +146,7 @@ export const layer = Layer.mergeAll(
     ),
   ]).pipe(Layer.provide(layerAuthenticatedExecutionAdmin)),
   HttpRouter.addAll([
+    HttpRouter.route("GET", "/api/workbench/projects/:projectId/chat", readProjectChat),
     HttpRouter.route("GET", "/api/workbench/projects/:projectId/goals/:taskId", read("goal")),
     HttpRouter.route("GET", "/api/workbench/projects/:projectId/goals/:taskId/plan", read("plan")),
     HttpRouter.route(

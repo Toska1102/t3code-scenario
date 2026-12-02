@@ -623,7 +623,8 @@
   background: #101a29;
   border-inline-end: 1px solid #2a384b;
 }
-.task-detail-side-layout > [hidden] {
+.task-detail-side-layout > [hidden],
+.task-followup[hidden] {
   display: none;
 }
 .task-followup {
@@ -751,6 +752,19 @@
   min-height: 0;
   overflow-y: auto;
   padding: 12px;
+}
+.project-chat-history {
+  max-height: 24rem;
+}
+.task-followup .project-chat-history {
+  max-height: none;
+}
+.project-chat-legacy {
+  border-top: 1px solid #2a384b;
+  padding: 8px 12px;
+}
+.project-chat-legacy .goal-thread-history {
+  max-height: 12rem;
 }
 .goal-thread-messages {
   display: grid;

@@ -48,13 +48,13 @@ export interface TaskDetailPageProps {
   readonly reviewHref?: string;
   readonly resultsHref?: string;
   readonly rootConversation?: ReactNode;
+  readonly projectChat?: ReactNode;
   readonly taskListNotice?: ReactNode;
   readonly readOnly?: boolean;
   readonly showNavigation?: boolean;
   readonly refreshToken?: number;
   readonly onSnapshot?: (snapshot: import("./domain").TaskDetailSnapshot) => void;
   readonly onOpenOrganization?: () => void;
-  readonly onNewTask?: () => void;
   readonly onOpenProjectSettings?: () => void;
 }
 
@@ -88,13 +88,13 @@ export function TaskDetailPage({
   reviewHref,
   resultsHref,
   rootConversation,
+  projectChat,
   taskListNotice,
   readOnly = false,
   showNavigation = true,
   refreshToken = 0,
   onSnapshot,
   onOpenOrganization,
-  onNewTask,
   onOpenProjectSettings,
 }: TaskDetailPageProps) {
   const t = useCopy();
@@ -103,7 +103,6 @@ export function TaskDetailPage({
   const [conversationCollapsed, setConversationCollapsed] = useState(compact);
   const navigationId = useId();
   const conversationId = useId();
-  const sideConversation = Boolean(renderGoalStepDetails && rootConversation);
   const statusLabels = {
     running: t("执行中", "Running"),
     paused: t("已暂停", "Paused"),
@@ -392,7 +391,7 @@ export function TaskDetailPage({
           </div>
         </header>
       )}
-      {(renderGoalStepDetails || onNewTask) && (
+      {(renderGoalStepDetails || projectChat) && (
         <div className="task-side-controls">
           {renderGoalStepDetails && (
             <button
@@ -412,7 +411,7 @@ export function TaskDetailPage({
             </button>
           )}
           <div className="task-side-actions">
-            {sideConversation && (
+            {projectChat && (
               <button
                 type="button"
                 className="product-button"
@@ -429,16 +428,14 @@ export function TaskDetailPage({
                   : t("收起右栏", "Collapse right sidebar")}
               </button>
             )}
-            {onNewTask && (
-              <button type="button" className="product-button" onClick={onNewTask}>
-                {t("新建任务", "New task")}
-              </button>
-            )}
           </div>
         </div>
       )}
       <div
-        className={cn("flex min-h-0 flex-1", renderGoalStepDetails && "task-detail-side-layout")}
+        className={cn(
+          "relative flex min-h-0 flex-1",
+          renderGoalStepDetails && "task-detail-side-layout",
+        )}
       >
         <aside
           id={navigationId}
@@ -890,14 +887,15 @@ export function TaskDetailPage({
             <div className="task-output-grid grid gap-3 py-3">{reviewSlot}</div>
           ) : null}
         </main>
-        {sideConversation && (
+        {projectChat && (
           <aside
             id={conversationId}
             hidden={conversationCollapsed}
             className="task-followup"
-            aria-label={t("任务会话", "Task conversation")}
+            role="region"
+            aria-label={t("项目群聊", "Project chat")}
           >
-            {rootConversation}
+            {projectChat}
           </aside>
         )}
       </div>
