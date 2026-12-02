@@ -1,3 +1,4 @@
+import type { WorkbenchTaskReviewSummary } from "@t3tools/contracts";
 import {
   WorkbenchReviewError,
   type WorkbenchReviewQueueEntry,
@@ -36,7 +37,7 @@ export interface WorkbenchReviewApp {
   ): WorkbenchReviewAppResponse<{ reviews: WorkbenchReviewQueueEntry[] }>;
   handleTaskSnapshot(
     request: WorkbenchReviewRequest & { taskId: string },
-  ): WorkbenchReviewAppResponse<{ task: WorkbenchTaskReviewState; currentUserId: string }>;
+  ): WorkbenchReviewAppResponse<WorkbenchTaskReviewSummary & { task: WorkbenchTaskReviewState }>;
   handleDecide(
     request: WorkbenchReviewRequest,
   ): WorkbenchReviewAppResponse<{ review: WorkbenchReviewRecord }>;
@@ -97,7 +98,15 @@ export function createWorkbenchReviewApp(deps: {
           body: { error: { code: "unknown_task", message: `Unknown task: ${request.taskId}` } },
         };
       }
-      return { status: 200, body: { task: state, currentUserId: request.authenticatedUserId! } };
+      const currentUserId = request.authenticatedUserId!;
+      return {
+        status: 200,
+        body: {
+          task: state,
+          currentUserId,
+          actionableReviewCount: service.countActionableReviews(state, currentUserId),
+        },
+      };
     },
 
     handleDecide(request) {

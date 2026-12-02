@@ -86,6 +86,49 @@ describe("TaskDetailPage (04.01)", () => {
     await expect.element(screen.getByText("发送")).toBeInTheDocument();
   });
 
+  it("keeps failed and waiting review nodes distinguishable when selected by keyboard", async () => {
+    const demo = buildDemoProject();
+    const base = demo.snapshots.get("t25")!;
+    await using screen = await render(
+      <TaskDetailPage
+        projectName={demo.projectName}
+        team={demo.team}
+        tasks={demo.tasks}
+        selectedTaskId="t25"
+        onSelectTask={() => {}}
+        onBackToProject={() => {}}
+        goalSnapshot={{
+          ...base,
+          status: "failed",
+          graph: {
+            edges: [],
+            steps: [
+              { id: "failed", title: "撰写报告", agentName: "Agent", status: "failed" },
+              { id: "gate", title: "核实来源", agentName: "HR", status: "waiting-review" },
+            ],
+          },
+        }}
+      />,
+    );
+    const failed = screen.getByRole("button", { name: "查看撰写报告" });
+    const gate = screen.getByRole("button", { name: "查看核实来源" });
+    const failedNode = (await failed.element()) as HTMLButtonElement;
+    const gateNode = (await gate.element()) as HTMLButtonElement;
+    const failedColor = getComputedStyle(failedNode).borderColor;
+    const gateColor = getComputedStyle(gateNode).borderColor;
+    expect(failedColor).not.toBe(gateColor);
+    failedNode.focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(failed).toHaveAttribute("aria-pressed", "true");
+    expect(getComputedStyle(failedNode).borderColor).toBe(failedColor);
+    await expect.element(failed).toHaveAccessibleDescription(/失败/);
+    gateNode.focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(gate).toHaveAttribute("aria-pressed", "true");
+    expect(getComputedStyle(gateNode).borderColor).toBe(gateColor);
+    await expect.element(gate).toHaveAccessibleDescription(/等待评审人决定/);
+  });
+
   it("selects the step an activity belongs to when the activity is clicked", async () => {
     await using setupResult = await setup();
     const { screen } = setupResult;

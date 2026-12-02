@@ -213,8 +213,14 @@
   background: #ffcf661a;
   border-color: #ffcf6666;
 }
+.product-shell .product-task-status[data-status="failed"] {
+  color: #fca5a5;
+  background: #f871711a;
+  border-color: #f8717166;
+}
 .product-task-status:is(
     [data-status="completed"],
+    [data-status="failed"],
     [data-status="waiting_review"],
     [data-review]
   )::before {

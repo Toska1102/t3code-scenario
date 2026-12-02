@@ -55,6 +55,8 @@ import {
   reviewRequirementsIssue,
 } from "../../../../packages/workbench-core/src/tasks/domain/GoalPlan.ts";
 import { goalOutputCurrent } from "../../../../packages/workbench-core/src/tasks/domain/GoalOutput.ts";
+import { currentGoalAttempt } from "../../../../packages/workbench-core/src/tasks/domain/GoalStatus.ts";
+import { currentOpenReviewSteps } from "../../../../packages/workbench-core/src/tasks/workbenchReview.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { outputInstructions } from "../orchestration-v2/runOutput.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -1754,13 +1756,26 @@ const make = Effect.gen(function* () {
       } = task;
       const reviewState = yield* io(() => review.get(taskId));
       const recordedGates = reviewState?.task.steps.filter((step) => step.reviewerId) ?? [];
+      const openGates = currentOpenReviewSteps(reviewState);
+      const currentSteps = steps.map((step) => {
+        const current = currentGoalAttempt(step, reviewState?.stepRuns[step.id]?.attempt);
+        if (current.attempt === step.attempt) return step;
+        const {
+          output: _output,
+          message: _message,
+          clarifications: _clarifications,
+          handoff: _handoff,
+          ...planned
+        } = step;
+        return { ...planned, ...current };
+      });
       const roles = task.executionContext?.organization.nodes ?? [];
       const rootRoleName = roles.find(
         (role) => role.id === task.executionContext?.organization.rootNodeId,
       )?.name;
       const graph: TaskDetailSnapshot["graph"] = {
         steps: [
-          ...steps.map((step): TaskDetailSnapshot["graph"]["steps"][number] => ({
+          ...currentSteps.map((step): TaskDetailSnapshot["graph"]["steps"][number] => ({
             id: step.id,
             title: step.taskType,
             agentName: roles.find((role) => role.id === step.nodeId)?.name ?? "",
@@ -1798,7 +1813,7 @@ const make = Effect.gen(function* () {
               status:
                 run?.status === "approved"
                   ? "done"
-                  : run?.status === "waitingReview"
+                  : openGates.has(gate.stepId)
                     ? "waiting-review"
                     : "pending",
             };
@@ -1845,23 +1860,26 @@ const make = Effect.gen(function* () {
           }),
         ];
       });
+      const detailStatuses = {
+        queued: "planning",
+        planning: "planning",
+        waiting_input: "awaiting-input",
+        waiting_review: openGates.size > 0 ? "awaiting-review" : "running",
+        pending_delivery: "pending-delivery",
+        completed: "done",
+        saving: "running",
+        running: "running",
+        failed: "failed",
+        cancelled: "cancelled",
+      } as const;
+      const summaryStatus =
+        status !== "cancelled" && currentSteps.some((step) => step.status === "failed")
+          ? "failed"
+          : detailStatuses[status];
       const detail: TaskDetailSnapshot = {
         taskId,
         title: goal,
-        status:
-          status === "queued" || status === "planning"
-            ? "planning"
-            : status === "waiting_input"
-              ? "awaiting-input"
-              : status === "waiting_review"
-                ? "awaiting-review"
-                : status === "pending_delivery"
-                  ? "pending-delivery"
-                  : status === "completed"
-                    ? "done"
-                    : status === "saving"
-                      ? "running"
-                      : status,
+        status: summaryStatus,
         workflowVersion: execution?.workflowVersionId ?? "",
         planOrigin: "goal",
         completedSteps: graph.steps.filter((step) => step.status === "done").length,
@@ -1889,7 +1907,7 @@ const make = Effect.gen(function* () {
         message,
         result,
         ...(directAnswer && { directAnswer }),
-        steps: steps.map(({ handoff, ...step }) => ({
+        steps: currentSteps.map(({ handoff, ...step }) => ({
           ...step,
           ...(handoff &&
             reviewState?.stepRuns[step.id]?.attempt === step.attempt && {

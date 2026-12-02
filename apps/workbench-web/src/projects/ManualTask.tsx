@@ -15,7 +15,7 @@ import { projectTaskRoute, useProjectTasks } from "./useProjectTasks";
 import { TaskDestinationSection } from "./TaskDestinationSection";
 import { RootGoalTask } from "./RootGoalTask";
 import { ManualRootConversation } from "./ManualRootConversation";
-import { RootGoalReview } from "./RootGoalReview";
+import { RootGoalReview, useTaskReview } from "./RootGoalReview";
 import { routeHref } from "./productRoutes";
 import { useResource } from "./useResource";
 
@@ -63,13 +63,16 @@ export function ManualTask({
     [client, taskId],
   );
   const { resource, retry } = useResource(load);
+  const manual =
+    resource.status === "ready" && resource.value.kind === "manual" ? resource.value : undefined;
+  const reviewRead = useTaskReview(manual && (liveSnapshot ?? manual.snapshot));
   if (resource.status !== "ready")
     return (
       <main className="product-workspace">
         <ResourceMessage resource={resource} retry={retry} />
       </main>
     );
-  if (resource.value.kind === "goal")
+  if (!manual)
     return (
       <RootGoalTask
         project={project}
@@ -81,8 +84,8 @@ export function ManualTask({
         projectActivity={activity}
       />
     );
-  const { version, team } = resource.value;
-  const snapshot = liveSnapshot ?? resource.value.snapshot;
+  const { version, team } = manual;
+  const snapshot = liveSnapshot ?? manual.snapshot;
   const projectTasks = activity.resource.status === "ready" ? activity.resource.value.tasks : [];
   const tasks = projectTasks.map((entry) => ({
     taskId: entry.id,
@@ -122,10 +125,12 @@ export function ManualTask({
           <RootGoalReview
             projectId={project.id}
             snapshot={snapshot}
+            reviewRead={reviewRead}
             onChanged={refresh}
             destination={destination?.section === "review" ? destination : undefined}
           />
         }
+        actionableReviewCount={reviewRead.review?.actionableReviewCount ?? 0}
         reviewHref={routeHref({
           page: "task",
           projectId: project.id,

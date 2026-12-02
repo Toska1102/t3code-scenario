@@ -42,6 +42,7 @@ function StepNodeView({
   nodeHeight: number;
 }) {
   const t = useCopy();
+  const descriptionId = useId();
   const statuses: Record<StepStatus, string> = {
     done: t("已完成", "Completed"),
     running: t("进行中", "Running"),
@@ -65,6 +66,7 @@ function StepNodeView({
       type="button"
       data-step-id={step.id}
       aria-pressed={selected}
+      aria-describedby={descriptionId}
       aria-label={t("查看{step}", "View {step}", { step: step.title })}
       data-selected={selected ? "true" : "false"}
       onClick={() => onSelect(step.id)}
@@ -80,7 +82,7 @@ function StepNodeView({
       )}
     >
       <span className="block truncate text-sm font-medium">{step.title}</span>
-      <span className="mt-1.5 block truncate text-xs text-[#9AA8BC]">
+      <span id={descriptionId} className="mt-1.5 block truncate text-xs text-[#9AA8BC]">
         {[kind, step.agentName, statuses[step.status]].filter(Boolean).join(" · ")}
       </span>
       {step.expectedOutput && (

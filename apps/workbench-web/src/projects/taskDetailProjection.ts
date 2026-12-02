@@ -30,7 +30,9 @@ function goalStatus(status: string): TaskDetailStatus {
 }
 
 export function taskListStatus(task: ProjectTask): TaskDetailStatus {
-  return task.hasOpenReview ? "awaiting-review" : goalStatus(task.status);
+  return task.hasOpenReview && task.status !== "failed"
+    ? "awaiting-review"
+    : goalStatus(task.status);
 }
 
 export const goalStepId = (step: Record<string, unknown>, index: number) =>

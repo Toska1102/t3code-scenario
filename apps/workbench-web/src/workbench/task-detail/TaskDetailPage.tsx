@@ -46,6 +46,7 @@ export interface TaskDetailPageProps {
   /** Results area owned by the delivery flow; rendered next to the review slot. */
   readonly resultsSlot?: ReactNode;
   readonly reviewHref?: string;
+  readonly actionableReviewCount?: number;
   readonly resultsHref?: string;
   readonly rootConversation?: ReactNode;
   readonly taskListNotice?: ReactNode;
@@ -86,6 +87,7 @@ export function TaskDetailPage({
   reviewSlot,
   resultsSlot,
   reviewHref,
+  actionableReviewCount = 0,
   resultsHref,
   rootConversation,
   taskListNotice,
@@ -497,6 +499,7 @@ export function TaskDetailPage({
               {tasks.map((summary) => {
                 const task = runtimes.get(summary.taskId)?.snapshot ?? summary;
                 const selected = task.taskId === selectedTaskId;
+                const status = selected ? (snapshot?.status ?? task.status) : task.status;
                 return (
                   <li key={task.taskId}>
                     <button
@@ -517,8 +520,8 @@ export function TaskDetailPage({
                           {taskDisplayTitle(task.title, task.taskId, t("任务", "Task"))}
                         </span>
                       </span>
-                      <span className={cn("task-status-badge", TASK_BADGE_STYLE[task.status])}>
-                        {statusLabels[task.status]}
+                      <span className={cn("task-status-badge", TASK_BADGE_STYLE[status])}>
+                        {statusLabels[status]}
                       </span>
                     </button>
                   </li>
@@ -616,10 +619,14 @@ export function TaskDetailPage({
                 <h1 tabIndex={0} {...taskHint(snapshot.taskId)} className="text-lg font-semibold">
                   {taskDisplayTitle(snapshot.title, snapshot.taskId, t("任务", "Task"))}
                 </h1>
-                {(resultsHref || (reviewHref && snapshot.status === "awaiting-review")) && (
+                {(resultsHref || (reviewHref && actionableReviewCount > 0)) && (
                   <div className="task-destination-links flex flex-wrap gap-x-4">
-                    {reviewHref && snapshot.status === "awaiting-review" && (
-                      <a href={reviewHref}>{t("处理评审", "Open review")}</a>
+                    {reviewHref && actionableReviewCount > 0 && (
+                      <a href={reviewHref}>
+                        {t("待我处理 · {count} 条", "Needs my attention · {count}", {
+                          count: actionableReviewCount,
+                        })}
+                      </a>
                     )}
                     {resultsHref && <a href={resultsHref}>{t("查看结果", "View results")}</a>}
                   </div>

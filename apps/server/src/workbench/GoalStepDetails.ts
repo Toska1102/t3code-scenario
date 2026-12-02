@@ -10,6 +10,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { currentGoalAttempt } from "../../../../packages/workbench-core/src/tasks/domain/GoalStatus.ts";
+import { isCurrentOpenReview } from "../../../../packages/workbench-core/src/tasks/workbenchReview.ts";
 import { GoalProject } from "./goalProjectLocation.ts";
 import { GoalDatabase, GoalError, goalKey, openGoalStore } from "./WorkbenchGoalStore.ts";
 import * as TaskDetailThreads from "./TaskDetailThreads.ts";
@@ -75,18 +77,19 @@ const make = Effect.gen(function* () {
       catch: (cause) => (isGoalError(cause) ? cause : unavailable(cause)),
     });
     if (goal.projectId !== projectId) return yield* missing();
-    const step = goal.steps.find((entry) => entry.id === stepId);
-    if (!step) return yield* missing();
+    const savedStep = goal.steps.find((entry) => entry.id === stepId);
+    if (!savedStep) return yield* missing();
     const reviews = yield* Effect.try({
       try: () => Option.getOrUndefined(runtimeReviews)?.service.getTask(taskId),
       catch: unavailable,
     });
-    if (
-      (expectedAttempt !== undefined && expectedAttempt !== step.attempt) ||
-      (reviews?.stepRuns[stepId]?.attempt ?? step.attempt) > step.attempt
-    )
+    const step = {
+      ...savedStep,
+      ...currentGoalAttempt(savedStep, reviews?.stepRuns[stepId]?.attempt),
+    };
+    if (expectedAttempt !== undefined && expectedAttempt !== step.attempt)
       return yield* stepChanged();
-    const round = step.clarifications?.length ?? 0;
+    const round = step.attempt === savedStep.attempt ? (step.clarifications?.length ?? 0) : 0;
     const saved = yield* Effect.try({
       try: () => store.leafActivity(taskId, stepId, step.attempt, round),
       catch: unavailable,
@@ -166,7 +169,9 @@ const make = Effect.gen(function* () {
         }
         const { goal, step, saved, reviews } = latest;
         const awaitingReview = reviews?.reviews.some(
-          (review) => review.status === "open" && review.outputAttempts?.[stepId] === step.attempt,
+          (review) =>
+            isCurrentOpenReview(reviews, review) &&
+            review.outputAttempts?.[stepId] === step.attempt,
         );
         const waitingOnDependency = step.dependsOn.some(
           (id) =>

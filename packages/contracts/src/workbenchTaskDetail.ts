@@ -123,6 +123,11 @@ export interface TaskDetailAttemptEvidence {
   readonly lastActivityAt: string;
 }
 
+export interface WorkbenchTaskReviewSummary {
+  readonly currentUserId: string;
+  readonly actionableReviewCount: number;
+}
+
 export interface TaskDetailSnapshot {
   readonly taskId: string;
   readonly title: string;

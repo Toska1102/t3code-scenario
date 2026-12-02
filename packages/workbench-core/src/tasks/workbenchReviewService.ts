@@ -1,5 +1,7 @@
 import {
   attemptCreated,
+  canDecideReview,
+  isCurrentOpenReview,
   buildReviewTask,
   downstreamStepIds,
   invalidateApprovalsForReturn,
@@ -179,7 +181,7 @@ export function createWorkbenchReviewService(options: CreateWorkbenchReviewServi
       for (const state of store.listTasks()) {
         const byStep = new Map(state.task.steps.map((step) => [step.stepId, step]));
         for (const record of state.reviews) {
-          if (record.status !== "open") continue;
+          if (!isCurrentOpenReview(state, record)) continue;
           if (query.reviewerId && record.assignedReviewerId !== query.reviewerId) continue;
           entries.push({
             taskId: record.taskId,
@@ -191,6 +193,14 @@ export function createWorkbenchReviewService(options: CreateWorkbenchReviewServi
         }
       }
       return entries;
+    },
+
+    countActionableReviews(state: WorkbenchTaskReviewState, actorId: string): number {
+      const steps = new Map(state.task.steps.map((step) => [step.stepId, step]));
+      return state.reviews.filter((record) => {
+        const step = steps.get(record.stepId);
+        return step && isCurrentOpenReview(state, record) && canDecideReview(state, step, actorId);
+      }).length;
     },
 
     getTask(taskId: string): WorkbenchTaskReviewState | undefined {
@@ -237,22 +247,13 @@ export function createWorkbenchReviewService(options: CreateWorkbenchReviewServi
         );
         // The compare-and-set: only an open record at the exact (step, attempt) key commits.
         const run = state.stepRuns[input.stepId];
-        if (
-          !record ||
-          !run ||
-          record.status !== "open" ||
-          run.attempt !== input.attempt ||
-          Object.entries(record.outputAttempts ?? {}).some(
-            ([stepId, attempt]) => state.stepRuns[stepId]?.attempt !== attempt,
-          ) ||
-          run.status !== "waitingReview"
-        ) {
+        if (!record || !run || !isCurrentOpenReview(state, record)) {
           throw new WorkbenchReviewError(
             "review_not_open",
             `Review ${input.stepId} attempt ${input.attempt} is not open`,
           );
         }
-        if ((step.assignedReviewerOnly || state.legacyGoal) && actor.actorId !== step.reviewerId) {
+        if (!canDecideReview(state, step, actor.actorId)) {
           throw new WorkbenchReviewError(
             "wrong_reviewer",
             "Only the assigned reviewer can decide this review.",

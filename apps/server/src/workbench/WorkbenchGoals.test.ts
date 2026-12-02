@@ -1414,7 +1414,7 @@ it.live(
     ).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it.effect("reviews the successful output attempt after a failed leaf retry", () =>
+it.effect("keeps an independent review actionable while a failed leaf awaits retry", () =>
   Effect.gen(function* () {
     const db = database();
     db.prepare("UPDATE workbench_organization_revisions SET snapshot = ?").run(
@@ -1441,7 +1441,10 @@ it.effect("reviews the successful output attempt after a failed leaf retry", () 
           ? {
               message: "Draft report",
               needsInput: false,
-              steps: [{ ...plannedStep("draft"), input: "Document the literal {customer_name}." }],
+              steps: [
+                { ...plannedStep("draft"), input: "Document the literal {customer_name}." },
+                { ...plannedStep("draft"), id: "independent" },
+              ],
             }
           : input.origin.step === "draft" && fail
             ? null
@@ -1458,12 +1461,49 @@ it.effect("reviews the successful output attempt after a failed leaf retry", () 
           requestId: "retry-review",
         });
         yield* goals.awaitIdle(taskId);
-        fail = false;
-        yield* goals.message("project-1", taskId, "admin", { text: "Retry", requestId: "retry" });
-        yield* goals.awaitIdle(taskId);
         const reviews = createWorkbenchReviewService({
           store: createWorkbenchReviewSqliteStore(db),
         });
+        const [independent] = reviews.listOpenReviews();
+        const reviewApp = createWorkbenchReviewApp({ service: reviews });
+        const owner = { authenticatedUserId: "owner" };
+        expect(independent).toMatchObject({ attempt: 1 });
+        expect(yield* goals.get("project-1", taskId)).toMatchObject({
+          status: "failed",
+          detail: {
+            status: "failed",
+            graph: {
+              steps: expect.arrayContaining([
+                expect.objectContaining({ id: "draft", attempt: 1, status: "failed" }),
+                expect.objectContaining({ id: independent!.stepId, status: "waiting-review" }),
+              ]),
+            },
+          },
+        });
+        expect(reviewApp.handleTaskSnapshot({ ...owner, taskId })).toMatchObject({
+          body: { actionableReviewCount: 1 },
+        });
+        expect(
+          reviewApp.handleTaskSnapshot({ authenticatedUserId: "deputy", taskId }),
+        ).toMatchObject({ body: { actionableReviewCount: 0 } });
+        expect(
+          reviewApp.handleDecide({ ...owner, body: { ...independent, decision: "approve" } }),
+        ).toMatchObject({ status: 200 });
+        yield* goals.wakePending;
+        yield* goals.awaitIdle(taskId);
+        expect(yield* goals.get("project-1", taskId)).toMatchObject({
+          detail: {
+            status: "failed",
+            graph: {
+              steps: expect.arrayContaining([
+                expect.objectContaining({ id: independent!.stepId, attempt: 1, status: "done" }),
+              ]),
+            },
+          },
+        });
+        fail = false;
+        yield* goals.message("project-1", taskId, "admin", { text: "Retry", requestId: "retry" });
+        yield* goals.awaitIdle(taskId);
         const [entry] = reviews.listOpenReviews();
         expect(entry, JSON.stringify(yield* goals.get("project-1", taskId))).toMatchObject({
           attempt: 2,
@@ -2900,6 +2940,13 @@ it.effect.each([false, true])(
               requestId: "return-1",
             },
             { actorId: "review-owner" },
+          );
+          expect((yield* goals.get("project-1", taskId)).detail?.graph.steps).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({ id: "research", attempt: 2, status: "pending" }),
+              expect.objectContaining({ id: entry.stepId, attempt: 2, status: "pending" }),
+              expect.objectContaining({ id: "independent", attempt: 1, status: "done" }),
+            ]),
           );
           yield* goals.wakePending;
           yield* goals.awaitIdle(taskId);

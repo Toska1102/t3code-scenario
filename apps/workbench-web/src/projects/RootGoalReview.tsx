@@ -110,22 +110,12 @@ function PendingReview({
   );
 }
 
-export function RootGoalReview({
-  projectId,
-  snapshot,
-  onChanged,
-  destination,
-}: {
-  projectId: string;
-  snapshot: ReviewTaskSnapshot;
-  onChanged: () => void;
-  destination?: Extract<TaskDestination, { section: "review" }> | undefined;
-}) {
-  const t = useCopy();
+export function useTaskReview(snapshot: ReviewTaskSnapshot | undefined) {
   const [review, setReview] = useState<Awaited<ReturnType<typeof fetchTaskReviewSnapshot>>>();
   const [error, setError] = useState<string>();
   const [readComplete, setReadComplete] = useState(false);
   useEffect(() => {
+    if (!snapshot) return;
     const controller = new AbortController();
     void fetchTaskReviewSnapshot("/api", snapshot.taskId, controller.signal).then(
       (value) => {
@@ -150,6 +140,23 @@ export function RootGoalReview({
     );
     return () => controller.abort();
   }, [snapshot]);
+  return { review, error, readComplete };
+}
+
+export function RootGoalReview({
+  projectId,
+  snapshot,
+  reviewRead: { review, error, readComplete },
+  onChanged,
+  destination,
+}: {
+  projectId: string;
+  snapshot: ReviewTaskSnapshot;
+  reviewRead: ReturnType<typeof useTaskReview>;
+  onChanged: () => void;
+  destination?: Extract<TaskDestination, { section: "review" }> | undefined;
+}) {
+  const t = useCopy();
 
   async function decide(input: ReviewDecision) {
     try {

@@ -59,6 +59,7 @@ export function createGoalReviews(store: WorkbenchReviewStore) {
             run.status = "pending";
             step.attempt = run.attempt;
             step.status = "pending";
+            delete step.message;
           }
         }
         return state;
