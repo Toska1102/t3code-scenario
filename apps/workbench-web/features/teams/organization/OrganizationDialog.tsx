@@ -6,6 +6,10 @@ import { useCopy } from "../../../src/i18n/LanguageProvider";
 import type { Translate } from "../../../src/i18n/copy";
 import type {
   ConfigurationImpact,
+  RoleMemory,
+  RoleMemoryHistory,
+  SaveRoleMemoryRequest,
+  SavedRoleMemory,
   SaveRolePromptRequest,
   StoredOrganization,
 } from "@t3tools/contracts/workbenchOrganization";
@@ -13,7 +17,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { parseImportedOrganization, serializeOrganizationForExport } from "./organizationImport.ts";
 import { organizationLayout } from "./organizationLayout.ts";
 import { rebaseOrganization } from "./rebaseOrganization.ts";
-import { RolePromptField } from "./RolePromptField.tsx";
+import { OrganizationTextField } from "./OrganizationTextField.tsx";
+import { RoleMemoryField } from "./RoleMemoryField.tsx";
 import "./organization.css";
 import {
   MAX_LAYERS,
@@ -63,6 +68,16 @@ export interface OrganizationDialogProps {
   availableModels?: string[];
   onSave: (payload: SaveOrganizationPayload) => Promise<SaveOrganizationResult>;
   onSaveRolePrompt: (nodeId: string, input: SaveRolePromptRequest) => Promise<StoredOrganization>;
+  loadRoleMemory: (nodeId: string, signal?: AbortSignal) => Promise<RoleMemory>;
+  loadRoleMemoryHistory: (
+    nodeId: string,
+    beforeRevision: number,
+    signal: AbortSignal,
+  ) => Promise<RoleMemoryHistory>;
+  onSaveRoleMemory: (
+    nodeId: string,
+    input: SaveRoleMemoryRequest,
+  ) => Promise<typeof SavedRoleMemory.Type>;
   onLoadLatest?: () => Promise<StoredOrganization>;
   onExportYaml?: (yaml: string) => void;
   onClose: () => void;
@@ -422,37 +437,50 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
     );
   }
 
+  function rebaseSavedField(stored: StoredOrganization, savedBase = base, savedDraft = draft) {
+    const merged = rebaseOrganization(
+      savedBase,
+      { ...edited, organization: savedDraft },
+      stored,
+      false,
+    );
+    if (merged.conflicts.length > 0) {
+      setBase(savedBase);
+      setDraft(savedDraft);
+      setLatest(stored);
+      setStale(true);
+      return;
+    }
+    setBase(stored);
+    setDraft(merged.organization);
+    setTeamName(merged.team.name);
+    setTeamDescription(merged.team.description);
+    setParentLayerHints(
+      (current) => new Map([...current, ...organizationLayers(stored.organization)]),
+    );
+    setLatest(undefined);
+    setStale(false);
+  }
+
   async function saveRolePrompt(nodeId: string, input: SaveRolePromptRequest) {
     setSaving(true);
     try {
       const stored = await props.onSaveRolePrompt(nodeId, input);
-      const savedBase = {
-        ...base,
-        organization: withRolePrompt(base.organization, nodeId, input.prompt),
-      };
-      const savedDraft = withRolePrompt(draft, nodeId, input.prompt);
-      const merged = rebaseOrganization(
-        savedBase,
-        { ...edited, organization: savedDraft },
+      rebaseSavedField(
         stored,
-        false,
+        { ...base, organization: withRolePrompt(base.organization, nodeId, input.prompt) },
+        withRolePrompt(draft, nodeId, input.prompt),
       );
-      if (merged.conflicts.length > 0) {
-        setBase(savedBase);
-        setDraft(savedDraft);
-        setLatest(stored);
-        setStale(true);
-        return;
-      }
-      setBase(stored);
-      setDraft(merged.organization);
-      setTeamName(merged.team.name);
-      setTeamDescription(merged.team.description);
-      setParentLayerHints(
-        (current) => new Map([...current, ...organizationLayers(stored.organization)]),
-      );
-      setLatest(undefined);
-      setStale(false);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function saveRoleMemory(nodeId: string, input: SaveRoleMemoryRequest) {
+    setSaving(true);
+    try {
+      const { stored } = await props.onSaveRoleMemory(nodeId, input);
+      rebaseSavedField(stored);
     } finally {
       setSaving(false);
     }
@@ -1098,15 +1126,28 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
               }}
               onRuleBlur={() => commitRuleDraft(selected.id)}
               onUpdate={(patch) => updateNode(selected.id, patch)}
-              promptField={
+              textFields={
                 savedNode ? (
-                  <RolePromptField
-                    value={selected.prompt}
-                    revision={promptRevision}
-                    disabled={readingLatest}
-                    saving={saving}
-                    onSave={(input) => saveRolePrompt(selected.id, input)}
-                  />
+                  <>
+                    <OrganizationTextField
+                      kind="prompt"
+                      value={selected.prompt}
+                      revision={promptRevision}
+                      disabled={readingLatest}
+                      saving={saving}
+                      onSave={(request, prompt) =>
+                        saveRolePrompt(selected.id, { ...request, prompt })
+                      }
+                    />
+                    <RoleMemoryField
+                      nodeId={selected.id}
+                      load={props.loadRoleMemory}
+                      loadHistory={props.loadRoleMemoryHistory}
+                      save={saveRoleMemory}
+                      disabled={readingLatest}
+                      saving={saving}
+                    />
+                  </>
                 ) : (
                   <div>
                     <label htmlFor={`prompt-${selected.id}`} style={labelStyle}>
@@ -1699,7 +1740,7 @@ function NodeForm(props: {
   onRuleChange: (text: string) => void;
   onRuleBlur: () => void;
   onUpdate: (patch: Partial<OrgNode>) => void;
-  promptField: React.ReactNode;
+  textFields: React.ReactNode;
   onDelete: () => void;
 }) {
   const {
@@ -1904,7 +1945,7 @@ function NodeForm(props: {
         </div>
       </div>
 
-      {props.promptField}
+      {props.textFields}
 
       <div
         style={{

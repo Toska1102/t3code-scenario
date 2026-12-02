@@ -2,12 +2,18 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentHttpApi } from "@t3tools/contracts";
-import type { OrganizationRead } from "@t3tools/contracts/workbenchOrganization";
+import {
+  OrganizationRevisionDetails,
+  RoleMemoryHistory,
+  type OrganizationRead,
+  type SavedRoleMemory,
+} from "@t3tools/contracts/workbenchOrganization";
 import { expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import * as Etag from "effect/http/Etag";
 import * as HttpPlatform from "effect/http/HttpPlatform";
 import * as HttpRouter from "effect/http/HttpRouter";
@@ -34,6 +40,8 @@ import type { WorkflowDraft } from "../../../../packages/workbench-contracts/src
 import type { StoredOrganization } from "../../../../packages/workbench-core/src/teams/organization/SaveOrganization.ts";
 
 const credential = "organization-integration-test-credential";
+const decodeRevisionDetails = Schema.decodeUnknownSync(OrganizationRevisionDetails);
+const decodeMemoryHistory = Schema.decodeUnknownSync(RoleMemoryHistory);
 class AuthTestApi extends HttpApi.make("environment").add(EnvironmentHttpApi.groups.auth) {}
 
 const config = Layer.effect(
@@ -587,6 +595,168 @@ it.effect("keeps saved assignments when the standalone editor saves an unrelated
       defaultReviewerId: "local-reviewer",
     });
   }, "local-reviewer"),
+);
+
+it.effect("saves and withdraws durable role memory within its team and role", () =>
+  withServer(async (handler, databasePath) => {
+    const admin = await signIn(handler);
+    const initial = (await (await send(handler, "GET", path, admin)).json()) as StoredOrganization;
+    const root = initial.organization.nodes[0]!;
+    const memoryPath = `${path}/nodes/${encodeURIComponent(root.id)}/memory`;
+    const readMemory = (url = memoryPath) => send(handler, "GET", url, admin);
+    const writeMemory = (input: unknown) => send(handler, "PUT", memoryPath, admin, input);
+    const empty = await readMemory();
+    expect(empty.status).toBe(200);
+    expect(await empty.json()).toEqual({ current: null });
+
+    using db = new NodeSqlite.DatabaseSync(databasePath());
+    db.exec(`INSERT INTO workbench_teams VALUES
+      ('team-B', 'request-B', 'Other team', NULL, '2026-11-27', '2026-11-27', 'creator', 'creator')`);
+    const organization = {
+      ...initial.organization,
+      nodes: [
+        { ...root, name: "Renamed lead", prompt: "Lead prompt" },
+        { ...root, id: "other-role", name: "Other role", parentIds: [root.id] },
+      ],
+    };
+    const publish = { expectedRevision: 0, team: initial.team, organization };
+    expect((await send(handler, "PUT", path, admin, publish)).status).toBe(200);
+    const otherTeam = path.replace("team-A", "team-B");
+    expect((await send(handler, "PUT", otherTeam, admin, publish)).status).toBe(200);
+
+    const update = {
+      requestId: "memory-save",
+      expectedRevision: 0,
+      content: "## Review the evidence",
+    };
+    db.exec(`CREATE TRIGGER reject_memory_revision BEFORE INSERT ON workbench_role_memory_revisions
+      BEGIN SELECT RAISE(ABORT, 'test memory write failure'); END`);
+    expect((await writeMemory(update)).status).toBe(500);
+    expect(await (await readMemory()).json()).toEqual({ current: null });
+    expect(await (await send(handler, "GET", path, admin)).json()).toMatchObject({ revision: 1 });
+    db.exec("DROP TRIGGER reject_memory_revision");
+
+    const saved = await writeMemory(update);
+    expect(saved.status).toBe(200);
+    const receipt = (await saved.json()) as typeof SavedRoleMemory.Type;
+    expect(receipt).toMatchObject({
+      stored: { revision: 2, organization },
+      memory: {
+        current: {
+          revision: 1,
+          organizationRevision: 2,
+          content: update.content,
+          source: { kind: "manual", actor: expect.any(String) },
+          withdrawsRevision: null,
+        },
+      },
+    });
+    expect(await (await readMemory()).json()).toEqual(receipt.memory);
+    expect(await (await readMemory(memoryPath.replace("team-A", "team-B"))).json()).toEqual({
+      current: null,
+    });
+    expect(await (await readMemory(`${path}/nodes/other-role/memory`)).json()).toEqual({
+      current: null,
+    });
+    expect(await (await writeMemory(update)).json()).toEqual(receipt);
+    const reused = await writeMemory({ ...update, content: "Different content" });
+    expect(reused.status).toBe(409);
+    expect(await reused.json()).toMatchObject({ error: { code: "request_conflict" } });
+    const stale = await writeMemory({ ...update, requestId: "stale", content: "My draft" });
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({
+      error: { code: "memory_conflict", currentRevision: 1, currentMemory: update.content },
+    });
+
+    const renamed = {
+      ...organization,
+      nodes: [{ ...organization.nodes[0]!, name: "Research lead" }, organization.nodes[1]!],
+    };
+    expect(
+      (
+        await send(handler, "PUT", path, admin, {
+          ...publish,
+          expectedRevision: 2,
+          organization: renamed,
+        })
+      ).status,
+    ).toBe(200);
+    expect(await (await readMemory()).json()).toEqual(receipt.memory);
+
+    const withdraw = { requestId: "memory-withdraw", expectedRevision: 1, content: null };
+    const withdrawn = await writeMemory(withdraw);
+    expect(withdrawn.status).toBe(200);
+    const withdrawal = (await withdrawn.json()) as typeof SavedRoleMemory.Type;
+    expect(withdrawal).toMatchObject({
+      stored: { revision: 4, organization: renamed },
+      memory: {
+        current: { revision: 2, organizationRevision: 4, content: null, withdrawsRevision: 1 },
+      },
+    });
+    expect(await (await writeMemory(withdraw)).json()).toEqual(withdrawal);
+    expect(await (await writeMemory(update)).json()).toEqual(receipt);
+    expect(await (await readMemory()).json()).toEqual(withdrawal.memory);
+    expect(await (await readMemory(`${memoryPath}?beforeRevision=2`)).json()).toEqual({
+      revisions: [receipt.memory.current],
+      nextCursor: null,
+    });
+    expect(await (await send(handler, "GET", path, admin)).json()).toEqual({
+      revision: 4,
+      team: initial.team,
+      organization: renamed,
+    });
+    const removedRolePath = `${path}/nodes/other-role/memory`;
+    expect(
+      (
+        await send(handler, "PUT", removedRolePath, admin, {
+          ...update,
+          requestId: "other-role-memory",
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await send(handler, "PUT", path, admin, {
+          ...publish,
+          expectedRevision: 5,
+          organization: { ...renamed, nodes: [renamed.nodes[0]!] },
+        })
+      ).status,
+    ).toBe(200);
+    expect((await readMemory(removedRolePath)).status).toBe(404);
+    const historical = await readMemory(`${path}?revision=5`);
+    expect(historical.status).toBe(200);
+    expect(decodeRevisionDetails(await historical.json())).toMatchObject({
+      revision: 5,
+      memoryChanges: [{ nodeId: "other-role", revision: 1, content: update.content }],
+    });
+    expect((await readMemory(`${otherTeam}?revision=5`)).status).toBe(404);
+
+    for (let revision = 3; revision <= 22; revision++) {
+      expect(
+        (
+          await writeMemory({
+            requestId: `memory-${revision}`,
+            expectedRevision: revision - 1,
+            content: `Memory ${revision}`,
+          })
+        ).status,
+      ).toBe(200);
+    }
+    const firstPage = decodeMemoryHistory(
+      await (await readMemory(`${memoryPath}?beforeRevision=22`)).json(),
+    );
+    expect(firstPage.revisions.map(({ revision }) => revision)).toEqual(
+      Array.from({ length: 20 }, (_, index) => 21 - index),
+    );
+    expect(firstPage.nextCursor).toBe(2);
+    expect(
+      await (await readMemory(`${memoryPath}?beforeRevision=${firstPage.nextCursor}`)).json(),
+    ).toEqual({
+      revisions: [receipt.memory.current],
+      nextCursor: null,
+    });
+  }),
 );
 
 it.effect("rejects malformed and invalid drafts without publishing a revision", () =>
