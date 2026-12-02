@@ -7,6 +7,7 @@ import type { Translate } from "../../../src/i18n/copy";
 import type {
   ConfigurationImpact,
   RoleMemory,
+  RoleMemoryHistory,
   SaveRoleMemoryRequest,
   SavedRoleMemory,
   SaveRolePromptRequest,
@@ -68,6 +69,11 @@ export interface OrganizationDialogProps {
   onSave: (payload: SaveOrganizationPayload) => Promise<SaveOrganizationResult>;
   onSaveRolePrompt: (nodeId: string, input: SaveRolePromptRequest) => Promise<StoredOrganization>;
   loadRoleMemory: (nodeId: string, signal?: AbortSignal) => Promise<RoleMemory>;
+  loadRoleMemoryHistory: (
+    nodeId: string,
+    beforeRevision: number,
+    signal: AbortSignal,
+  ) => Promise<RoleMemoryHistory>;
   onSaveRoleMemory: (
     nodeId: string,
     input: SaveRoleMemoryRequest,
@@ -473,9 +479,8 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
   async function saveRoleMemory(nodeId: string, input: SaveRoleMemoryRequest) {
     setSaving(true);
     try {
-      const { stored, memory } = await props.onSaveRoleMemory(nodeId, input);
+      const { stored } = await props.onSaveRoleMemory(nodeId, input);
       rebaseSavedField(stored);
-      return memory;
     } finally {
       setSaving(false);
     }
@@ -1137,6 +1142,7 @@ export function OrganizationDialog(props: OrganizationDialogProps) {
                     <RoleMemoryField
                       nodeId={selected.id}
                       load={props.loadRoleMemory}
+                      loadHistory={props.loadRoleMemoryHistory}
                       save={saveRoleMemory}
                       disabled={readingLatest}
                       saving={saving}

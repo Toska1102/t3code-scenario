@@ -1,5 +1,6 @@
 import type {
   RoleMemory,
+  RoleMemoryHistory,
   RoleMemoryRevision,
   SaveRoleMemoryRequest,
 } from "@t3tools/contracts/workbenchOrganization";
@@ -13,7 +14,12 @@ import { OrganizationTextField } from "./OrganizationTextField.tsx";
 type RoleMemoryFieldProps = {
   nodeId: string;
   load: (nodeId: string, signal?: AbortSignal) => Promise<RoleMemory>;
-  save: (nodeId: string, input: SaveRoleMemoryRequest) => Promise<RoleMemory>;
+  loadHistory: (
+    nodeId: string,
+    beforeRevision: number,
+    signal: AbortSignal,
+  ) => Promise<RoleMemoryHistory>;
+  save: (nodeId: string, input: SaveRoleMemoryRequest) => Promise<void>;
   disabled: boolean;
   saving: boolean;
 };
@@ -46,26 +52,73 @@ function RevisionDetails({ record }: { record: RoleMemoryRevision }) {
   );
 }
 
-function MemoryHistory({ memory }: { memory: RoleMemory }) {
+function MemoryHistoryPage({
+  nodeId,
+  beforeRevision,
+  loadHistory,
+}: {
+  nodeId: string;
+  beforeRevision: number;
+  loadHistory: RoleMemoryFieldProps["loadHistory"];
+}) {
+  const t = useCopy();
+  const request = useCallback(
+    (signal: AbortSignal) => loadHistory(nodeId, beforeRevision, signal),
+    [loadHistory, nodeId, beforeRevision],
+  );
+  const { resource, retry } = useResource(request);
+  const [showEarlier, setShowEarlier] = useState(false);
+  if (resource.status !== "ready") return <ResourceMessage resource={resource} retry={retry} />;
+  const { revisions, nextCursor } = resource.value;
+  return (
+    <>
+      <ul>
+        {revisions.map((record) => (
+          <li key={record.revision}>
+            <RevisionDetails record={record} />
+            {record.content && <GoalMarkdown text={record.content} />}
+          </li>
+        ))}
+      </ul>
+      {nextCursor !== null &&
+        (showEarlier ? (
+          <MemoryHistoryPage
+            nodeId={nodeId}
+            beforeRevision={nextCursor}
+            loadHistory={loadHistory}
+          />
+        ) : (
+          <button className="product-button" type="button" onClick={() => setShowEarlier(true)}>
+            {t("加载更早版本", "Load earlier versions")}
+          </button>
+        ))}
+    </>
+  );
+}
+
+function MemoryHistory({
+  nodeId,
+  current,
+  loadHistory,
+}: {
+  nodeId: string;
+  current: RoleMemoryRevision;
+  loadHistory: RoleMemoryFieldProps["loadHistory"];
+}) {
   const t = useCopy();
   const [open, setOpen] = useState(false);
-  const [current, ...history] = memory.revisions;
-  if (!current) return null;
   return (
     <>
       <RevisionDetails record={current} />
-      {history.length > 0 && (
+      {current.revision > 1 && (
         <details onToggle={(event) => setOpen(event.currentTarget.open)}>
           <summary>{t("修订历史", "Revision history")}</summary>
           {open && (
-            <ul>
-              {history.map((record) => (
-                <li key={record.revision}>
-                  <RevisionDetails record={record} />
-                  {record.content && <GoalMarkdown text={record.content} />}
-                </li>
-              ))}
-            </ul>
+            <MemoryHistoryPage
+              nodeId={nodeId}
+              beforeRevision={current.revision}
+              loadHistory={loadHistory}
+            />
           )}
         </details>
       )}
@@ -73,26 +126,21 @@ function MemoryHistory({ memory }: { memory: RoleMemory }) {
   );
 }
 
-export function RoleMemoryField({ nodeId, load, save, disabled, saving }: RoleMemoryFieldProps) {
-  const t = useCopy();
+export function RoleMemoryField({
+  nodeId,
+  load,
+  loadHistory,
+  save,
+  disabled,
+  saving,
+}: RoleMemoryFieldProps) {
   const request = useCallback((signal: AbortSignal) => load(nodeId, signal), [load, nodeId]);
   const { resource, retry } = useResource(request);
-  const [edited, setEdited] = useState<RoleMemory>();
-  const memory = edited ?? (resource.status === "ready" ? resource.value : undefined);
-  if (!memory) {
-    return (
-      <section className="organization-prompt">
-        <div className="product-title-row">
-          <h3>{t("岗位记忆", "Role memory")}</h3>
-        </div>
-        <ResourceMessage resource={resource} retry={retry} />
-      </section>
-    );
-  }
-  const current = memory.revisions[0];
+  const current = resource.status === "ready" ? resource.value.current : null;
 
   async function commit(input: SaveRoleMemoryRequest) {
-    setEdited(await save(nodeId, input));
+    await save(nodeId, input);
+    retry();
   }
 
   return (
@@ -102,13 +150,21 @@ export function RoleMemoryField({ nodeId, load, save, disabled, saving }: RoleMe
       revision={current?.revision ?? 0}
       saving={saving}
       disabled={disabled}
+      onOpen={retry}
+      unavailable={
+        resource.status !== "ready" ? (
+          <ResourceMessage resource={resource} retry={retry} />
+        ) : undefined
+      }
       onSave={(request, content) => commit({ ...request, content })}
-      details={<MemoryHistory memory={memory} />}
+      details={
+        current && <MemoryHistory nodeId={nodeId} current={current} loadHistory={loadHistory} />
+      }
       withdrawal={
         current?.content != null
           ? {
               commit: (request) => commit({ ...request, content: null }),
-              readLatest: async () => setEdited(await load(nodeId)),
+              readLatest: retry,
             }
           : undefined
       }

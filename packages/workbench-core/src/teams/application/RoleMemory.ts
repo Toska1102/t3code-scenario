@@ -13,13 +13,16 @@ export interface SaveRoleMemoryCommand extends RoleMemoryKey {
   actor: string;
 }
 
-interface RoleMemoryRead {
+interface RoleMemoryCurrent {
   loadOrganization(): StoredOrganization | null;
-  // The first revision is the effective value, including a withdrawal.
-  listRevisions(): readonly RoleMemoryRevision[];
+  loadCurrentRevision(): RoleMemoryRevision | undefined;
 }
 
-interface RoleMemoryWrite extends RoleMemoryRead {
+interface RoleMemoryRead extends RoleMemoryCurrent {
+  listRevisions(beforeRevision: number, limit: number): readonly RoleMemoryRevision[];
+}
+
+interface RoleMemoryWrite extends RoleMemoryCurrent {
   loadReceipt(requestId: string): (RoleMemoryRevision & { nodeId: string }) | undefined;
   loadOrganizationRevision(revision: number): StoredOrganization | null;
   insertOrganizationRevision(stored: StoredOrganization): void;
@@ -27,6 +30,13 @@ interface RoleMemoryWrite extends RoleMemoryRead {
 }
 
 export interface RoleMemoryRepository {
+  readOrganizationRevision(
+    teamId: string,
+    revision: number,
+  ): Promise<
+    | (StoredOrganization & { memoryChanges: readonly (RoleMemoryRevision & { nodeId: string })[] })
+    | null
+  >;
   readRoleMemory<Result>(
     key: RoleMemoryKey,
     operation: (store: RoleMemoryRead) => Result,
@@ -37,12 +47,31 @@ export interface RoleMemoryRepository {
   ): Promise<Result>;
 }
 
+function hasRole(store: RoleMemoryRead, nodeId: string) {
+  return store.loadOrganization()?.organization.nodes.some(({ id }) => id === nodeId);
+}
+
 export function loadRoleMemory(repository: RoleMemoryRepository, key: RoleMemoryKey) {
+  return repository.readRoleMemory(key, (store) =>
+    hasRole(store, key.nodeId) ? { current: store.loadCurrentRevision() ?? null } : null,
+  );
+}
+
+const historyPageSize = 20;
+
+export function loadRoleMemoryHistory(
+  repository: RoleMemoryRepository,
+  key: RoleMemoryKey,
+  beforeRevision: number,
+) {
   return repository.readRoleMemory(key, (store) => {
-    const organization = store.loadOrganization();
-    return organization?.organization.nodes.some(({ id }) => id === key.nodeId)
-      ? { revisions: store.listRevisions() }
-      : null;
+    if (!hasRole(store, key.nodeId)) return null;
+    const page = store.listRevisions(beforeRevision, historyPageSize + 1);
+    const revisions = page.slice(0, historyPageSize);
+    return {
+      revisions,
+      nextCursor: page.length > historyPageSize ? revisions.at(-1)!.revision : null,
+    };
   });
 }
 
@@ -54,27 +83,25 @@ export function saveRoleMemory(repository: RoleMemoryRepository, command: SaveRo
 
     const receipt = store.loadReceipt(requestId);
     if (receipt) {
+      const { nodeId: receiptNodeId, ...record } = receipt;
       if (
-        receipt.nodeId !== nodeId ||
-        receipt.revision !== expectedRevision + 1 ||
-        receipt.content !== content
+        receiptNodeId !== nodeId ||
+        record.revision !== expectedRevision + 1 ||
+        record.content !== content
       ) {
         return { kind: "requestReused" } as const;
       }
       return {
         kind: "saved",
-        stored: store.loadOrganizationRevision(receipt.organizationRevision)!,
-        memory: {
-          revisions: store.listRevisions().filter(({ revision }) => revision <= receipt.revision),
-        },
+        stored: store.loadOrganizationRevision(record.organizationRevision)!,
+        memory: { current: record },
       } as const;
     }
 
     if (!current.organization.nodes.some(({ id }) => id === nodeId)) {
       return { kind: "roleMissing" } as const;
     }
-    const revisions = store.listRevisions();
-    const previous = revisions[0];
+    const previous = store.loadCurrentRevision();
     const stored = { ...current, revision: current.revision + 1 };
     const record = reviseRoleMemory(
       previous,
@@ -87,6 +114,6 @@ export function saveRoleMemory(repository: RoleMemoryRepository, command: SaveRo
 
     store.insertOrganizationRevision(stored);
     store.insertRevision(requestId, record);
-    return { kind: "saved", stored, memory: { revisions: [record, ...revisions] } } as const;
+    return { kind: "saved", stored, memory: { current: record } } as const;
   });
 }

@@ -110,8 +110,22 @@ const roleMemoryRevision = Schema.Struct({
 });
 export type RoleMemoryRevision = typeof roleMemoryRevision.Type;
 
-export const RoleMemory = Schema.Struct({ revisions: Schema.Array(roleMemoryRevision) });
+export const RoleMemory = Schema.Struct({ current: Schema.NullOr(roleMemoryRevision) });
 export type RoleMemory = typeof RoleMemory.Type;
+
+export const RoleMemoryHistory = Schema.Struct({
+  revisions: Schema.Array(roleMemoryRevision),
+  nextCursor: Schema.NullOr(revision),
+});
+export type RoleMemoryHistory = typeof RoleMemoryHistory.Type;
+
+export const OrganizationRevisionDetails = Schema.Struct({
+  ...StoredOrganization.fields,
+  memoryChanges: Schema.Array(
+    Schema.Struct({ ...roleMemoryRevision.fields, nodeId: Schema.String }),
+  ),
+});
+export type OrganizationRevisionDetails = typeof OrganizationRevisionDetails.Type;
 
 export const SavedRoleMemory = Schema.Struct({ stored: StoredOrganization, memory: RoleMemory });
 

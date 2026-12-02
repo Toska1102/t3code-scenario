@@ -13,6 +13,7 @@ import { readConfigurationImpact } from "../../../../packages/workbench-adapters
 import type {
   ConfigurationImpact,
   ConfigurationImpactTarget,
+  OrganizationRevisionDetails,
 } from "@t3tools/contracts/workbenchOrganization";
 import {
   createOrganizationService,
@@ -28,6 +29,7 @@ import {
 } from "../../../../packages/workbench-core/src/teams/application/SaveRolePrompt.ts";
 import {
   loadRoleMemory,
+  loadRoleMemoryHistory,
   saveRoleMemory,
   type SaveRoleMemoryCommand,
 } from "../../../../packages/workbench-core/src/teams/application/RoleMemory.ts";
@@ -48,6 +50,11 @@ export class RolePromptStorageError extends Schema.TaggedError<RolePromptStorage
   { teamId: Schema.String, nodeId: Schema.String, cause: Schema.Defect() },
 ) {}
 
+export class RoleMemoryStorageError extends Schema.TaggedError<RoleMemoryStorageError>()(
+  "RoleMemoryStorageError",
+  { teamId: Schema.String, nodeId: Schema.optionalKey(Schema.String), cause: Schema.Defect() },
+) {}
+
 export class OrganizationService extends Context.Service<
   OrganizationService,
   {
@@ -63,14 +70,25 @@ export class OrganizationService extends Context.Service<
       command: SaveRolePromptCommand,
       actor: string,
     ) => Effect.Effect<SaveRolePromptResult, RolePromptStorageError>;
+    readonly loadRevision: (
+      teamId: string,
+      revision: number,
+      actor: string,
+    ) => Effect.Effect<OrganizationRevisionDetails | null, RoleMemoryStorageError>;
     readonly loadRoleMemory: (
       teamId: string,
       nodeId: string,
       actor: string,
-    ) => Effect.Effect<Awaited<ReturnType<typeof loadRoleMemory>>, OrganizationRequestError>;
+    ) => Effect.Effect<Awaited<ReturnType<typeof loadRoleMemory>>, RoleMemoryStorageError>;
+    readonly loadRoleMemoryHistory: (
+      teamId: string,
+      nodeId: string,
+      actor: string,
+      beforeRevision: number,
+    ) => Effect.Effect<Awaited<ReturnType<typeof loadRoleMemoryHistory>>, RoleMemoryStorageError>;
     readonly saveRoleMemory: (
       command: SaveRoleMemoryCommand,
-    ) => Effect.Effect<Awaited<ReturnType<typeof saveRoleMemory>>, OrganizationRequestError>;
+    ) => Effect.Effect<Awaited<ReturnType<typeof saveRoleMemory>>, RoleMemoryStorageError>;
     readonly impact: (
       target: ConfigurationImpactTarget,
     ) => Effect.Effect<ConfigurationImpact, OrganizationRequestError>;
@@ -163,18 +181,38 @@ const make = Effect.gen(function* () {
           new RolePromptStorageError({ teamId: command.teamId, nodeId: command.nodeId, cause }),
       }).pipe(Effect.retry(busyRetry)),
   );
+  const loadRevision = Effect.fn("OrganizationService.loadRevision")(
+    (teamId: string, revision: number, actor: string) =>
+      Effect.tryPromise({
+        try: () => openOrganizationRepository(db, actor).readOrganizationRevision(teamId, revision),
+        catch: (cause) => new RoleMemoryStorageError({ teamId, cause }),
+      }).pipe(Effect.retry(busyRetry)),
+  );
   const readMemory = Effect.fn("OrganizationService.loadRoleMemory")(
     (teamId: string, nodeId: string, actor: string) =>
       Effect.tryPromise({
         try: () => loadRoleMemory(openOrganizationRepository(db, actor), { teamId, nodeId }),
-        catch: failure,
+        catch: (cause) => new RoleMemoryStorageError({ teamId, nodeId, cause }),
+      }).pipe(Effect.retry(busyRetry)),
+  );
+  const readMemoryHistory = Effect.fn("OrganizationService.loadRoleMemoryHistory")(
+    (teamId: string, nodeId: string, actor: string, beforeRevision: number) =>
+      Effect.tryPromise({
+        try: () =>
+          loadRoleMemoryHistory(
+            openOrganizationRepository(db, actor),
+            { teamId, nodeId },
+            beforeRevision,
+          ),
+        catch: (cause) => new RoleMemoryStorageError({ teamId, nodeId, cause }),
       }).pipe(Effect.retry(busyRetry)),
   );
   const publishMemory = Effect.fn("OrganizationService.saveRoleMemory")(
     (command: SaveRoleMemoryCommand) =>
       Effect.tryPromise({
         try: () => saveRoleMemory(openOrganizationRepository(db, command.actor), command),
-        catch: failure,
+        catch: (cause) =>
+          new RoleMemoryStorageError({ teamId: command.teamId, nodeId: command.nodeId, cause }),
       }).pipe(Effect.retry(busyRetry)),
   );
   const impact = Effect.fn("OrganizationService.impact")((target: ConfigurationImpactTarget) =>
@@ -186,7 +224,9 @@ const make = Effect.gen(function* () {
     load,
     save,
     saveRolePrompt: publishPrompt,
+    loadRevision,
     loadRoleMemory: readMemory,
+    loadRoleMemoryHistory: readMemoryHistory,
     saveRoleMemory: publishMemory,
     impact,
   });

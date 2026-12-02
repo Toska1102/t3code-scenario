@@ -1,4 +1,7 @@
-import type { RoleMemory, StoredOrganization } from "@t3tools/contracts/workbenchOrganization";
+import type {
+  RoleMemoryRevision,
+  StoredOrganization,
+} from "@t3tools/contracts/workbenchOrganization";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../test/render";
@@ -57,7 +60,7 @@ it("edits and saves one role prompt while keeping organization drafts and keyboa
         return Response.json({ revision: stored.revision });
       }
       case `${organizationPath}/nodes/root/memory`:
-        return Response.json({ revisions: [] });
+        return Response.json({ current: null });
       case `${organizationPath}/nodes/root/prompt`: {
         expect(init?.method).toBe("PUT");
         const payload = JSON.parse(String(init?.body));
@@ -243,17 +246,27 @@ it("edits and withdraws role memory in fullscreen while preserving other drafts"
       ],
     },
   };
-  let memory: RoleMemory = {
-    revisions: [
-      {
-        revision: 1,
-        organizationRevision: 3,
-        content: "## Check the sources",
-        source: { kind: "manual", actor: "owner" },
-        withdrawsRevision: null,
-      },
-    ],
-  };
+  const revisions: RoleMemoryRevision[] = [
+    {
+      revision: 1,
+      organizationRevision: 3,
+      content: "## Check the sources",
+      source: { kind: "manual", actor: "owner" },
+      withdrawsRevision: null,
+    },
+  ];
+  let historyReads = 0;
+  function reviseMemory(content: string | null) {
+    const previous = revisions[0]!;
+    stored = { ...stored, revision: stored.revision + 1 };
+    revisions.unshift({
+      revision: previous.revision + 1,
+      organizationRevision: stored.revision,
+      content,
+      source: previous.source,
+      withdrawsRevision: content === null ? previous.revision : null,
+    });
+  }
   using _transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     switch (String(input)) {
       case "/api/workbench/teams":
@@ -265,32 +278,26 @@ it("edits and withdraws role memory in fullscreen while preserving other drafts"
       case path:
         if (init?.method === "PUT") {
           const { expectedRevision, organization } = JSON.parse(String(init.body));
-          expect(expectedRevision).toBe(5);
+          expect(expectedRevision).toBe(7);
           expect(organization.nodes[0].responsibility).toBe("Unpublished duty");
-          return Response.json({ revision: 6 });
+          return Response.json({ revision: 8 });
         }
         return Response.json(stored);
+      case `${path}/nodes/root/memory?beforeRevision=5`:
+        historyReads++;
+        return Response.json({ revisions: revisions.slice(1, 3), nextCursor: 3 });
+      case `${path}/nodes/root/memory?beforeRevision=3`:
+        historyReads++;
+        return Response.json({ revisions: revisions.slice(3), nextCursor: null });
       case `${path}/nodes/root/memory`: {
-        if (init?.method !== "PUT") return Response.json(memory);
-        const previous = memory.revisions[0]!;
+        const previous = revisions[0]!;
+        if (init?.method !== "PUT") return Response.json({ current: previous });
         const { requestId, expectedRevision, content } = JSON.parse(String(init.body));
         expect(requestId).toEqual(expect.any(String));
         expect(expectedRevision).toBe(previous.revision);
-        expect(content).toBe(previous.revision === 1 ? "## Review the evidence" : null);
-        stored = { ...stored, revision: stored.revision + 1 };
-        memory = {
-          revisions: [
-            {
-              revision: previous.revision + 1,
-              organizationRevision: stored.revision,
-              content,
-              source: previous.source,
-              withdrawsRevision: content === null ? previous.revision : null,
-            },
-            ...memory.revisions,
-          ],
-        };
-        return Response.json({ stored, memory });
+        expect(content).toBe(previous.revision === 4 ? null : "## Review the evidence");
+        reviseMemory(content);
+        return Response.json({ stored, memory: { current: revisions[0] } });
       }
     }
     throw new Error(`Unexpected request ${init?.method ?? "GET"} ${input}`);
@@ -323,13 +330,27 @@ it("edits and withdraws role memory in fullscreen while preserving other drafts"
   await userEvent.keyboard("{Escape}");
   await expect.element(openMemory).toHaveFocus();
   await expect.element(duty).toHaveValue("Unpublished duty");
+  reviseMemory(null);
   await userEvent.click(openMemory);
-  await userEvent.click(dialog.getByRole("button", { name: "撤回当前修订" }));
   await expect.element(dialog.getByText("尚无有效岗位记忆。", { exact: true })).toBeVisible();
   await expect.element(dialog.getByText("已撤回版本 2", { exact: true })).toBeVisible();
+  await expect
+    .element(dialog.getByRole("button", { name: "撤回当前修订" }))
+    .not.toBeInTheDocument();
+  await userEvent.click(dialog.getByRole("button", { name: "编辑", exact: true }));
+  await expect.element(editor).toHaveValue("");
+  await userEvent.fill(editor, "## Review the evidence");
+  await userEvent.click(dialog.getByRole("button", { name: "保存", exact: true }));
+  await userEvent.click(dialog.getByRole("button", { name: "撤回当前修订" }));
+  await expect.element(dialog.getByText("尚无有效岗位记忆。", { exact: true })).toBeVisible();
+  await expect.element(dialog.getByText("已撤回版本 4", { exact: true })).toBeVisible();
+  expect(historyReads).toBe(0);
   await userEvent.click(dialog.getByText("修订历史", { exact: true }));
-  await expect.element(dialog.getByRole("heading", { name: "Review the evidence" })).toBeVisible();
+  await expect.element(dialog.getByText("组织修订 6", { exact: true })).toBeVisible();
+  expect(historyReads).toBe(1);
+  await userEvent.click(dialog.getByRole("button", { name: "加载更早版本" }));
   await expect.element(dialog.getByText("组织修订 4", { exact: true })).toBeVisible();
+  await expect.element(dialog.getByText("组织修订 6", { exact: true })).toBeVisible();
   await userEvent.keyboard("{Escape}");
   await expect.element(duty).toHaveValue("Unpublished duty");
   await userEvent.click(organization.getByRole("button", { name: "保存团队" }));

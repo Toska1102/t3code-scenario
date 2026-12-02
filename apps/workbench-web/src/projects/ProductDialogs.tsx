@@ -83,6 +83,9 @@ export function OrganizationMount({
       onLoadLatest={() => productClient.organization(teamId)}
       onSaveRolePrompt={(nodeId, input) => organizationClient.saveRolePrompt(teamId, nodeId, input)}
       loadRoleMemory={(nodeId, signal) => organizationClient.getRoleMemory(teamId, nodeId, signal)}
+      loadRoleMemoryHistory={(nodeId, beforeRevision, signal) =>
+        organizationClient.getRoleMemoryHistory(teamId, nodeId, beforeRevision, signal)
+      }
       onSaveRoleMemory={(nodeId, input) => organizationClient.saveRoleMemory(teamId, nodeId, input)}
       onSave={async (input) => {
         try {

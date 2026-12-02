@@ -1,6 +1,7 @@
 import {
   OrganizationFailure,
   RoleMemory,
+  RoleMemoryHistory,
   SavedOrganization,
   SavedRoleMemory,
   SaveOrganizationRequest,
@@ -24,6 +25,7 @@ const encodeSaveOrganization = Schema.encodeSync(SaveOrganizationRequest);
 const encodeSaveRolePrompt = Schema.encodeSync(SaveRolePromptRequest);
 const encodeSaveRoleMemory = Schema.encodeSync(SaveRoleMemoryRequest);
 const decodeRoleMemory = Schema.decodeUnknownSync(RoleMemory);
+const decodeRoleMemoryHistory = Schema.decodeUnknownSync(RoleMemoryHistory);
 const decodeSavedRoleMemory = Schema.decodeUnknownSync(SavedRoleMemory);
 const decodeStoredOrganization = Schema.decodeUnknownSync(StoredOrganization);
 const decodeSavedOrganization = Schema.decodeUnknownSync(SavedOrganization);
@@ -69,6 +71,21 @@ export function createOrganizationClient(fetcher: typeof fetch = fetch) {
           signal: signal ?? null,
         }),
         decodeRoleMemory,
+      );
+    },
+    async getRoleMemoryHistory(
+      teamId: string,
+      nodeId: string,
+      beforeRevision: number,
+      signal: AbortSignal,
+    ) {
+      return readResponse(
+        await fetcher(`${roleMemoryPath(teamId, nodeId)}?beforeRevision=${beforeRevision}`, {
+          credentials: "include",
+          cache: "no-store",
+          signal,
+        }),
+        decodeRoleMemoryHistory,
       );
     },
     async saveRoleMemory(teamId: string, nodeId: string, input: SaveRoleMemoryRequest) {

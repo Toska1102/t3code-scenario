@@ -14,11 +14,13 @@ type OrganizationTextFieldProps = {
   disabled: boolean;
   saving: boolean;
   onSave: (request: FieldRequest, value: string) => Promise<void>;
+  onOpen?: () => void;
+  unavailable?: ReactNode;
   details?: ReactNode;
   withdrawal?:
     | {
         commit: (request: FieldRequest) => Promise<void>;
-        readLatest: () => Promise<void>;
+        readLatest: () => void;
       }
     | undefined;
 };
@@ -48,13 +50,16 @@ export function OrganizationTextField(props: OrganizationTextFieldProps) {
           aria-label={
             memory ? t("打开岗位记忆", "Open role memory") : t("打开岗位提示词", "Open role prompt")
           }
-          onClick={() => setOpen(true)}
+          onClick={() => {
+            props.onOpen?.();
+            setOpen(true);
+          }}
         >
           {t("展开", "Expand")}
         </button>
       </div>
       <div className="organization-prompt-preview">
-        <FieldPreview text={props.value} empty={empty} />
+        {props.unavailable ?? <FieldPreview text={props.value} empty={empty} />}
       </div>
       {open && (
         <OrganizationTextDialog
@@ -75,6 +80,7 @@ function OrganizationTextDialog({
   revision,
   saving,
   onSave,
+  unavailable,
   details,
   withdrawal,
   title,
@@ -95,13 +101,12 @@ function OrganizationTextDialog({
     requestId?: string;
   }>();
   const [withdrawRequest, setWithdrawRequest] = useState<FieldRequest>();
-  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string>();
   const [conflict, setConflict] = useState<{
     revision: number;
     value: string | null | undefined;
   }>();
-  const busy = saving || refreshing;
+  const busy = saving;
   const memory = kind === "memory";
 
   function cancelEdit() {
@@ -151,22 +156,10 @@ function OrganizationTextDialog({
     }
   }
 
-  async function readLatest() {
-    if (!withdrawal) return;
-    setRefreshing(true);
-    try {
-      await withdrawal.readLatest();
-      setWithdrawRequest(undefined);
-      cancelEdit();
-    } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : t("读取最新修订失败，请重试。", "Could not load the latest revision. Try again."),
-      );
-    } finally {
-      setRefreshing(false);
-    }
+  function readLatest() {
+    withdrawal?.readLatest();
+    setWithdrawRequest(undefined);
+    cancelEdit();
   }
 
   return (
@@ -199,10 +192,12 @@ function OrganizationTextDialog({
             }
           />
         ) : (
-          <>
-            <FieldPreview text={value} empty={empty} />
-            {details}
-          </>
+          (unavailable ?? (
+            <>
+              <FieldPreview text={value} empty={empty} />
+              {details}
+            </>
+          ))
         )}
         {conflict && (
           <section>
@@ -274,7 +269,7 @@ function OrganizationTextDialog({
         <button
           className="product-button product-primary"
           type="button"
-          disabled={busy || conflict !== undefined}
+          disabled={busy || unavailable != null || conflict !== undefined}
           onClick={edit ? commit : () => setEdit({ value, expectedRevision: revision })}
         >
           {edit ? (saving ? t("保存中…", "Saving…") : t("保存", "Save")) : t("编辑", "Edit")}
