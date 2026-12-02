@@ -97,12 +97,42 @@ const stepScopeKey = (taskId: string, stepId: string, attempt: number) =>
 
 type StepPin = { taskId: string; stepId: string; attempt: number };
 
-function useProjectRouterState() {
-  const [pinnedStep, setPinnedStep] = useState<StepPin | undefined>();
+function readStoredPin(projectId: string): StepPin | undefined {
+  try {
+    const value: unknown = JSON.parse(
+      sessionStorage.getItem(`workbench:router-pin:${projectId}`) ?? "null",
+    );
+    return (
+      value &&
+      typeof value === "object" &&
+      "taskId" in value &&
+      typeof value.taskId === "string" &&
+      "stepId" in value &&
+      typeof value.stepId === "string" &&
+      "attempt" in value &&
+      typeof value.attempt === "number"
+        ? { taskId: value.taskId, stepId: value.stepId, attempt: value.attempt }
+        : undefined
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+function useProjectRouterState(projectId: string) {
+  const [pinnedStep, setPinnedStep] = useState<StepPin | undefined>(() =>
+    readStoredPin(projectId),
+  );
   return {
     pinnedStep,
     pinStep(scope: StepPin | undefined) {
       setPinnedStep(scope);
+      try {
+        sessionStorage.setItem(
+          `workbench:router-pin:${projectId}`,
+          JSON.stringify(scope ?? null),
+        );
+      } catch {}
     },
   };
 }
@@ -259,7 +289,7 @@ export function ProjectChatScope({
   children: ReactNode;
 }) {
   const chat = useProjectChat(projectId, routeKey);
-  const router = useProjectRouterState();
+  const router = useProjectRouterState(projectId);
   return (
     <ProjectChatContext.Provider value={chat}>
       <ProjectRouterContext.Provider value={router}>{children}</ProjectRouterContext.Provider>
@@ -293,6 +323,7 @@ export function ProjectChat({
 }) {
   const t = useCopy();
   const [roleComposerOpen, setRoleComposerOpen] = useState(false);
+  const [projectScope, setProjectScope] = useState(false);
   const pinnedStep = usePinnedStepScope();
   const pinStep = usePinStepScope();
   const { projectId, resource, visiblePage, pending, retry, scrollRef, loadOlder, refresh } =
@@ -357,6 +388,16 @@ export function ProjectChat({
         >
           {t("@ AI 岗位", "@ AI role")}
         </button>
+        {project && task && (
+          <button
+            type="button"
+            className="product-button"
+            aria-pressed={projectScope}
+            onClick={() => setProjectScope((open) => !open)}
+          >
+            {t("项目群聊", "Project chat")}
+          </button>
+        )}
       </div>
       <div
         ref={history}
@@ -415,11 +456,33 @@ export function ProjectChat({
               return (
                 <li key={message.id} data-role={user ? "user" : "assistant"}>
                   <p className="goal-thread-speaker">{speaker}</p>
-                  {message.step && (
+                  {message.step && message.taskId && (
                     <p className="product-muted">
                       {t("范围 {step}", "Scope {step}", {
                         step: `${message.step.id} · #${message.step.attempt}`,
-                      })}
+                      })}{" "}
+                      <a
+                        href={routeHref({
+                          page: "goal-task",
+                          projectId: message.projectId,
+                          taskId: message.taskId,
+                          destination: {
+                            section: "step",
+                            stepId: message.step.id,
+                            attempt: message.step.attempt,
+                          },
+                        })}
+                      >
+                        {t("打开步骤", "Open the step")}
+                      </a>
+                    </p>
+                  )}
+                  {!message.taskId && (
+                    <p className="product-muted">
+                      {t("范围", "Scope")}{" "}
+                      <a href={routeHref({ page: "project", projectId: message.projectId })}>
+                        {t("项目群聊", "Project chat")}
+                      </a>
                     </p>
                   )}
                   {message.kind === "role_question" && !answered.has(message.id) && (
@@ -500,8 +563,8 @@ export function ProjectChat({
           onSent={refresh}
         />
       )}
-      {children}
-      {project && (
+      {projectScope ? null : children}
+      {project && (projectScope || !task) && (
         <RouterOrdinaryComposer
           projectId={project.id}
           teamId={project.teamId}

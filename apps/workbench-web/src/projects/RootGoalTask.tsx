@@ -424,8 +424,7 @@ export function RootGoalTask({
           );
         }}
         projectChat={
-          <ProjectChat
-            {...(snapshot && { task: { taskId } })}
+          <ProjectChat project={project} task={{ taskId }}
             {...(stepScopes?.length ? { stepScopes } : {})}
             {...(detail && { taskTitle: detail.title })}
             taskActions={

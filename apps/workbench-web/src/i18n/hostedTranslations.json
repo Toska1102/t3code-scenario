@@ -780,7 +780,12 @@
     "Waiting for a review decision": "Wartet auf die Prüfentscheidung",
     "Waiting for dependencies": "Wartet auf abhängige Schritte",
     "{count} required reviews selected": "{count} erforderliche Prüfungen ausgewählt",
-    "{owner} · {type} (Reviewer: {reviewer})": "{owner} · {type} (Prüfung: {reviewer})"
+    "{owner} · {type} (Reviewer: {reviewer})": "{owner} · {type} (Prüfung: {reviewer})",
+    "Scope {step}": "Bereich {step}",
+    "Open the step": "Schritt öffnen",
+    "Scope": "Bereich",
+    "{role} receives this project's discussion.": "{role} übernimmt die Diskussion dieses Projekts.",
+    "Sending is unconfirmed. Retrying reuses the original content, scope, and request ID.": "Das Senden ist nicht bestätigt. Ein erneuter Versuch verwendet den gleichen Inhalt, Bereich und die gleiche Anfrage-ID."
   },
   "es": {
     "Cancel editing": "Cancelar edición",
@@ -1563,7 +1568,12 @@
     "Waiting for a review decision": "En espera de una decisión de revisión",
     "Waiting for dependencies": "En espera de dependencias",
     "{count} required reviews selected": "{count} revisiones obligatorias seleccionadas",
-    "{owner} · {type} (Reviewer: {reviewer})": "{owner} · {type} (Revisor: {reviewer})"
+    "{owner} · {type} (Reviewer: {reviewer})": "{owner} · {type} (Revisor: {reviewer})",
+    "Scope {step}": "Ámbito {step}",
+    "Open the step": "Abrir el paso",
+    "Scope": "Ámbito",
+    "{role} receives this project's discussion.": "{role} recibe la discusión de este proyecto.",
+    "Sending is unconfirmed. Retrying reuses the original content, scope, and request ID.": "El envío no está confirmado. Reintentar reutiliza el contenido, el ámbito y el ID de solicitud."
   },
   "fr": {
     "Cancel editing": "Annuler la modification",
@@ -2346,7 +2356,12 @@
     "Waiting for a review decision": "En attente d’une décision de validation",
     "Waiting for dependencies": "En attente des dépendances",
     "{count} required reviews selected": "{count} validations requises sélectionnées",
-    "{owner} · {type} (Reviewer: {reviewer})": "{owner} · {type} (Validation : {reviewer})"
+    "{owner} · {type} (Reviewer: {reviewer})": "{owner} · {type} (Validation : {reviewer})",
+    "Scope {step}": "Portée {step}",
+    "Open the step": "Ouvrir l'étape",
+    "Scope": "Portée",
+    "{role} receives this project's discussion.": "{role} reçoit la discussion de ce projet.",
+    "Sending is unconfirmed. Retrying reuses the original content, scope, and request ID.": "L'envoi n'est pas confirmé. Réessayer réutilise le contenu, la portée et l'ID de requête."
   },
   "ja": {
     "Cancel editing": "編集をキャンセル",
@@ -3129,7 +3144,12 @@
     "Waiting for a review decision": "レビュー判断待ち",
     "Waiting for dependencies": "依存ステップの完了待ち",
     "{count} required reviews selected": "必須レビューを {count} 件選択済み",
-    "{owner} · {type} (Reviewer: {reviewer})": "{owner} · {type}（レビュアー: {reviewer}）"
+    "{owner} · {type} (Reviewer: {reviewer})": "{owner} · {type}（レビュアー: {reviewer}）",
+    "Scope {step}": "スコープ {step}",
+    "Open the step": "ステップを開く",
+    "Scope": "スコープ",
+    "{role} receives this project's discussion.": "{role}がこのプロジェクトの議論を受け付けます。",
+    "Sending is unconfirmed. Retrying reuses the original content, scope, and request ID.": "送信が確認できていません。再試行は同じ内容・スコープ・リクエストIDを使います。"
   },
   "ko": {
     "Cancel editing": "편집 취소",
@@ -3912,7 +3932,12 @@
     "Waiting for a review decision": "검토 결정 대기",
     "Waiting for dependencies": "종속 단계 완료 대기",
     "{count} required reviews selected": "필수 검토 {count}개 선택됨",
-    "{owner} · {type} (Reviewer: {reviewer})": "{owner} · {type} (검토자: {reviewer})"
+    "{owner} · {type} (Reviewer: {reviewer})": "{owner} · {type} (검토자: {reviewer})",
+    "Scope {step}": "범위 {step}",
+    "Open the step": "단계 열기",
+    "Scope": "범위",
+    "{role} receives this project's discussion.": "{role}이(가) 이 프로젝트 논의를 담당합니다.",
+    "Sending is unconfirmed. Retrying reuses the original content, scope, and request ID.": "전송이 확인되지 않았습니다. 재시도는 원래 내용·범위·요청 ID를 재사용합니다."
   },
   "pt-BR": {
     "Cancel editing": "Cancelar edição",
@@ -4695,7 +4720,12 @@
     "Waiting for a review decision": "Aguardando decisão da revisão",
     "Waiting for dependencies": "Aguardando dependências",
     "{count} required reviews selected": "{count} revisões obrigatórias selecionadas",
-    "{owner} · {type} (Reviewer: {reviewer})": "{owner} · {type} (Revisor: {reviewer})"
+    "{owner} · {type} (Reviewer: {reviewer})": "{owner} · {type} (Revisor: {reviewer})",
+    "Scope {step}": "Escopo {step}",
+    "Open the step": "Abrir a etapa",
+    "Scope": "Escopo",
+    "{role} receives this project's discussion.": "{role} recebe a discussão deste projeto.",
+    "Sending is unconfirmed. Retrying reuses the original content, scope, and request ID.": "O envio não está confirmado. Tentar de novo reutiliza o conteúdo, o escopo e o ID da solicitação."
   },
   "ru": {
     "Cancel editing": "Отменить редактирование",
@@ -5478,7 +5508,12 @@
     "Waiting for a review decision": "Ожидается решение проверяющего",
     "Waiting for dependencies": "Ожидается завершение зависимостей",
     "{count} required reviews selected": "Выбрано обязательных проверок: {count}",
-    "{owner} · {type} (Reviewer: {reviewer})": "{owner} · {type} (Проверяющий: {reviewer})"
+    "{owner} · {type} (Reviewer: {reviewer})": "{owner} · {type} (Проверяющий: {reviewer})",
+    "Scope {step}": "Контекст {step}",
+    "Open the step": "Открыть шаг",
+    "Scope": "Контекст",
+    "{role} receives this project's discussion.": "Обсуждение проекта ведёт {role}.",
+    "Sending is unconfirmed. Retrying reuses the original content, scope, and request ID.": "Отправка не подтверждена. Повтор использует исходные содержание, контекст и ID запроса."
   },
   "sv": {
     "Cancel editing": "Avbryt redigering",
@@ -6261,6 +6296,11 @@
     "Waiting for a review decision": "Väntar på granskningsbeslut",
     "Waiting for dependencies": "Väntar på beroenden",
     "{count} required reviews selected": "{count} obligatoriska granskningar valda",
-    "{owner} · {type} (Reviewer: {reviewer})": "{owner} · {type} (Granskare: {reviewer})"
+    "{owner} · {type} (Reviewer: {reviewer})": "{owner} · {type} (Granskare: {reviewer})",
+    "Scope {step}": "Omfång {step}",
+    "Open the step": "Öppna steget",
+    "Scope": "Omfång",
+    "{role} receives this project's discussion.": "{role} tar emot diskussionen i det här projektet.",
+    "Sending is unconfirmed. Retrying reuses the original content, scope, and request ID.": "Sändningen är obekräftad. Ett nytt försök återanvänder innehåll, omfång och begärande-ID."
   }
 }
