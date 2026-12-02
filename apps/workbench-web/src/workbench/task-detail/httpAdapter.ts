@@ -217,18 +217,22 @@ export function createTaskDetailClient(
   };
   return {
     snapshot,
-    async stepInput(
+    async stepDetails(
       taskId: string,
       stepId: string,
       attempt: number | undefined,
       signal: AbortSignal,
     ) {
-      const { messages } = await readHistoryPage(
+      const { messages, stepDetails, historyError } = await readHistoryPage(
         { taskId, kind: "step-thread", stepId, ...(attempt !== undefined && { attempt }) },
         undefined,
         signal,
       );
-      return messages.find((message) => message.role === "user");
+      return {
+        ...stepDetails,
+        input: messages.find((message) => message.role === "user"),
+        historyError,
+      };
     },
     tasks: (signal?: AbortSignal) => read<TaskSummary[]>(base, signal),
     async version(taskId: string, signal?: AbortSignal) {

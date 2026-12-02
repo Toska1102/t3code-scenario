@@ -291,7 +291,6 @@ it("opens a historical manual step using its recorded attempt and keeps activity
               agentName: "研究岗",
               status: "done",
               attempt: 2,
-              output: { text: "**修订稿产出**" },
             },
             {
               id: "publish",
@@ -299,7 +298,6 @@ it("opens a historical manual step using its recorded attempt and keeps activity
               agentName: "写作岗",
               status: "failed",
               attempt: 1,
-              failureSummary: "发布失败原因",
             },
           ],
           edges: [{ from: "draft", to: "publish" }],
@@ -338,6 +336,13 @@ it("opens a historical manual step using its recorded attempt and keeps activity
           },
         ],
         nextCursor: null,
+        stepDetails: { output: { text: "**修订稿产出**" } },
+      });
+    if (path === `${taskPath}/messages?kind=step-thread&stepId=publish&attempt=1`)
+      return Response.json({
+        messages: [],
+        nextCursor: null,
+        stepDetails: { failureSummary: "发布失败原因" },
       });
     if (path === `${taskPath}/result`) return Response.json({ taskStatus: "failed" });
     if (path === `${taskPath}/execution/result`) return Response.json(null);

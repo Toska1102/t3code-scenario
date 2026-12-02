@@ -44,6 +44,11 @@ export type TaskDetailHistoryCursor = typeof TaskDetailHistoryCursor.Type;
 export interface TaskDetailHistoryPage {
   readonly messages: ReadonlyArray<TaskDetailMessage>;
   readonly nextCursor: TaskDetailHistoryCursor | null;
+  readonly historyError?: string;
+  readonly stepDetails?: {
+    readonly output?: Schema.Json;
+    readonly failureSummary?: string;
+  };
 }
 
 export const TaskDetailSend = Schema.Struct({
@@ -169,8 +174,6 @@ export interface TaskDetailSnapshot {
       readonly agentName: string;
       readonly kind?: "execution" | "humanReview" | "delivery";
       readonly expectedOutput?: string;
-      readonly output?: Schema.Json;
-      readonly failureSummary?: string;
       readonly attempt?: number;
       readonly lastActivityAt?: string;
       readonly status: TaskDetailStepStatus;

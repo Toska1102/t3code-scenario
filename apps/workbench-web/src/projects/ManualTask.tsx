@@ -110,7 +110,7 @@ export function ManualTask({
             key={JSON.stringify([snapshot.taskId, step.id, step.attempt])}
             step={step}
             snapshot={snapshot}
-            stepInput={client.stepInput}
+            readStepDetails={client.stepDetails}
             close={close}
             select={select}
             retryActivity={retryActivity}
@@ -169,14 +169,14 @@ export function ManualTask({
 function ManualStepDetails({
   step,
   snapshot,
-  stepInput,
+  readStepDetails,
   close,
   select,
   retryActivity,
 }: {
   step: StepNode;
   snapshot: TaskDetailSnapshot;
-  stepInput: ReturnType<typeof createTaskDetailClient>["stepInput"];
+  readStepDetails: ReturnType<typeof createTaskDetailClient>["stepDetails"];
   close: () => void;
   select: (stepId: string) => void;
   retryActivity: () => void;
@@ -187,32 +187,37 @@ function ManualStepDetails({
   const hasThread = conversations.some(
     ({ scope }) => scope.kind === "step-thread" && scope.stepId === id,
   );
-  const readInput = useCallback(
+  const readDetails = useCallback(
     (signal: AbortSignal) =>
-      hasThread ? stepInput(taskId, id, attempt, signal) : Promise.resolve(undefined),
-    [stepInput, taskId, id, attempt, hasThread],
+      attempt !== undefined || hasThread
+        ? readStepDetails(taskId, id, attempt, signal)
+        : Promise.resolve(undefined),
+    [readStepDetails, taskId, id, attempt, hasThread],
   );
-  const { resource, retry } = useResource(readInput);
-  const input = resource.status === "ready" ? resource.value : undefined;
+  const { resource, retry } = useResource(readDetails);
+  const details = resource.status === "ready" ? resource.value : undefined;
   return (
     <StepDetails
       title={step.title}
       attempt={step.attempt}
       byline={step.agentName || t("团队岗位", "Team role")}
-      input={input?.text}
+      input={details?.input?.text}
       inputNotice={
-        hasThread && (
-          <>
-            <ResourceMessage resource={resource} retry={retry} />
-            {input?.textTruncated && (
-              <p className="mt-1 text-xs text-[#9AA8BC]">{t("记录已截断", "Record truncated")}</p>
-            )}
-          </>
-        )
+        <>
+          <ResourceMessage
+            resource={
+              details?.historyError ? { status: "failed", message: details.historyError } : resource
+            }
+            retry={retry}
+          />
+          {details?.input?.textTruncated && (
+            <p className="mt-1 text-xs text-[#9AA8BC]">{t("记录已截断", "Record truncated")}</p>
+          )}
+        </>
       }
-      output={step.output}
+      output={details?.output}
       failed={step.status === "failed"}
-      message={step.failureSummary}
+      message={details?.failureSummary}
       onClose={close}
       activity={
         <ManualStepActivity
