@@ -1,6 +1,5 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import type { createProjectChat } from "../../projects/application/ProjectChat.ts";
 import {
   adjustmentConversation,
   answersAdjustmentQuestion,
@@ -63,12 +62,43 @@ export function createGoalAdjustments<
   followupKey: (taskId: string, requestId: string) => string;
   sameRequest: (left: GoalAdjustmentRequest, right: GoalAdjustmentRequest) => boolean;
   readReview: (taskId: string) => WorkbenchTaskReviewState | undefined;
-  recordAdjustment: ReturnType<typeof createProjectChat>["recordAdjustment"];
+  recordAdjustment: (
+    anchor: GoalAnchor,
+    snapshot: {
+      readonly kind: "request" | NonNullable<GoalAdjustment["outcome"]>["kind"];
+      readonly text: string;
+      readonly step: { readonly id: string; readonly attempt: number };
+      readonly scope: GoalAdjustment["scope"] & { readonly resultingPlanVersionId?: string };
+    },
+    actor: { readonly id: string; readonly name?: string },
+  ) => void;
   redo: (taskId: string, affectedStepIds: readonly string[]) => void;
 }) {
+  function record(
+    anchor: GoalAnchor,
+    { request, scope, outcome }: GoalAdjustment,
+    actor: { id: string; name?: string },
+  ) {
+    ports.recordAdjustment(
+      anchor,
+      {
+        kind: outcome?.kind ?? "request",
+        text: outcome?.message ?? request.text,
+        step: { id: request.stepId, attempt: request.attempt },
+        scope: {
+          ...scope,
+          ...(outcome?.resultingPlanVersionId && {
+            resultingPlanVersionId: outcome.resultingPlanVersionId,
+          }),
+        },
+      },
+      actor,
+    );
+  }
+
   function fail(anchor: GoalAnchor, adjustment: GoalAdjustment, message: string) {
     adjustment.outcome = failedGoalAdjustment(message);
-    ports.recordAdjustment(anchor, adjustment, { id: "workbench" });
+    record(anchor, adjustment, { id: "workbench" });
   }
 
   return {
@@ -91,12 +121,19 @@ export function createGoalAdjustments<
         ports.requireOpen(state);
         ports.authorizeMaterials(state, actor, allowMaterials);
         const latest = state.messages.findLast((item) => item.adjustment)?.adjustment;
-        if (latest && !latest.outcome)
+        const reviewed = ports.readReview(taskId);
+        const answersQuestion = answersAdjustmentQuestion(input, latest);
+        if (
+          latest &&
+          (!latest.outcome ||
+            (latest.outcome.kind === "clarification" &&
+              currentAdjustmentStep(latest.request, state, reviewed) &&
+              !answersQuestion))
+        )
           throw new GoalAdjustmentRejection({
             code: "adjustment_conflict",
             message: "A task adjustment is already pending.",
           });
-        const reviewed = ports.readReview(taskId);
         if (!state.planSaved || !reviewed || !currentAdjustmentStep(input, state, reviewed))
           throw new GoalAdjustmentRejection({
             code: "adjustment_conflict",
@@ -107,7 +144,7 @@ export function createGoalAdjustments<
             code: "not_executable",
             message: "Enter the intended adjustment.",
           });
-        if (input.clarifies && !answersAdjustmentQuestion(input, latest))
+        if (input.clarifies && !answersQuestion)
           throw new GoalAdjustmentRejection({
             code: "adjustment_conflict",
             message: "The clarification no longer matches the pending adjustment.",
@@ -128,10 +165,10 @@ export function createGoalAdjustments<
           projectId: state.projectId,
           ownerId: state.actor,
         };
-        ports.recordAdjustment(state, adjustment, { id: actor });
+        record(state, adjustment, { id: actor });
       });
     },
-    execute: Effect.fn("GoalAdjustments.execute")(function* <R>(
+    execute: Effect.fn("GoalAdjustments.execute")(function* <F, R>(
       task: State,
       adjustment: GoalAdjustment,
       key: string,
@@ -139,7 +176,7 @@ export function createGoalAdjustments<
       confirm: (
         target: State["steps"][number],
         conversation: ReturnType<typeof adjustmentConversation>,
-      ) => Effect.Effect<GoalAdjustmentDecision, { readonly message: string }, R>,
+      ) => Effect.Effect<GoalAdjustmentDecision, F, R>,
       pinPlan: (state: State) => string,
     ) {
       const { request } = adjustment;
@@ -148,58 +185,37 @@ export function createGoalAdjustments<
         adjustment,
         (id) => task.messages.find((item) => item.requestId === id)?.adjustment,
       );
-      const decision = yield* confirm(step, conversation).pipe(
-        Effect.catch((error) =>
-          Effect.succeed({ decision: "failed" as const, message: error.message }),
-        ),
-      );
+      const decision = yield* confirm(step, conversation);
       let confirmed = false;
-      const state = yield* ports
-        .mutate(task.taskId, (state) => {
-          confirmed = false;
-          ports.requireOpen(state);
-          const command = state.messages.find((entry) => entry.requestId === request.requestId)!;
-          if (command.handled) return;
-          command.handled = true;
-          const pending = command.adjustment!;
-          const target = currentAdjustmentStep(request, state, ports.readReview(task.taskId));
-          if (!target) {
-            fail(state, pending, staleAdjustment);
-            return;
-          }
-          const { outcome, replacement } = decideGoalAdjustment(pending, target, decision);
-          if (replacement) {
-            Object.assign(target, replacement);
-            pending.outcome = { ...outcome, resultingPlanVersionId: pinPlan(state) };
-          } else {
-            pending.outcome = outcome;
-          }
-          ports.recordAdjustment(
-            state,
-            pending,
-            outcome.kind === "failed" ? { id: "workbench" } : root,
-          );
-          if (outcome.kind !== "confirmed") return;
-          ports.redo(task.taskId, pending.scope.affectedStepIds);
-          state.adjustmentRunKey = key;
-          state.result = null;
-          delete state.pendingResult;
-          delete state.retryDelivery;
-          state.status = "running";
-          confirmed = true;
-        })
-        .pipe(
-          Effect.catch((error) =>
-            ports.mutate(task.taskId, (state) => {
-              confirmed = false;
-              ports.requireOpen(state);
-              const command = state.messages.find((entry) => entry.requestId === request.requestId);
-              if (!command?.adjustment || command.handled) return;
-              command.handled = true;
-              fail(state, command.adjustment, error.message);
-            }),
-          ),
-        );
+      const state = yield* ports.mutate(task.taskId, (state) => {
+        confirmed = false;
+        ports.requireOpen(state);
+        const command = state.messages.find((entry) => entry.requestId === request.requestId)!;
+        if (command.handled) return;
+        command.handled = true;
+        const pending = command.adjustment!;
+        const target = currentAdjustmentStep(request, state, ports.readReview(task.taskId));
+        if (!target) {
+          fail(state, pending, staleAdjustment);
+          return;
+        }
+        const { outcome, replacement } = decideGoalAdjustment(pending, target, decision);
+        if (replacement) {
+          Object.assign(target, replacement);
+          pending.outcome = { ...outcome, resultingPlanVersionId: pinPlan(state) };
+        } else {
+          pending.outcome = outcome;
+        }
+        record(state, pending, outcome.kind === "failed" ? { id: "workbench" } : root);
+        if (outcome.kind !== "confirmed") return;
+        ports.redo(task.taskId, pending.scope.affectedStepIds);
+        state.adjustmentRunKey = key;
+        state.result = null;
+        delete state.pendingResult;
+        delete state.retryDelivery;
+        state.status = "running";
+        confirmed = true;
+      });
       return { state, confirmed };
     }),
   };

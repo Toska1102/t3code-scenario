@@ -166,7 +166,7 @@ export function RootGoalAdjustment({
   onSent: () => void;
 }) {
   const t = useCopy();
-  const [mode, setMode] = useState<"new" | "answer" | null>(null);
+  const [open, setOpen] = useState(false);
   const versionId = snapshot.execution?.workflowVersionId;
   const targets = snapshot.steps.flatMap(({ id, nodeId, attempt }) => {
     if (typeof id !== "string" || typeof nodeId !== "string" || typeof attempt !== "number")
@@ -178,37 +178,31 @@ export function RootGoalAdjustment({
   });
   if (!versionId || !targets.length || snapshot.status === "cancelled") return null;
   const pending = snapshot.adjustmentPending;
+  const question = snapshot.adjustmentQuestion;
   return (
     <>
       <button
         type="button"
         className="product-button"
         disabled={pending}
-        onClick={() => setMode("new")}
+        onClick={() => setOpen(true)}
       >
         {pending
           ? t("等待根岗位确认", "Waiting for root confirmation")
-          : t("调整任务", "Adjust task")}
+          : question
+            ? t("补充调整说明", "Answer adjustment question")
+            : t("调整任务", "Adjust task")}
       </button>
-      {snapshot.adjustmentQuestion && (
-        <button
-          type="button"
-          className="product-button"
-          disabled={pending}
-          onClick={() => setMode("answer")}
-        >
-          {t("补充调整说明", "Answer adjustment question")}
-        </button>
-      )}
-      {mode && (
+      {open && !pending && (
         <AdjustmentForm
+          key={question?.request.requestId ?? versionId}
           projectId={projectId}
           taskId={snapshot.taskId}
           title={detail.title}
           versionId={versionId}
           targets={targets}
-          question={mode === "answer" ? snapshot.adjustmentQuestion : undefined}
-          onClose={() => setMode(null)}
+          question={question}
+          onClose={() => setOpen(false)}
           onSent={onSent}
         />
       )}

@@ -171,7 +171,10 @@ export function ProjectChat({
                     attempt: message.step.attempt,
                   }
                 : message.kind === "delivery"
-                  ? { section: "results" as const }
+                  ? {
+                      section: "results" as const,
+                      ...(message.resultId && { resultId: message.resultId }),
+                    }
                   : undefined;
               const user = message.kind === "user" || message.kind === "adjustment_request";
               return (

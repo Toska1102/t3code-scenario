@@ -1,7 +1,7 @@
 export type ProjectScope = { teamId: string | null; unassigned?: true };
 
 export type TaskDestination =
-  | { section: "results" }
+  | { section: "results"; resultId?: string }
   | { section: "review"; stepId?: string; attempt?: number }
   | { section: "step"; stepId: string; attempt: number };
 
@@ -49,6 +49,8 @@ export function routeHref(route: ProductRoute): string {
       const params = new URLSearchParams();
       const destination = route.destination;
       if (destination) params.set("section", destination.section);
+      if (destination?.section === "results" && destination.resultId)
+        params.set("result", destination.resultId);
       if (destination?.section === "review" || destination?.section === "step") {
         if (destination.stepId) params.set("step", destination.stepId);
         if (destination.attempt !== undefined) params.set("attempt", String(destination.attempt));
@@ -96,12 +98,13 @@ export function parseProductRoute(hash: string): ProductRoute {
       if (segments.length === 4 && (action === "tasks" || action === "goals") && segments[3]) {
         const section = params.get("section");
         const stepId = params.get("step");
+        const resultId = params.get("result");
         const attempt = Number(params.get("attempt"));
         const destination: TaskDestination | undefined =
           section === "step" && stepId && Number.isSafeInteger(attempt) && attempt > 0
             ? { section, stepId, attempt }
             : section === "results"
-              ? { section }
+              ? { section, ...(resultId && { resultId }) }
               : section === "review"
                 ? {
                     section,

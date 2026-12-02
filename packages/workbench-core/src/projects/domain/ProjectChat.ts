@@ -1,31 +1,31 @@
-import type { GoalAdjustment } from "../../tasks/domain/GoalAdjustment.ts";
-
 export function adjustmentChatMessage(
   anchor: { projectId: string; taskId: string },
-  adjustment: GoalAdjustment,
+  snapshot: {
+    kind: "request" | "confirmed" | "clarification" | "failed";
+    text: string;
+    step: { id: string; attempt: number };
+    scope: {
+      readonly requestId: string;
+      readonly action: "redo" | "replan";
+      readonly nodeId: string;
+      readonly planVersionId: string;
+      readonly affectedStepIds: readonly string[];
+      readonly resultingPlanVersionId?: string;
+    };
+  },
   actor: { id: string; name?: string },
 ) {
-  const { request, scope, outcome } = adjustment;
+  const { kind, text, step, scope } = snapshot;
   return {
     projectId: anchor.projectId,
     taskId: anchor.taskId,
-    id: JSON.stringify([
-      anchor.taskId,
-      "adjustment",
-      request.requestId,
-      outcome?.kind ?? "request",
-    ]),
-    kind: outcome ? (`adjustment_${outcome.kind}` as const) : ("adjustment_request" as const),
+    id: JSON.stringify([anchor.taskId, "adjustment", scope.requestId, kind]),
+    kind: `adjustment_${kind}` as const,
     actorId: actor.id,
     ...(actor.name && { actorName: actor.name }),
-    text: outcome?.message ?? request.text,
-    step: { id: request.stepId, attempt: request.attempt },
-    adjustment: {
-      ...scope,
-      ...(outcome?.resultingPlanVersionId && {
-        resultingPlanVersionId: outcome.resultingPlanVersionId,
-      }),
-    },
+    text,
+    step,
+    adjustment: scope,
   };
 }
 
@@ -65,6 +65,22 @@ function rootActor(task: GoalChatState) {
   return organization?.nodes.find((node) => node.id === organization.rootNodeId) ?? task.chatRoot;
 }
 
+export function legacyDeliveryResultId(taskId: string, chatId: string) {
+  try {
+    const id: unknown = JSON.parse(chatId);
+    if (
+      Array.isArray(id) &&
+      id[0] === taskId &&
+      id[1] === "conversation" &&
+      typeof id[2] === "string"
+    )
+      return id[2];
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
 export function goalChatMessages(previous: GoalChatState | undefined, current: GoalChatState) {
   const actorName = rootActor(current)?.name;
   const messages = (current.conversation ?? [])
@@ -93,6 +109,7 @@ export function goalChatMessages(previous: GoalChatState | undefined, current: G
         actorId: kind === "workbench" ? "workbench" : message.actorId,
         ...(message.role === "assistant" && kind !== "workbench" && actorName && { actorName }),
         text: message.text,
+        ...(kind === "delivery" && { resultId: message.id }),
         ...(step && { step: { id: step.id, attempt: step.attempt } }),
       } as const;
     });

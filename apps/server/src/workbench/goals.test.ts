@@ -152,6 +152,7 @@ const withServer = <Value>(
     beforeProactiveResult?: Effect.Effect<void>;
     beforeAdjustmentResult?: Effect.Effect<void>;
     adjustmentOutput?: (prompt: string) => Schema.Json;
+    synthesisOutput?: (starts: number) => string;
     dbPath?: string;
     reopen?: boolean;
     review?: boolean;
@@ -254,7 +255,9 @@ const withServer = <Value>(
                             ? "Please review the current output."
                             : requests.get(turn.turnId) === "proactive-blocker"
                               ? "The research branch is blocked. Reconnect its provider to retry."
-                              : "Formal team report",
+                              : (options.synthesisOutput?.(
+                                  calls.filter((stage) => stage === "synthesis").length,
+                                ) ?? "Formal team report"),
                 });
       }),
       interrupt: () => Effect.succeed("ended" as const),
@@ -1774,8 +1777,9 @@ it.effect(
 
 it.effect(
   "clarifies a project chat replan before creating a new pinned revision and delivery",
-  () =>
-    withServer(
+  () => {
+    let rejectedWrite: "checkpoint" | "plan" | undefined;
+    return withServer(
       (handler, calls, awaitIdle) =>
         Effect.gen(function* () {
           const admin = yield* Effect.promise(() => signIn(handler));
@@ -1821,14 +1825,33 @@ it.effect(
             adjustmentQuestion: { request, message: "Which region?" },
           });
           expect(calls.filter((call) => call === "leaf")).toEqual(["leaf"]);
+          expect((yield* adjust({ ...request, requestId: "other-adjustment" })).status).toBe(409);
+          expect((yield* read()).adjustmentQuestion).toEqual(waiting.adjustmentQuestion);
           const answered = {
             ...request,
             requestId: "region-answer",
             clarifies: request.requestId,
             text: "Use the Asia region.",
           };
+          for (const write of ["checkpoint", "plan"] as const) {
+            rejectedWrite = write;
+            expect((yield* adjust(answered)).status).toBe(202);
+            yield* awaitIdle(taskId);
+            expect(yield* read()).toMatchObject({
+              adjustmentPending: true,
+              result: original.result,
+              steps: original.steps,
+              execution: { workflowVersionId: request.planVersionId },
+            });
+            expect(
+              (yield* Effect.promise(() => readProjectChat(handler, admin))).map((m) => m.kind),
+            ).not.toContain("adjustment_failed");
+            expect((yield* adjust({ ...request, requestId: "while-queued" })).status).toBe(409);
+          }
+          rejectedWrite = undefined;
           expect((yield* adjust(answered)).status).toBe(202);
           yield* awaitIdle(taskId);
+          expect(calls.filter((call) => call === "adjustment")).toHaveLength(2);
           const changed = yield* read();
           expect(changed.execution?.workflowVersionId).not.toBe(
             original.execution?.workflowVersionId,
@@ -1860,6 +1883,16 @@ it.effect(
           expect((yield* adjust({ ...answered, text: "Use Europe." })).status).toBe(409);
           expect((yield* adjust({ ...request, requestId: "stale-replan" })).status).toBe(409);
           const history = yield* Effect.promise(() => readProjectChat(handler, admin));
+          expect(history.filter((entry) => entry.kind === "delivery")).toMatchObject([
+            { resultId: original.result?.id },
+            { resultId: changed.result?.id },
+          ]);
+          expect(changed.conversation).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining(original.result!),
+              expect.objectContaining(changed.result!),
+            ]),
+          );
           expect(history.map((entry) => entry.kind)).toEqual([
             "user",
             "workbench",
@@ -1890,8 +1923,24 @@ it.effect(
                 },
               }
             : { decision: "clarify", message: "Which region?" },
+        synthesisOutput: (starts) =>
+          starts === 1 ? "Original formal report" : "Revised formal report",
+        prepareDatabase(database) {
+          database.function("reject_confirmation_write", (write) =>
+            Number(write === rejectedWrite),
+          );
+          database.exec(`CREATE TEMP TRIGGER legacy_delivery_chat AFTER INSERT ON workbench_project_chat_messages
+            WHEN json_extract(NEW.snapshot, '$.kind') = 'delivery' AND json_extract(NEW.snapshot, '$.text') = 'Original formal report'
+            BEGIN UPDATE workbench_project_chat_messages SET snapshot = json_remove(snapshot, '$.resultId') WHERE id = NEW.id; END`);
+          database.exec(`CREATE TEMP TRIGGER reject_confirmation_checkpoint BEFORE INSERT ON workbench_goal_activities
+            WHEN NEW.activity_key LIKE 'adjustment/%' AND json_type(NEW.snapshot, '$.output') IS NOT NULL AND reject_confirmation_write('checkpoint')
+            BEGIN SELECT RAISE(FAIL, 'confirmation checkpoint write failed'); END`);
+          database.exec(`CREATE TEMP TRIGGER reject_confirmed_plan BEFORE INSERT ON workbench_goal_versions
+            WHEN reject_confirmation_write('plan') BEGIN SELECT RAISE(FAIL, 'confirmed plan write failed'); END`);
+        },
       },
-    ),
+    );
+  },
 );
 
 it.effect("retries only the staged conclusion after a formal result save failure", () => {

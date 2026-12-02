@@ -6,6 +6,7 @@ import type {
   ProjectChatPage,
   ProjectChatStore,
 } from "../../../workbench-core/src/projects/application/ProjectChat.ts";
+import { legacyDeliveryResultId } from "../../../workbench-core/src/projects/domain/ProjectChat.ts";
 
 export function openProjectChatStore(database: NodeSqlite.DatabaseSync): ProjectChatStore {
   database.exec(`
@@ -71,6 +72,10 @@ export const readProjectChat = Effect.fn("SqliteProjectActivity.readChat")(funct
       if (!composed && (message.kind === "blocked" || message.kind === "review")) {
         const { actorName: _actorName, ...notice } = message;
         return { ...notice, actorId: "workbench" };
+      }
+      if (message.kind === "delivery" && !message.resultId) {
+        const resultId = legacyDeliveryResultId(message.taskId, message.id);
+        if (resultId) return { ...message, resultId };
       }
       return message;
     }),

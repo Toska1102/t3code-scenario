@@ -28,6 +28,7 @@ export const WorkbenchProjectChat = Schema.Struct({
         "adjustment_failed",
       ]),
       adjustment: Schema.optional(WorkbenchGoalAdjustmentScope),
+      resultId: Schema.optional(Schema.String),
       text: Schema.String,
       step: Schema.optional(Schema.Struct({ id: Schema.String, attempt: Schema.Number })),
     }),
