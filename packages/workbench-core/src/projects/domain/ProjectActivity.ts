@@ -7,6 +7,8 @@ export interface ActivitySources {
     readonly title: string;
     readonly status: string;
     readonly stepCount: number;
+    readonly clarifications: ReadonlyArray<{ readonly stepId: string }>;
+    readonly teamBlocked: boolean;
   }>;
   readonly tasks: ReadonlyArray<{
     readonly id: string;
@@ -80,6 +82,8 @@ export function buildProjectActivity(
         status: goal.status,
         statusLabel: statusLabels[goal.status] ?? goal.status,
         ...reviewStatus(goal.id),
+        clarifications: goal.clarifications,
+        teamBlocked: goal.teamBlocked,
         workflow: null,
         plan: goal.stepCount > 0 ? { stepCount: goal.stepCount } : null,
       })),
@@ -92,6 +96,8 @@ export function buildProjectActivity(
           status: task.status,
           statusLabel: statusLabels[task.status] ?? task.status,
           ...reviewStatus(task.id),
+          clarifications: [],
+          teamBlocked: false,
           workflow: workflow
             ? { id: workflow.id, version: workflow.version, name: workflow.name }
             : null,

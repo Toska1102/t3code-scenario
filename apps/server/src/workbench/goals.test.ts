@@ -3614,8 +3614,8 @@ it.effect(
           ]);
           expect(changed.conversation).toEqual(
             expect.arrayContaining([
-              expect.objectContaining(original.result!),
-              expect.objectContaining(changed.result!),
+              expect.objectContaining({ id: original.result!.id, text: original.result!.text }),
+              expect.objectContaining({ id: changed.result!.id, text: changed.result!.text }),
             ]),
           );
           expect(history.map((entry) => entry.kind)).toEqual([
@@ -3761,6 +3761,35 @@ it.effect.each(["root reply", "Workbench fallback"] as const)(
       },
     );
   },
+);
+
+it.effect("records delivery provenance on the saved formal result", () =>
+  withServer((handler, _calls, awaitIdle) =>
+    Effect.gen(function* () {
+      const admin = yield* Effect.promise(() => signIn(handler));
+      const created = yield* Effect.promise(
+        async () =>
+          (
+            await send(handler, "POST", path, admin, {
+              goal: "Produce a formal report",
+              requestId: "delivery-provenance",
+            })
+          ).json() as Promise<{ taskId: string }>,
+      );
+      const { taskId } = created;
+      yield* awaitIdle(taskId);
+      const completed = yield* Effect.promise(
+        async () =>
+          decodeGoal(await (await send(handler, "GET", `${path}/${taskId}`, admin)).json()),
+      );
+      expect(completed.status).toBe("completed");
+      expect(completed.result).toMatchObject({
+        text: "Formal team report",
+        planVersionId: expect.any(String),
+        attempts: [{ stepId: "leaf", attempt: 1 }],
+      });
+    }),
+  ),
 );
 
 it.effect(

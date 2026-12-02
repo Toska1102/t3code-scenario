@@ -297,6 +297,35 @@ export function RootGoalTask({
       : historicalResult
         ? { id: historicalResult.id, text: historicalResult.text }
         : null;
+  // Provenance is only known for the current saved result; historical deep links keep old content.
+  const resultProvenance =
+    displayedResult &&
+    currentResult &&
+    typeof currentResult === "object" &&
+    "id" in currentResult &&
+    currentResult.id === resultId
+      ? (currentResult as {
+          planVersionId?: string;
+          attempts?: readonly { stepId: string; attempt: number }[];
+        })
+      : undefined;
+  const provenanceLabel =
+    resultProvenance?.planVersionId || resultProvenance?.attempts?.length
+      ? [
+          resultProvenance.planVersionId &&
+            t("计划版本 {plan}", "Plan version {plan}", {
+              plan: resultProvenance.planVersionId,
+            }),
+          resultProvenance.attempts?.length &&
+            t("采用 {attempts}", "Uses {attempts}", {
+              attempts: resultProvenance.attempts
+                .map(({ stepId, attempt }) => `${stepId}/${attempt}`)
+                .join(", "),
+            }),
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : undefined;
   return (
     <div className="goal-task-workspace">
       <TaskDetailPage
@@ -550,6 +579,9 @@ export function RootGoalTask({
                           : t("暂无结果", "No result yet")}
                   </span>
                 </>
+              )}
+              {hasSavedResult(displayedResult) && provenanceLabel && (
+                <p className="product-muted text-xs break-all">{provenanceLabel}</p>
               )}
             </TaskDestinationSection>
           )

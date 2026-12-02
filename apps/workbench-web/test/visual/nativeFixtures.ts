@@ -249,6 +249,8 @@ export async function createNativeFixtures() {
       statusLabel,
       hasOpenReview: index === 1,
       pendingReviews: index === 1 ? [{ stepId: "review", attempt: 1 }] : [],
+      clarifications: [],
+      teamBlocked: false,
       workflow: resume,
     })),
     workflows: [

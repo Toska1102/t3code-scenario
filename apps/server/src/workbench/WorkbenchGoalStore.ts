@@ -684,7 +684,14 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
         const saved = database
           .prepare("SELECT result_id, text FROM workbench_goal_results WHERE task_id = ?")
           .get(taskId) as { result_id: string; text: string };
-        const result = { id: saved.result_id, text: saved.text };
+        const result = {
+          id: saved.result_id,
+          text: saved.text,
+          ...(state.execution?.workflowVersionId && {
+            planVersionId: state.execution.workflowVersionId,
+          }),
+          attempts: state.steps.map(({ id, attempt }) => ({ stepId: id, attempt })),
+        };
         state.result = result;
         delete state.pendingResult;
         delete state.retryDelivery;

@@ -74,16 +74,27 @@ describe("TaskDetailPage (04.01)", () => {
     await expect.element(screen.getByTitle("t25", { exact: true }).first()).toBeInTheDocument();
     expect(screen.container.querySelector(".task-sidebar")?.textContent).not.toContain("#025");
     // Step graph nodes
-    await expect.element(screen.getByText("明确岗位审核标准")).toBeInTheDocument();
-    await expect.element(screen.getByText("初审简历")).toBeInTheDocument();
-    await expect.element(screen.getByText("汇总待核事项")).toBeInTheDocument();
-    await expect.element(screen.getByText("复核审核建议")).toBeInTheDocument();
+    await expect.element(screen.getByRole("button", { name: "查看明确岗位审核标准" })).toBeInTheDocument();
+    await expect.element(screen.getByRole("button", { name: "查看初审简历" })).toBeInTheDocument();
+    await expect.element(screen.getByRole("button", { name: "查看汇总待核事项" })).toBeInTheDocument();
+    await expect.element(screen.getByRole("button", { name: "查看复核审核建议" })).toBeInTheDocument();
     // Activity feed
     await expect.element(screen.getByText("产品经理简历审核 运行活动")).toBeInTheDocument();
     await expect.element(screen.getByText("完成初审简历")).toBeInTheDocument();
     // Conversation section
     await expect.element(screen.getByText("会话")).toBeInTheDocument();
     await expect.element(screen.getByText("发送")).toBeInTheDocument();
+  });
+
+  it("filters the activity rail by step and restores the full feed", async () => {
+    await using setupResult = await setup();
+    const { screen } = setupResult;
+    const filter = screen.getByRole("combobox", { name: "按步骤筛选活动" });
+    await userEvent.selectOptions(filter, "step-review");
+    expect(screen.container.textContent).toContain("完成初审简历");
+    expect(screen.container.textContent).not.toContain("完成明确岗位审核标准");
+    await userEvent.selectOptions(filter, "");
+    expect(screen.container.textContent).toContain("完成明确岗位审核标准");
   });
 
   it("keeps failed and waiting review nodes distinguishable when selected by keyboard", async () => {
@@ -317,7 +328,7 @@ describe("TaskDetailPage (04.01)", () => {
     ports.emitEvent("t25", { type: "agent-trail-unavailable", reason: "AgentTrail 扩展未连接" });
     await expect.element(screen.getByText("AgentTrail 扩展未连接")).toBeInTheDocument();
     // task graph and conversation stay visible
-    await expect.element(screen.getByText("初审简历")).toBeInTheDocument();
+    await expect.element(screen.getByRole("button", { name: "查看初审简历" })).toBeInTheDocument();
     const user = userEvent.setup();
     await user.click(screen.getByText("重试 AgentTrail"));
     expect(fetchSpy).toHaveBeenCalledTimes(1);
@@ -421,7 +432,7 @@ describe("TaskDetailPage (04.01)", () => {
     });
     const { screen } = setupResult;
     const user = userEvent.setup();
-    await user.click(screen.getByText("复核审核建议"));
+    await user.click(screen.getByRole("button", { name: "查看复核审核建议" }));
     const current = screen.getByRole("region", { name: "当前尝试" });
     await expect.element(current.getByText("核实新材料")).toBeVisible();
     await expect.element(current.getByText("批准", { exact: true })).toBeVisible();
@@ -461,19 +472,19 @@ describe("TaskDetailPage (04.01)", () => {
     const user = userEvent.setup();
     await user.click(screen.getByTitle("t24", { exact: true }).first());
     await expect.element(screen.getByText("任务级连接状态")).toBeVisible();
-    await user.click(screen.getByText("复核审核建议"));
+    await user.click(screen.getByRole("button", { name: "查看复核审核建议" }));
     await expect.element(screen.getByText("此尝试的 AgentTrail 状态未知。")).toBeVisible();
     await expect.element(screen.getByText("历史尝试的证据不可用。")).toBeVisible();
     await expect.element(screen.getByText("任务级连接状态")).not.toBeInTheDocument();
     await expect.element(screen.getByText("过期连接状态")).not.toBeInTheDocument();
-    await expect.element(screen.getByText("初审简历")).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "查看初审简历" })).toBeVisible();
   });
 
   it("jumps from a selected step to its step conversation", async () => {
     await using setupResult = await setup();
     const { screen } = setupResult;
     const user = userEvent.setup();
-    await user.click(screen.getByText("初审简历"));
+    await user.click(screen.getByRole("button", { name: "查看初审简历" }));
     await user.click(screen.getByText("查看步骤记录"));
     await expect
       .element(screen.getByText("只读记录。如需补充信息，请切换到根节点会话。"))
@@ -494,7 +505,7 @@ describe("TaskDetailPage (04.01)", () => {
     await using setupResult = await setup(undefined, true);
     const { screen } = setupResult;
     const user = userEvent.setup();
-    await user.click(screen.getByText("初审简历"));
+    await user.click(screen.getByRole("button", { name: "查看初审简历" }));
     let node = screen.container.querySelector('[data-step-id="step-review"]');
     expect(node?.getAttribute("data-selected")).toBe("true");
     await user.click(screen.getByTitle("t24", { exact: true }).first());
