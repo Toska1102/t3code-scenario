@@ -248,7 +248,7 @@ const withServer = <Value>(
     onMemoryResult?: (prompt: string) => Effect.Effect<void>;
     memoryStarts?: { cwd: string; model: string }[];
     taskPrompts?: { stage: string; prompt: string }[];
-    roleAnswer?: (prompt: string) => string | { answer: string; action?: unknown };
+    roleAnswer?: (prompt: string) => string | { answer: string; action?: Schema.Json };
     goalOutput?: (stage: string, prompt: string) => Schema.Json | undefined;
     beforeRoleResult?: Effect.Effect<void>;
     beforePlanResult?: Effect.Effect<void>;

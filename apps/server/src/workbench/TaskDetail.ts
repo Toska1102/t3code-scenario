@@ -453,7 +453,7 @@ const make = Effect.gen(function* () {
           )
         : Option.none();
     const savedResult = Option.getOrUndefined(savedResultOption);
-    const taskFacts: TaskDetailSnapshot["activities"] = [
+    const taskFacts: TaskDetailSnapshot["activities"][number][] = [
       {
         id: `plan/${record.workflowVersionId}`,
         kind: "plan",

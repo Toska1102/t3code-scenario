@@ -717,10 +717,11 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
         const saved = database
           .prepare("SELECT result_id, text FROM workbench_goal_results WHERE task_id = ?")
           .get(taskId) as { result_id: string; text: string };
-        // Provenance describes the delivery that produced this exact result: fresh when this
-        // write landed, otherwise carried from the result already on the goal.
+        // An existing result may have won the insert while its history remains on the goal.
         const landed = saved.result_id === resultId;
-        const carried = !landed && state.result?.id === saved.result_id ? state.result : undefined;
+        const carried = landed
+          ? undefined
+          : state.conversation?.find(({ id }) => id === saved.result_id)?.resultProvenance;
         const planVersionId =
           landed && state.execution?.workflowVersionId
             ? state.execution.workflowVersionId

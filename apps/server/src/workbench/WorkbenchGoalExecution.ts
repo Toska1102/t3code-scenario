@@ -2811,9 +2811,14 @@ const make = Effect.gen(function* () {
           : (task.adjustmentRunKey ?? `workbench-goal/${taskId}`);
       // purpose labels the stored intent (planning vs start); the parked
       // workflow keeps only these routing fields, so equality ignores purpose.
-      const payload = { taskId, projectId: task.projectId, ownerId: task.actor, key };
+      const payload: typeof WorkbenchGoalRunPayload.Type = {
+        taskId,
+        projectId: task.projectId,
+        ownerId: task.actor,
+        key,
+      };
       const intent = task.runIntents?.[key];
-      const { purpose: _purpose, ...routing } = intent ?? {};
+      const { purpose: _purpose, ...routing } = intent ?? payload;
       if (!intent || !Schema.toEquivalence(WorkbenchGoalRunPayload)(routing, payload))
         return yield* invalid(
           "The original durable goal start intent is unavailable or does not match.",
@@ -2830,7 +2835,7 @@ const make = Effect.gen(function* () {
       const task = yield* io(() => store.get(payload.taskId));
       if (task.status === "cancelled") return yield* cancelled();
       const intent = task.runIntents?.[payload.key];
-      const { purpose: _purpose, ...routing } = intent ?? {};
+      const { purpose: _purpose, ...routing } = intent ?? payload;
       if (
         !intent ||
         !Schema.toEquivalence(WorkbenchGoalRunPayload)(routing, payload) ||
