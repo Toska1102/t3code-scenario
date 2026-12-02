@@ -128,7 +128,7 @@ export interface ProviderTextGeneration {
     prompt: string;
     modelSelection: ModelSelection;
   }) => Effect.Effect<string, TextGenerationError>;
-  /** Structured background generation with no tools or interactive session. */
+  /** Bounded, non-interactive structured generation with provider-specific tool restrictions. */
   readonly generateRoleMemory?: <S extends Schema.Top>(input: {
     cwd: string;
     prompt: string;

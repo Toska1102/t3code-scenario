@@ -264,7 +264,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     models,
     resolveRuntime,
   );
-  const protect = <A>(operation: string, effect: Effect.Effect<A, TextGenerationError>) =>
+  const protect = <A, R>(operation: string, effect: Effect.Effect<A, TextGenerationError, R>) =>
     runtime.auth.controller.withAccess!(effect).pipe(
       Effect.scoped,
       Effect.mapError(
@@ -278,6 +278,8 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
   const textGeneration: ProviderInstance["textGeneration"] = {
     answerProjectQuestion: (value) =>
       protect("answerProjectQuestion", nativeGeneration.answerProjectQuestion(value)),
+    generateRoleMemory: (value) =>
+      protect("generateRoleMemory", nativeGeneration.generateRoleMemory(value)),
     generateCommitMessage: (value) =>
       protect("generateCommitMessage", nativeGeneration.generateCommitMessage(value)),
     generatePrContent: (value) =>

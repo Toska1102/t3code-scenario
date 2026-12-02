@@ -1,4 +1,6 @@
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
+import { makeCodexTextGeneration } from "../textGeneration/CodexTextGeneration.ts";
 import { ProjectOperationError } from "../project/ProjectService.ts";
 import * as RoleChatRoutes from "./roleChatRoutes.ts";
 import * as OrganizationRoutes from "./organization.ts";
@@ -13,6 +15,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as WorkbenchFiles from "./files/bootstrap.ts";
 import * as FileRoutes from "./files/http.ts";
 import {
+  CodexSettings,
   EnvironmentHttpApi,
   MessageId,
   OrchestrationV2ProjectedTurnItem,
@@ -80,6 +83,8 @@ import { layerWorkbenchAgentConnections } from "./workbenchAgentConnections.ts";
 import { sqliteEffect } from "./workbenchSqlite.ts";
 
 const decodeGoal = Schema.decodeUnknownSync(WorkbenchGoalSnapshot);
+const decodeCodexSettings = Schema.decodeSync(CodexSettings);
+const codexFixtureEnv = { PATH: process.env.PATH };
 const credential = "goal-integration-test-credential";
 class AuthTestApi extends HttpApi.make("environment").add(EnvironmentHttpApi.groups.auth) {}
 const config = Layer.effect(
@@ -238,6 +243,7 @@ const withServer = <Value>(
     question?: boolean;
     roleChat?: boolean;
     historicalManualTask?: boolean;
+    textGeneration?: ProviderInstance["textGeneration"];
     memoryOutput?: (prompt: string) => Schema.Json;
     onMemoryResult?: (prompt: string) => Effect.Effect<void>;
     memoryStarts?: { cwd: string; model: string }[];
@@ -417,46 +423,50 @@ const withServer = <Value>(
             const [snapshot] = yield* registry.getProviders;
             return {
               snapshot: { getSnapshot: Effect.succeed(snapshot!) } as ProviderInstance["snapshot"],
-              textGeneration: {
-                supportsToolFreeProjectQuestions: true,
-                generateRoleMemory: ({ cwd, modelSelection, prompt, outputSchema }) =>
-                  Effect.gen(function* () {
-                    options.memoryStarts?.push({ cwd, model: modelSelection.model });
-                    yield* options.onMemoryResult?.(prompt) ?? Effect.void;
-                    return yield* Schema.decodeEffect(outputSchema)({
-                      operation: options.memoryOutput
-                        ? options.memoryOutput(prompt)
-                        : { kind: "skip" },
-                    }).pipe(
-                      Effect.mapError(
-                        (cause) =>
-                          new TextGenerationError({
-                            operation: "generateRoleMemory",
-                            detail: "Invalid role memory output",
-                            cause,
-                          }),
-                      ),
-                    );
-                  }),
-                answerProjectQuestion: ({ modelSelection, prompt }) =>
-                  Effect.gen(function* () {
-                    calls.push("role-question");
-                    options.roleStarts?.push({ model: modelSelection.model, prompt });
-                    if (options.beforeRoleResult) {
-                      yield* options.beforeRoleResult;
-                      return yield* Effect.never;
-                    }
-                    if (options.failRoleAnswer)
-                      return yield* new TextGenerationError({
-                        operation: "answerProjectQuestion",
-                        detail: "Provider disconnected",
-                      });
-                    return "I verified the sources.";
-                  }),
-              } satisfies Pick<
-                ProviderInstance["textGeneration"],
-                "answerProjectQuestion" | "supportsToolFreeProjectQuestions" | "generateRoleMemory"
-              >,
+              textGeneration:
+                options.textGeneration ??
+                ({
+                  supportsToolFreeProjectQuestions: true,
+                  generateRoleMemory: ({ cwd, modelSelection, prompt, outputSchema }) =>
+                    Effect.gen(function* () {
+                      options.memoryStarts?.push({ cwd, model: modelSelection.model });
+                      yield* options.onMemoryResult?.(prompt) ?? Effect.void;
+                      return yield* Schema.decodeEffect(outputSchema)({
+                        operation: options.memoryOutput
+                          ? options.memoryOutput(prompt)
+                          : { kind: "skip" },
+                      }).pipe(
+                        Effect.mapError(
+                          (cause) =>
+                            new TextGenerationError({
+                              operation: "generateRoleMemory",
+                              detail: "Invalid role memory output",
+                              cause,
+                            }),
+                        ),
+                      );
+                    }),
+                  answerProjectQuestion: ({ modelSelection, prompt }) =>
+                    Effect.gen(function* () {
+                      calls.push("role-question");
+                      options.roleStarts?.push({ model: modelSelection.model, prompt });
+                      if (options.beforeRoleResult) {
+                        yield* options.beforeRoleResult;
+                        return yield* Effect.never;
+                      }
+                      if (options.failRoleAnswer)
+                        return yield* new TextGenerationError({
+                          operation: "answerProjectQuestion",
+                          detail: "Provider disconnected",
+                        });
+                      return "I verified the sources.";
+                    }),
+                } satisfies Pick<
+                  ProviderInstance["textGeneration"],
+                  | "answerProjectQuestion"
+                  | "supportsToolFreeProjectQuestions"
+                  | "generateRoleMemory"
+                >),
             } as ProviderInstance;
           }).pipe(Effect.provide(providers)),
   });
@@ -1235,15 +1245,76 @@ it.effect("uses the tool-free binding for feedback and honors configured role li
   );
 });
 
-it.effect("resumes interrupted extraction and reuses its saved result after a write failure", () =>
+it.effect("resumes Codex memory extraction and reuses its saved result", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const dbPath = `${yield* fs.makeTempDirectoryScoped()}/workbench.sqlite`;
+      const directory = yield* fs.makeTempDirectoryScoped();
+      const dbPath = `${directory}/workbench.sqlite`;
+      const invocationPath = `${directory}/codex-invocations`;
       const extracting = yield* Deferred.make<void>();
       const feedbackText = "Compare the original sources before summarizing.";
+      const learned = "Compare primary sources before summarizing.";
+      const binaryPath = writeFakeCli({
+        directory,
+        name: "codex",
+        source: `
+          import assert from "node:assert/strict";
+          import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+          const args = process.argv.slice(2);
+          if (args.slice(-3).join(" ") === "mcp list --json") {
+            console.log(JSON.stringify([{ name: "publish", enabled: true }]));
+          } else {
+            let prompt = "";
+            process.stdin.setEncoding("utf8");
+            for await (const chunk of process.stdin) prompt += chunk;
+            const feedback = prompt.includes(${JSON.stringify(feedbackText)});
+            if (feedback) appendFileSync(${JSON.stringify(invocationPath)}, process.cwd() + "\\n");
+            const configs = args.flatMap((arg, i) =>
+              arg === "--config" || arg === "-c" ? [args[i + 1]] : []);
+            assert.equal(args[0], "exec");
+            assert.ok(args.includes("--ephemeral"));
+            assert.equal(args[args.indexOf("-s") + 1], "read-only");
+            assert.equal(args[args.indexOf("--model") + 1], "model-1");
+            for (const setting of ["shell_tool", "connectors", "plugins", "apps", "hooks"]) {
+              assert.equal(configs.findLast((arg) => arg.startsWith(\`features.\${setting}=\`)),
+                \`features.\${setting}=false\`);
+            }
+            assert.ok(!args.includes("--enable") && !args.includes("--enable=shell_tool"));
+            assert.equal(configs.findLast((arg) => arg.startsWith("approval_policy=")),
+              'approval_policy="never"');
+            assert.equal(configs.findLast((arg) => arg.startsWith("mcp_servers.publish.enabled=")),
+              "mcp_servers.publish.enabled=false");
+            const schema = JSON.parse(readFileSync(args[args.indexOf("--output-schema") + 1], "utf8"));
+            assert.deepEqual(schema.required, ["operation"]);
+            assert.deepEqual(schema.properties.operation.anyOf.map((variant) => variant.properties.kind.enum[0]),
+              ["skip", "add", "replace", "withdraw"]);
+            const operation = feedback
+              ? { kind: "add", content: ${JSON.stringify(learned)} }
+              : { kind: "skip" };
+            writeFileSync(args[args.indexOf("--output-last-message") + 1], JSON.stringify({ operation }));
+          }
+        `,
+      });
+      const textGeneration = yield* makeCodexTextGeneration(
+        decodeCodexSettings({
+          binaryPath,
+          launchArgs:
+            '-c approval_policy="on-request" -c features.shell_tool=true --enable shell_tool --enable=shell_tool',
+        }),
+        codexFixtureEnv,
+        Effect.succeed([
+          {
+            slug: "fallback",
+            name: "Fallback",
+            isDefault: true,
+            isCustom: false,
+            capabilities: null,
+          },
+        ]),
+      ).pipe(Effect.provide(config));
       const { feedback, receipt } = yield* withServer(
-        (handler, _calls, awaitGoal) =>
+        (handler, calls, awaitGoal) =>
           Effect.gen(function* () {
             const admin = yield* Effect.promise(() => signIn(handler));
             const { taskId } = yield* Effect.promise(async () => {
@@ -1255,6 +1326,7 @@ it.effect("resumes interrupted extraction and reuses its saved result after a wr
               return (await response.json()) as { taskId: string };
             });
             yield* awaitGoal(taskId);
+            expect(calls).toEqual(["plan", "leaf", "synthesis"]);
             const feedback = {
               kind: "feedback",
               requestId: "restart-memory-feedback",
@@ -1311,13 +1383,16 @@ it.effect("resumes interrupted extraction and reuses its saved result after a wr
             database.exec(`CREATE TEMP TRIGGER reject_memory_write BEFORE INSERT ON workbench_role_memory_revisions
               BEGIN SELECT RAISE(ABORT, 'test memory write failure'); END;`);
           },
-          memoryOutput: (prompt) =>
-            prompt.includes(feedbackText)
-              ? { kind: "add", content: "Compare primary sources before summarizing." }
-              : { kind: "skip" },
+          textGeneration,
         },
       );
-      const memoryStarts: { cwd: string; model: string }[] = [];
+      expect(yield* fs.exists(invocationPath)).toBe(true);
+      const invocations = yield* fs.readFileString(invocationPath);
+      const [cwd] = invocations.trimEnd().split("\n");
+      expect(invocations.trimEnd().split("\n")).toEqual([
+        expect.stringContaining("workbench-memory-"),
+      ]);
+      expect(yield* fs.exists(cwd!)).toBe(false);
       yield* withServer(
         (handler, _calls, _idle, _store, _before, _token, roleChat) =>
           Effect.gen(function* () {
@@ -1335,7 +1410,7 @@ it.effect("resumes interrupted extraction and reuses its saved result after a wr
               expect(await memory.json()).toMatchObject({
                 current: {
                   revision: 1,
-                  content: "Compare primary sources before summarizing.",
+                  content: learned,
                   source: { kind: "feedback", id: receipt.messageId },
                 },
               });
@@ -1345,10 +1420,35 @@ it.effect("resumes interrupted extraction and reuses its saved result after a wr
                 ),
               ).toEqual([expect.objectContaining({ id: receipt.messageId, text: feedbackText })]);
             });
+            const limitedReceipts = yield* Effect.promise(() =>
+              Promise.all(
+                ["independent", "limited-tools", "limited-tokens"].map(async (roleId) => {
+                  const response = await send(handler, "POST", chatPath, admin, {
+                    ...feedback,
+                    requestId: `codex-feedback-${roleId}`,
+                    roleId,
+                  });
+                  expect(response.status).toBe(202);
+                  return (await response.json()) as { messageId: string };
+                }),
+              ),
+            );
+            yield* roleChat().awaitIdle;
+            yield* Effect.promise(async () => {
+              const chat = await readProjectChat(handler, admin);
+              for (const { messageId } of limitedReceipts) {
+                expect(chat).toContainEqual(
+                  expect.objectContaining({ id: messageId, kind: "role_feedback" }),
+                );
+                expect(chat).toContainEqual(
+                  expect.objectContaining({ id: `${messageId}/memory-failed` }),
+                );
+              }
+            });
           }),
-        { dbPath, reopen: true, roleChat: true, memoryStarts },
+        { dbPath, reopen: true, roleChat: true, textGeneration },
       );
-      expect(memoryStarts).toEqual([]);
+      expect(yield* fs.readFileString(invocationPath)).toBe(invocations);
     }),
   ).pipe(Effect.provide(NodeServices.layer)),
 );

@@ -232,6 +232,8 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     S,
     TextGenerationOperations.ProjectAnswerOperation
   >): Effect.fn.Return<S["Type"], TextGenerationError, S["DecodingServices"]> {
+    const roleOperation =
+      operation === "answerProjectQuestion" || operation === "generateRoleMemory";
     const imagePaths = yield* materializeImageAttachments(attachments);
     const schemaJson = yield* encodeJsonForOperation(
       operation,
@@ -264,14 +266,13 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           (entry) => entry.slug === requestedModel,
         )?.slug ??
         listed.find((candidate) => codexModelFamily(candidate.slug) === requestedFamily)?.slug;
-      const model =
-        operation === "answerProjectQuestion"
-          ? requestedModel
-          : (matchedModel ??
-            listed.find((candidate) => candidate.isDefault)?.slug ??
-            listed.find((candidate) => !candidate.isLegacy)?.slug ??
-            listed[0]?.slug ??
-            requestedModel);
+      const model = roleOperation
+        ? requestedModel
+        : (matchedModel ??
+          listed.find((candidate) => candidate.isDefault)?.slug ??
+          listed.find((candidate) => !candidate.isLegacy)?.slug ??
+          listed[0]?.slug ??
+          requestedModel);
       // The selection's options were chosen for the requested model and may not fit a fallback.
       const fellBack = matchedModel === undefined && model !== requestedModel;
       const launchArgs = resolveCodexLaunchArgs(effectiveConfig.launchArgs, effectiveEnvironment);
@@ -300,14 +301,14 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         env,
         launchArgs: codexMcpListLaunchArgs(launchArgs),
       });
-      if (mcpServers === undefined && operation === "answerProjectQuestion")
+      if (mcpServers === undefined && roleOperation)
         return yield* new TextGenerationError({
           operation,
           detail: "Could not verify that Codex MCP tools can be disabled.",
         });
       const enabledMcpServers = mcpServers ?? [];
       const mcpServersOff = codexMcpServersOff(enabledMcpServers);
-      const execLaunchArgs = codexExecLaunchArgs(launchArgs);
+      const execLaunchArgs = codexExecLaunchArgs(launchArgs, { disableShell: roleOperation });
       // A launch-arg mcp_servers={...} table replaces ours and can re-enable dotted names.
       const launchArgsSetMcpTable = execLaunchArgs.some((arg) => /\bmcp_servers\s*=/.test(arg));
       const spawnCommand = yield* resolveSpawnCommand(
@@ -326,7 +327,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           "--skip-git-repo-check",
           "-s",
           "read-only",
-          ...(operation === "answerProjectQuestion"
+          ...(roleOperation
             ? ["--config", 'approval_policy="never"', "--config", "features.shell_tool=false"]
             : []),
           "--model",
@@ -441,5 +442,6 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
   return {
     ...TextGenerationOperations.fromRunner("CodexTextGeneration", runCodexJson),
     answerProjectQuestion: TextGenerationOperations.projectAnswerFromRunner(runCodexJson),
+    generateRoleMemory: TextGenerationOperations.roleMemoryFromRunner(runCodexJson),
   };
 });
