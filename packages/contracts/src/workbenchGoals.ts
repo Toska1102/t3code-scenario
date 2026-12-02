@@ -1,4 +1,6 @@
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 import type {
   TaskDetailAttemptEvidence,
   TaskDetailHistoryPage,
@@ -164,12 +166,25 @@ export interface WorkbenchGoalEvidenceRead {
   readonly omittedBefore: boolean;
   readonly omittedAfter: boolean;
 }
+// Models can spell the omitted material ID of a paragraph reference as null.
+const leafDependencyReference = Schema.Struct({
+  ...WorkbenchGoalEvidenceReference.fields,
+  materialId: Schema.optionalKey(Schema.NullOr(Schema.String)).pipe(
+    Schema.decodeTo(
+      Schema.optionalKey(Schema.String),
+      SchemaTransformation.transformOptional<string, string | null>({
+        decode: (value) => Option.filter(value, (id): id is string => id !== null),
+        encode: (value) => value,
+      }),
+    ),
+  ),
+});
 const externalEvidenceClaims = [
   Schema.Struct({ kind: Schema.Literal("material"), stance, materialId: Schema.String, quote }),
   Schema.Struct({
     kind: Schema.Literal("dependency"),
     stance,
-    reference: WorkbenchGoalEvidenceReference,
+    reference: leafDependencyReference,
   }),
 ] as const;
 const evidenceClaim = Schema.Union([

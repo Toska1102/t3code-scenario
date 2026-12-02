@@ -3538,7 +3538,13 @@ it.effect.each(["legacy", "codex", "pi", "claudeAgent"] as const)(
                     conclusions: ["Site A only"],
                     measurements: [],
                     unresolved: [],
-                    evidence: [{ kind: "dependency", stance: "supports", reference }],
+                    evidence: [
+                      {
+                        kind: "dependency",
+                        stance: "supports",
+                        reference: driver === "pi" ? { ...reference, materialId: null } : reference,
+                      },
+                    ],
                   },
                 });
           }
@@ -3613,6 +3619,13 @@ it.effect.each(["legacy", "codex", "pi", "claudeAgent"] as const)(
               quote: "42 kWh at Site A",
               stance: "supports",
             });
+            if (driver === "pi") {
+              expect(task.steps[1]?.handoff?.evidence[0]?.reference).not.toHaveProperty(
+                "materialId",
+              );
+              const saved = openGoalStore(db).leafActivity(taskId, "draft", 1)?.activity.output;
+              expect(saved).toHaveProperty("handoff.evidence.0.reference.materialId", null);
+            }
             expect(handoff).toMatchObject({
               version: 2,
               evidence: [

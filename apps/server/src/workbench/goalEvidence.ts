@@ -18,11 +18,12 @@ export const invalidEvidence = (reason?: string, cause?: unknown) =>
       "Required evidence is missing, expired, or does not match its source. Check the current attempt and evidence location before retrying.",
   });
 
-const isLeafResult = Schema.is(WorkbenchGoalLeafResult);
+const decodeLeafResult = Schema.decodeUnknownOption(WorkbenchGoalLeafResult);
 
 export function recoverGoalEvidenceFromActivity(output: unknown, attempt: number) {
-  if (!isLeafResult(output) || output.needsInput || !output.handoff) return;
-  return recoverGoalEvidence(output, output.handoff, attempt);
+  const decoded = decodeLeafResult(output);
+  if (decoded._tag === "None" || decoded.value.needsInput || !decoded.value.handoff) return;
+  return recoverGoalEvidence(decoded.value, decoded.value.handoff, attempt);
 }
 
 export function makeGoalEvidence(files: WorkbenchFiles["Service"]) {

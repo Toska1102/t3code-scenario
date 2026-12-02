@@ -175,12 +175,13 @@ export interface GoalActivity {
   registeredHandoff?: WorkbenchGoalHandoff;
 }
 
-const isLeafResult = Schema.is(WorkbenchGoalLeafResult);
+const decodeLeafResult = Schema.decodeUnknownOption(WorkbenchGoalLeafResult);
 function leafOutput(output: unknown) {
-  if (!isLeafResult(output) || output.needsInput || !output.handoff) return;
-  return "blocks" in output
-    ? { output: locateGoalBlocks(output.blocks).text, blocks: output.blocks }
-    : { output: output.text };
+  const result = decodeLeafResult(output);
+  if (result._tag === "None" || result.value.needsInput || !result.value.handoff) return;
+  return "blocks" in result.value
+    ? { output: locateGoalBlocks(result.value.blocks).text, blocks: result.value.blocks }
+    : { output: result.value.text };
 }
 
 export const goalKey = (value: unknown) => hashTelemetryId(JSON.stringify(value));
