@@ -167,7 +167,23 @@ export async function createRootGoalUploadHarness() {
                 ],
               })
             : stage === "leaf"
-              ? { needsInput: false, text: "Verified leaf evidence" }
+              ? {
+                  version: 2,
+                  needsInput: false,
+                  blocks: [
+                    { id: "reading", markdown: "Verified leaf evidence" },
+                    { id: "meter", markdown: "The meter was overdue for calibration." },
+                  ],
+                  handoff: {
+                    conclusions: ["Review the reading"],
+                    measurements: [],
+                    unresolved: [],
+                    evidence: [
+                      { kind: "paragraph", blockId: "reading", stance: "supports" },
+                      { kind: "paragraph", blockId: "meter", stance: "opposes" },
+                    ],
+                  },
+                }
               : stage === "message"
                 ? "Clarification received"
                 : "Verified team conclusion";

@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import {
+  type WorkbenchGoalBlock,
   type WorkbenchGoalHandoff,
   type WorkbenchGoalMessage,
   type WorkbenchGoalSnapshot,
@@ -63,6 +64,7 @@ export interface GoalState extends Omit<Mutable<WorkbenchGoalSnapshot>, "steps">
   steps: Array<
     Mutable<Omit<WorkbenchGoalSnapshot["steps"][number], "handoff">> & {
       handoff?: WorkbenchGoalHandoff;
+      blocks?: readonly WorkbenchGoalBlock[];
     }
   >;
   projectId: string;
@@ -446,6 +448,18 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
         .prepare(`UPDATE workbench_goal_context_receipts
           SET receipt = json_set(receipt, '$.usage', json(?)) WHERE task_id = ? AND activity_key = ? AND attempt = ?`)
         .run(JSON.stringify(usage), taskId, key, attempt);
+    },
+    hasFailedEvidenceBinding(taskId: string, stepId: string, attempt: number) {
+      const prefix = `leaf/${stepId}/${attempt}/`;
+      return (
+        database
+          .prepare(
+            `SELECT 1 FROM workbench_goal_context_receipts
+         WHERE task_id = ? AND activity_key >= ? AND activity_key < ?
+           AND json_extract(receipt, '$.failure') = 'invalid_evidence' LIMIT 1`,
+          )
+          .get(taskId, prefix, `${prefix.slice(0, -1)}0`) !== undefined
+      );
     },
     contextReceipts(taskId: string) {
       get(taskId);

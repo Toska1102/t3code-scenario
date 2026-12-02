@@ -14,6 +14,7 @@ import {
   type TaskDetailSnapshot,
   WorkbenchGoalMaterialIds,
   WorkbenchGoalLeafResult,
+  WorkbenchGoalLeafSubmission,
   WorkbenchGoalExecutionAnswers,
   WorkbenchGoalRunPayload,
   GOAL_EXECUTOR_NAME,
@@ -78,6 +79,7 @@ import {
   goalStepClarifications,
 } from "./workbenchGoalPrompts.ts";
 import { invalidEvidence, makeGoalEvidence } from "./goalEvidence.ts";
+import { recoverGoalEvidence } from "../../../../packages/workbench-core/src/tasks/application/GoalEvidence.ts";
 import {
   GoalDatabase,
   GoalError,
@@ -534,7 +536,10 @@ const make = Effect.gen(function* () {
     let turn: AgentTurn;
     if (!savedTurn) {
       const thread = root && !activity.coldRebuild ? task.rootThread : undefined;
-      const outputSchema = jsonSchemaOf(returns, true);
+      const outputSchema = jsonSchemaOf(
+        options?.evidence?.step ? WorkbenchGoalLeafSubmission : returns,
+        true,
+      );
       const latestContext =
         continuityStage === "message" && task.status === "completed" && task.executionContext
           ? yield* io(() => store.context(task.projectId)).pipe(
@@ -1276,7 +1281,10 @@ const make = Effect.gen(function* () {
             let execution: ReturnType<typeof review.beginStep<GoalState["steps"][number]>>;
             const current = yield* change(taskId, (state) => {
               execution = review.beginStep(state, entry.id, policy.gates);
-              if (execution) delete execution.item.handoff;
+              if (execution) {
+                delete execution.item.handoff;
+                delete execution.item.blocks;
+              }
             });
             if (!execution) return;
             const { item, dependencies, rework } = execution;
@@ -1291,6 +1299,14 @@ const make = Effect.gen(function* () {
             const { attempt } = item;
             const leafKey = `leaf/${item.id}/${attempt}/${item.clarifications?.length ?? 0}`;
             const readReviewed = io(() => review.get(taskId));
+            const previousAttempt = attempt - 1;
+            const recovery =
+              previousAttempt > 0 && !item.clarifications?.length
+                ? yield* io(() => {
+                    if (!store.hasFailedEvidenceBinding(taskId, item.id, previousAttempt)) return;
+                    return store.leafActivity(taskId, item.id, previousAttempt)?.activity.output;
+                  }).pipe(Effect.map((output) => recoverGoalEvidence(output, previousAttempt)))
+                : undefined;
             const leafSections = goalLeafSections({
               role,
               goal: current.goal,
@@ -1300,9 +1316,10 @@ const make = Effect.gen(function* () {
               attempt,
               upstream,
               rework,
+              recovery,
               materialIds: current.materialIds ?? [],
             });
-            const leaf = budgetContext(WorkbenchGoalLeafResult, leafSections);
+            const leaf = budgetContext(WorkbenchGoalLeafSubmission, leafSections);
             const evidenceContext = {
               stage: rework ? ("rework" as const) : ("execution" as const),
               step: { id: item.id, attempt },
@@ -1325,7 +1342,7 @@ const make = Effect.gen(function* () {
                     evidence: evidenceContext,
                   },
                 );
-                if (result.evidenceRequests) {
+                if ("evidenceRequests" in result && result.evidenceRequests) {
                   if (result.handoff || result.needsInput) return yield* invalidEvidence();
                   const latest = yield* io(() => store.get(taskId));
                   const latestReviews = yield* readReviewed;
@@ -1347,7 +1364,7 @@ const make = Effect.gen(function* () {
                       return evidence.read(latest, latestReviews, reference, range);
                     },
                   );
-                  const continued = budgetContext(WorkbenchGoalLeafResult, [
+                  const continued = budgetContext(WorkbenchGoalLeafSubmission, [
                     ...leafSections,
                     {
                       source: "evidence_ranges",
@@ -1375,13 +1392,21 @@ const make = Effect.gen(function* () {
                       },
                     },
                   );
-                  if (result.evidenceRequests)
+                  if ("evidenceRequests" in result && result.evidenceRequests)
                     return yield* invalid(
                       "The evidence read round is complete. Ask the user for any remaining evidence.",
                     );
                 }
-                if (!result.handoff || result.needsInput) return result;
-                const bound = yield* Effect.result(evidence.bind(current, reviewed, item, result));
+                if ("text" in result && (result.needsInput || !result.handoff)) {
+                  if (!result.needsInput && recovery)
+                    return yield* invalidEvidence(
+                      "Rebind the saved evidence or ask for the missing source.",
+                    );
+                  return { needsInput: result.needsInput, text: result.text };
+                }
+                const bound = yield* Effect.result(
+                  evidence.bind(current, reviewed, item, result, result.handoff!, recovery),
+                );
                 yield* io(() =>
                   store.saveContextReceipt(taskId, `${leafKey}/evidence`, 1, {
                     ...evidenceContext,
@@ -1399,15 +1424,18 @@ const make = Effect.gen(function* () {
                     ...(bound._tag === "Failure"
                       ? { failure: "invalid_evidence" }
                       : {
-                          coverage:
-                            bound.success?.evidence.map(({ reference }) =>
-                              evidenceCoverage(reference),
-                            ) ?? [],
+                          coverage: bound.success.handoff.evidence.map(({ reference }) =>
+                            evidenceCoverage(reference),
+                          ),
                         }),
                   }),
                 );
                 if (bound._tag === "Failure") return yield* bound.failure;
-                return { ...result, boundHandoff: bound.success };
+                return {
+                  needsInput: false,
+                  text: bound.success.text,
+                  delivery: bound.success,
+                };
               }),
             );
             if ((yield* run.store.run(run.runId))?.status === "cancelled") return;
@@ -1423,10 +1451,11 @@ const make = Effect.gen(function* () {
                 settled?.attempt === attempt &&
                 settled.status === "succeeded" &&
                 outcome._tag === "Success" &&
-                "boundHandoff" in outcome.success &&
-                outcome.success.boundHandoff
+                "delivery" in outcome.success
               ) {
-                settled.handoff = outcome.success.boundHandoff;
+                settled.handoff = outcome.success.delivery.handoff;
+                if (outcome.success.delivery.blocks)
+                  settled.blocks = outcome.success.delivery.blocks;
               }
             });
           }),
@@ -1889,7 +1918,7 @@ const make = Effect.gen(function* () {
         message,
         result,
         ...(directAnswer && { directAnswer }),
-        steps: steps.map(({ handoff, ...step }) => ({
+        steps: steps.map(({ blocks: _blocks, handoff, ...step }) => ({
           ...step,
           ...(handoff &&
             reviewState?.stepRuns[step.id]?.attempt === step.attempt && {

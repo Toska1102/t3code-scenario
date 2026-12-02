@@ -23,6 +23,7 @@ function layerOf(file: string) {
     return "application";
   }
   if (file.startsWith(core)) return "core";
+  if (file === "packages/contracts/src/workbenchGoals.ts") return "contracts";
   if (file.startsWith("packages/workbench-contracts/")) return "contracts";
   if (file.startsWith("packages/workbench-adapters/src/http/")) return "inbound";
   if (file.startsWith("packages/workbench-adapters/src/yaml/")) return "yaml";
@@ -47,6 +48,8 @@ function allowsDependency(from: string, target: string, specifier: string): bool
         to === "application" ||
         (from === `${core}projects/application/Projects.ts` &&
           target === "packages/workbench-contracts/src/projectActivity.ts") ||
+        (from === `${core}tasks/application/GoalEvidence.ts` &&
+          target === "packages/contracts/src/workbenchGoals.ts") ||
         /^effect\/(?:Context|DateTime|Effect|Layer|Schema|crypto\/SecureRandom)$/.test(specifier)
       );
     case "web":
@@ -217,6 +220,7 @@ it.live("keeps standalone Workbench source dependencies directed and acyclic", (
     for (const entry of [
       "apps/server/src/workbench-main.ts",
       "apps/server/src/workbenchStandalone.ts",
+      "packages/contracts/src/workbenchGoals.ts",
     ]) {
       sources.set(entry, yield* fs.readFileString(path.join(root, entry)));
     }

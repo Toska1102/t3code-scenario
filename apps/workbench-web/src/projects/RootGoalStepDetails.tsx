@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
-import type { TaskDetailSnapshot, WorkbenchGoalStepActivity } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import {
+  WorkbenchGoalHandoffPreview,
+  type TaskDetailSnapshot,
+  type WorkbenchGoalStepActivity,
+} from "@t3tools/contracts";
 import type { ChatMessage } from "../workbench/task-detail/conversations";
 import { ConversationMessages } from "../workbench/task-detail/ConversationMessages";
 import { ActivityRail } from "../workbench/task-detail/ActivityRail";
@@ -11,8 +16,11 @@ import {
 } from "../workbench/task-detail/attemptEvidence";
 import { rootGoalClient } from "./rootGoalClient";
 import { RootGoalContent, rootStatus } from "./RootGoalContent";
+import { RootGoalEvidence } from "./RootGoalEvidence";
 import { useCopy } from "../i18n/LanguageProvider";
 import { useResource } from "./useResource";
+
+const isHandoff = Schema.is(WorkbenchGoalHandoffPreview);
 
 export function RootGoalStepDetails({
   projectId,
@@ -161,6 +169,15 @@ export function RootGoalStepDetails({
               }}
             />
           </section>
+          {isHandoff(step.handoff) && (
+            <RootGoalEvidence
+              projectId={projectId}
+              taskId={taskId}
+              stepId={stepId}
+              handoff={step.handoff}
+              onSelectStep={onSelectStep}
+            />
+          )}
           <section
             aria-label={t("内部线程记录", "Internal thread history")}
             className="root-goal-section"

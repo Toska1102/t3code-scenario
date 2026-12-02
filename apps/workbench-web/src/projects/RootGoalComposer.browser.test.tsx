@@ -6,6 +6,7 @@ import { rootGoalUploadBrowser } from "../../test/rootGoalUploadBrowser";
 import { RootGoalComposer } from "./RootGoalComposer";
 import { RootGoalTask } from "./RootGoalTask";
 import { parseProductRoute } from "./productRoutes";
+import { rootGoalClient } from "./rootGoalClient";
 
 let fixture: Awaited<ReturnType<typeof rootGoalUploadBrowser>>;
 
@@ -126,4 +127,23 @@ it("delivers browser-selected file bytes through real goal HTTP, file storage an
   }
   window.history.replaceState({}, "", "/");
   sessionStorage.clear();
+});
+
+it("opens the counterevidence paragraph from the current step attempt", async () => {
+  const taskId = await rootGoalClient.create(
+    fixture.project.id,
+    {
+      goal: "Verify the meter reading",
+      requestId: "browser-paragraph-evidence",
+    },
+    new AbortController().signal,
+  );
+  await using screen = await render(<RootGoalTask project={fixture.project} taskId={taskId} />);
+  await expect.element(screen.getByRole("link", { name: "预览结果" })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "查看research" }));
+  await userEvent.click(screen.getByRole("button", { name: /反证.*meter/ }));
+  await expect
+    .element(screen.getByText("The meter was overdue for calibration.", { exact: true }))
+    .toBeVisible();
+  await expect.element(screen.getByText(/leaf · 第 1 次尝试 · meter/)).toBeVisible();
 });
