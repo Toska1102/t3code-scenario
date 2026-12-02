@@ -1,7 +1,7 @@
 import type * as NodeSqlite from "node:sqlite";
 import type {
-  RoleMemoryLearningError,
   RoleMemoryLearningJob,
+  RoleMemoryLearningSettlement,
   RoleMemorySourceEvent,
 } from "../../../workbench-core/src/teams/application/RoleMemoryLearning.ts";
 import { openProjectChatStore } from "./projectChatStore.ts";
@@ -60,9 +60,9 @@ export function openRoleMemoryLearningStore(database: NodeSqlite.DatabaseSync) {
     pinTurn(id: string, turn: string) {
       pinTurn.run(turn, id);
     },
-    finish(job: RoleMemoryLearningJob, failure?: RoleMemoryLearningError) {
+    finish(job: RoleMemoryLearningJob, settlement: RoleMemoryLearningSettlement) {
       const { id, projectId, taskId, taskKind, stepId, attempt } = job.source;
-      if (!failure) {
+      if (settlement === "complete") {
         finish.run(id);
         return;
       }
@@ -78,7 +78,7 @@ export function openRoleMemoryLearningStore(database: NodeSqlite.DatabaseSync) {
           kind: "workbench",
           text: `Could not extract role memory for ${job.roleName}. Workbench retries pending learning when provider settings change or the server restarts.`,
         });
-        if (failure.newTurn) retry.run(id);
+        if (settlement === "retry_new_turn") retry.run(id);
         database.exec("COMMIT");
       } catch (cause) {
         database.exec("ROLLBACK");

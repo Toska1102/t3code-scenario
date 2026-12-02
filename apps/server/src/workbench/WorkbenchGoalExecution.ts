@@ -510,7 +510,8 @@ const make = Effect.gen(function* () {
       const assembled =
         baseContext &&
         (yield* Effect.gen(function* () {
-          if (stage === "synthesis-extract") return { ...baseContext, roleMemory: undefined };
+          if (!receiptStage || stage === "synthesis-extract")
+            return { ...baseContext, roleMemory: undefined };
           const pinned =
             activity.memoryRevision ??
             (step && key.startsWith("leaf/")
@@ -781,8 +782,17 @@ const make = Effect.gen(function* () {
               taskType: step.taskType,
               attempt: step.attempt,
               expectedOutput: step.expectedOutput,
+              reviewFeedback: reviewed?.reviews
+                .filter(
+                  (record) => record.status === "returned" && record.returnToStepId === step.id,
+                )
+                .map((record) => ({
+                  reviewStepId: record.stepId,
+                  reviewAttempt: record.attempt,
+                  attempt: record.outputAttempts?.[step.id],
+                  reason: record.reason,
+                })),
               outcome: step.handoff ?? step.output,
-              reviewFeedback: state.rework?.[step.id]?.review.reason,
             }),
             taskType: step.taskType,
           }));
