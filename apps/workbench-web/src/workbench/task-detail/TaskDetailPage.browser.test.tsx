@@ -120,6 +120,39 @@ describe("TaskDetailPage (04.01)", () => {
     expect(options).toEqual(["项目助手", "只读观察"]);
   });
 
+  it("exposes failure and review status when selecting steps with the keyboard", async () => {
+    await using setupResult = await setup((ports) => {
+      const snapshot = ports.snapshots.get("t24")!;
+      ports.snapshots.set("t24", {
+        ...snapshot,
+        graph: {
+          ...snapshot.graph,
+          steps: snapshot.graph.steps.map((step) => {
+            if (step.id === "step-review-24") return { ...step, status: "failed" };
+            if (step.id === "step-recheck-24") return { ...step, status: "waiting-review" };
+            return step;
+          }),
+        },
+      });
+    }, true);
+    const { screen } = setupResult;
+    const user = userEvent.setup();
+    await user.click(screen.getByTitle("t24", { exact: true }).first());
+    const failed = screen.getByRole("button", { name: "查看初审简历", exact: true });
+    const review = screen.getByRole("button", { name: "查看复核审核建议", exact: true });
+    await expect.element(failed).toBeInTheDocument();
+    await expect.element(review).toBeInTheDocument();
+    await expect.element(failed).toHaveAccessibleDescription(/失败/);
+    await expect.element(review).toHaveAccessibleDescription(/待评审/);
+    (failed.element() as HTMLElement).focus();
+    await user.keyboard("{Enter}");
+    await expect.element(failed).toHaveAttribute("aria-pressed", "true");
+    (review.element() as HTMLElement).focus();
+    await user.keyboard("{Enter}");
+    await expect.element(review).toHaveAttribute("aria-pressed", "true");
+    await expect.element(failed).toHaveAttribute("aria-pressed", "false");
+  });
+
   it("preserves per-conversation drafts across conversation and task switches", async () => {
     const demo = buildDemoProject();
     const ports = createDemoPorts(demo);

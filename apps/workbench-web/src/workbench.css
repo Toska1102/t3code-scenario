@@ -1,17 +1,54 @@
 @layer theme, base, components, utilities;
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);
+@import "./workbenchPalette.css";
 @source "./";
+
+:root {
+  color-scheme: dark;
+  accent-color: var(--product-accent);
+}
+
+:root[data-workbench-theme="light"] {
+  color-scheme: light;
+  --product-background: #f3f6fa;
+  --product-surface: #eaf0f7;
+  --product-card: #fff;
+  --product-inset: #edf2f8;
+  --product-hover: #e0e9f3;
+  --product-grid: #dce5ef;
+  --product-border: #c6d1de;
+  --product-control-border: #738499;
+  --product-foreground: #17253a;
+  --product-muted: #4b5d73;
+  --product-accent: #00687d;
+  --product-on-accent: #fff;
+  --product-success: #14643e;
+  --product-warning: #805400;
+  --product-error: #a72835;
+  --product-danger: #a72835;
+  --product-danger-hover: #891e2b;
+  --product-backdrop: #22324680;
+  --product-shadow: #22324633;
+}
 
 body {
   margin: 0;
-  background: #0a0f1a;
+  background: var(--product-background);
+  color: var(--product-foreground);
 }
 
-@theme {
-  --color-foreground: #f3f4f7;
-  --color-muted-foreground: #9aa8bc;
-  --color-destructive: #f87171;
-  --color-success: #6ee7b7;
-  --color-warning: #fcd34d;
+:focus-visible {
+  outline: 2px solid var(--product-accent);
+}
+
+@theme inline {
+  --color-foreground: var(--product-foreground);
+  --color-muted-foreground: var(--product-muted);
+  --color-destructive: var(--product-error);
+  --color-success: var(--product-success);
+  --color-warning: var(--product-warning);
+  --color-background: var(--product-background);
+  --color-border: var(--product-border);
+  --color-accent: var(--product-accent);
 }

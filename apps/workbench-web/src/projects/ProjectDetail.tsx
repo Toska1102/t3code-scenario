@@ -29,7 +29,11 @@ export function ProjectTaskStatus({ task }: { task: ProjectTask }) {
             : rootStatus(task.status, t, task.statusLabel);
   return (
     <span
-      className="product-badge product-task-status"
+      className={
+        task.status === "failed"
+          ? "product-badge product-task-status border-(--product-error)! bg-(--product-error-surface)! text-(--product-error)!"
+          : "product-badge product-task-status"
+      }
       data-status={task.status}
       data-review={task.hasOpenReview || undefined}
     >

@@ -3,31 +3,133 @@ import * as NodeAssert from "node:assert/strict";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import type { BrowserContext } from "playwright";
+import type { BrowserContext, Route } from "playwright";
 import { build, preview } from "vite-plus";
 import type { BrowserCommandContext } from "vite-plus/test/node";
 
 declare module "vite-plus/test/browser" {
   interface BrowserCommands {
     verifyWorkbenchLanguage(): Promise<void>;
+    verifyWorkbenchTheme(): Promise<void>;
   }
 }
 
+async function startWorkbenchPreview() {
+  await using cleanup = new AsyncDisposableStack();
+  const root = new URL("../", import.meta.url).pathname;
+  const outDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "workbench-preview-"));
+  cleanup.defer(() => NodeFSP.rm(outDir, { recursive: true, force: true }));
+  const config = { root, build: { outDir }, logLevel: "error" } as const;
+  await build(config);
+  const server = await preview({
+    ...config,
+    preview: { host: "127.0.0.1", port: 0 },
+  });
+  cleanup.defer(() => server.close());
+  const origin = server.resolvedUrls!.local[0]!;
+  const resources = cleanup.move();
+  return { origin, [Symbol.asyncDispose]: () => resources.disposeAsync() };
+}
+
 export const languageCommands = {
-  async verifyWorkbenchLanguage(context: BrowserCommandContext) {
-    const root = new URL("../", import.meta.url).pathname;
-    const outDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "workbench-language-"));
-    await using _buildCleanup = {
-      [Symbol.asyncDispose]: () => NodeFSP.rm(outDir, { recursive: true, force: true }),
+  async verifyWorkbenchTheme(context: BrowserCommandContext) {
+    await using fixture = await startWorkbenchPreview();
+    const browserType = context.context.browser()!.browserType();
+    const profilePath = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "workbench-theme-"));
+    await using _profile = {
+      [Symbol.asyncDispose]: () => NodeFSP.rm(profilePath, { recursive: true, force: true }),
     };
-    const config = { root, build: { outDir }, logLevel: "error" } as const;
-    await build(config);
-    const server = await preview({
-      ...config,
-      preview: { host: "127.0.0.1", port: 0 },
-    });
-    await using _previewCleanup = { [Symbol.asyncDispose]: () => server.close() };
-    const origin = server.resolvedUrls!.local[0]!;
+    async function serveFixture(route: Route) {
+      switch (new URL(route.request().url()).pathname) {
+        case "/api/auth/session":
+          return route.fulfill({ json: { authenticated: true } });
+        case "/api/workbench/teams":
+          return route.fulfill({ json: { teams: [{ id: "one", name: "Research" }] } });
+        case "/api/workbench/projects":
+          return route.fulfill({ json: { projects: [] } });
+        case "/api/workbench/agents":
+          return route.fulfill({ json: { totalCount: 0, availableCount: 0 } });
+        case "/api/workbench/summary":
+          return route.fulfill({ json: { teams: 1, projects: 0, tasks: 0 } });
+        default:
+          return route.fulfill({ status: 404, json: {} });
+      }
+    }
+    const url = new URL("/index.html", fixture.origin).href;
+    let darkBackground: string;
+    {
+      const profile = await browserType.launchPersistentContext(profilePath, { locale: "en-US" });
+      await using _cleanup = { [Symbol.asyncDispose]: () => profile.close() };
+      await profile.route("**/api/**", serveFixture);
+      const page = profile.pages()[0]!;
+      await page.goto(url);
+      await page.getByRole("heading", { name: "Team overview" }).waitFor();
+      darkBackground = await page
+        .locator(".product-shell")
+        .evaluate((shell) => getComputedStyle(shell).backgroundColor);
+      const preferences = page.getByRole("button", { name: "Preferences" });
+      NodeAssert.ok(await preferences.isVisible(), "Preferences is available in the browser");
+      await preferences.click();
+      const dialog = page.getByRole("dialog", { name: "Preferences" });
+      const theme = dialog.getByRole("combobox", { name: "Theme" });
+      NodeAssert.equal(await theme.inputValue(), "dark");
+      await theme.selectOption("light");
+      NodeAssert.equal(
+        await dialog.evaluate((element) => getComputedStyle(element).colorScheme),
+        "light",
+      );
+      NodeAssert.notEqual(
+        await page
+          .locator(".product-shell")
+          .evaluate((shell) => getComputedStyle(shell).backgroundColor),
+        darkBackground,
+      );
+    }
+
+    const profile = await browserType.launchPersistentContext(profilePath, { locale: "en-US" });
+    await using _cleanup = { [Symbol.asyncDispose]: () => profile.close() };
+    await profile.route("**/api/**", serveFixture);
+    const reopened = profile.pages()[0]!;
+    await reopened.goto(url);
+    await reopened.getByRole("heading", { name: "Team overview" }).waitFor();
+    NodeAssert.equal(
+      await reopened.locator("html").evaluate((root) => getComputedStyle(root).colorScheme),
+      "light",
+    );
+    for (const width of [1440, 768, 390, 320]) {
+      await reopened.setViewportSize({ width, height: 900 });
+      await reopened.getByRole("button", { name: "Preferences" }).click();
+      const settings = reopened.getByRole("dialog", { name: "Preferences" });
+      const picker = settings.getByRole("combobox", { name: "Theme" });
+      NodeAssert.equal(await picker.inputValue(), "light");
+      NodeAssert.equal(
+        await picker.evaluate((control) => getComputedStyle(control).colorScheme),
+        "light",
+      );
+      NodeAssert.ok(
+        await reopened.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      );
+      NodeAssert.ok(
+        await settings.evaluate((element) => element.scrollWidth <= element.clientWidth),
+        `Preferences fits at ${width}px`,
+      );
+      await reopened.keyboard.press("Escape");
+      await settings.waitFor({ state: "hidden" });
+    }
+    await reopened.getByRole("button", { name: "Preferences" }).click();
+    await reopened.getByRole("combobox", { name: "Theme" }).selectOption("dark");
+    await reopened.reload();
+    await reopened.getByRole("heading", { name: "Team overview" }).waitFor();
+    NodeAssert.equal(
+      await reopened
+        .locator(".product-shell")
+        .evaluate((shell) => getComputedStyle(shell).backgroundColor),
+      darkBackground,
+    );
+  },
+  async verifyWorkbenchLanguage(context: BrowserCommandContext) {
+    await using fixture = await startWorkbenchPreview();
+    const url = new URL("/index.html", fixture.origin).href;
     const browser = context.context.browser()!;
     const contextProfile = await browser.newContext({ locale: "zh-CN" });
     await using _cleanup = { [Symbol.asyncDispose]: () => contextProfile.close() };
@@ -59,7 +161,7 @@ export const languageCommands = {
       });
     await stubApi(contextProfile);
     const storageKey = "t3code:client-settings:v1";
-    await page.goto(new URL("/index.html", origin).href);
+    await page.goto(url);
     NodeAssert.equal(await page.evaluate(() => navigator.language), "zh-CN");
     await page.getByRole("heading", { name: "Connect to the workbench" }).waitFor();
     await page.evaluate((key) => {
@@ -137,7 +239,7 @@ export const languageCommands = {
     NodeAssert.equal(await chineseName.inputValue(), "团队总览");
     await page.getByRole("button", { name: "保存", exact: true }).waitFor();
     const secondTab = await contextProfile.newPage();
-    await secondTab.goto(new URL("/index.html", origin).href);
+    await secondTab.goto(url);
     await secondTab.getByLabel("语言", { exact: true }).selectOption("en");
     await page.getByRole("heading", { name: "Edit project", exact: true }).waitFor();
     NodeAssert.equal(

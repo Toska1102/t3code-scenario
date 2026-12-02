@@ -9,11 +9,11 @@ const GAP_Y = 40;
 const PADDING = 24;
 
 const TONE_COLOR: Record<string, string> = {
-  good: "#3fb96f",
-  attention: "#e2b93b",
-  bad: "#e06c5f",
-  active: "#4cc3dd",
-  neutral: "#5b6b84",
+  good: "var(--product-success)",
+  attention: "var(--product-warning)",
+  bad: "var(--product-error)",
+  active: "var(--product-accent)",
+  neutral: "var(--product-muted)",
 };
 
 function edgePath(fromX: number, fromY: number, toX: number, toY: number): string {

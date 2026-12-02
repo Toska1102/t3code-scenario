@@ -1,3 +1,4 @@
+import { within } from "@testing-library/dom";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -53,9 +54,8 @@ it("renders the real hosted workbench through the selected transport without rep
     await vi.waitFor(() => expect(screen.container.textContent).toContain("Remote team"));
     expect(screen.container.textContent).toContain("Vue d’ensemble des équipes");
     expect(screen.container.textContent).toContain("Connexions des agents");
-    const picker = screen.container.querySelector<HTMLSelectElement>(
-      "select.workbench-language-picker",
-    )!;
+    const workbench = within(screen.container);
+    const picker = workbench.getByRole<HTMLSelectElement>("combobox", { name: "Langue" });
     expect(picker.value).toBe("fr");
     expect([...picker.options].map(({ value }) => value)).toEqual([
       "system",
@@ -70,6 +70,7 @@ it("renders the real hosted workbench through the selected transport without rep
       "sv",
       "zh",
     ]);
+    expect(workbench.queryByRole("button", { name: "Préférences" })).toBeNull();
     expect(window.localStorage.getItem(key)).toBe(preferences);
     expect(nativeFetch).not.toHaveBeenCalled();
   }

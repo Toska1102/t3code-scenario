@@ -55,10 +55,10 @@ export function ProductModal({
         if (!dismissDisabled) onClose();
       }}
     >
-      <header className="product-title-row">
-        <h2>{title}</h2>
+      <header className="flex flex-nowrap items-start justify-between gap-3 sm:items-center">
+        <h2 className="min-w-0 wrap-anywhere">{title}</h2>
         <button
-          className="product-button"
+          className="product-button shrink-0"
           type="button"
           onClick={onClose}
           disabled={dismissDisabled}

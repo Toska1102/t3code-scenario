@@ -1,0 +1,36 @@
+:root,
+.hosted-workbench {
+  --product-background: #0a0f1a;
+  --product-surface: #101927;
+  --product-card: #121d2e;
+  --product-inset: #0d1725;
+  --product-hover: #16233a;
+  --product-grid: #192536;
+  --product-border: #2a384b;
+  --product-control-border: #64768a;
+  --product-foreground: #f3f4f7;
+  --product-muted: #9aa8bc;
+  --product-accent: #1addff;
+  --product-on-accent: #0a0f1a;
+  --product-success: #53d889;
+  --product-warning: #ffcf66;
+  --product-error: #ff9292;
+  --product-danger: #812e32;
+  --product-danger-hover: #a03d40;
+  --product-on-danger: #fff;
+  --product-backdrop: #04080eb3;
+  --product-shadow: #0006;
+
+  --product-accent-border: color-mix(in srgb, var(--product-accent) 55%, var(--product-border));
+  --product-accent-surface: color-mix(in srgb, var(--product-accent) 12%, var(--product-card));
+  --product-success-surface: color-mix(in srgb, var(--product-success) 12%, var(--product-card));
+  --product-warning-surface: color-mix(in srgb, var(--product-warning) 14%, var(--product-card));
+  --product-error-surface: color-mix(in srgb, var(--product-error) 12%, var(--product-card));
+}
+
+@theme inline {
+  --color-surface: var(--product-surface);
+  --color-inset: var(--product-inset);
+  --color-hover: var(--product-hover);
+  --color-control-border: var(--product-control-border);
+}

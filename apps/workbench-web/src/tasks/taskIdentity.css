@@ -12,8 +12,8 @@ label[data-task-hint]:has(select:focus-visible)::after {
   max-width: min(36ch, 100%, 85vw);
   padding: 4px 8px;
   border-radius: 4px;
-  background: #162335;
-  color: #fff;
+  background: var(--product-hover);
+  color: var(--product-foreground);
   font-size: 13px;
   line-height: 1.4;
   overflow-wrap: anywhere;

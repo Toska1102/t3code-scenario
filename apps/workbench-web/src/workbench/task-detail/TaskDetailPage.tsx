@@ -59,15 +59,15 @@ export interface TaskDetailPageProps {
 }
 
 const TASK_BADGE_STYLE: Record<TaskSummary["status"], string> = {
-  done: "text-[#1cca5b]",
-  "awaiting-review": "text-[#ffcf66]",
-  "pending-delivery": "text-[#ffcf66]",
-  paused: "text-[#ffcf66]",
-  planning: "text-cyan-300",
-  "awaiting-input": "text-[#ffcf66]",
-  cancelled: "text-[#9AA8BC]",
-  running: "text-cyan-300",
-  failed: "text-red-300",
+  done: "text-success",
+  "awaiting-review": "text-warning",
+  "pending-delivery": "text-warning",
+  paused: "text-warning",
+  planning: "text-accent",
+  "awaiting-input": "text-warning",
+  cancelled: "text-muted-foreground",
+  running: "text-accent",
+  failed: "text-destructive",
 };
 
 export function TaskDetailPage({
@@ -348,7 +348,7 @@ export function TaskDetailPage({
 
   return (
     <div
-      className="workbench-task-detail flex h-full min-h-0 flex-col bg-[#0A0F1A] text-[#F3F4F7]"
+      className="workbench-task-detail flex h-full min-h-0 flex-col bg-background text-foreground"
       role="region"
       aria-label={
         readOnly
@@ -357,14 +357,14 @@ export function TaskDetailPage({
       }
     >
       {showNavigation && (
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#2A384B] bg-[#101927] px-4 py-4 sm:px-6">
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-surface px-4 py-4 sm:px-6">
           <div className="flex items-center gap-2 text-sm">
-            <span className="flex h-8 w-8 items-center justify-center rounded-full border border-cyan-300/40 font-semibold text-cyan-300">
+            <span className="flex h-8 w-8 items-center justify-center rounded-full border border-accent/40 font-semibold text-accent">
               A
             </span>
             <span className="font-semibold">{projectName}</span>
-            <span className="text-[#9AA8BC]">/</span>
-            <span className="text-[#9AA8BC]">{t("具体任务", "Task")}</span>
+            <span className="text-muted-foreground">/</span>
+            <span className="text-muted-foreground">{t("具体任务", "Task")}</span>
           </div>
           <div className="flex items-center gap-3">
             {onOpenProjectSettings && (
@@ -375,18 +375,18 @@ export function TaskDetailPage({
             <button
               type="button"
               onClick={onBackToProject}
-              className="rounded-lg border border-[#2A384B] bg-[#0A0F1A] px-4 py-2.5 text-sm hover:bg-[#16233A]"
+              className="rounded-lg border border-border bg-background px-4 py-2.5 text-sm hover:bg-hover"
             >
               {t("返回项目详情", "Back to project details")}
             </button>
             <button
               type="button"
               onClick={onOpenAgentConnections}
-              className="rounded-lg border border-[#2A384B] bg-[#0A0F1A] px-4 py-2.5 text-sm hover:bg-[#16233A]"
+              className="rounded-lg border border-border bg-background px-4 py-2.5 text-sm hover:bg-hover"
             >
               {t("Agent 连接", "Agent connections")}
               {agentAvailability ? (
-                <span className="ml-2 text-[#9AA8BC]">{agentAvailability}</span>
+                <span className="ml-2 text-muted-foreground">{agentAvailability}</span>
               ) : null}
             </button>
           </div>
@@ -443,28 +443,30 @@ export function TaskDetailPage({
         <aside
           id={navigationId}
           hidden={Boolean(renderGoalStepDetails && navigationCollapsed)}
-          className="task-sidebar hidden w-[361px] shrink-0 flex-col border-r border-[#2A384B] bg-[#101A29] lg:flex"
+          className="task-sidebar hidden w-[361px] shrink-0 flex-col border-r border-border bg-surface lg:flex"
         >
-          <section className="border-b border-[#2A384B] p-5">
+          <section className="border-b border-border p-5">
             <h2 className="text-sm font-semibold">{t("团队管理", "Team management")}</h2>
             <dl className="mt-4 space-y-2 text-sm">
               <div className="flex gap-6">
-                <dt className="text-[#9AA8BC]">{t("团队名称", "Team name")}</dt>
+                <dt className="text-muted-foreground">{t("团队名称", "Team name")}</dt>
                 <dd>{team.name}</dd>
               </div>
               <div className="flex gap-6">
-                <dt className="shrink-0 text-[#9AA8BC]">{t("团队描述", "Team description")}</dt>
+                <dt className="shrink-0 text-muted-foreground">
+                  {t("团队描述", "Team description")}
+                </dt>
                 <dd className="min-w-0">{team.description}</dd>
               </div>
               {team.establishedAt && (
                 <div className="flex gap-6">
-                  <dt className="text-[#9AA8BC]">{t("建立时间", "Established")}</dt>
+                  <dt className="text-muted-foreground">{t("建立时间", "Established")}</dt>
                   <dd>{team.establishedAt}</dd>
                 </div>
               )}
               <div className="flex items-center justify-between">
                 {team.nodeCount !== undefined && (
-                  <dt className="text-[#9AA8BC]">
+                  <dt className="text-muted-foreground">
                     {t("{count} 个节点", "{count} nodes", { count: team.nodeCount })}
                   </dt>
                 )}
@@ -473,7 +475,7 @@ export function TaskDetailPage({
                     type="button"
                     onClick={onOpenOrganization}
                     disabled={!onOpenOrganization}
-                    className="rounded-lg border border-[#2A384B] px-3 py-1.5 text-xs hover:bg-[#16233A]"
+                    className="rounded-lg border border-border px-3 py-1.5 text-xs hover:bg-hover"
                   >
                     {t("组织架构", "Organization")}
                   </button>
@@ -508,8 +510,8 @@ export function TaskDetailPage({
                       className={cn(
                         "flex w-full items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left",
                         selected
-                          ? "border-cyan-300/70 bg-[#12233A]"
-                          : "border-[#2A384B] bg-[#0D1524] hover:bg-[#122036]",
+                          ? "border-accent/70 bg-[var(--product-accent-surface)]"
+                          : "border-border bg-inset hover:bg-hover",
                       )}
                     >
                       <span className="min-w-0">
@@ -573,13 +575,13 @@ export function TaskDetailPage({
             </>
           )}
           {resultsSlot && <div className="task-results-sticky">{resultsSlot}</div>}
-          <div className="task-toolbar flex flex-wrap items-center justify-between gap-3 border-b border-[#2A384B] py-4">
-            <h2 className="border-b-2 border-cyan-300 pb-4 text-sm font-medium text-cyan-300">
+          <div className="task-toolbar flex flex-wrap items-center justify-between gap-3 border-b border-border py-4">
+            <h2 className="border-b-2 border-accent pb-4 text-sm font-medium text-accent">
               {t("运行进度", "Run progress")}
             </h2>
             <div className="flex flex-wrap items-center gap-3">
               {snapshot ? (
-                <span className="rounded-full border border-[#2A384B] px-3 py-1.5 text-xs text-[#9AA8BC]">
+                <span className="rounded-full border border-border px-3 py-1.5 text-xs text-muted-foreground">
                   {snapshot.planOrigin === "goal"
                     ? t("根节点生成的计划", "Plan generated by the root agent")
                     : t("手动派发", "Manual dispatch")}
@@ -595,7 +597,7 @@ export function TaskDetailPage({
             </div>
           </div>
           {runtime.phase === "failed" ? (
-            <div className="mt-6 rounded-lg border border-red-400/60 bg-red-400/10 p-4 text-sm">
+            <div className="mt-6 rounded-lg border border-destructive bg-[var(--product-error-surface)] p-4 text-sm">
               <p>
                 {t("暂时无法加载任务：{reason}", "Could not load the task: {reason}", {
                   reason: runtime.transportError || t("加载失败", "Load failed"),
@@ -604,7 +606,7 @@ export function TaskDetailPage({
               <button
                 type="button"
                 onClick={() => setSnapshotAttempt((attempt) => attempt + 1)}
-                className="mt-2 rounded-md border border-[#2A384B] px-3 py-1 text-xs hover:bg-[#16233A]"
+                className="mt-2 rounded-md border border-border px-3 py-1 text-xs hover:bg-hover"
               >
                 {t("重试", "Retry")}
               </button>
@@ -636,7 +638,7 @@ export function TaskDetailPage({
                 </span>
               </div>
               {snapshot.deliverable && (
-                <p className="text-sm text-[#9AA8BC]">
+                <p className="text-sm text-muted-foreground">
                   {t("计划交付物 · {name}", "Planned deliverable · {name}", {
                     name: snapshot.deliverable,
                   })}
@@ -649,7 +651,7 @@ export function TaskDetailPage({
                     aria-label={t("子任务进度（只读）", "Subtask progress (read-only)")}
                   >
                     <div className="task-step-canvas">
-                      <p className="pb-2 text-xs text-[#9AA8BC]">
+                      <p className="pb-2 text-xs text-muted-foreground">
                         {t("本次任务步骤", "Task steps")}
                       </p>
                       <StepGraph
@@ -733,7 +735,7 @@ export function TaskDetailPage({
                     (c) => c.scope.kind === "step-thread" && c.scope.stepId === selectedStepId,
                   ) ? (
                     <div className="flex items-center gap-3 pt-3">
-                      <span className="text-xs text-[#9AA8BC]">
+                      <span className="text-xs text-muted-foreground">
                         {t("已选中步骤", "Selected step")}
                       </span>
                       <button
@@ -754,14 +756,14 @@ export function TaskDetailPage({
                             bumpStore();
                           }
                         }}
-                        className="rounded-lg border border-[#2A384B] px-3 py-1 text-xs hover:bg-[#16233A]"
+                        className="rounded-lg border border-border px-3 py-1 text-xs hover:bg-hover"
                       >
                         {t("查看步骤记录", "View step conversation")}
                       </button>
                       <button
                         type="button"
                         onClick={() => focusStep(selectedTaskId, null)}
-                        className="rounded-lg border border-[#2A384B] px-3 py-1 text-xs hover:bg-[#16233A]"
+                        className="rounded-lg border border-border px-3 py-1 text-xs hover:bg-hover"
                       >
                         {t("取消聚焦", "Clear step focus")}
                       </button>
@@ -815,7 +817,7 @@ export function TaskDetailPage({
                               >
                                 <button
                                   type="button"
-                                  className="rounded-lg border border-[#2A384B] px-3 py-1 text-xs hover:bg-[#16233A] disabled:opacity-50"
+                                  className="rounded-lg border border-border px-3 py-1 text-xs hover:bg-hover disabled:opacity-50"
                                   disabled={
                                     historyPages?.scopeKey !== activeScopeKey ||
                                     historyPages.cursors.length < 2
@@ -842,7 +844,7 @@ export function TaskDetailPage({
                                 </span>
                                 <button
                                   type="button"
-                                  className="rounded-lg border border-[#2A384B] px-3 py-1 text-xs hover:bg-[#16233A] disabled:opacity-50"
+                                  className="rounded-lg border border-border px-3 py-1 text-xs hover:bg-hover disabled:opacity-50"
                                   disabled={
                                     historyPage?.request !== historyRequest ||
                                     !historyPage.nextCursor
@@ -884,7 +886,7 @@ export function TaskDetailPage({
               </div>
             </div>
           ) : runtime.phase === "loading" || runtime.phase === "idle" ? (
-            <p className="py-10 text-sm text-[#9AA8BC]">{t("正在加载任务…", "Loading…")}</p>
+            <p className="py-10 text-sm text-muted-foreground">{t("正在加载任务…", "Loading…")}</p>
           ) : null}
           {snapshot && reviewSlot ? (
             <div className="task-output-grid grid gap-3 py-3">{reviewSlot}</div>
