@@ -1,14 +1,6 @@
-import { afterAll, beforeAll, it } from "vite-plus/test";
+import { it } from "vite-plus/test";
 import { commands } from "vite-plus/test/browser";
 
-let origin: string;
-beforeAll(async () => {
-  origin = await commands.startWorkbenchLanguageServer();
-});
-afterAll(async () => {
-  await commands.stopWorkbenchLanguageServer();
-});
-
 it("restores and switches the production workbench language in Chromium", async () => {
-  await commands.verifyWorkbenchLanguage(origin);
+  await commands.verifyWorkbenchLanguage();
 });

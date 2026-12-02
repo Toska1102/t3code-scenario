@@ -4,39 +4,30 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import type { BrowserContext } from "playwright";
-import { build, preview, type PreviewServer } from "vite-plus";
+import { build, preview } from "vite-plus";
 import type { BrowserCommandContext } from "vite-plus/test/node";
 
 declare module "vite-plus/test/browser" {
   interface BrowserCommands {
-    startWorkbenchLanguageServer(): Promise<string>;
-    stopWorkbenchLanguageServer(): Promise<void>;
-    verifyWorkbenchLanguage(origin: string): Promise<void>;
+    verifyWorkbenchLanguage(): Promise<void>;
   }
 }
 
-let server: PreviewServer | undefined;
-let outDir: string | undefined;
-
 export const languageCommands = {
-  async startWorkbenchLanguageServer() {
+  async verifyWorkbenchLanguage(context: BrowserCommandContext) {
     const root = new URL("../", import.meta.url).pathname;
-    outDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "workbench-language-"));
+    const outDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "workbench-language-"));
+    await using _buildCleanup = {
+      [Symbol.asyncDispose]: () => NodeFSP.rm(outDir, { recursive: true, force: true }),
+    };
     const config = { root, build: { outDir }, logLevel: "error" } as const;
     await build(config);
-    server = await preview({
+    const server = await preview({
       ...config,
       preview: { host: "127.0.0.1", port: 0 },
     });
-    return server.resolvedUrls!.local[0]!;
-  },
-  async stopWorkbenchLanguageServer() {
-    await server?.close();
-    server = undefined;
-    if (outDir) await NodeFSP.rm(outDir, { recursive: true, force: true });
-    outDir = undefined;
-  },
-  async verifyWorkbenchLanguage(context: BrowserCommandContext, origin: string) {
+    await using _previewCleanup = { [Symbol.asyncDispose]: () => server.close() };
+    const origin = server.resolvedUrls!.local[0]!;
     const browser = context.context.browser()!;
     const contextProfile = await browser.newContext({ locale: "zh-CN" });
     await using _cleanup = { [Symbol.asyncDispose]: () => contextProfile.close() };
