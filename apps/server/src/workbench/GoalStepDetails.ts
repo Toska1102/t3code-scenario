@@ -32,6 +32,7 @@ export class GoalStepDetails extends Context.Service<
       stepId: string,
       cursor?: TaskDetailHistoryCursor,
       expectedAttempt?: number,
+      historicalAttempt?: number,
     ) => Effect.Effect<TaskDetailHistoryPage, GoalError>;
   }
 >()("t3/workbench/GoalStepDetails") {}
@@ -99,6 +100,20 @@ const make = Effect.gen(function* () {
     ]);
     return { goal, step, saved, binding, reviews };
   });
+  const readEarlier = Effect.fn("GoalStepDetails.readEarlier")(function* (
+    taskId: string,
+    stepId: string,
+    currentAttempt: number,
+    historicalAttempt: number,
+  ) {
+    if (historicalAttempt >= currentAttempt) return yield* missing();
+    const saved = yield* Effect.try({
+      try: () => store.leafActivity(taskId, stepId, historicalAttempt),
+      catch: unavailable,
+    });
+    if (!saved) return yield* missing();
+    return saved;
+  });
   return GoalStepDetails.of({
     activity: Effect.fn("GoalStepDetails.activity")(
       function* (projectId, taskId, stepId, expectedAttempt, historicalAttempt) {
@@ -106,12 +121,7 @@ const make = Effect.gen(function* () {
         const older =
           historicalAttempt === undefined
             ? undefined
-            : yield* Effect.try({
-                try: () => store.leafActivity(taskId, stepId, historicalAttempt),
-                catch: unavailable,
-              });
-        if (historicalAttempt !== undefined && (historicalAttempt >= pinned.step.attempt || !older))
-          return yield* missing();
+            : yield* readEarlier(taskId, stepId, pinned.step.attempt, historicalAttempt);
         const savedActivity = older ?? pinned.saved;
         const turn = savedActivity?.activity.turn;
         const readActivity = threads.activity;
@@ -229,13 +239,17 @@ const make = Effect.gen(function* () {
       },
     ),
     history: Effect.fn("GoalStepDetails.history")(
-      function* (projectId, taskId, stepId, cursor, expectedAttempt) {
+      function* (projectId, taskId, stepId, cursor, expectedAttempt, historicalAttempt) {
         const {
           goal,
           step,
-          saved,
+          saved: current,
           binding: pinnedBinding,
         } = yield* readStep(projectId, taskId, stepId, expectedAttempt);
+        const saved =
+          historicalAttempt === undefined
+            ? current
+            : yield* readEarlier(taskId, stepId, step.attempt, historicalAttempt);
         if (!saved?.activity.turn?.threadId) {
           if (cursor) return yield* missing();
           return { messages: [], nextCursor: null };
@@ -254,7 +268,7 @@ const make = Effect.gen(function* () {
           projectId,
           taskId,
           stepId,
-          step.attempt,
+          historicalAttempt ?? step.attempt,
           saved.key,
           saved.activity.attempt,
           goalKey(saved.activity.turn.turnId),

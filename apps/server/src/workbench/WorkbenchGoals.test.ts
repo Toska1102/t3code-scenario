@@ -2973,6 +2973,7 @@ it.effect.each([false, true])(
             "research",
             "independent",
             "unblocked",
+            "proactive",
           ]);
           const previousReference = (yield* goals.get("project-1", taskId)).steps[0]!.handoff!
             .evidence[0]!.reference;
@@ -3799,9 +3800,10 @@ it.effect.each([
             status: "waiting_review",
             result: null,
           });
-          expect(agents.calls.map((input) => input.origin.step).slice(-2)).toEqual([
+          expect(agents.calls.map((input) => input.origin.step).slice(-3)).toEqual([
             "plan",
             "research",
+            "proactive",
           ]);
           const replan = openGoalStore(db)
             .contextReceipts(taskId)
@@ -3844,8 +3846,9 @@ it.effect.each([
             status: "completed",
             result: { text: "synthesis output" },
           });
-          expect(agents.calls.map((input) => input.origin.step).slice(-3)).toEqual([
+          expect(agents.calls.map((input) => input.origin.step).slice(-4)).toEqual([
             "research",
+            "proactive",
             "draft",
             "synthesis",
           ]);
@@ -3955,7 +3958,11 @@ it.effect("pins a seven-step reviewed plan from a 277,338-character planning fix
           steps,
         });
         expect(yield* goals.get("project-1", taskId)).toMatchObject({ status: "waiting_review" });
-        expect(agents.calls.map((input) => input.origin.step)).toEqual(["plan", "research"]);
+        expect(agents.calls.map((input) => input.origin.step)).toEqual([
+          "plan",
+          "research",
+          "proactive",
+        ]);
         const planner = agents.calls[0]!.prompt;
         for (const role of roles) expect(planner).toContain(`Work as ${role}`);
         expect(planner).toContain(goal);

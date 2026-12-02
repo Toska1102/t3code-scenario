@@ -20,6 +20,7 @@ export function RootGoalStepDetails({
   stepId,
   title,
   step,
+  currentAttempt,
   snapshot,
   onClose,
   onSelectStep,
@@ -30,6 +31,7 @@ export function RootGoalStepDetails({
   stepId: string;
   title: string;
   step: Record<string, unknown>;
+  currentAttempt?: number | undefined;
   snapshot: TaskDetailSnapshot | undefined;
   onClose: () => void;
   onSelectStep: (stepId: string) => void;
@@ -37,6 +39,9 @@ export function RootGoalStepDetails({
 }) {
   const t = useCopy();
   const attempt = typeof step.attempt === "number" ? step.attempt : 1;
+  const expectedAttempt = currentAttempt ?? attempt;
+  const historicalAttempt = expectedAttempt > attempt ? attempt : undefined;
+  const role = String(step.executor || step.nodeId || t("团队岗位", "Team role"));
   const [history, setHistory] = useState<readonly ChatMessage[]>([]);
   const historyCache = useRef(new Map<string, ChatMessage>());
   const [historyError, setHistoryError] = useState<string>();
@@ -46,11 +51,19 @@ export function RootGoalStepDetails({
   useEffect(() => {
     const controller = new AbortController();
     void rootGoalClient
-      .stepHistory(projectId, taskId, stepId, attempt, controller.signal, (messages) => {
-        if (controller.signal.aborted) return;
-        for (const message of messages) historyCache.current.set(message.id, message);
-        setHistory([...historyCache.current.values()]);
-      })
+      .stepHistory(
+        projectId,
+        taskId,
+        stepId,
+        expectedAttempt,
+        controller.signal,
+        (messages) => {
+          if (controller.signal.aborted) return;
+          for (const message of messages) historyCache.current.set(message.id, message);
+          setHistory([...historyCache.current.values()]);
+        },
+        historicalAttempt,
+      )
       .then(
         (messages) => {
           if (!controller.signal.aborted) {
@@ -68,12 +81,13 @@ export function RootGoalStepDetails({
         },
       );
     return () => controller.abort();
-  }, [projectId, taskId, stepId, attempt, historyRevision]);
+  }, [projectId, taskId, stepId, expectedAttempt, historicalAttempt, historyRevision]);
   return (
     <StepDetails
       title={title}
       attempt={attempt}
-      byline={`${String(step.executor || step.nodeId || t("团队岗位", "Team role"))} · ${rootStatus(String(step.status ?? "pending"), t)}`}
+      byline={typeof step.status === "string" ? `${role} · ${rootStatus(step.status, t)}` : role}
+      hideInputsAndOutputs={historicalAttempt !== undefined}
       input={step.input}
       output={step.output}
       failed={step.status === "failed"}
@@ -85,6 +99,8 @@ export function RootGoalStepDetails({
           taskId={taskId}
           stepId={stepId}
           attempt={attempt}
+          expectedAttempt={expectedAttempt}
+          historicalAttempt={historicalAttempt}
           running={step.status === "running"}
           snapshot={snapshot}
           onClose={onClose}
@@ -136,6 +152,7 @@ export function StepDetails({
   byline,
   input,
   inputNotice,
+  hideInputsAndOutputs = false,
   output,
   failed,
   message,
@@ -148,6 +165,7 @@ export function StepDetails({
   byline: string;
   input: unknown;
   inputNotice?: ReactNode;
+  hideInputsAndOutputs?: boolean;
   output: unknown;
   failed: boolean;
   message: unknown;
@@ -173,21 +191,23 @@ export function StepDetails({
         </button>
       </header>
       <div className="grid xl:grid-cols-[minmax(0,1fr)_300px] xl:grid-rows-[auto_1fr]">
-        <section
-          aria-label={t("步骤输入与产出", "Step inputs and outputs")}
-          className="root-goal-section p-6"
-        >
-          <h3>{t("输入与产出", "Inputs and outputs")}</h3>
-          {inputNotice}
-          <RootGoalContent
-            markdown
-            value={{
-              input,
-              output: output ?? t("尚无产出", "No output yet"),
-              [failed ? "failureSummary" : "message"]: message,
-            }}
-          />
-        </section>
+        {!hideInputsAndOutputs && (
+          <section
+            aria-label={t("步骤输入与产出", "Step inputs and outputs")}
+            className="root-goal-section p-6"
+          >
+            <h3>{t("输入与产出", "Inputs and outputs")}</h3>
+            {inputNotice}
+            <RootGoalContent
+              markdown
+              value={{
+                input,
+                output: output ?? t("尚无产出", "No output yet"),
+                [failed ? "failureSummary" : "message"]: message,
+              }}
+            />
+          </section>
+        )}
         <details
           className="xl:col-start-2 xl:row-span-2 xl:row-start-1"
           onToggle={(event) => setActivityOpen(event.currentTarget.open)}
@@ -217,6 +237,8 @@ function RootGoalStepActivity({
   taskId,
   stepId,
   attempt,
+  expectedAttempt,
+  historicalAttempt,
   running,
   snapshot,
   onClose,
@@ -227,6 +249,8 @@ function RootGoalStepActivity({
   taskId: string;
   stepId: string;
   attempt: number;
+  expectedAttempt: number;
+  historicalAttempt: number | undefined;
   running: boolean;
   snapshot: TaskDetailSnapshot | undefined;
   onClose: () => void;
@@ -244,7 +268,14 @@ function RootGoalStepActivity({
     const read = Effect.promise(async () => {
       if (running && document.visibilityState !== "visible") return;
       try {
-        const value = await readActivity(projectId, taskId, stepId, attempt, controller.signal);
+        const value = await readActivity(
+          projectId,
+          taskId,
+          stepId,
+          expectedAttempt,
+          controller.signal,
+          historicalAttempt,
+        );
         if (controller.signal.aborted) return;
         setActivity(value);
         setActivityError(undefined);
@@ -259,14 +290,23 @@ function RootGoalStepActivity({
       signal: controller.signal,
     }).catch(() => undefined);
     return () => controller.abort();
-  }, [projectId, taskId, stepId, attempt, activityRevision, running, readActivity]);
+  }, [
+    projectId,
+    taskId,
+    stepId,
+    expectedAttempt,
+    historicalAttempt,
+    activityRevision,
+    running,
+    readActivity,
+  ]);
   const [earlierAttempt, setEarlierAttempt] = useState<number>();
   const loadEarlier = useCallback(
     (signal: AbortSignal) =>
       earlierAttempt === undefined
         ? Promise.resolve(undefined)
-        : readActivity(projectId, taskId, stepId, attempt, signal, earlierAttempt),
-    [projectId, taskId, stepId, attempt, earlierAttempt, readActivity],
+        : readActivity(projectId, taskId, stepId, expectedAttempt, signal, earlierAttempt),
+    [projectId, taskId, stepId, expectedAttempt, earlierAttempt, readActivity],
   );
   const { resource: earlier, retry: retryEarlier } = useResource(loadEarlier);
   const attemptDetails = stepAttemptEvidence(snapshot, stepId, attempt);

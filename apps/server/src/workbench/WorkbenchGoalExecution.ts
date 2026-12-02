@@ -42,11 +42,7 @@ import {
   validateOrganization,
   type OrgNode,
 } from "../../../../packages/workbench-core/src/teams/organization/Organization.ts";
-import { createWorkbenchReviewSqliteStore } from "../../../../packages/workbench-adapters/src/sqlite/workbenchReviewSqliteStore.ts";
-import {
-  createGoalReviews,
-  hasReadyGoalStep,
-} from "../../../../packages/workbench-core/src/tasks/application/GoalReviews.ts";
+import { hasReadyGoalStep } from "../../../../packages/workbench-core/src/tasks/application/GoalReviews.ts";
 import { layersOf } from "../../../../packages/workbench-core/src/tasks/domain/ExecutionLayers.ts";
 import {
   gateId,
@@ -80,12 +76,13 @@ import {
 } from "./workbenchGoalPrompts.ts";
 import { invalidEvidence, makeGoalEvidence } from "./goalEvidence.ts";
 import {
-  GoalDatabase,
+  GoalPersistence,
   GoalError,
+  layerPersistence,
+  storageFailure,
   followupKey,
   goalKey,
   goalTaskId,
-  openGoalStore,
   pendingFollowup,
   recordGoalMessage,
   sameGoalReviewRequirements,
@@ -190,15 +187,6 @@ export const GoalExecutionOutcome = Schema.Struct({
 });
 
 const isGoalError = Schema.is(GoalError);
-const storageFailure = (cause: unknown) =>
-  isGoalError(cause)
-    ? cause
-    : new GoalError({
-        status: 500,
-        code: "storage_failed",
-        message: "Goal storage failed. Retry in this conversation; saved outputs will be reused.",
-        cause,
-      });
 const invalid = (message: string) =>
   new GoalError({ status: 422, code: "not_executable", message });
 const cancelled = () =>
@@ -311,13 +299,8 @@ const evidenceCoverage = ({
 });
 
 const make = Effect.gen(function* () {
-  const { database } = yield* GoalDatabase;
+  const { store, review } = yield* GoalPersistence;
   const localReviewerId = yield* LocalWorkbenchUser.LocalWorkbenchUser;
-  const store = yield* Effect.try({ try: () => openGoalStore(database), catch: storageFailure });
-  const review = createGoalReviews(
-    createWorkbenchReviewSqliteStore(database, { busyTimeoutMs: 0, joinTransaction: true }),
-    localReviewerId,
-  );
   const workspaces = yield* GoalProject;
   const agents = yield* WorkflowAgents;
   const files = yield* WorkbenchFiles;
@@ -652,11 +635,12 @@ const make = Effect.gen(function* () {
           "The provider or model changed while the turn was starting. Restore that binding to reconnect safely.",
         );
       }
-      if (activity.materialIds === undefined || (continuityStage && !activity.startModel)) {
+      const pinModel = continuityStage !== undefined || stage === "proactive";
+      if (activity.materialIds === undefined || (pinModel && !activity.startModel)) {
         activity = {
           ...activity,
           materialIds,
-          ...(continuityStage && { startModel: model }),
+          ...(pinModel && { startModel: model }),
         };
         yield* persist(activity);
       }
@@ -1045,6 +1029,7 @@ const make = Effect.gen(function* () {
     if (!task.planSaved) {
       task = yield* change(taskId, (state) => {
         state.status = "planning";
+        state.chatRoot = { id: root.id, name: root.name };
       });
       const incoming = task.messages.filter((item) => !item.handled);
       const requirements =
@@ -1052,7 +1037,7 @@ const make = Effect.gen(function* () {
         (task.reviewRequirements?.rules.length
           ? task.reviewRequirements
           : { teamId: context.teamId, rules: [] });
-      const clarifyPlan = (feedback: string) =>
+      const clarifyPlan = (feedback: string, actorId: string) =>
         change(taskId, (state) => {
           state.reviewRequirements = requirements;
           state.teamId = context.teamId;
@@ -1063,7 +1048,7 @@ const make = Effect.gen(function* () {
             id: `plan/${state.round}`,
             role: "assistant",
             text: feedback,
-            actorId: root.id,
+            actorId,
           });
           for (const item of state.messages)
             if (incoming.some((entry) => entry.requestId === item.requestId)) {
@@ -1077,7 +1062,7 @@ const make = Effect.gen(function* () {
         localReviewerId,
       );
       if (requirementIssue) {
-        yield* clarifyPlan(requirementIssue);
+        yield* clarifyPlan(requirementIssue, "workbench");
         return;
       }
       if (validateOrganization(context.organization).length > 0)
@@ -1132,18 +1117,15 @@ const make = Effect.gen(function* () {
       });
       const { agentIds, text } = planningContext;
       const planKey = `plan/${task.round}`;
+      const fallbackPlan = {
+        message:
+          "The planning agent did not return a valid plan. Reply with what should be reviewed and which role should produce it, or update the required reviews.",
+        needsInput: true,
+        steps: [],
+      } satisfies WorkbenchGoalPlan;
       const plan = yield* call(planKey, "plan", root, text, WorkbenchGoalPlan, true, incoming, {
         planningContext,
-        ...(requirements.rules.length
-          ? {
-              outputOnDecodeFailure: {
-                message:
-                  "The planning agent did not return a valid plan. Reply with what should be reviewed and which role should produce it, or update the required reviews.",
-                needsInput: true,
-                steps: [],
-              } satisfies WorkbenchGoalPlan,
-            }
-          : {}),
+        ...(requirements.rules.length ? { outputOnDecodeFailure: fallbackPlan } : {}),
       }).pipe(Effect.catchIf(isMaterialAccessFailure, () => Effect.undefined));
       if (plan === undefined) {
         yield* change(taskId, (state) => {
@@ -1176,7 +1158,10 @@ const make = Effect.gen(function* () {
           "The planner returned no executable work. Reply here to retry planning.",
         );
       if (plan.needsInput) {
-        yield* clarifyPlan(plan.message);
+        yield* clarifyPlan(
+          plan.message,
+          plan.message === fallbackPlan.message ? "workbench" : root.id,
+        );
         return;
       }
       const planIssue = goalPlanIssue(plan.steps, agentIds);
@@ -1191,7 +1176,7 @@ const make = Effect.gen(function* () {
       );
       if (typeof policy === "string") {
         yield* recordInvalidPlan;
-        yield* clarifyPlan(policy);
+        yield* clarifyPlan(policy, "workbench");
         return;
       }
       task = yield* change(taskId, (state) => {
@@ -1219,7 +1204,7 @@ const make = Effect.gen(function* () {
           id: `plan/${state.round}`,
           role: "assistant",
           text: summary,
-          actorId: root.id,
+          actorId: "workbench",
         });
         state.planSaved = true;
         state.status = "running";
@@ -1474,6 +1459,66 @@ const make = Effect.gen(function* () {
     const currentSteps = task.steps.filter(
       (item) => reviewed?.stepRuns[item.id]?.attempt === item.attempt,
     );
+    const publish = Effect.fnUntraced(function* (
+      kind: "blocked" | "review",
+      step: { id: string; attempt: number },
+      text: string,
+      details: unknown,
+    ) {
+      const notice = { kind, step, text };
+      if (yield* io(() => store.hasGoalNotice(task, notice))) return;
+      const context = budgetContext(readText, [
+        {
+          source: "instructions",
+          text:
+            kind === "review"
+              ? "Tell the user that this exact output was submitted for formal review. Briefly explain what the review covers. Do not claim approval or delivery."
+              : "Tell the user that this exact attempt is blocked and what they can do next. Do not claim success.",
+        },
+        { source: "root_instructions", text: root.prompt },
+        { source: "goal", text: task.goal },
+        { source: "event", text: jsonText({ ...notice, taskId, details }) },
+      ]);
+      const reply = yield* call(
+        `proactive/${kind}/${goalKey([step.id, step.attempt])}`,
+        "proactive",
+        root,
+        context.text,
+        readText,
+        true,
+        [],
+        { context },
+      ).pipe(Effect.catch(() => Effect.undefined));
+      if ((yield* run.store.run(run.runId))?.status === "cancelled") return;
+      yield* change(taskId, (state) => {
+        store.recordGoalNotice(
+          state,
+          reply === undefined ? notice : { ...notice, text: reply, actor: root },
+        );
+      });
+    });
+    for (const item of currentSteps) {
+      if (item.status === "failed" && item.message)
+        yield* publish(
+          "blocked",
+          { id: item.id, attempt: item.attempt },
+          item.message,
+          item.expectedOutput,
+        );
+    }
+    for (const record of reviewed?.reviews ?? []) {
+      const gate = reviewed?.task.steps.find((step) => step.stepId === record.stepId);
+      if (gate)
+        yield* publish("review", { id: record.stepId, attempt: record.attempt }, gate.executor, {
+          outputs: task.steps
+            .filter((item) => gate.dependsOn.includes(item.id))
+            .map((item) => ({
+              stepId: item.id,
+              attempt: record.outputAttempts?.[item.id],
+              expectedOutput: item.expectedOutput,
+            })),
+        });
+    }
     const waiting = currentSteps.filter((item) => item.status === "waiting_input");
     if (waiting.length > 0) {
       const key = `clarification/${goalKey(waiting.map((item) => [item.id, item.attempt, item.clarifications, item.message]))}`;
@@ -2188,4 +2233,4 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(GoalExecution, make);
+export const layer = Layer.effect(GoalExecution, make).pipe(Layer.provide(layerPersistence));

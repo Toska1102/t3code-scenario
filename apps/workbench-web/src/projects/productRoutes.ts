@@ -2,7 +2,8 @@ export type ProjectScope = { teamId: string | null; unassigned?: true };
 
 export type TaskDestination =
   | { section: "results" }
-  | { section: "review"; stepId?: string; attempt?: number };
+  | { section: "review"; stepId?: string; attempt?: number }
+  | { section: "step"; stepId: string; attempt: number };
 
 export type ProductRoute =
   | { page: "home" }
@@ -48,7 +49,7 @@ export function routeHref(route: ProductRoute): string {
       const params = new URLSearchParams();
       const destination = route.destination;
       if (destination) params.set("section", destination.section);
-      if (destination?.section === "review") {
+      if (destination?.section === "review" || destination?.section === "step") {
         if (destination.stepId) params.set("step", destination.stepId);
         if (destination.attempt !== undefined) params.set("attempt", String(destination.attempt));
       }
@@ -97,15 +98,17 @@ export function parseProductRoute(hash: string): ProductRoute {
         const stepId = params.get("step");
         const attempt = Number(params.get("attempt"));
         const destination: TaskDestination | undefined =
-          section === "results"
-            ? { section }
-            : section === "review"
-              ? {
-                  section,
-                  ...(stepId ? { stepId } : {}),
-                  ...(Number.isSafeInteger(attempt) && attempt > 0 ? { attempt } : {}),
-                }
-              : undefined;
+          section === "step" && stepId && Number.isSafeInteger(attempt) && attempt > 0
+            ? { section, stepId, attempt }
+            : section === "results"
+              ? { section }
+              : section === "review"
+                ? {
+                    section,
+                    ...(stepId ? { stepId } : {}),
+                    ...(Number.isSafeInteger(attempt) && attempt > 0 ? { attempt } : {}),
+                  }
+                : undefined;
         return {
           page: action === "tasks" ? "task" : "goal-task",
           projectId,

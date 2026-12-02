@@ -17,9 +17,11 @@ afterEach(() => {
 it("submits a project goal once and opens its scoped root conversation and saved result", async () => {
   window.history.replaceState({}, "", "/");
   const writes: { path: string; body: unknown }[] = [];
+  const activityReads: string[] = [];
   let finished = false;
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const path = String(input);
+    if (path.includes("/steps/research/activity?")) activityReads.push(path);
     if (init?.method === "POST") {
       writes.push({ path, body: JSON.parse(String(init.body)) });
       if (path.endsWith("/messages")) {
@@ -45,6 +47,92 @@ it("submits a project goal once and opens its scoped root conversation and saved
           },
         ],
       });
+    if (path === "/api/workbench/tasks/older-task/review")
+      return Response.json({
+        currentUserId: "reviewer",
+        task: {
+          task: { taskId: "older-task", steps: [] },
+          stepRuns: {},
+          reviews: [1, 2].map((attempt) => ({
+            taskId: "older-task",
+            stepId: "review/research",
+            attempt,
+            assignedReviewerId: "reviewer",
+            decidedByActorId: "reviewer",
+            status: "approved",
+          })),
+        },
+      });
+    if (path === "/api/workbench/projects/project-a/chat?after=5")
+      return Response.json({ version: 1, messages: [] });
+    if (path === "/api/workbench/projects/project-a/chat")
+      return Response.json({
+        version: 1,
+        after: 5,
+        messages: [
+          {
+            id: "review-message",
+            projectId: project.id,
+            taskId: "older-task",
+            actorId: "root",
+            actorName: "项目负责人",
+            createdAt: "2025-12-01T12:00:00.000Z",
+            kind: "review",
+            text: "请评审 **研究结果**。",
+            step: { id: "review/research", attempt: 2 },
+          },
+          {
+            id: "blocker-message",
+            projectId: project.id,
+            taskId: "older-task",
+            actorId: "root",
+            createdAt: "2025-12-01T12:00:00.000Z",
+            kind: "blocked",
+            text: "请补充材料。",
+            step: { id: "research", attempt: 1 },
+          },
+        ],
+      });
+    if (
+      path.endsWith(
+        "/goals/older-task/steps/research/messages?expectedAttempt=2&historicalAttempt=1",
+      )
+    )
+      return Response.json({
+        messages: [
+          { id: "old-result", role: "assistant", text: "第一次尝试的运行记录", status: "sent" },
+        ],
+        nextCursor: null,
+      });
+    if (
+      path.endsWith(
+        "/goals/older-task/steps/research/activity?expectedAttempt=2&historicalAttempt=1",
+      )
+    )
+      return Response.json({
+        stepId: "research",
+        attempt: 1,
+        agentTrail: { available: false },
+        activities: [],
+        currentAction: "第一次尝试的活动",
+      });
+    if (path.endsWith("/goals/older-task"))
+      return Response.json({
+        taskId: "older-task",
+        goal: "旧任务",
+        status: "completed",
+        message: "旧会话记录",
+        result: null,
+        steps: [
+          {
+            id: "research",
+            title: "招聘调研",
+            status: "succeeded",
+            attempt: 2,
+            output: "仅第二次尝试的产出",
+          },
+        ],
+      });
     if (path === "/api/workbench/projects/project-a/activity")
       return Response.json({ tasks: [], workflows: [] });
     if (path === "/api/workbench/projects/project-a") return Response.json(project);
@@ -59,16 +147,23 @@ it("submits a project goal once and opens its scoped root conversation and saved
   await using screen = await render(<ProductApp />);
   await userEvent.click(screen.getByRole("link", { name: "查看项目 →" }));
   await userEvent.click(screen.getByRole("link", { name: "研究项目", exact: true }));
-  await expect
-    .element(screen.getByRole("heading", { name: "项目助手", exact: true }))
-    .toBeVisible();
+  const chat = screen.getByRole("region", { name: "项目群聊", exact: true });
+  await expect.element(chat.getByText("研究结果", { exact: true })).toBeVisible();
   const list = screen.getByRole("region", { name: "项目任务", exact: true });
   await expect.element(list.getByText("暂无项目任务。", { exact: true })).toBeVisible();
   await expect.element(list.getByRole("link", { name: "描述要做的事" })).not.toBeInTheDocument();
   await userEvent.fill(screen.getByRole("textbox", { name: "目标", exact: true }), "研究招聘方案");
   await userEvent.fill(screen.getByRole("textbox", { name: "补充材料（可选）" }), "预算为十万元");
   await userEvent.click(screen.getByRole("button", { name: "提交目标" }));
-  await expect.element(screen.getByRole("heading", { name: "任务会话" })).toBeVisible();
+  await expect.element(chat.getByRole("heading", { name: "项目群聊" })).toBeVisible();
+  await expect.element(chat.getByText("研究结果", { exact: true })).toBeVisible();
+  expect(chat.getByText("研究结果", { exact: true }).element().tagName).toBe("STRONG");
+  await expect
+    .element(chat.getByRole("link", { name: "查看评审" }))
+    .toHaveAttribute(
+      "href",
+      "#/projects/project-a/goals/older-task?section=review&step=review%2Fresearch&attempt=2",
+    );
   expect(window.location.hash).toBe("#/projects/project-a/goals/root-task");
   await expect.element(screen.getByText("请补充招聘地区。", { exact: true })).toBeVisible();
   await expect.element(screen.getByRole("region", { name: "子任务进度（只读）" })).toBeVisible();
@@ -97,11 +192,32 @@ it("submits a project goal once and opens its scoped root conversation and saved
     },
   ]);
   await expect.element(screen.getByText("描述要做的事", { exact: false })).not.toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button", { name: "新建任务", exact: true }));
+  await userEvent.click(chat.getByRole("link", { name: "查看评审" }));
+  await expect
+    .element(screen.getByRole("region", { name: "评审 review/research · 尝试 2", exact: true }))
+    .toHaveFocus();
+  await userEvent.click(chat.getByRole("link", { name: "查看步骤尝试" }));
+  const attempt = screen.getByRole("region", { name: "节点运行详情" });
+  await expect.element(attempt).toHaveFocus();
+  await expect
+    .element(attempt.getByRole("heading", { name: "招聘调研 · 第 1 次尝试", exact: true }))
+    .toBeVisible();
+  await expect.element(attempt.getByText("第一次尝试的运行记录", { exact: true })).toBeVisible();
+  await expect.element(attempt.getByText("仅第二次尝试的产出")).not.toBeInTheDocument();
+  expect(activityReads).toEqual([]);
+  await userEvent.click(attempt.getByText("步骤活动", { exact: true }));
+  await expect.element(attempt.getByText("第一次尝试的活动", { exact: true })).toBeVisible();
+  expect(activityReads).toEqual([
+    expect.stringMatching(/\/steps\/research\/activity\?expectedAttempt=2&historicalAttempt=1$/),
+  ]);
+  await expect.element(chat.getByText("研究结果", { exact: true })).toBeVisible();
+  await expect.element(chat.getByText("旧任务", { exact: false })).toBeVisible();
+  await userEvent.click(chat.getByText("任务会话记录", { exact: true }));
+  await expect.element(chat.getByText("旧会话记录", { exact: true })).toBeVisible();
+  await userEvent.click(chat.getByRole("button", { name: "新建任务", exact: true }));
   expect(window.location.hash).toBe("#/projects/project-a?section=assistant");
-  const assistant = screen.getByRole("region", { name: "项目助手", exact: true });
-  await expect.element(assistant).toHaveFocus();
-  await expect.element(assistant.getByRole("textbox", { name: "目标", exact: true })).toBeVisible();
+  await expect.element(chat).toHaveFocus();
+  await expect.element(chat.getByRole("textbox", { name: "目标", exact: true })).toBeVisible();
 });
 
 it("recovers a task read and retries a failed root message without changing its request or exposing leaf chat", async () => {
@@ -136,7 +252,7 @@ it("recovers a task read and retries a failed root message without changing its 
   await expect.element(screen.getByText("任务读取中断", { exact: true })).toBeVisible();
   expect(screen.container.querySelector("textarea")).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "重新读取任务" }));
-  await expect.element(screen.getByRole("heading", { name: "任务会话" })).toBeVisible();
+  await expect.element(screen.getByRole("heading", { name: "项目群聊" })).toBeVisible();
   await userEvent.fill(
     screen.getByRole("textbox", { name: "发给根节点" }),
     "补充数据，请复用已完成分支恢复任务",
@@ -267,7 +383,8 @@ it("reviews the current root goal with authenticated identity, exact requests, r
     expect(decisions.every((entry) => !("actorId" in entry))).toBe(true);
   }
   await using screen = await render(<ProductApp />);
-  const rootConversation = screen.getByRole("region", { name: "任务会话" });
+  const rootConversation = screen.getByRole("region", { name: "项目群聊" });
+  await userEvent.click(rootConversation.getByText("任务会话记录", { exact: true }));
   await expect
     .element(rootConversation.getByText("请补充招聘地区。", { exact: true }))
     .toBeVisible();

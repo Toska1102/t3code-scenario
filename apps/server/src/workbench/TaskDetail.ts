@@ -26,7 +26,6 @@ import { attemptEvidence as buildAttemptEvidence } from "./attemptEvidence.ts";
 import { ManualRootConversation } from "./ManualRootConversation.ts";
 import { WorkbenchDispatchStore } from "./WorkbenchDispatchStore.ts";
 import { WorkbenchRuntimeReviews } from "./WorkbenchRuntimeReviews.ts";
-import { sqliteEffect } from "./workbenchSqlite.ts";
 
 export class TaskDetailError extends Schema.TaggedError<TaskDetailError>()("TaskDetailError", {
   status: Schema.Number,
@@ -226,7 +225,7 @@ const make = Effect.gen(function* () {
       })),
     ];
     const reviewState = Option.isSome(runtimeReviews)
-      ? yield* sqliteEffect(() => runtimeReviews.value.service.getTask(taskId))
+      ? yield* runtimeReviews.value.read(taskId, record.projectId)
       : undefined;
     const currentSteps = new Map(
       nodes.map((node) => {

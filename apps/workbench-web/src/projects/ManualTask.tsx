@@ -17,6 +17,7 @@ import { projectTaskRoute, useProjectTasks } from "./useProjectTasks";
 import { TaskDestinationSection } from "./TaskDestinationSection";
 import { RootGoalTask } from "./RootGoalTask";
 import { StepDetails } from "./RootGoalStepDetails";
+import { ProjectChat } from "./ProjectChat";
 import { ManualRootConversation } from "./ManualRootConversation";
 import { RootGoalReview } from "./RootGoalReview";
 import { routeHref } from "./productRoutes";
@@ -103,6 +104,7 @@ export function ManualTask({
         }}
         tasks={tasks}
         selectedTaskId={taskId}
+        stepDestination={destination?.section === "step" ? destination : undefined}
         ports={client.ports}
         readOnly
         renderManualStepDetails={({ step, snapshot, close, select, retryActivity }) => (
@@ -131,7 +133,14 @@ export function ManualTask({
         onOpenAgentConnections={openAgents}
         onOpenProjectSettings={() => navigate({ page: "settings", projectId: project.id })}
         {...(version.teamId ? { onOpenOrganization: () => openOrganization(version.teamId) } : {})}
-        onNewTask={() => navigate({ page: "project", projectId: project.id, section: "assistant" })}
+        projectChat={
+          <ProjectChat
+            taskTitle={snapshot.title}
+            onNewTask={() =>
+              navigate({ page: "project", projectId: project.id, section: "assistant" })
+            }
+          />
+        }
         reviewSlot={
           <RootGoalReview
             projectId={project.id}
@@ -216,7 +225,7 @@ function ManualStepDetails({
         </>
       }
       output={details?.output}
-      failed={step.status === "failed"}
+      failed={step.status === "failed" || details?.failureSummary !== undefined}
       message={details?.failureSummary}
       onClose={close}
       activity={

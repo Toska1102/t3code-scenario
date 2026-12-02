@@ -324,6 +324,12 @@ it("opens a historical manual step using its recorded attempt and keeps activity
     if (path === `${taskPath}/events`) return new Response(new ReadableStream());
     if (path === `${taskPath}/messages?kind=observer`)
       return Response.json({ messages: [], nextCursor: null });
+    if (path === `${taskPath}/messages?kind=step-thread&stepId=draft&attempt=1`)
+      return Response.json({
+        messages: [],
+        nextCursor: null,
+        stepDetails: { failureSummary: "初稿失败原因" },
+      });
     if (path === `${taskPath}/messages?kind=step-thread&stepId=draft&attempt=2`)
       return Response.json({
         messages: [
@@ -374,5 +380,12 @@ it("opens a historical manual step using its recorded attempt and keeps activity
   await expect.element(publish.getByText("发布尝试活动", { exact: true })).toBeVisible();
   await expect.element(publish.getByText("修订稿活动", { exact: true })).not.toBeInTheDocument();
   await expect.element(screen.getByRole("link", { name: "查看结果" })).toBeVisible();
+  window.location.hash =
+    "#/projects/project-a/tasks/manual-history?section=step&step=draft&attempt=1";
+  await expect.element(screen.getByRole("region", { name: "节点运行详情" })).toHaveFocus();
+  const firstDraft = screen.getByRole("region", { name: "初稿 · 第 1 次尝试" });
+  await expect.element(firstDraft.getByText("失败摘要", { exact: true })).toBeVisible();
+  await expect.element(firstDraft.getByText("初稿失败原因", { exact: true })).toBeVisible();
+  await expect.element(firstDraft.getByText("修订稿产出", { exact: true })).not.toBeInTheDocument();
   window.history.replaceState({}, "", "/");
 });

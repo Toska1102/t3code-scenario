@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import { readProjectChat } from "./projectChatStore.ts";
 
 const Goal = Schema.Struct({
   id: Schema.String,
@@ -102,6 +103,17 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     return ProjectActivityRepository.ProjectActivityRepository.of({
+      readChat: Effect.fn("SqliteProjectActivity.readChat")(
+        (projectId, cursor) => readProjectChat(sql, projectId, cursor),
+        readOnly,
+        Effect.mapError(
+          (cause) =>
+            new ProjectActivityRepository.ProjectActivityRepositoryError({
+              operation: "readChat",
+              cause,
+            }),
+        ),
+      ),
       read: Effect.fn("SqliteProjectActivity.read")(
         function* (projectId) {
           return yield* sql

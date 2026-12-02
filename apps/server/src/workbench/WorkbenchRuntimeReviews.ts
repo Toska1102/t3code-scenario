@@ -4,6 +4,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { createProjectChat } from "../../../../packages/workbench-core/src/projects/application/ProjectChat.ts";
+import { openProjectChatStore } from "../../../../packages/workbench-adapters/src/sqlite/projectChatStore.ts";
 import { createWorkbenchReviewSqliteStore } from "../../../../packages/workbench-adapters/src/sqlite/workbenchReviewSqliteStore.ts";
 import {
   createWorkbenchReviewService,
@@ -62,8 +64,16 @@ const reviewValue = (record: WorkbenchReviewRecord) => ({
 export const make = (
   service: WorkbenchReviewService,
   tasks: Effect.Effect<ReadonlyArray<WorkbenchTask>>,
+  chat?: {
+    readonly task: WorkbenchDispatchStore["Service"]["get"];
+    readonly transaction: <A>(projectId: string, action: () => A, taskId: string) => A;
+  },
 ) => ({
   service,
+  read: Effect.fn("WorkbenchRuntimeReviews.read")(function* (taskId: string, projectId: string) {
+    const read = () => service.getTask(taskId);
+    return yield* sqliteEffect(() => (chat ? chat.transaction(projectId, read, taskId) : read()));
+  }),
   ensure: Effect.fn("WorkbenchRuntimeReviews.ensure")(function* (
     taskId: string,
     snapshot: ExecutionSnapshot,
@@ -96,11 +106,17 @@ export const make = (
     stepId: string,
     attempt: number,
   ) {
-    yield* sqliteEffect(() => {
+    const task = chat ? yield* chat.task(taskId).pipe(Effect.option) : Option.none();
+    const complete = () => {
       const state = service.getTask(taskId);
       if (!state || (state.stepRuns[stepId]?.attempt ?? 0) > attempt) return;
       service.completeStep({ taskId, stepId, attempt });
-    });
+    };
+    yield* sqliteEffect(() =>
+      chat && Option.isSome(task)
+        ? chat.transaction(task.value.projectId, complete, taskId)
+        : complete(),
+    );
   }),
   decision: Effect.fn("WorkbenchRuntimeReviews.decision")(function* (
     taskId: string,
@@ -200,12 +216,29 @@ export const layer = Layer.effect(
       Effect.sync(() => new NodeSqlite.DatabaseSync(dbPath)),
       (connection) => Effect.sync(() => connection.close()),
     );
-    return make(
-      createWorkbenchReviewService({
-        store: createWorkbenchReviewSqliteStore(database, { busyTimeoutMs: 0 }),
-        localReviewerId,
-      }),
-      tasks.unsettled,
-    );
+    const store = createWorkbenchReviewSqliteStore(database, {
+      busyTimeoutMs: 0,
+      joinTransaction: true,
+    });
+    const chat = createProjectChat(openProjectChatStore(database));
+    return make(createWorkbenchReviewService({ store, localReviewerId }), tasks.unsettled, {
+      task: tasks.get,
+      transaction(projectId, action, taskId) {
+        database.exec("BEGIN IMMEDIATE");
+        try {
+          const result = action();
+          const state = store.getTask(taskId);
+          for (const record of state?.reviews ?? []) {
+            const gate = state?.task.steps.find((step) => step.stepId === record.stepId);
+            if (gate) chat.recordManualReview(projectId, record, gate.executor);
+          }
+          database.exec("COMMIT");
+          return result;
+        } catch (error) {
+          database.exec("ROLLBACK");
+          throw error;
+        }
+      },
+    });
   }),
 );

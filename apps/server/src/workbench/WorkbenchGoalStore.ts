@@ -16,12 +16,17 @@ import {
   WorkbenchGoalReviewRequirements,
 } from "@t3tools/contracts";
 import { OrganizationDraft } from "@t3tools/contracts/workbenchOrganization";
+import { openProjectChatStore } from "../../../../packages/workbench-adapters/src/sqlite/projectChatStore.ts";
+import { createWorkbenchReviewSqliteStore } from "../../../../packages/workbench-adapters/src/sqlite/workbenchReviewSqliteStore.ts";
+import { createGoalReviews } from "../../../../packages/workbench-core/src/tasks/application/GoalReviews.ts";
+import { createProjectChat } from "../../../../packages/workbench-core/src/projects/application/ProjectChat.ts";
 import { layerSchema } from "../../../../packages/workbench-adapters/src/sqlite/schema.ts";
 import {
   isWorkbenchHidden,
   tombstoneTable,
 } from "../../../../packages/workbench-adapters/src/sqlite/tombstones.ts";
 import { ServerConfig } from "../config.ts";
+import * as LocalWorkbenchUser from "./LocalWorkbenchUser.ts";
 import type { AgentModel, AgentTurn } from "../workflows/WorkflowAgents.ts";
 import type { WorkbenchReviewRecord } from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore.ts";
 import type { WorkbenchContextReceipt } from "../../../../packages/workbench-core/src/tasks/application/ContextBudget.ts";
@@ -32,6 +37,17 @@ export class GoalError extends Schema.TaggedError<GoalError>()("GoalError", {
   message: Schema.String,
   cause: Schema.optional(Schema.Defect()),
 }) {}
+
+const isGoalError = Schema.is(GoalError);
+export const storageFailure = (cause: unknown) =>
+  isGoalError(cause)
+    ? cause
+    : new GoalError({
+        status: 500,
+        code: "storage_failed",
+        message: "Goal storage failed. Retry in this conversation; saved outputs will be reused.",
+        cause,
+      });
 
 export class GoalDatabase extends Context.Service<
   GoalDatabase,
@@ -70,6 +86,7 @@ export interface GoalState extends Omit<Mutable<WorkbenchGoalSnapshot>, "steps">
   round: number;
   revision: number;
   rootThread?: string;
+  chatRoot?: { readonly id: string; readonly name: string };
   executionContext?: GoalContext;
   rework?: Record<string, { review: WorkbenchReviewRecord; output?: string }>;
   planSaved: boolean;
@@ -157,6 +174,8 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
     CREATE TABLE IF NOT EXISTS workbench_goal_versions (
       version_id TEXT PRIMARY KEY, snapshot TEXT NOT NULL
     );`);
+
+  const chat = createProjectChat(openProjectChatStore(database));
 
   function transaction<Value>(action: () => Value) {
     database.exec("BEGIN IMMEDIATE");
@@ -250,6 +269,8 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
   }
   return {
     get,
+    hasGoalNotice: chat.hasGoalNotice,
+    recordGoalNotice: chat.recordGoalNotice,
     context,
     pinPlan(state: GoalState, context: GoalContext) {
       const snapshot = planSnapshot(state, context);
@@ -386,13 +407,16 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
         database
           .prepare("INSERT INTO workbench_goals VALUES (?, ?, ?, ?, ?)")
           .run(state.taskId, projectId, input.requestId, input.goal, JSON.stringify(state));
+        chat.recordGoalChange(undefined, state);
         return state;
       });
     },
     mutate(taskId: string, change: (state: GoalState) => void) {
       return transaction(() => {
         const state = get(taskId);
+        const previous = { ...state };
         change(state);
+        chat.recordGoalChange(previous, state);
         return write(state);
       });
     },
@@ -510,6 +534,7 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
         const state = get(taskId);
         if (state.status === "cancelled" || state.result || !state.pendingResult) return state;
         validate(state);
+        const previous = { ...state };
         const { text, actorId } = state.pendingResult;
         const proposed = { id: `goal-result-${taskId}`, text };
         database
@@ -527,8 +552,37 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
         state.message = result.text;
         state.status = "completed";
         recordGoalMessage(state, { id: result.id, role: "assistant", text: result.text, actorId });
+        chat.recordGoalChange(previous, state);
         return write(state);
       });
     },
   };
 }
+
+export class GoalPersistence extends Context.Service<
+  GoalPersistence,
+  {
+    readonly store: ReturnType<typeof openGoalStore>;
+    readonly review: ReturnType<typeof createGoalReviews>;
+  }
+>()("t3/workbench/WorkbenchGoalStore/GoalPersistence") {}
+
+export const layerPersistence = Layer.effect(
+  GoalPersistence,
+  Effect.gen(function* () {
+    const { database } = yield* GoalDatabase;
+    const localReviewerId = yield* LocalWorkbenchUser.LocalWorkbenchUser;
+    return yield* Effect.try({
+      try: () => {
+        const store = openGoalStore(database);
+        const reviewStore = createWorkbenchReviewSqliteStore(database, {
+          busyTimeoutMs: 0,
+          joinTransaction: true,
+        });
+        const review = createGoalReviews(reviewStore, localReviewerId);
+        return { store, review };
+      },
+      catch: storageFailure,
+    });
+  }),
+);

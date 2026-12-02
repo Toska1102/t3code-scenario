@@ -11,12 +11,15 @@ import {
   ProviderInstanceId,
   ThreadId,
   WorkbenchGoalSnapshot,
+  WorkbenchProjectChat,
   type TaskDetailHistoryPage,
 } from "@t3tools/contracts";
 import { vi } from "vite-plus/test";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Etag from "effect/http/Etag";
@@ -38,6 +41,7 @@ import * as DateTime from "effect/DateTime";
 import * as Stream from "effect/Stream";
 import type { WorkbenchTaskReviewState } from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore.ts";
 import { WorkflowAgentError, WorkflowAgents } from "../workflows/WorkflowAgents.ts";
+import * as WorkbenchBootstrap from "./bootstrap.ts";
 import { layerSchema } from "../../../../packages/workbench-adapters/src/sqlite/schema.ts";
 import { GoalProject, goalNativeProjectId } from "./goalProjectLocation.ts";
 import * as GoalStepDetails from "./GoalStepDetails.ts";
@@ -141,6 +145,11 @@ const withServer = <Value>(
   options: {
     question?: boolean;
     failFollowup?: boolean;
+    failLeaf?: boolean;
+    agentRequests?: Map<string, string>;
+    beforeProactiveResult?: Effect.Effect<void>;
+    dbPath?: string;
+    reopen?: boolean;
     review?: boolean;
     existingProjectId?: string;
     historyPages?: boolean;
@@ -153,7 +162,7 @@ const withServer = <Value>(
   let goals: Goals.WorkbenchGoals["Service"];
   let persisted: ReturnType<typeof GoalStore.openGoalStore>;
   let reviewerToken: string;
-  const requests = new Map<string, string>();
+  const requests = options.agentRequests ?? new Map<string, string>();
   let beforeActivityRead: (() => void) | undefined;
   const agents = Layer.succeed(
     WorkflowAgents,
@@ -161,56 +170,69 @@ const withServer = <Value>(
       start: (input) =>
         Effect.sync(() => {
           calls.push(input.origin.step);
-          requests.set(input.key, input.origin.step);
+          requests.set(
+            input.key,
+            input.origin.step === "proactive" && input.prompt.includes("is blocked")
+              ? "proactive-blocker"
+              : input.origin.step,
+          );
           return { threadId: input.thread ?? `thread-${input.origin.step}`, turnId: input.key };
         }),
       result: (turn) =>
-        options.failFollowup && requests.get(turn.turnId) === "message"
-          ? Effect.fail(new WorkflowAgentError({ reason: "Follow-up provider unavailable" }))
-          : Effect.succeed({
-              ending: "completed" as const,
-              detail: "",
-              reply: "",
-              output:
-                requests.get(turn.turnId) === "plan"
-                  ? options.question && calls.filter((stage) => stage === "plan").length === 1
-                    ? { message: "Which region?", needsInput: true, steps: [] }
-                    : {
-                        message: "Delegate",
-                        needsInput: false,
-                        steps: [
-                          {
-                            id: "leaf",
-                            nodeId: options.review ? explicitReview.ownerNodeId : "leaf",
-                            input: "Research",
-                            dependsOn: [],
-                            expectedOutput: "Evidence",
-                            taskType: "research",
-                            ...(options.review &&
-                              calls.filter((stage) => stage === "plan").length > 1 && {
-                                reviewRules: [explicitReview],
-                              }),
-                          },
-                          ...(options.review
-                            ? [
-                                {
-                                  id: "independent",
-                                  nodeId: "independent",
-                                  input: "Separate research",
-                                  dependsOn: [],
-                                  expectedOutput: "Independent evidence",
-                                  taskType: "other",
-                                },
-                              ]
-                            : []),
-                        ],
-                      }
-                  : requests.get(turn.turnId) === "leaf"
-                    ? { needsInput: false, text: "Internal leaf evidence" }
-                    : requests.get(turn.turnId) === "independent"
-                      ? { needsInput: false, text: "Independent evidence" }
-                      : "Formal team report",
-            }),
+        requests.get(turn.turnId) === "proactive-blocker" && options.beforeProactiveResult
+          ? options.beforeProactiveResult.pipe(Effect.andThen(Effect.never))
+          : options.failFollowup && requests.get(turn.turnId) === "message"
+            ? Effect.fail(new WorkflowAgentError({ reason: "Follow-up provider unavailable" }))
+            : options.failLeaf && requests.get(turn.turnId) === "leaf"
+              ? Effect.fail(new WorkflowAgentError({ reason: "Leaf provider unavailable" }))
+              : Effect.succeed({
+                  ending: "completed" as const,
+                  detail: "",
+                  reply: "",
+                  output:
+                    requests.get(turn.turnId) === "plan"
+                      ? options.question && calls.filter((stage) => stage === "plan").length === 1
+                        ? { message: "Which region?", needsInput: true, steps: [] }
+                        : {
+                            message: "Delegate",
+                            needsInput: false,
+                            steps: [
+                              {
+                                id: "leaf",
+                                nodeId: options.review ? explicitReview.ownerNodeId : "leaf",
+                                input: "Research",
+                                dependsOn: [],
+                                expectedOutput: "Evidence",
+                                taskType: "research",
+                                ...(options.review &&
+                                  calls.filter((stage) => stage === "plan").length > 1 && {
+                                    reviewRules: [explicitReview],
+                                  }),
+                              },
+                              ...(options.review
+                                ? [
+                                    {
+                                      id: "independent",
+                                      nodeId: "independent",
+                                      input: "Separate research",
+                                      dependsOn: [],
+                                      expectedOutput: "Independent evidence",
+                                      taskType: "other",
+                                    },
+                                  ]
+                                : []),
+                            ],
+                          }
+                      : requests.get(turn.turnId) === "leaf"
+                        ? { needsInput: false, text: "Internal leaf evidence" }
+                        : requests.get(turn.turnId) === "independent"
+                          ? { needsInput: false, text: "Independent evidence" }
+                          : requests.get(turn.turnId) === "proactive"
+                            ? "Please review the current output."
+                            : requests.get(turn.turnId) === "proactive-blocker"
+                              ? "The research branch is blocked. Reconnect its provider to retry."
+                              : "Formal team report",
+                }),
       interrupt: () => Effect.succeed("ended" as const),
     }),
   );
@@ -379,6 +401,7 @@ const withServer = <Value>(
         ),
       ),
     ),
+    WorkbenchBootstrap.layer,
     FileRoutes.layer.pipe(Layer.provide(WorkbenchFiles.layerService)),
     Layer.mergeAll(
       Layer.unwrap(
@@ -428,9 +451,23 @@ const withServer = <Value>(
     ),
     Layer.provideMerge(auth),
     Layer.provideMerge(ServerSecretStore.layer),
-    Layer.provide(fixtures(options.review ?? false).pipe(Layer.provide(layerSchema))),
+    Layer.provide(
+      options.reopen
+        ? Layer.empty
+        : fixtures(options.review ?? false).pipe(Layer.provide(layerSchema)),
+    ),
     Layer.provideMerge(SqlitePersistence.layerConfig),
-    Layer.provide(config),
+    Layer.provide(
+      options.dbPath
+        ? Layer.effect(
+            ServerConfig.ServerConfig,
+            Effect.map(ServerConfig.ServerConfig, (current) => ({
+              ...current,
+              dbPath: options.dbPath!,
+            })),
+          ).pipe(Layer.provide(config))
+        : config,
+    ),
     Layer.provide(HttpPlatform.layer.pipe(Layer.provideMerge(Etag.layerWeak))),
     HttpRouter.provideRequest(NodeCrypto.layer),
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -495,6 +532,13 @@ async function advanceLeafAttempt(
 }
 
 const path = "/api/workbench/projects/project-1/goals";
+const chatPath = "/api/workbench/projects/project-1/chat";
+const decodeChat = Schema.decodeUnknownSync(WorkbenchProjectChat);
+async function readProjectChat(handler: (request: Request) => Promise<Response>, cookie: string) {
+  const response = await send(handler, "GET", chatPath, cookie);
+  expect(response.status).toBe(200);
+  return decodeChat(await response.json()).messages;
+}
 
 it.effect("reads a persisted goal's leaf history through authenticated project scope", () =>
   withServer(async (handler, calls) => {
@@ -596,6 +640,17 @@ it.effect(
         lastActivityAt: DateTime.formatIso(startedAt),
         currentAction: "已完成",
         activities: [{ stepId: "leaf", actor: "T3", attempt: 2 }],
+      });
+      const earlierHistory = await send(
+        handler,
+        "GET",
+        `${stepPath}/messages?expectedAttempt=2&historicalAttempt=1`,
+        admin,
+      );
+      expect(earlierHistory.status).toBe(200);
+      expect(await earlierHistory.json()).toMatchObject({
+        messages: [{ text: "Internal leaf evidence" }],
+        nextCursor: null,
       });
       const earlier = await send(
         handler,
@@ -1193,86 +1248,220 @@ it.effect(
   "persists only root-user conversation and keeps the formal result after a failed follow-up",
   () =>
     withServer(
-      async (handler) => {
-        const admin = await signIn(handler);
-        const { taskId } = (await (
-          await send(handler, "POST", path, admin, {
-            goal: "Original goal",
-            requestId: "conversation-goal",
-          })
-        ).json()) as { taskId: string };
-        const read = async () => {
-          const snapshot = decodeGoal(
-            await (await send(handler, "GET", `${path}/${taskId}`, admin)).json(),
+      (handler, _calls, awaitIdle) =>
+        Effect.gen(function* () {
+          const admin = yield* Effect.promise(() => signIn(handler));
+          const { taskId } = yield* Effect.promise(
+            async () =>
+              (await (
+                await send(handler, "POST", path, admin, {
+                  goal: "Original goal",
+                  requestId: "conversation-goal",
+                })
+              ).json()) as { taskId: string },
           );
-          return { ...snapshot, conversation: snapshot.conversation ?? [] };
-        };
-        await vi.waitFor(async () => expect((await read()).status).toBe("waiting_input"));
-        expect((await read()).teamId).toBe("team-1");
-        const pairing = await send(handler, "POST", "/api/auth/pairing-token", admin, {
-          scopes: ["settings:write", "orchestration:operate", "orchestration:read"],
-        });
-        expect(pairing.status).toBe(200);
-        const respondent = await signIn(
-          handler,
-          ((await pairing.json()) as { credential: string }).credential,
-        );
-        const answer = { text: "Shanghai", requestId: "answer-1" };
-        expect(
-          (await send(handler, "POST", `${path}/${taskId}/messages`, respondent, answer)).status,
-        ).toBe(200);
-        await vi.waitFor(async () => expect((await read()).status).toBe("completed"));
-        const saved = await read();
-        expect(
-          saved.conversation.map((entry: { role: string; text: string }) => [
-            entry.role,
-            entry.text,
-          ]),
-        ).toEqual([
-          ["user", "Original goal"],
-          ["assistant", "Which region?"],
-          ["user", "Shanghai"],
-          ["assistant", expect.stringContaining("已固定本次执行计划")],
-          ["assistant", "Formal team report"],
-        ]);
-        expect(saved.conversation[0]?.actorId).toBeTruthy();
-        const respondentReview = await send(
-          handler,
-          "GET",
-          `/api/workbench/tasks/${taskId}/review`,
-          respondent,
-        );
-        expect(respondentReview.status).toBe(200);
-        const respondentActor = ((await respondentReview.json()) as { currentUserId: string })
-          .currentUserId;
-        expect(saved.conversation[2]?.actorId).toBe("one-time-token");
-        expect(saved.conversation[2]?.actorId).not.toBe(saved.conversation[0]?.actorId);
-        expect(respondentActor).toMatch(/^reviewer-session:/);
-        expect(JSON.stringify(saved.conversation)).not.toContain("Internal leaf evidence");
-        expect(
-          (await send(handler, "POST", `${path}/${taskId}/messages`, respondent, answer)).status,
-        ).toBe(200);
-        expect(
-          (await send(handler, "POST", `${path}/${taskId}/messages`, admin, answer)).status,
-        ).toBe(409);
-        const followup = { text: "Explain the conclusion", requestId: "followup-failure" };
-        expect(
-          (await send(handler, "POST", `${path}/${taskId}/messages`, admin, followup)).status,
-        ).toBe(200);
-        await vi.waitFor(async () => expect((await read()).message).toContain("could not be read"));
-        const after = await read();
-        expect(after.status).toBe("completed");
-        expect(after.result).toEqual(saved.result);
-        expect(after.conversation.slice(0, -1)).toEqual(saved.conversation);
-        expect(after.conversation.at(-1)).toMatchObject({
-          role: "user",
-          text: followup.text,
-          actorId: saved.conversation[0]?.actorId,
-        });
-        expect((await read()).conversation).toEqual(after.conversation);
-      },
+          const read = async () => {
+            const snapshot = decodeGoal(
+              await (await send(handler, "GET", `${path}/${taskId}`, admin)).json(),
+            );
+            return { ...snapshot, conversation: snapshot.conversation ?? [] };
+          };
+          yield* awaitIdle(taskId);
+          const { projectChat, respondent, answer } = yield* Effect.promise(async () => {
+            expect((await read()).status).toBe("waiting_input");
+            const projectChat = () => readProjectChat(handler, admin);
+            expect(await projectChat()).toEqual([
+              expect.objectContaining({ kind: "user", text: "Original goal", taskId }),
+              expect.objectContaining({ kind: "clarification", text: "Which region?", taskId }),
+            ]);
+            expect((await read()).teamId).toBe("team-1");
+            const pairing = await send(handler, "POST", "/api/auth/pairing-token", admin, {
+              scopes: ["settings:write", "orchestration:operate", "orchestration:read"],
+            });
+            expect(pairing.status).toBe(200);
+            const respondent = await signIn(
+              handler,
+              ((await pairing.json()) as { credential: string }).credential,
+            );
+            const answer = { text: "Shanghai", requestId: "answer-1" };
+            expect(
+              (await send(handler, "POST", `${path}/${taskId}/messages`, respondent, answer))
+                .status,
+            ).toBe(200);
+            return { projectChat, respondent, answer };
+          });
+          yield* awaitIdle(taskId);
+          const { saved, followup } = yield* Effect.promise(async () => {
+            const saved = await read();
+            expect(saved.status).toBe("completed");
+            expect(
+              saved.conversation.map((entry: { role: string; text: string }) => [
+                entry.role,
+                entry.text,
+              ]),
+            ).toEqual([
+              ["user", "Original goal"],
+              ["assistant", "Which region?"],
+              ["user", "Shanghai"],
+              ["assistant", expect.stringContaining("已固定本次执行计划")],
+              ["assistant", "Formal team report"],
+            ]);
+            expect(saved.conversation[0]?.actorId).toBeTruthy();
+            const respondentReview = await send(
+              handler,
+              "GET",
+              `/api/workbench/tasks/${taskId}/review`,
+              respondent,
+            );
+            expect(respondentReview.status).toBe(200);
+            const respondentActor = ((await respondentReview.json()) as { currentUserId: string })
+              .currentUserId;
+            expect(saved.conversation[2]?.actorId).toBe("one-time-token");
+            expect(saved.conversation[2]?.actorId).not.toBe(saved.conversation[0]?.actorId);
+            expect(respondentActor).toMatch(/^reviewer-session:/);
+            expect(JSON.stringify(saved.conversation)).not.toContain("Internal leaf evidence");
+            expect(
+              (await send(handler, "POST", `${path}/${taskId}/messages`, respondent, answer))
+                .status,
+            ).toBe(200);
+            expect(
+              (await send(handler, "POST", `${path}/${taskId}/messages`, admin, answer)).status,
+            ).toBe(409);
+            const chat = await projectChat();
+            expect(chat.filter((message: { kind: string }) => message.kind === "delivery")).toEqual(
+              [expect.objectContaining({ text: "Formal team report", taskId })],
+            );
+            expect(
+              chat.filter((message: { text: string }) => message.text === "Shanghai"),
+            ).toHaveLength(1);
+            expect(await projectChat()).toEqual(chat);
+            const followup = { text: "Explain the conclusion", requestId: "followup-failure" };
+            expect(
+              (await send(handler, "POST", `${path}/${taskId}/messages`, admin, followup)).status,
+            ).toBe(200);
+            return { saved, followup };
+          });
+          yield* awaitIdle(taskId);
+          const after = yield* Effect.promise(read);
+          expect(after.message).toContain("could not be read");
+          expect(after.status).toBe("completed");
+          expect(after.result).toEqual(saved.result);
+          expect(after.conversation.slice(0, -1)).toEqual(saved.conversation);
+          expect(after.conversation.at(-1)).toMatchObject({
+            role: "user",
+            text: followup.text,
+            actorId: saved.conversation[0]?.actorId,
+          });
+          expect((yield* Effect.promise(read)).conversation).toEqual(after.conversation);
+        }),
       { question: true, failFollowup: true },
     ),
+);
+
+it.effect("keeps the root blocker and task anchor after reopening the project chat", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const paths = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "workbench-project-chat-" });
+      const dbPath = paths.join(directory, "workbench.sqlite");
+      const submission = { goal: "Investigate the outage", requestId: "blocked-project-task" };
+      const inFlight = yield* Deferred.make<void>();
+      const agentRequests = new Map<string, string>();
+      const saved = yield* withServer(
+        (handler) =>
+          Effect.gen(function* () {
+            const admin = yield* Effect.promise(() => signIn(handler));
+            const response = yield* Effect.promise(() =>
+              send(handler, "POST", path, admin, submission),
+            );
+            expect(response.status).toBe(200);
+            const { taskId } = (yield* Effect.promise(() => response.json())) as { taskId: string };
+            yield* Deferred.await(inFlight);
+            const page = decodeChat(
+              yield* Effect.promise(async () =>
+                (await send(handler, "GET", chatPath, admin)).json(),
+              ),
+            );
+            expect(page.messages.some((message) => message.kind === "blocked")).toBe(false);
+            return { taskId, page };
+          }),
+        {
+          dbPath,
+          failLeaf: true,
+          agentRequests,
+          beforeProactiveResult: Deferred.succeed(inFlight, undefined).pipe(Effect.asVoid),
+        },
+      );
+      yield* withServer(
+        (handler, calls, awaitIdle) =>
+          Effect.gen(function* () {
+            const admin = yield* Effect.promise(() => signIn(handler));
+            const duplicate = yield* Effect.promise(() =>
+              send(handler, "POST", path, admin, submission),
+            );
+            expect(duplicate.status).toBe(200);
+            expect(yield* Effect.promise(() => duplicate.json())).toEqual({ taskId: saved.taskId });
+            yield* awaitIdle(saved.taskId);
+            const resumed = yield* Effect.promise(() => readProjectChat(handler, admin));
+            const blocker = expect.objectContaining({
+              taskId: saved.taskId,
+              kind: "blocked",
+              actorId: "root",
+              text: "The research branch is blocked. Reconnect its provider to retry.",
+              step: { id: "leaf", attempt: 1 },
+            });
+            expect(resumed).toEqual([...saved.page.messages, blocker]);
+            const incremental = decodeChat(
+              yield* Effect.promise(async () =>
+                (await send(handler, "GET", `${chatPath}?after=${saved.page.after}`, admin)).json(),
+              ),
+            );
+            expect(incremental.messages).toEqual([blocker]);
+            const older = decodeChat(
+              yield* Effect.promise(async () =>
+                (
+                  await send(handler, "GET", `${chatPath}?before=${incremental.after}`, admin)
+                ).json(),
+              ),
+            );
+            expect(older.messages).toEqual(saved.page.messages);
+            const unchanged = decodeChat(
+              yield* Effect.promise(async () =>
+                (
+                  await send(handler, "GET", `${chatPath}?after=${incremental.after}`, admin)
+                ).json(),
+              ),
+            );
+            expect(unchanged.messages).toEqual([]);
+            expect(calls).toEqual([]);
+            const fresh = yield* Effect.promise(() =>
+              send(handler, "POST", path, admin, {
+                goal: "计算19+23",
+                requestId: "another-task-in-project",
+              }),
+            );
+            expect(fresh.status).toBe(200);
+            const { taskId } = (yield* Effect.promise(() => fresh.json())) as { taskId: string };
+            yield* awaitIdle(taskId);
+            const history = yield* Effect.promise(() => readProjectChat(handler, admin));
+            expect(history).toEqual([
+              ...resumed,
+              expect.objectContaining({ taskId, kind: "user" }),
+              expect.objectContaining({ taskId, kind: "workbench", text: "42" }),
+            ]);
+            const taskPath = `${path}/${taskId}`;
+            const removed = yield* Effect.promise(() => send(handler, "DELETE", taskPath, admin));
+            expect(removed.status).toBe(204);
+            expect(
+              (yield* Effect.promise(() => send(handler, "GET", taskPath, admin))).status,
+            ).toBe(404);
+            expect(yield* Effect.promise(() => readProjectChat(handler, admin))).toEqual(history);
+          }),
+        { dbPath, reopen: true, agentRequests },
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  ),
 );
 
 it.effect("retries only the staged conclusion after a formal result save failure", () => {
@@ -1338,151 +1527,176 @@ it.effect(
   "reviews a real root goal through authenticated HTTP, reworks only the returned branch and resumes after every required approval",
   () =>
     withServer(
-      async (handler, calls, _awaitIdle, _store, _beforeNextActivityRead, reviewerToken) => {
-        const admin = await signIn(handler);
-        const reviewRequirements = {
-          teamId: "team-1",
-          rules: [explicitReview],
-        };
-        const submission = {
-          goal: "Reviewed goal",
-          requestId: "review-goal",
-          reviewRequirements,
-        };
-        const oversized = await send(handler, "POST", path, admin, {
-          ...submission,
-          reviewRequirements: {
-            ...reviewRequirements,
-            rules: Array.from({ length: 33 }, (_, index) => ({
-              ...explicitReview,
-              ruleId: String(index),
-            })),
-          },
-        });
-        expect(oversized.status).toBe(400);
-        const response = await send(handler, "POST", path, admin, submission);
-        expect(response.status).toBe(200);
-        const { taskId } = (await response.json()) as { taskId: string };
-        const read = async () => {
-          const snapshot = decodeGoal(
-            await (await send(handler, "GET", `${path}/${taskId}`, admin)).json(),
-          );
-          return { ...snapshot, conversation: snapshot.conversation ?? [] };
-        };
-        const reviews = async () =>
-          (
-            await send(handler, "GET", `/api/workbench/tasks/${taskId}/review`, admin)
-          ).json() as Promise<{ currentUserId: string; task: WorkbenchTaskReviewState }>;
-        const planPath = `${path}/${taskId}/plan`;
-        await vi.waitFor(async () =>
-          expect(await read()).toMatchObject({
-            status: "waiting_input",
-            message: expect.stringContaining("omitted required review"),
-            canEditReviewRequirements: true,
-            steps: [],
+      (handler, calls, awaitIdle, _store, _beforeNextActivityRead, reviewerToken) =>
+        Effect.gen(function* () {
+          const admin = yield* Effect.promise(() => signIn(handler));
+          const reviewRequirements = {
+            teamId: "team-1",
+            rules: [explicitReview],
+          };
+          const submission = {
+            goal: "Reviewed goal",
+            requestId: "review-goal",
             reviewRequirements,
-          }),
-        );
-        expect((await send(handler, "GET", planPath, admin)).status).toBe(404);
-        expect(calls).toEqual(["plan"]);
-        const reply = await send(handler, "POST", `${path}/${taskId}/messages`, admin, {
-          text: "The leaf evidence requires quality approval before delivery.",
-          requestId: "correct-review",
-          reviewRequirements,
-        });
-        expect(reply.status).toBe(200);
-        expect(await reply.json()).toEqual({ taskId });
-        await vi.waitFor(async () => expect((await read()).status).toBe("waiting_review"));
-        const original = await read();
-        const planResponse = await send(handler, "GET", planPath, admin);
-        expect(planResponse.status).toBe(200);
-        const plan = await planResponse.json();
-        expect(plan).toMatchObject({
-          versionId: original.execution?.workflowVersionId,
-          reviewRequirements,
-          steps: expect.arrayContaining([expect.objectContaining({ id: "leaf" })]),
-        });
-        expect(
-          (await send(handler, "GET", planPath.replace("project-1", "other-project"), admin))
-            .status,
-        ).toBe(404);
-        const pending = await reviews();
-        expect(pending.currentUserId).toMatch(/^reviewer-session:/);
-        expect(
-          pending.task.reviews.filter((entry: { status: string }) => entry.status === "open"),
-        ).toHaveLength(2);
-        const first = pending.task.reviews[0];
-        if (!first) throw new Error("Expected an open review");
-        const returned = {
-          taskId,
-          stepId: first.stepId,
-          attempt: first.attempt,
-          decision: "return",
-          reason: "Verify sources",
-          returnToStepId: "leaf",
-          requestId: "return-1",
-          actorId: "forged",
-        };
-        const decidePath = "/api/workbench/reviews/decide";
-        const denied = await send(handler, "POST", decidePath, admin, returned);
-        expect(denied.status).toBe(403);
-        expect(await denied.json()).toMatchObject({ error: { code: "wrong_reviewer" } });
-        const decide = (input: object) =>
-          handler(
-            new Request(`http://127.0.0.1${decidePath}`, {
-              method: "POST",
-              headers: {
-                authorization: `Bearer ${reviewerToken()}`,
-                "content-type": "application/json",
+          };
+          const taskId = yield* Effect.promise(async () => {
+            const oversized = await send(handler, "POST", path, admin, {
+              ...submission,
+              reviewRequirements: {
+                ...reviewRequirements,
+                rules: Array.from({ length: 33 }, (_, index) => ({
+                  ...explicitReview,
+                  ruleId: String(index),
+                })),
               },
-              body: JSON.stringify(input),
-            }),
-          );
-        expect((await decide(returned)).status).toBe(200);
-        expect((await decide(returned)).status).toBe(200);
-        await vi.waitFor(async () =>
-          expect(
-            (await reviews()).task.reviews.filter(
-              (entry: { status: string; attempt: number }) =>
-                entry.status === "open" && entry.attempt === 2,
-            ),
-          ).toHaveLength(2),
-        );
-        const reworked = await read();
-        expect(reworked.steps.find((step: { id: string }) => step.id === "independent")).toEqual(
-          original.steps.find((step: { id: string }) => step.id === "independent"),
-        );
-        const next = await reviews();
-        for (const entry of next.task.reviews.filter(
-          (entry: { status: string }) => entry.status === "open",
-        )) {
-          expect(
+            });
+            expect(oversized.status).toBe(400);
+            const response = await send(handler, "POST", path, admin, submission);
+            expect(response.status).toBe(200);
+            return ((await response.json()) as { taskId: string }).taskId;
+          });
+          const read = async () => {
+            const snapshot = decodeGoal(
+              await (await send(handler, "GET", `${path}/${taskId}`, admin)).json(),
+            );
+            return { ...snapshot, conversation: snapshot.conversation ?? [] };
+          };
+          const reviews = async () =>
             (
-              await decide({
-                taskId,
-                stepId: entry.stepId,
-                attempt: entry.attempt,
-                decision: "approve",
-                requestId: `approve-${entry.stepId}`,
-              })
-            ).status,
-          ).toBe(200);
-        }
-        await vi.waitFor(async () => expect((await read()).status).toBe("completed"));
-        const history = (await reviews()).task.reviews;
-        expect(
-          history.filter((entry: { status: string }) =>
-            ["approved", "returned"].includes(entry.status),
-          ),
-        ).toHaveLength(3);
-        expect(
-          history
-            .filter((entry: { decidedByActorId?: string }) => entry.decidedByActorId)
-            .every((entry) => entry.decidedByActorId === goalReviewerId),
-        ).toBe(true);
-        expect((await read()).result).toMatchObject({ text: "Formal team report" });
-        expect(await (await send(handler, "GET", planPath, admin)).json()).toEqual(plan);
-      },
+              await send(handler, "GET", `/api/workbench/tasks/${taskId}/review`, admin)
+            ).json() as Promise<{ currentUserId: string; task: WorkbenchTaskReviewState }>;
+          const planPath = `${path}/${taskId}/plan`;
+          yield* awaitIdle(taskId);
+          yield* Effect.promise(async () => {
+            expect(await read()).toMatchObject({
+              status: "waiting_input",
+              message: expect.stringContaining("omitted required review"),
+              canEditReviewRequirements: true,
+              steps: [],
+              reviewRequirements,
+            });
+            expect((await send(handler, "GET", planPath, admin)).status).toBe(404);
+            expect(calls).toEqual(["plan"]);
+            const reply = await send(handler, "POST", `${path}/${taskId}/messages`, admin, {
+              text: "The leaf evidence requires quality approval before delivery.",
+              requestId: "correct-review",
+              reviewRequirements,
+            });
+            expect(reply.status).toBe(200);
+            expect(await reply.json()).toEqual({ taskId });
+          });
+          yield* awaitIdle(taskId);
+          yield* Effect.promise(async () => {
+            const original = await read();
+            expect(original.status).toBe("waiting_review");
+            const planResponse = await send(handler, "GET", planPath, admin);
+            expect(planResponse.status).toBe(200);
+            const plan = await planResponse.json();
+            expect(plan).toMatchObject({
+              versionId: original.execution?.workflowVersionId,
+              reviewRequirements,
+              steps: expect.arrayContaining([expect.objectContaining({ id: "leaf" })]),
+            });
+            expect(
+              (await send(handler, "GET", planPath.replace("project-1", "other-project"), admin))
+                .status,
+            ).toBe(404);
+            const pending = await reviews();
+            expect(pending.currentUserId).toMatch(/^reviewer-session:/);
+            const openReviews = pending.task.reviews.filter((entry) => entry.status === "open");
+            expect(openReviews).toHaveLength(2);
+            expect(
+              (await readProjectChat(handler, admin)).filter(
+                (message) => message.kind === "review",
+              ),
+            ).toEqual(
+              openReviews.map(({ stepId, attempt }) =>
+                expect.objectContaining({
+                  taskId,
+                  actorId: "root",
+                  text: "Please review the current output.",
+                  step: { id: stepId, attempt },
+                }),
+              ),
+            );
+            const first = pending.task.reviews[0];
+            if (!first) throw new Error("Expected an open review");
+            const returned = {
+              taskId,
+              stepId: first.stepId,
+              attempt: first.attempt,
+              decision: "return",
+              reason: "Verify sources",
+              returnToStepId: "leaf",
+              requestId: "return-1",
+              actorId: "forged",
+            };
+            const decidePath = "/api/workbench/reviews/decide";
+            const denied = await send(handler, "POST", decidePath, admin, returned);
+            expect(denied.status).toBe(403);
+            expect(await denied.json()).toMatchObject({ error: { code: "wrong_reviewer" } });
+            const decide = (input: object) =>
+              handler(
+                new Request(`http://127.0.0.1${decidePath}`, {
+                  method: "POST",
+                  headers: {
+                    authorization: `Bearer ${reviewerToken()}`,
+                    "content-type": "application/json",
+                  },
+                  body: JSON.stringify(input),
+                }),
+              );
+            expect((await decide(returned)).status).toBe(200);
+            expect((await decide(returned)).status).toBe(200);
+            await vi.waitFor(async () =>
+              expect(
+                (await reviews()).task.reviews.filter(
+                  (entry: { status: string; attempt: number }) =>
+                    entry.status === "open" && entry.attempt === 2,
+                ),
+              ).toHaveLength(2),
+            );
+            const reworked = await read();
+            expect(
+              reworked.steps.find((step: { id: string }) => step.id === "independent"),
+            ).toEqual(original.steps.find((step: { id: string }) => step.id === "independent"));
+            const next = await reviews();
+            for (const entry of next.task.reviews.filter(
+              (entry: { status: string }) => entry.status === "open",
+            )) {
+              expect(
+                (
+                  await decide({
+                    taskId,
+                    stepId: entry.stepId,
+                    attempt: entry.attempt,
+                    decision: "approve",
+                    requestId: `approve-${entry.stepId}`,
+                  })
+                ).status,
+              ).toBe(200);
+            }
+            await vi.waitFor(async () => expect((await read()).status).toBe("completed"));
+            const history = (await reviews()).task.reviews;
+            expect(
+              (await readProjectChat(handler, admin))
+                .filter((message) => message.kind === "review")
+                .map((message) => message.step),
+            ).toEqual(history.map(({ stepId, attempt }) => ({ id: stepId, attempt })));
+            expect(
+              history.filter((entry: { status: string }) =>
+                ["approved", "returned"].includes(entry.status),
+              ),
+            ).toHaveLength(3);
+            expect(
+              history
+                .filter((entry: { decidedByActorId?: string }) => entry.decidedByActorId)
+                .every((entry) => entry.decidedByActorId === goalReviewerId),
+            ).toBe(true);
+            expect((await read()).result).toMatchObject({ text: "Formal team report" });
+            expect(await (await send(handler, "GET", planPath, admin)).json()).toEqual(plan);
+          });
+        }),
       { review: true },
     ),
 );

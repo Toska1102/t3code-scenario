@@ -33,6 +33,7 @@ export interface TaskDetailPageProps {
   readonly ports?: TaskDetailPorts;
   readonly goalSnapshot?: TaskDetailSnapshot | undefined;
   readonly goalHeader?: ReactNode;
+  readonly stepDestination?: { readonly stepId: string; readonly attempt: number } | undefined;
   readonly renderGoalStepDetails?: (
     step: StepNode,
     close: () => void,
@@ -55,13 +56,13 @@ export interface TaskDetailPageProps {
   readonly reviewHref?: string;
   readonly resultsHref?: string;
   readonly rootConversation?: ReactNode;
+  readonly projectChat?: ReactNode;
   readonly taskListNotice?: ReactNode;
   readonly readOnly?: boolean;
   readonly showNavigation?: boolean;
   readonly refreshToken?: number;
   readonly onSnapshot?: (snapshot: import("./domain").TaskDetailSnapshot) => void;
   readonly onOpenOrganization?: () => void;
-  readonly onNewTask?: () => void;
   readonly onOpenProjectSettings?: () => void;
 }
 
@@ -86,6 +87,7 @@ export function TaskDetailPage({
   ports,
   goalSnapshot,
   goalHeader,
+  stepDestination,
   renderGoalStepDetails,
   renderManualStepDetails,
   agentAvailability,
@@ -96,13 +98,13 @@ export function TaskDetailPage({
   reviewHref,
   resultsHref,
   rootConversation,
+  projectChat,
   taskListNotice,
   readOnly = false,
   showNavigation = true,
   refreshToken = 0,
   onSnapshot,
   onOpenOrganization,
-  onNewTask,
   onOpenProjectSettings,
 }: TaskDetailPageProps) {
   const t = useCopy();
@@ -111,7 +113,6 @@ export function TaskDetailPage({
   const [conversationCollapsed, setConversationCollapsed] = useState(compact);
   const navigationId = useId();
   const conversationId = useId();
-  const sideConversation = Boolean(renderGoalStepDetails && rootConversation);
   const statusLabels = {
     running: t("执行中", "Running"),
     paused: t("已暂停", "Paused"),
@@ -142,8 +143,14 @@ export function TaskDetailPage({
   const [stepFocusByTask, setStepFocusByTask] = useState<ReadonlyMap<string, string | null>>(
     () => new Map(),
   );
-  const selectedStepId = stepFocusByTask.get(selectedTaskId) ?? null;
-  const selectedStep = snapshot?.graph.steps.find((step) => step.id === selectedStepId);
+  const destinationKey = stepDestination
+    ? JSON.stringify([selectedTaskId, stepDestination.stepId, stepDestination.attempt])
+    : undefined;
+  const [dismissedDestination, setDismissedDestination] = useState<string>();
+  const linkedStep = destinationKey !== dismissedDestination ? stepDestination : undefined;
+  const selectedStepId = linkedStep?.stepId ?? stepFocusByTask.get(selectedTaskId) ?? null;
+  const step = snapshot?.graph.steps.find((step) => step.id === selectedStepId);
+  const selectedStep = step && linkedStep ? { ...step, attempt: linkedStep.attempt } : step;
   const [scopeByTask, setScopeByTask] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [historyFailure, setHistoryError] = useState<"load" | "paging" | { message: string }>();
   const historyError =
@@ -332,9 +339,10 @@ export function TaskDetailPage({
 
   const focusStep = useCallback(
     (taskId: string, stepId: string | null) => {
+      setDismissedDestination(destinationKey);
       setStepFocusByTask((prev) => new Map(prev).set(taskId, stepId));
     },
-    [setStepFocusByTask],
+    [destinationKey],
   );
 
   const selectTask = useCallback(
@@ -346,9 +354,13 @@ export function TaskDetailPage({
 
   const stepIds = new Set(snapshot?.graph.steps.map((step) => step.id) ?? []);
   const selectedDetails = useRef<HTMLElement>(null);
+  const linkedAttempt = linkedStep?.attempt;
+  const focusedStepId = selectedStep?.id;
   useLayoutEffect(() => {
-    if (selectedStepId) selectedDetails.current?.scrollIntoView?.({ block: "nearest" });
-  }, [selectedStepId]);
+    if (!focusedStepId) return;
+    if (linkedAttempt !== undefined) selectedDetails.current?.focus();
+    else selectedDetails.current?.scrollIntoView?.({ block: "nearest" });
+  }, [linkedAttempt, focusedStepId]);
   const manualStepSelected = Boolean(selectedStep && renderManualStepDetails);
   const selectedAttempt =
     snapshot &&
@@ -404,7 +416,7 @@ export function TaskDetailPage({
           </div>
         </header>
       )}
-      {(renderGoalStepDetails || onNewTask) && (
+      {(renderGoalStepDetails || projectChat) && (
         <div className="task-side-controls">
           {renderGoalStepDetails && (
             <button
@@ -424,7 +436,7 @@ export function TaskDetailPage({
             </button>
           )}
           <div className="task-side-actions">
-            {sideConversation && (
+            {projectChat && (
               <button
                 type="button"
                 className="product-button"
@@ -441,16 +453,14 @@ export function TaskDetailPage({
                   : t("收起右栏", "Collapse right sidebar")}
               </button>
             )}
-            {onNewTask && (
-              <button type="button" className="product-button" onClick={onNewTask}>
-                {t("新建任务", "New task")}
-              </button>
-            )}
           </div>
         </div>
       )}
       <div
-        className={cn("flex min-h-0 flex-1", renderGoalStepDetails && "task-detail-side-layout")}
+        className={cn(
+          "relative flex min-h-0 flex-1",
+          renderGoalStepDetails && "task-detail-side-layout",
+        )}
       >
         <aside
           id={navigationId}
@@ -675,6 +685,7 @@ export function TaskDetailPage({
                     </div>
                     {!renderGoalStepDetails && !manualStepSelected && (
                       <ActivityRail
+                        ref={selectedDetails}
                         feedTitle={t("{task} 运行活动", "{task} run activity", {
                           task: taskDisplayTitle(
                             snapshot.title,
@@ -704,6 +715,7 @@ export function TaskDetailPage({
                   {(renderGoalStepDetails || renderManualStepDetails) && selectedStep && (
                     <section
                       ref={selectedDetails}
+                      tabIndex={-1}
                       className="task-step-details"
                       aria-label={t("节点运行详情", "Node execution details")}
                     >
@@ -911,14 +923,15 @@ export function TaskDetailPage({
             <div className="task-output-grid grid gap-3 py-3">{reviewSlot}</div>
           ) : null}
         </main>
-        {sideConversation && (
+        {projectChat && (
           <aside
             id={conversationId}
             hidden={conversationCollapsed}
             className="task-followup"
-            aria-label={t("任务会话", "Task conversation")}
+            role="region"
+            aria-label={t("项目群聊", "Project chat")}
           >
-            {rootConversation}
+            {projectChat}
           </aside>
         )}
       </div>

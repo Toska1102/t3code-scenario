@@ -1,10 +1,11 @@
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { useCopy } from "../../i18n/LanguageProvider";
 import type { AttemptEvidence, stepAttemptEvidence } from "./attemptEvidence";
 import type { ActivityItem, AgentTrailStatus } from "./domain";
 import { cn } from "./cn";
 
 export function ActivityRail({
+  ref,
   feedTitle,
   activities,
   agentTrail,
@@ -18,6 +19,7 @@ export function ActivityRail({
   retrying = false,
   retryFeedback,
 }: {
+  ref?: Ref<HTMLElement>;
   feedTitle?: string;
   activities: readonly ActivityItem[];
   agentTrail: AgentTrailStatus | undefined;
@@ -35,7 +37,11 @@ export function ActivityRail({
   const reason = agentTrailReason(agentTrail, t);
 
   return (
-    <aside className="flex w-full shrink-0 flex-col border-t border-border bg-inset xl:w-[300px] xl:border-t-0 xl:border-l">
+    <aside
+      ref={ref}
+      tabIndex={ref ? -1 : undefined}
+      className="flex w-full shrink-0 flex-col border-t border-border bg-inset xl:w-[300px] xl:border-t-0 xl:border-l"
+    >
       {(focusedStepId !== null || feedTitle) && (
         <div className="flex items-center justify-between px-5 pt-5">
           <h3 className="text-sm font-medium text-foreground">

@@ -8,6 +8,7 @@ import { ProductModal } from "../product-shell/ProductModal";
 import { createWorkbenchFilesClient } from "../files/filesClient";
 import { productClient, type Project } from "./productClient";
 import { RootGoalComposer } from "./RootGoalComposer";
+import { ProjectChat, useRefreshProjectChat } from "./ProjectChat";
 import { RootGoalReview } from "./RootGoalReview";
 import { RootGoalStepDetails } from "./RootGoalStepDetails";
 import { hasSavedResult, isRootSuccess, rootStatus, RootGoalContent } from "./RootGoalContent";
@@ -146,6 +147,7 @@ export function RootGoalTask({
   navigate?: import("./productMounts").TaskMountContext["navigate"];
 }) {
   const t = useCopy();
+  const refreshChat = useRefreshProjectChat();
   const ownActivity = useProjectTasks(
     project.id,
     loadProjectActivity,
@@ -158,6 +160,7 @@ export function RootGoalTask({
   const [settledRevision, setSettledRevision] = useState(-1);
   const [openedResult, setOpenedResult] = useState<{ value: unknown }>();
   const [planOpen, setPlanOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [retryingSave, setRetryingSave] = useState(false);
   const [saveError, setSaveError] = useState<string>();
   const saving = useRef(false);
@@ -258,14 +261,7 @@ export function RootGoalTask({
   const roleName =
     snapshot?.rootRoleName ??
     (rootRoleResource.status === "ready" ? rootRoleResource.value : undefined);
-  const conversationLabel = t("任务会话", "Task conversation");
-  const lastMessageId = snapshot?.conversation?.at(-1)?.id;
-  const conversationList = useRef<HTMLDivElement>(null);
-  const followConversation = useRef(true);
-  useEffect(() => {
-    const list = conversationList.current;
-    if (lastMessageId && list && followConversation.current) list.scrollTop = list.scrollHeight;
-  }, [lastMessageId]);
+  const conversationLabel = t("任务会话记录", "Task conversation history");
   const tasks = projectTasks.map((task) => ({
     taskId: task.id,
     title: task.title,
@@ -280,6 +276,7 @@ export function RootGoalTask({
         team={{ name: team?.name ?? "", description: team?.description ?? "" }}
         tasks={tasks}
         selectedTaskId={taskId}
+        stepDestination={destination?.section === "step" ? destination : undefined}
         onSelectTask={(id) => {
           const task = projectTasks.find((item) => item.id === id);
           if (task) window.location.hash = routeHref(projectTaskRoute(project.id, task));
@@ -294,8 +291,6 @@ export function RootGoalTask({
         }}
         {...(openAgents && { onOpenAgentConnections: openAgents })}
         {...(navigate && {
-          onNewTask: () =>
-            navigate({ page: "project", projectId: project.id, section: "assistant" }),
           onOpenProjectSettings: () => navigate({ page: "settings", projectId: project.id }),
         })}
         {...(teamId && openOrganization && { onOpenOrganization: () => openOrganization(teamId) })}
@@ -343,12 +338,17 @@ export function RootGoalTask({
           if (!step) return null;
           return (
             <RootGoalStepDetails
-              key={JSON.stringify([project.id, taskId, node.id, step.attempt])}
+              key={JSON.stringify([project.id, taskId, node.id, node.attempt])}
               projectId={project.id}
               taskId={taskId}
               stepId={node.id}
               title={node.title}
-              step={{ ...step, executor: node.agentName }}
+              step={
+                node.attempt === step.attempt || node.attempt === undefined
+                  ? { ...step, executor: node.agentName }
+                  : { attempt: node.attempt, executor: node.agentName }
+              }
+              currentAttempt={typeof step.attempt === "number" ? step.attempt : undefined}
               snapshot={detail}
               onClose={close}
               onSelectStep={select}
@@ -356,78 +356,85 @@ export function RootGoalTask({
             />
           );
         }}
-        rootConversation={
-          snapshot && (
-            <section className="goal-thread" aria-label={conversationLabel}>
-              <header className="goal-thread-header">
-                <h2>{conversationLabel}</h2>
-                {roleName && (
-                  <span>
-                    {t("（与 {role} 对话中）", "(Talking to {role})", { role: roleName })}
-                  </span>
-                )}
-              </header>
-              <div
-                ref={conversationList}
-                className="goal-thread-history"
-                onScroll={(event) => {
-                  const list = event.currentTarget;
-                  followConversation.current =
-                    list.scrollHeight - list.scrollTop - list.clientHeight < 64;
-                }}
-              >
-                {snapshot.conversation?.length ? (
-                  <ol
-                    className="goal-thread-messages"
-                    aria-label={t("任务会话记录", "Task conversation history")}
-                  >
-                    {snapshot.conversation.map((entry) => (
-                      <li key={entry.id} data-role={entry.role}>
-                        <p className="goal-thread-speaker" title={entry.actorId}>
-                          {entry.role === "user"
-                            ? t("用户", "User")
-                            : entry.actorId === "workbench"
-                              ? t("工作台", "Workbench")
-                              : (roleName ?? t("项目助手", "Project assistant"))}
-                        </p>
-                        <GoalMarkdown text={entry.text} />
+        projectChat={
+          <ProjectChat
+            {...(detail && { taskTitle: detail.title })}
+            onNewTask={() => {
+              window.location.hash = routeHref({
+                page: "project",
+                projectId: project.id,
+                section: "assistant",
+              });
+            }}
+          >
+            {snapshot && (
+              <>
+                <details
+                  className="project-chat-legacy"
+                  onToggle={(event) => setHistoryOpen(event.currentTarget.open)}
+                >
+                  <summary>{conversationLabel}</summary>
+                  {historyOpen && (
+                    <div className="goal-thread-history">
+                      {snapshot.conversation?.length ? (
+                        <ol
+                          className="goal-thread-messages"
+                          aria-label={t("任务会话记录", "Task conversation history")}
+                        >
+                          {snapshot.conversation.map((entry) => (
+                            <li key={entry.id} data-role={entry.role}>
+                              <p className="goal-thread-speaker" data-actor-id={entry.actorId}>
+                                {entry.role === "user"
+                                  ? t("用户", "User")
+                                  : entry.actorId === "workbench"
+                                    ? t("工作台", "Workbench")
+                                    : (roleName ?? t("项目助手", "Project assistant"))}
+                              </p>
+                              <GoalMarkdown text={entry.text} />
+                              <GoalMaterialLinks
+                                projectId={project.id}
+                                taskId={taskId}
+                                materialIds={entry.materialIds}
+                              />
+                            </li>
+                          ))}
+                        </ol>
+                      ) : snapshot.message ? (
+                        <RootGoalContent value={snapshot.message} />
+                      ) : (
+                        <p className="product-muted">{t("暂无消息。", "No messages yet.")}</p>
+                      )}
+                      {!snapshot.conversation?.some((entry) => entry.materialIds?.length) && (
                         <GoalMaterialLinks
                           projectId={project.id}
                           taskId={taskId}
-                          materialIds={entry.materialIds}
+                          materialIds={snapshot.materialIds}
                         />
-                      </li>
-                    ))}
-                  </ol>
-                ) : snapshot.message ? (
-                  <RootGoalContent value={snapshot.message} />
-                ) : (
-                  <p className="product-muted">{t("暂无消息。", "No messages yet.")}</p>
-                )}
-                {!snapshot.conversation?.some((entry) => entry.materialIds?.length) && (
-                  <GoalMaterialLinks
-                    projectId={project.id}
+                      )}
+                    </div>
+                  )}
+                </details>
+                {(!historyOpen || snapshot.conversation?.length) &&
+                  snapshot.message &&
+                  snapshot.message !== snapshot.conversation?.at(-1)?.text && (
+                    <div className="goal-thread-status px-3 py-2" role="status">
+                      <RootGoalContent value={snapshot.message} />
+                    </div>
+                  )}
+                {!error && snapshot.status !== "cancelled" && (
+                  <RootGoalComposer
+                    project={project}
                     taskId={taskId}
-                    materialIds={snapshot.materialIds}
+                    onSent={() => {
+                      refresh();
+                      refreshChat();
+                    }}
+                    {...(roleName && { rootRoleName: roleName })}
                   />
                 )}
-                {snapshot.conversation?.length &&
-                snapshot.message !== snapshot.conversation.at(-1)?.text ? (
-                  <div className="goal-thread-status" role="status">
-                    <RootGoalContent value={snapshot.message} />
-                  </div>
-                ) : null}
-              </div>
-              {!error && snapshot.status !== "cancelled" && (
-                <RootGoalComposer
-                  project={project}
-                  taskId={taskId}
-                  onSent={refresh}
-                  {...(roleName && { rootRoleName: roleName })}
-                />
-              )}
-            </section>
-          )
+              </>
+            )}
+          </ProjectChat>
         }
         reviewSlot={
           snapshot && (
