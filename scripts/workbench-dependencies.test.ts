@@ -48,8 +48,6 @@ function allowsDependency(from: string, target: string, specifier: string): bool
         to === "application" ||
         (from === `${core}projects/application/Projects.ts` &&
           target === "packages/workbench-contracts/src/projectActivity.ts") ||
-        (from === `${core}tasks/application/GoalEvidence.ts` &&
-          target === "packages/contracts/src/workbenchGoals.ts") ||
         /^effect\/(?:Context|DateTime|Effect|Layer|Schema|crypto\/SecureRandom)$/.test(specifier)
       );
     case "web":

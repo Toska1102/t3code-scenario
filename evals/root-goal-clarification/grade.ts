@@ -1,8 +1,8 @@
-import { WorkbenchGoalExecutionAnswers, WorkbenchGoalLeafResult } from "@t3tools/contracts";
+import { WorkbenchGoalExecutionAnswers, WorkbenchGoalLeafSubmission } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import type { Case } from "./cases.ts";
 
-const decodeLeaf = Schema.decodeUnknownSync(Schema.fromJsonString(WorkbenchGoalLeafResult));
+const decodeLeaf = Schema.decodeUnknownSync(Schema.fromJsonString(WorkbenchGoalLeafSubmission));
 const decodeAnswers = Schema.decodeUnknownSync(
   Schema.fromJsonString(WorkbenchGoalExecutionAnswers),
 );
@@ -11,7 +11,7 @@ export const grade = (entry: Case, text: string): string[] => {
   try {
     if (entry.stage === "leaf") {
       const output = decodeLeaf(text);
-      return output.needsInput === entry.needsInput
+      return ("blocks" in output || output.needsInput) && output.needsInput === entry.needsInput
         ? []
         : ["The leaf confused missing information with a completed deliverable."];
     }

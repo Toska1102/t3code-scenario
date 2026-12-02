@@ -1,13 +1,4 @@
 import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
-import {
-  WorkbenchGoalEvidenceReference,
-  type WorkbenchGoalBlock,
-  type WorkbenchGoalEvidenceRequest,
-  type WorkbenchGoalHandoff,
-  WorkbenchGoalLeafResult,
-  type WorkbenchGoalSnapshot,
-} from "../../../../contracts/src/workbenchGoals.ts";
 import {
   locateGoalBlocks,
   locateUniqueQuote,
@@ -15,9 +6,51 @@ import {
 } from "../domain/GoalEvidence.ts";
 import type { WorkbenchTaskReviewState } from "../workbenchReview.ts";
 
-type Step = Omit<WorkbenchGoalSnapshot["steps"][number], "handoff"> & {
-  readonly blocks?: readonly WorkbenchGoalBlock[];
-  readonly handoff?: WorkbenchGoalHandoff;
+type Range = { readonly start: number; readonly end: number };
+type GoalEvidenceReference = Range & {
+  readonly projectId: string;
+  readonly taskId: string;
+  readonly stepId: string;
+  readonly attempt: number;
+  readonly materialId?: string | undefined;
+  readonly blockId?: string | undefined;
+  readonly sourceRevision?: number | undefined;
+  readonly version?: 2 | undefined;
+  readonly digest: string;
+};
+type Stance = "supports" | "opposes";
+type Block = { readonly id: string; readonly markdown: string };
+type Delivery = { readonly text: string } | { readonly blocks: readonly Block[] };
+type Claim = { readonly stance: Stance } & (
+  | { readonly kind: "own-output"; readonly quote: string }
+  | { readonly kind: "paragraph"; readonly blockId: string }
+  | { readonly kind: "material"; readonly materialId: string; readonly quote: string }
+  | { readonly kind: "dependency"; readonly reference: GoalEvidenceReference }
+);
+type Handoff<Entry> = {
+  readonly conclusions: readonly string[];
+  readonly measurements: readonly string[];
+  readonly unresolved: readonly string[];
+  readonly evidence: readonly Entry[];
+};
+type RegisteredHandoff = Handoff<{
+  readonly stance: Stance;
+  readonly quote: string;
+  readonly reference: GoalEvidenceReference;
+}> & {
+  readonly question: string;
+  readonly version?: 2 | undefined;
+  readonly recoveredFromAttempt?: number | undefined;
+};
+type Step = {
+  readonly id: string;
+  readonly attempt: number;
+  readonly status: string;
+  readonly dependsOn: readonly string[];
+  readonly expectedOutput: string;
+  readonly output?: string | undefined;
+  readonly blocks?: readonly Block[] | undefined;
+  readonly handoff?: RegisteredHandoff | undefined;
 };
 interface EvidenceTask {
   readonly projectId: string;
@@ -28,18 +61,16 @@ interface EvidenceTask {
   readonly steps: readonly Step[];
 }
 
-const sameReference = Schema.toEquivalence(WorkbenchGoalEvidenceReference);
-const validReference = Schema.is(WorkbenchGoalEvidenceReference);
-const isLeafResult = Schema.is(WorkbenchGoalLeafResult);
+const excerptLimit = 2_000;
 const current = (step: Step, reviewed: WorkbenchTaskReviewState | undefined) =>
   step.status === "succeeded" &&
   Boolean(step.output) &&
   reviewed?.stepRuns[step.id]?.attempt === step.attempt &&
   reviewed.stepRuns[step.id]?.status === "succeeded";
 
-export function recoverGoalEvidence(output: unknown, attempt: number) {
-  if (!isLeafResult(output) || !("text" in output) || !output.handoff || output.needsInput) return;
-  return { attempt, blocks: splitLegacyGoalBody(output.text), handoff: output.handoff };
+export function recoverGoalEvidence(delivery: Delivery, handoff: Handoff<Claim>, attempt: number) {
+  const blocks = "blocks" in delivery ? delivery.blocks : splitLegacyGoalBody(delivery.text);
+  return { attempt, blocks, handoff };
 }
 
 export function createGoalEvidence<Error>(ports: {
@@ -47,15 +78,23 @@ export function createGoalEvidence<Error>(ports: {
     task: EvidenceTask,
     id: string,
   ) => Effect.Effect<{ text: string; digest: string }, Error>;
+  readonly sameReference: (left: GoalEvidenceReference, right: GoalEvidenceReference) => boolean;
+  readonly validReference: (reference: GoalEvidenceReference) => boolean;
   readonly digest: (text: string) => string;
   readonly invalid: (reason?: string) => Error;
 }) {
-  const { digest, invalid, material } = ports;
+  const { digest, invalid, material, sameReference, validReference } = ports;
   const resolve = Effect.fn("WorkbenchGoals.resolveEvidence")(function* (
     task: EvidenceTask,
     reviewed: WorkbenchTaskReviewState | undefined,
-    reference: WorkbenchGoalEvidenceReference,
-    range = { start: reference.start, end: reference.end },
+    reference: GoalEvidenceReference,
+    range: Range = {
+      start: reference.start,
+      end:
+        reference.blockId === undefined
+          ? reference.end
+          : Math.min(reference.end, reference.start + excerptLimit),
+    },
   ) {
     const length = range.end - range.start;
     const step = task.steps.find((item) => item.id === reference.stepId);
@@ -65,7 +104,7 @@ export function createGoalEvidence<Error>(ports: {
       !Number.isSafeInteger(range.end) ||
       range.start < 0 ||
       length <= 0 ||
-      length > 2_000 ||
+      length > excerptLimit ||
       reference.projectId !== task.projectId ||
       reference.taskId !== task.taskId ||
       !step ||
@@ -105,8 +144,8 @@ export function createGoalEvidence<Error>(ports: {
   const read = Effect.fn("WorkbenchGoals.readRegisteredEvidence")(function* (
     task: EvidenceTask,
     reviewed: WorkbenchTaskReviewState | undefined,
-    reference: WorkbenchGoalEvidenceReference,
-    range?: WorkbenchGoalEvidenceRequest["range"],
+    reference: GoalEvidenceReference,
+    range?: Range,
   ) {
     const registered = task.steps.some(
       (step) =>
@@ -121,8 +160,8 @@ export function createGoalEvidence<Error>(ports: {
     task: EvidenceTask,
     reviewed: WorkbenchTaskReviewState | undefined,
     step: Step,
-    result: typeof WorkbenchGoalLeafResult.Type,
-    handoff: NonNullable<(typeof WorkbenchGoalLeafResult.Type)["handoff"]>,
+    result: Delivery,
+    handoff: Handoff<Claim>,
     recovery?: ReturnType<typeof recoverGoalEvidence>,
   ) {
     const { evidence: claims, ...summary } = handoff;
@@ -195,15 +234,9 @@ export function createGoalEvidence<Error>(ports: {
               ),
             );
           const { start, end, markdown } = matches[0]!;
-          if (end - start > 2_000)
-            return yield* Effect.fail(
-              item(
-                "references a paragraph longer than 2,000 characters. Cite a shorter paragraph or supply the supporting source.",
-              ),
-            );
           return {
             stance: claim.stance,
-            quote: markdown,
+            quote: markdown.slice(0, excerptLimit),
             reference: {
               ...identity,
               ...revision,
@@ -248,7 +281,7 @@ export function createGoalEvidence<Error>(ports: {
       ...(recovery && { recoveredFromAttempt: recovery.attempt }),
       ...summary,
       evidence: bound,
-    } satisfies WorkbenchGoalHandoff;
+    } satisfies RegisteredHandoff;
     return { text, blocks, handoff: registeredHandoff };
   });
 

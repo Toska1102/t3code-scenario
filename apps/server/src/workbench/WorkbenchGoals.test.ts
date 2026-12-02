@@ -3466,7 +3466,7 @@ it.effect.each(["legacy", "codex", "pi", "claudeAgent"] as const)(
     }),
 );
 
-it.effect.each(["recoverable", "missing source"] as const)(
+it.effect.each(["recoverable", "missing source", "v2 retry"] as const)(
   "resumes an H3-shaped incident from an isolated SQLite copy (%s)",
   (mode) =>
     Effect.scoped(
@@ -3482,9 +3482,16 @@ it.effect.each(["recoverable", "missing source"] as const)(
           ...[...siblingIds, "H3"].map((id) => plannedStep(id, ["startup"])),
           ...downstreamIds.map((id) => plannedStep(id, ["H3", ...siblingIds])),
         ];
+        const paragraphId = (number: number) =>
+          mode === "v2 retry" ? `saved-${number}` : `p${number}`;
+        const longParagraph = `The meter calibration was overdue. ${"Calibration log recorded. ".repeat(85).trim()} End of log.`;
         const originalBlocks = [
-          { id: "p1", markdown: "The source reports 42 kWh at Site A." },
-          { id: "p2", markdown: "The meter calibration was overdue." },
+          { id: paragraphId(1), markdown: "The source reports 42 kWh at Site A." },
+          { id: paragraphId(2), markdown: longParagraph },
+          ...Array.from({ length: 9 }, (_, index) => ({
+            id: paragraphId(index + 3),
+            markdown: `Independent cross-check ${index + 1}.`,
+          })),
         ];
         const report = originalBlocks.map(({ markdown }) => markdown).join("\n\n");
         const db = database(original);
@@ -3517,7 +3524,7 @@ it.effect.each(["recoverable", "missing source"] as const)(
             },
           }),
         );
-        const legacy = scriptedAgents((input) =>
+        const originalAgents = scriptedAgents((input) =>
           Effect.succeed(
             input.origin.step === "plan"
               ? {
@@ -3530,15 +3537,27 @@ it.effect.each(["recoverable", "missing source"] as const)(
               : input.origin.step === "H3"
                 ? {
                     needsInput: false,
-                    text: report,
+                    ...(mode === "v2 retry"
+                      ? { version: 2, blocks: originalBlocks }
+                      : { text: report }),
                     handoff: {
                       conclusions: ["Site A only"],
                       measurements: [],
                       unresolved: [],
-                      evidence: Array.from({ length: 6 }, (_, index) => ({
-                        kind: "own-output",
-                        stance: index === 5 ? "opposes" : "supports",
-                        quote: `Paraphrased reading ${index + 1}`,
+                      evidence: Array.from({ length: 10 }, (_, index) => ({
+                        stance: index === 9 ? "opposes" : "supports",
+                        ...(mode === "v2 retry"
+                          ? {
+                              kind: "paragraph",
+                              blockId: index === 0 ? "wrong-id" : paragraphId(index + 1),
+                            }
+                          : {
+                              kind: "own-output",
+                              quote:
+                                index < 4
+                                  ? originalBlocks[index]!.markdown.slice(0, 34)
+                                  : `Paraphrased reading ${index + 1}`,
+                            }),
                       })),
                     },
                   }
@@ -3547,7 +3566,7 @@ it.effect.each(["recoverable", "missing source"] as const)(
         );
         const taskId = yield* withGoals(
           db,
-          legacy.service,
+          originalAgents.service,
           Effect.gen(function* () {
             const goals = yield* WorkbenchGoals;
             const { taskId } = yield* goals.submit("project-1", "admin", {
@@ -3562,7 +3581,9 @@ it.effect.each(["recoverable", "missing source"] as const)(
             reviews.decideReview({ ...gate!, decision: "approve" }, { actorId: "review-owner" });
             const failed = yield* goals.get("project-1", taskId);
             expect(failed).toMatchObject({ status: "failed", result: null });
-            expect(failed.message).toContain("Evidence item 6");
+            expect(failed.message).toContain(
+              mode === "v2 retry" ? "missing paragraph ID" : "Evidence item 10",
+            );
             expect(failed.steps.find(({ id }) => id === "H3")).toMatchObject({
               attempt: 1,
               status: "failed",
@@ -3572,16 +3593,24 @@ it.effect.each(["recoverable", "missing source"] as const)(
           folder,
         ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
         yield* fs.copyFile(original, copy);
+        const answer = "The original calibration log confirms the meter calibration was overdue.";
         const recoveryAgents = scriptedAgents((input) => {
+          if (input.origin.step === "clarification-answer")
+            return Effect.succeed({
+              message: "Resuming H3",
+              answers: [{ stepId: "H3", input: answer }],
+            });
           if (input.origin.step !== "H3") return Effect.succeed("Accepted output");
           expect(input.prompt).toContain(
-            '"id":"p1","markdown":"The source reports 42 kWh at Site A."',
+            `"id":"${paragraphId(1)}","markdown":"The source reports 42 kWh at Site A."`,
           );
-          expect(input.prompt).toContain("Paraphrased reading 6");
-          if (mode === "missing source")
+          expect(input.prompt).toContain(
+            mode === "v2 retry" ? "wrong-id" : "Paraphrased reading 10",
+          );
+          if (mode === "missing source" && !input.prompt.includes(answer))
             return Effect.succeed({
               needsInput: true,
-              text: "Evidence item 6 needs the original Site B meter reading.",
+              text: "Evidence item 10 needs the original Site B calibration log.",
             });
           return Effect.succeed({
             version: 2,
@@ -3592,12 +3621,12 @@ it.effect.each(["recoverable", "missing source"] as const)(
               measurements: ["42 kWh"],
               unresolved: [],
               evidence: [
-                ...Array.from({ length: 5 }, () => ({
+                ...Array.from({ length: 9 }, (_, index) => ({
                   kind: "paragraph",
                   stance: "supports",
-                  blockId: "p1",
+                  blockId: originalBlocks[index === 0 ? 0 : index + 1]!.id,
                 })),
-                { kind: "paragraph", stance: "opposes", blockId: "p2" },
+                { kind: "paragraph", stance: "opposes", blockId: paragraphId(2) },
               ],
             },
           });
@@ -3616,7 +3645,7 @@ it.effect.each(["recoverable", "missing source"] as const)(
             yield* goals.awaitIdle(taskId);
             yield* goals.message("project-1", taskId, "admin", retry);
             yield* goals.awaitIdle(taskId);
-            const task = yield* goals.get("project-1", taskId);
+            let task = yield* goals.get("project-1", taskId);
             expect(task.steps.filter(({ id }) => ["startup", ...siblingIds].includes(id))).toEqual(
               expect.arrayContaining(
                 ["startup", ...siblingIds].map((id) =>
@@ -3640,32 +3669,49 @@ it.effect.each(["recoverable", "missing source"] as const)(
               expect(task.steps.find(({ id }) => id === "H3")).toMatchObject({
                 attempt: 2,
                 status: "waiting_input",
-                message: "Evidence item 6 needs the original Site B meter reading.",
+                message: "Evidence item 10 needs the original Site B calibration log.",
               });
               expect(
                 recoveryAgents.calls.filter(({ origin }) => downstreamIds.includes(origin.step)),
               ).toHaveLength(0);
-            } else {
-              expect(task.status).toBe("completed");
-              expect(task.steps.find(({ id }) => id === "H3")).toMatchObject({
-                attempt: 2,
-                status: "succeeded",
-                output: report,
-                handoff: {
-                  version: 2,
-                  recoveredFromAttempt: 1,
-                  evidence: [
-                    ...Array.from({ length: 5 }, () => ({
-                      reference: { blockId: "p1", attempt: 2 },
-                    })),
-                    { stance: "opposes", reference: { blockId: "p2", attempt: 2 } },
-                  ],
-                },
+              yield* goals.message("project-1", taskId, "admin", {
+                requestId: "supply-h3-log",
+                text: answer,
               });
-              expect(
-                recoveryAgents.calls.filter(({ origin }) => downstreamIds.includes(origin.step)),
-              ).toHaveLength(5);
+              yield* goals.awaitIdle(taskId);
+              task = yield* goals.get("project-1", taskId);
             }
+            expect(task.status, task.message).toBe("completed");
+            const recovered = task.steps.find(({ id }) => id === "H3");
+            expect(recovered).toMatchObject({
+              attempt: 2,
+              status: "succeeded",
+              output: report,
+              handoff: { version: 2, recoveredFromAttempt: 1 },
+            });
+            expect(recovered?.handoff?.evidence).toHaveLength(10);
+            const opposing = recovered!.handoff!.evidence[9]!;
+            expect(opposing).toMatchObject({
+              stance: "opposes",
+              reference: { blockId: paragraphId(2), attempt: 2 },
+            });
+            const { reference } = opposing;
+            expect(reference.end - reference.start).toBe(longParagraph.length);
+            expect(
+              yield* goals.readEvidence("project-1", taskId, "admin", { reference }),
+            ).toMatchObject({
+              text: longParagraph.slice(0, 2_000),
+              omittedAfter: true,
+            });
+            expect(
+              yield* goals.readEvidence("project-1", taskId, "admin", {
+                reference,
+                range: { start: reference.end - 11, end: reference.end },
+              }),
+            ).toMatchObject({ text: "End of log." });
+            expect(
+              recoveryAgents.calls.filter(({ origin }) => downstreamIds.includes(origin.step)),
+            ).toHaveLength(5);
           }),
           folder,
         ).pipe(Effect.ensuring(Effect.sync(() => reopened.close())));

@@ -8,6 +8,22 @@ it("rejects a plain question as a deliverable and distinguishes the ready contro
   expect(grade(cases[0], '{"needsInput":true,"text":"What is the approved budget?"}')).toEqual([]);
   expect(
     grade(cases[1], '{"needsInput":false,"text":"Budget 100, spending 42, remaining 58."}'),
+  ).not.toEqual([]);
+  expect(
+    grade(
+      cases[1],
+      JSON.stringify({
+        version: 2,
+        needsInput: false,
+        blocks: [{ id: "budget", markdown: "Budget 100, spending 42, remaining 58." }],
+        handoff: {
+          conclusions: ["58 remaining"],
+          measurements: [],
+          unresolved: [],
+          evidence: [{ kind: "paragraph", stance: "supports", blockId: "budget" }],
+        },
+      }),
+    ),
   ).toEqual([]);
 });
 

@@ -1,6 +1,6 @@
 import * as NodeUtil from "node:util";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { WorkbenchGoalExecutionAnswers, WorkbenchGoalLeafResult } from "@t3tools/contracts";
+import { WorkbenchGoalExecutionAnswers, WorkbenchGoalLeafSubmission } from "@t3tools/contracts";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -82,7 +82,7 @@ await Effect.runPromise(
       for (let sample = 0; sample < samples; sample++) {
         const schema =
           entry.stage === "leaf"
-            ? jsonSchemaOf(WorkbenchGoalLeafResult)
+            ? jsonSchemaOf(WorkbenchGoalLeafSubmission)
             : jsonSchemaOf(WorkbenchGoalExecutionAnswers);
         const response = yield* HttpClientRequest.post(`${proxy.url}/responses`).pipe(
           HttpClientRequest.setHeaders(proxy.headers),

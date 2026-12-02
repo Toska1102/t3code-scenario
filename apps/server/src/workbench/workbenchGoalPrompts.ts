@@ -92,7 +92,7 @@ export const goalLeafSections = (input: {
   materialIds: readonly string[];
   upstream: readonly unknown[];
   rework?: unknown;
-  recovery?: ReturnType<typeof recoverGoalEvidence>;
+  recovery?: ReturnType<typeof recoverGoalEvidence> | undefined;
 }) => [
   {
     source: "role_handbook",

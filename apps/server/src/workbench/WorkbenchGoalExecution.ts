@@ -78,8 +78,11 @@ import {
   goalPlanningReplies,
   goalStepClarifications,
 } from "./workbenchGoalPrompts.ts";
-import { invalidEvidence, makeGoalEvidence } from "./goalEvidence.ts";
-import { recoverGoalEvidence } from "../../../../packages/workbench-core/src/tasks/application/GoalEvidence.ts";
+import {
+  invalidEvidence,
+  makeGoalEvidence,
+  recoverGoalEvidenceFromActivity,
+} from "./goalEvidence.ts";
 import {
   GoalDatabase,
   GoalError,
@@ -1301,11 +1304,13 @@ const make = Effect.gen(function* () {
             const readReviewed = io(() => review.get(taskId));
             const previousAttempt = attempt - 1;
             const recovery =
-              previousAttempt > 0 && !item.clarifications?.length
+              previousAttempt > 0
                 ? yield* io(() => {
                     if (!store.hasFailedEvidenceBinding(taskId, item.id, previousAttempt)) return;
-                    return store.leafActivity(taskId, item.id, previousAttempt)?.activity.output;
-                  }).pipe(Effect.map((output) => recoverGoalEvidence(output, previousAttempt)))
+                    const output = store.leafActivity(taskId, item.id, previousAttempt)?.activity
+                      .output;
+                    return recoverGoalEvidenceFromActivity(output, previousAttempt);
+                  })
                 : undefined;
             const leafSections = goalLeafSections({
               role,
