@@ -391,17 +391,6 @@
   color: var(--product-foreground);
   font: inherit;
 }
-.product-modal > .product-title-row {
-  flex-wrap: nowrap;
-  gap: 12px;
-}
-.product-modal > .product-title-row h2 {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.product-modal > .product-title-row > .product-button {
-  flex-shrink: 0;
-}
 .product-modal.original-plan-modal {
   width: 1280px;
   font-size: 15px;

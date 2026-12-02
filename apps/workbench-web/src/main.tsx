@@ -15,7 +15,7 @@ export async function mountWorkbench(onUncaughtError: (error: unknown) => void) 
   root.render(
     <LanguageProvider initial={language}>
       <WorkbenchSession initial={initial}>
-        <ProductApp />
+        <ProductApp standalone />
       </WorkbenchSession>
     </LanguageProvider>,
   );

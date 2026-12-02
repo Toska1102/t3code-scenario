@@ -1,14 +1,20 @@
 /* Clerk injects its component styles into the clerk layer (clerkAppearance.cssLayerName). */
 @layer theme, base, clerk, components, utilities;
 @import "tailwindcss";
+@import "../../workbench-web/src/workbenchPalette.css";
 @source "../../workbench-web/src";
 
 .hosted-workbench {
-  --contrast-foreground: #f3f4f7;
-  --contrast-muted-foreground: #9aa8bc;
-  --destructive: #f87171;
-  --success: #6ee7b7;
-  --warning: #fcd34d;
+  color-scheme: dark;
+  accent-color: var(--product-accent);
+  --background: var(--product-background);
+  --accent: var(--product-accent);
+  --contrast-border: var(--product-border);
+  --contrast-foreground: var(--product-foreground);
+  --contrast-muted-foreground: var(--product-muted);
+  --destructive: var(--product-error);
+  --success: var(--product-success);
+  --warning: var(--product-warning);
 }
 
 @custom-variant dark (&:is(.dark, .dark *));

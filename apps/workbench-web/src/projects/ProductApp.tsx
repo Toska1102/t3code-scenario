@@ -45,7 +45,13 @@ function subscribeRoute(changed: () => void) {
   return () => window.removeEventListener("hashchange", onHashChange);
 }
 
-export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: ProductMounts }) {
+export function ProductApp({
+  mounts: overrides = defaultMounts,
+  standalone = false,
+}: {
+  mounts?: ProductMounts;
+  standalone?: boolean;
+}) {
   const t = useCopy();
   const hash = useSyncExternalStore(subscribeRoute, () => window.location.hash);
   const route = parseProductRoute(hash);
@@ -130,6 +136,7 @@ export function ProductApp({ mounts: overrides = defaultMounts }: { mounts?: Pro
             };
   return (
     <ProductShell
+      standalone={standalone}
       onAgents={openAgents}
       agentStatus={
         summary &&

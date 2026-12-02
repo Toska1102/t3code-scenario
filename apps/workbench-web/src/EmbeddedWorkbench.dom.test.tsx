@@ -1,3 +1,4 @@
+import { within } from "@testing-library/dom";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -53,6 +54,9 @@ it("renders the real hosted workbench through the selected transport without rep
     await vi.waitFor(() => expect(screen.container.textContent).toContain("Remote team"));
     expect(screen.container.textContent).toContain("Team overview");
     expect(screen.container.textContent).toContain("Agent connections");
+    const workbench = within(screen.container);
+    expect(workbench.getByRole("combobox", { name: "Language" })).toBeDefined();
+    expect(workbench.queryByRole("button", { name: "Preferences" })).toBeNull();
     expect(window.localStorage.getItem(key)).toBe(preferences);
     expect(nativeFetch).not.toHaveBeenCalled();
   }

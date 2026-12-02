@@ -109,6 +109,10 @@ export const languageCommands = {
       NodeAssert.ok(
         await reopened.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
       );
+      NodeAssert.ok(
+        await settings.evaluate((element) => element.scrollWidth <= element.clientWidth),
+        `Preferences fits at ${width}px`,
+      );
       await reopened.keyboard.press("Escape");
       await settings.waitFor({ state: "hidden" });
     }

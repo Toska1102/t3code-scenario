@@ -16,12 +16,14 @@ export function ProductShell({
   back,
   onAgents,
   agentStatus,
+  standalone,
 }: {
   children: ReactNode;
   breadcrumb?: string | undefined;
   back?: ProductRoute | undefined;
   onAgents: () => void;
   agentStatus?: string | undefined;
+  standalone: boolean;
 }) {
   const [breadcrumbTarget, setBreadcrumbTarget] = useState<HTMLElement | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -58,14 +60,18 @@ export function ProductShell({
             <small>{agentStatus ?? t("未检测", "Unchecked")}</small>
           </button>
           {!bridge && <LanguageSelect />}
-          <button type="button" className="product-button" onClick={() => setSettingsOpen(true)}>
-            {t("偏好设置", "Preferences")}
-          </button>
+          {(standalone || bridge) && (
+            <button type="button" className="product-button" onClick={() => setSettingsOpen(true)}>
+              {t("偏好设置", "Preferences")}
+            </button>
+          )}
         </div>
       </header>
       <BreadcrumbTarget.Provider value={breadcrumbTarget}>{children}</BreadcrumbTarget.Provider>
       {bridge && <DesktopQuitHint />}
-      {settingsOpen && <Preferences onClose={() => setSettingsOpen(false)} />}
+      {settingsOpen && (
+        <Preferences standalone={standalone} onClose={() => setSettingsOpen(false)} />
+      )}
     </div>
   );
 }

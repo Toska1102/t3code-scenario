@@ -7,12 +7,12 @@ import { useResource } from "../projects/useResource";
 import { ProductModal } from "./ProductModal";
 import { ThemeSelect } from "./ThemeSelect";
 
-export function Preferences({ onClose }: { onClose: () => void }) {
+export function Preferences({ standalone, onClose }: { standalone: boolean; onClose: () => void }) {
   const t = useCopy();
   return (
     <ProductModal title={t("偏好设置", "Preferences")} onClose={onClose}>
       <div className="grid gap-4 pt-4">
-        <ThemeSelect />
+        {standalone && <ThemeSelect />}
         {window.desktopBridge && (
           <>
             <LanguageSelect />
