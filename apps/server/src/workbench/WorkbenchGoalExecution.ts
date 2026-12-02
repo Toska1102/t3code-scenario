@@ -65,7 +65,7 @@ import { currentGoalAttempt } from "../../../../packages/workbench-core/src/task
 import { currentOpenReviewSteps } from "../../../../packages/workbench-core/src/tasks/workbenchReview.ts";
 import { outputInstructions } from "../orchestration-v2/runOutput.ts";
 import { WorkflowAgents, type AgentTurn } from "../workflows/WorkflowAgents.ts";
-import { RunContext, step, type InRun } from "../workflows/workflow.ts";
+import { RunContext, step, text as workflowErrorText, type InRun } from "../workflows/workflow.ts";
 import { SnapshotStep } from "./WorkbenchSchema.ts";
 import { makeRoleBinding } from "./workbenchRoleBinding.ts";
 import { GoalProject } from "./goalProjectLocation.ts";
@@ -212,6 +212,8 @@ const invalid = (message: string) =>
   new GoalError({ status: 422, code: "not_executable", message });
 const cancelled = () =>
   new GoalError({ status: 409, code: "goal_cancelled", message: "The goal was cancelled." });
+const isConfirmationRejection = (error: GoalError) =>
+  error.status < 500 && error.code !== "goal_cancelled";
 const requireOpen = (state: GoalState) => {
   if (state.status === "cancelled") throw cancelled();
 };
@@ -853,22 +855,54 @@ const make = Effect.gen(function* () {
             );
         });
       }
-      const result = yield* step.try(
-        goalStepName(cycle, key),
-        { returns, retry: { times: 0 } },
-        agentActivity(
-          cycle,
-          taskId,
-          key,
-          stage,
-          node,
-          prompt,
-          returns,
-          root,
-          messages,
-          options,
-        ).pipe(Effect.provideService(RunContext, run)),
-      );
+      const name = goalStepName(cycle, key);
+      const activity = agentActivity(
+        cycle,
+        taskId,
+        key,
+        stage,
+        node,
+        prompt,
+        returns,
+        root,
+        messages,
+        options,
+      ).pipe(Effect.provideService(RunContext, run));
+      const result =
+        stage === "adjustment"
+          ? yield* step(
+              name,
+              {
+                // Keep reading settled v1 confirmations and let the next cycle retry unavailable writes.
+                returns: Schema.Union([
+                  Schema.Struct({ outcome: Schema.Literal("done"), value: returns }),
+                  Schema.Struct({ outcome: Schema.Literal("failed"), reason: Schema.String }),
+                  Schema.Struct({
+                    outcome: Schema.Literal("retry"),
+                    status: Schema.Number,
+                    code: Schema.String,
+                    message: Schema.String,
+                  }),
+                ]),
+                retry: { times: 0 },
+              },
+              activity.pipe(
+                Effect.match({
+                  onSuccess: (value) => ({ outcome: "done" as const, value }),
+                  onFailure: (error) =>
+                    isConfirmationRejection(error)
+                      ? { outcome: "failed" as const, reason: workflowErrorText(error) }
+                      : {
+                          outcome: "retry" as const,
+                          status: error.status,
+                          code: error.code,
+                          message: error.message,
+                        },
+                }),
+              ),
+            )
+          : yield* step.try(name, { returns, retry: { times: 0 } }, activity);
+      if (result.outcome === "retry") return yield* new GoalError(result);
       if (result.outcome === "failed") return yield* invalid(result.reason);
       return result.value;
     });
@@ -994,6 +1028,10 @@ const make = Effect.gen(function* () {
             true,
             [pendingAdjustment],
             { context: prompt, ...(completed && { followupRunKey: key }) },
+          ).pipe(
+            Effect.catchIf(isConfirmationRejection, (error) =>
+              Effect.succeed({ decision: "failed" as const, message: error.message }),
+            ),
           );
         },
         (state) => store.pinPlan(state, context),

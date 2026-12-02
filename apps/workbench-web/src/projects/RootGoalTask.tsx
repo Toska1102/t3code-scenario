@@ -280,6 +280,23 @@ export function RootGoalTask({
   }));
   if (detail && !tasks.some((task) => task.taskId === taskId)) tasks.unshift(detail);
   const taskRoute = { page: "goal-task" as const, projectId: project.id, taskId };
+  const resultId = destination?.section === "results" ? destination.resultId : undefined;
+  const currentResult = snapshot?.result;
+  const historicalResult =
+    resultId &&
+    snapshot?.conversation?.find(
+      (message) => message.id === resultId && message.role === "assistant",
+    );
+  const displayedResult =
+    !resultId ||
+    (typeof currentResult === "object" &&
+      currentResult &&
+      "id" in currentResult &&
+      currentResult.id === resultId)
+      ? currentResult
+      : historicalResult
+        ? { id: historicalResult.id, text: historicalResult.text }
+        : null;
   return (
     <div className="goal-task-workspace">
       <TaskDetailPage
@@ -495,14 +512,14 @@ export function RootGoalTask({
               label={t("任务结果", "Task results")}
             >
               <h2>{t("任务结果", "Task results")}</h2>
-              {hasSavedResult(snapshot.result) ? (
+              {hasSavedResult(displayedResult) ? (
                 <div className="goal-result-actions">
                   <a
                     className="product-button"
                     href="#formal-result"
                     onClick={(event) => {
                       event.preventDefault();
-                      setOpenedResult({ value: snapshot.result });
+                      setOpenedResult({ value: displayedResult });
                     }}
                   >
                     {t("预览结果", "Preview result")}
@@ -510,7 +527,7 @@ export function RootGoalTask({
                   <button
                     type="button"
                     className="product-button"
-                    onClick={() => downloadGoalResult(snapshot.result)}
+                    onClick={() => downloadGoalResult(displayedResult)}
                   >
                     {t("下载结果", "Download result")}
                   </button>

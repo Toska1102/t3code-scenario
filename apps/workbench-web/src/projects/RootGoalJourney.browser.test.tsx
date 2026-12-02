@@ -334,6 +334,7 @@ it("sends a scoped plan change from project chat and resumes a root clarificatio
   };
   let question: { request: typeof request; message: string } | undefined;
   const revisedVersionId = "goal-plan/revised";
+  const at = "2025-01-01T00:00:00.000Z";
   let revised = false;
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const path = String(input);
@@ -369,7 +370,15 @@ it("sends a scoped plan change from project chat and resumes a root clarificatio
         goal: "招聘调研任务",
         status: "completed",
         message: "已交付",
-        result: { id: "result", text: "原交付" },
+        result: revised
+          ? { id: "revised-result", text: "新交付" }
+          : { id: "result", text: "原交付" },
+        conversation: [
+          { id: "result", text: "原交付", actorId: "root", role: "assistant" },
+          ...(revised
+            ? [{ id: "revised-result", text: "新交付", actorId: "root", role: "assistant" }]
+            : []),
+        ],
         execution: {
           executorName: "workbench-root-goal",
           executorVersion: 1,
@@ -388,7 +397,35 @@ it("sends a scoped plan change from project chat and resumes a root clarificatio
         adjustmentQuestion: question,
       });
     if (path.startsWith("/api/workbench/projects/project-a/chat"))
-      return Response.json({ version: 1, messages: [] });
+      return Response.json({
+        version: 1,
+        ...(revised && { after: 2 }),
+        messages:
+          revised && !path.endsWith("after=2")
+            ? [
+                {
+                  id: "old-delivery",
+                  kind: "delivery",
+                  projectId: "project-a",
+                  taskId: "adjust-task",
+                  createdAt: at,
+                  actorId: "root",
+                  text: "原交付",
+                  resultId: "result",
+                },
+                {
+                  id: "new-delivery",
+                  kind: "delivery",
+                  projectId: "project-a",
+                  taskId: "adjust-task",
+                  createdAt: at,
+                  actorId: "root",
+                  text: "新交付",
+                  resultId: "revised-result",
+                },
+              ]
+            : [],
+      });
     if (path === "/api/workbench/projects/project-a/activity")
       return Response.json({ tasks: [], workflows: [] });
     if (path === "/api/workbench/projects/project-a") return Response.json(project);
@@ -411,6 +448,9 @@ it("sends a scoped plan change from project chat and resumes a root clarificatio
   }
   await using reloaded = await render(<ProductApp />);
   const chat = reloaded.getByRole("region", { name: "项目群聊", exact: true });
+  await expect
+    .element(chat.getByRole("button", { name: "调整任务", exact: true }))
+    .not.toBeInTheDocument();
   await userEvent.click(chat.getByRole("button", { name: "补充调整说明" }));
   const dialog = reloaded.getByRole("dialog", { name: "调整任务" });
   await expect.element(dialog.getByText("请问是哪个区域？", { exact: true })).toBeVisible();
@@ -430,6 +470,16 @@ it("sends a scoped plan change from project chat and resumes a root clarificatio
   await userEvent.click(reloaded.getByRole("button", { name: "查看原始计划" }));
   const originalPlan = reloaded.getByRole("dialog", { name: "原始执行计划（只读）" });
   await expect.element(originalPlan.getByText("调研招聘数据", { exact: true })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  const deliveries = chat.getByRole("link", { name: "查看交付" });
+  for (const [index, text] of ["原交付", "新交付"].entries()) {
+    await userEvent.click(deliveries.nth(index));
+    await userEvent.click(reloaded.getByRole("link", { name: "预览结果" }));
+    await expect
+      .element(reloaded.getByRole("dialog").getByText(text, { exact: true }))
+      .toBeVisible();
+    await userEvent.keyboard("{Escape}");
+  }
 });
 
 it("recovers a task read and retries a failed root message without changing its request or exposing leaf chat", async () => {

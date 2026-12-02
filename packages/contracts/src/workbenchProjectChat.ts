@@ -65,6 +65,7 @@ export const WorkbenchProjectChat = Schema.Struct({
           "adjustment_failed",
         ]),
         adjustment: Schema.optional(WorkbenchGoalAdjustmentScope),
+        resultId: Schema.optional(Schema.String),
       }),
       Schema.Struct({ ...roleMessage, kind: Schema.Literals(["role_question", "role_feedback"]) }),
       Schema.Struct({
