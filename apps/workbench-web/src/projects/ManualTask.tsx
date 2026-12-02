@@ -101,6 +101,7 @@ export function ManualTask({
         }}
         tasks={tasks}
         selectedTaskId={taskId}
+        stepDestination={destination?.section === "step" ? destination : undefined}
         ports={client.ports}
         readOnly
         rootConversation={

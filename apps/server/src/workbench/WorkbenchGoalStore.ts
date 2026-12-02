@@ -268,7 +268,7 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
   }
   return {
     get,
-    projectChat: chat.read,
+    hasGoalNotice: chat.hasGoalNotice,
     recordGoalNotice: chat.recordGoalNotice,
     context,
     pinPlan(state: GoalState, context: GoalContext) {
@@ -577,22 +577,7 @@ export const layerPersistence = Layer.effect(
           busyTimeoutMs: 0,
           joinTransaction: true,
         });
-        const review = createGoalReviews({
-          store: reviewStore,
-          onEvent(event) {
-            if (event.type !== "review.opened") return;
-            const { taskId, stepId, attempt } = event.payload;
-            const task = store.get(taskId);
-            const gate = reviewStore
-              .getTask(taskId)!
-              .task.steps.find((step) => step.stepId === stepId)!;
-            store.recordGoalNotice(task, {
-              kind: "review",
-              text: gate.executor,
-              step: { id: stepId, attempt },
-            });
-          },
-        });
+        const review = createGoalReviews(reviewStore);
         return { store, review };
       },
       catch: storageFailure,

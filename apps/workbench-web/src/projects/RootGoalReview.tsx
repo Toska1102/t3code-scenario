@@ -175,7 +175,7 @@ export function RootGoalReview({
     snapshot.status === "waiting_review" || snapshot.status === "awaiting-review";
   if (!destination && !error && !open.length && !history.length && !awaitingReview) return null;
   const target = destination?.stepId
-    ? open.find(
+    ? [...open, ...history].find(
         (record) =>
           record.stepId === destination.stepId &&
           (destination.attempt === undefined || record.attempt === destination.attempt),
@@ -199,7 +199,7 @@ export function RootGoalReview({
         <>
           {destination?.stepId && readComplete && !target && (
             <p role="status">
-              {t("此评审尝试已不在待处理列表中。", "This review attempt is no longer pending.")}
+              {t("找不到此评审尝试。", "This review attempt could not be found.")}
             </p>
           )}
           {!open.length && awaitingReview && (
@@ -242,41 +242,49 @@ export function RootGoalReview({
           <ol className="root-goal-steps">
             {history.map((record) => (
               <li key={JSON.stringify([record.stepId, record.attempt])}>
-                <h4>
-                  {record.stepId} · #{record.attempt}
-                </h4>
-                <dl className="review-record">
-                  <dt>{t("状态", "Status")}</dt>
-                  <dd>
-                    {record.status === "approved"
-                      ? t("已通过", "Approved")
-                      : record.status === "returned"
-                        ? t("已退回", "Returned")
-                        : t("已失效", "Invalidated")}
-                  </dd>
-                  <dt>{t("指定负责人", "Assigned reviewer")}</dt>
-                  <dd>{record.assignedReviewerId}</dd>
-                  <dt>{t("实际操作人", "Decided by")}</dt>
-                  <dd>{record.decidedByActorId ?? t("未操作", "No decision")}</dd>
-                  {record.decidedAt && (
-                    <>
-                      <dt>{t("处理时间", "Decision time")}</dt>
-                      <dd>{record.decidedAt}</dd>
-                    </>
-                  )}
-                  {record.reason && (
-                    <>
-                      <dt>{t("退回原因", "Reason for return")}</dt>
-                      <dd>{record.reason}</dd>
-                    </>
-                  )}
-                  {record.returnToStepId && (
-                    <>
-                      <dt>{t("返工目标", "Rework target")}</dt>
-                      <dd>{record.returnToStepId}</dd>
-                    </>
-                  )}
-                </dl>
+                <TaskDestinationSection
+                  active={record === target}
+                  label={t("评审 {step} · 尝试 {attempt}", "Review {step} · Attempt {attempt}", {
+                    step: record.stepId,
+                    attempt: record.attempt,
+                  })}
+                >
+                  <h4>
+                    {record.stepId} · #{record.attempt}
+                  </h4>
+                  <dl className="review-record">
+                    <dt>{t("状态", "Status")}</dt>
+                    <dd>
+                      {record.status === "approved"
+                        ? t("已通过", "Approved")
+                        : record.status === "returned"
+                          ? t("已退回", "Returned")
+                          : t("已失效", "Invalidated")}
+                    </dd>
+                    <dt>{t("指定负责人", "Assigned reviewer")}</dt>
+                    <dd>{record.assignedReviewerId}</dd>
+                    <dt>{t("实际操作人", "Decided by")}</dt>
+                    <dd>{record.decidedByActorId ?? t("未操作", "No decision")}</dd>
+                    {record.decidedAt && (
+                      <>
+                        <dt>{t("处理时间", "Decision time")}</dt>
+                        <dd>{record.decidedAt}</dd>
+                      </>
+                    )}
+                    {record.reason && (
+                      <>
+                        <dt>{t("退回原因", "Reason for return")}</dt>
+                        <dd>{record.reason}</dd>
+                      </>
+                    )}
+                    {record.returnToStepId && (
+                      <>
+                        <dt>{t("返工目标", "Rework target")}</dt>
+                        <dd>{record.returnToStepId}</dd>
+                      </>
+                    )}
+                  </dl>
+                </TaskDestinationSection>
               </li>
             ))}
           </ol>

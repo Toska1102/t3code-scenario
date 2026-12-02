@@ -92,10 +92,18 @@ export function createProductClient(transport: typeof fetch = workbenchFetch) {
     },
     project: (id: string, signal?: AbortSignal) =>
       request<Project>(`/projects/${encodeURIComponent(id)}`, { signal: signal ?? null }),
-    projectChat: (id: string, signal: AbortSignal) =>
-      request<unknown>(`/projects/${encodeURIComponent(id)}/chat`, { signal }).then(
+    projectChat: (
+      id: string,
+      signal: AbortSignal,
+      cursor?: { before: number } | { after: number },
+    ) => {
+      const page = cursor
+        ? `?${"before" in cursor ? `before=${cursor.before}` : `after=${cursor.after}`}`
+        : "";
+      return request<unknown>(`/projects/${encodeURIComponent(id)}/chat${page}`, { signal }).then(
         decodeProjectChat,
-      ),
+      );
+    },
     projectActivity: (id: string, signal?: AbortSignal) =>
       request<
         import("../../../../packages/workbench-contracts/src/projectActivity").ProjectActivity

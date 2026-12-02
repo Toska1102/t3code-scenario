@@ -27,7 +27,7 @@ const read = Effect.fnUntraced(
     const query = new URL(request.url, "http://localhost").searchParams;
     const allowed =
       kind === "messages"
-        ? ["stepIndex", "afterPosition", "binding", "expectedAttempt"]
+        ? ["stepIndex", "afterPosition", "binding", "expectedAttempt", "historicalAttempt"]
         : ["expectedAttempt", "historicalAttempt"];
     if ([...query.keys()].some((key) => !allowed.includes(key) || query.getAll(key).length !== 1))
       return yield* invalid();
@@ -61,7 +61,7 @@ const read = Effect.fnUntraced(
     const { projectId, taskId, stepId } = yield* HttpRouter.params;
     const service = yield* GoalStepDetails.GoalStepDetails;
     const result = yield* kind === "messages"
-      ? service.history(projectId!, taskId!, stepId!, cursor, expectedAttempt)
+      ? service.history(projectId!, taskId!, stepId!, cursor, expectedAttempt, historicalAttempt)
       : service.activity(projectId!, taskId!, stepId!, expectedAttempt, historicalAttempt);
     return HttpServerResponse.jsonUnsafe(result, { headers: { "cache-control": "no-store" } });
   },

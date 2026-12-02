@@ -95,8 +95,12 @@ type GoalChatNotice =
       readonly eventId: readonly [number, string, number];
     };
 
-export function goalChatNotice(task: GoalChatState, event: GoalChatNotice) {
-  const root = rootActor(task);
+export function goalChatNotice(
+  task: Pick<GoalChatState, "taskId" | "projectId">,
+  event: GoalChatNotice & {
+    readonly actor?: { readonly id: string; readonly name: string } | undefined;
+  },
+) {
   return {
     id: JSON.stringify([
       task.taskId,
@@ -106,8 +110,9 @@ export function goalChatNotice(task: GoalChatState, event: GoalChatNotice) {
     projectId: task.projectId,
     taskId: task.taskId,
     kind: event.kind,
-    actorId: root?.id ?? "workbench",
-    ...(root && { actorName: root.name }),
+    ...(event.actor
+      ? { actorId: event.actor.id, actorName: event.actor.name, composed: true }
+      : { actorId: "workbench" }),
     text: event.text,
     ...("step" in event && { step: event.step }),
   };

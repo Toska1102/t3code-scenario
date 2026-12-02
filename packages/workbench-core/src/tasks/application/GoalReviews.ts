@@ -1,7 +1,4 @@
-import {
-  createWorkbenchReviewService,
-  type CreateWorkbenchReviewServiceOptions,
-} from "../workbenchReviewService.ts";
+import { createWorkbenchReviewService } from "../workbenchReviewService.ts";
 import type {
   WorkbenchReviewRecord,
   WorkbenchReviewStep,
@@ -12,6 +9,7 @@ import {
   type GoalOutput,
   type GoalReviewGates,
 } from "../domain/GoalOutput.ts";
+import type { WorkbenchReviewStore } from "./WorkbenchReviewStore.ts";
 
 interface GoalAttempt extends GoalOutput {
   readonly dependsOn: readonly string[];
@@ -43,9 +41,8 @@ export function hasReadyGoalStep(
   });
 }
 
-export function createGoalReviews(options: CreateWorkbenchReviewServiceOptions) {
-  const { store } = options;
-  const reviews = createWorkbenchReviewService(options);
+export function createGoalReviews(store: WorkbenchReviewStore) {
+  const reviews = createWorkbenchReviewService({ store });
   return {
     get: reviews.getTask,
     ensure(taskId: string, steps: readonly WorkbenchReviewStep[]) {

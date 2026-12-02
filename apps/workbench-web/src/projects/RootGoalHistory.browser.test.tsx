@@ -191,12 +191,16 @@ it("opens selectable step history from the real project task entry", async () =>
   await expect
     .element(screen.getByRole("button", { name: "查看子任务 1" }))
     .toHaveAttribute("aria-pressed", "true");
+  const results = screen.getByRole("region", { name: "任务结果" });
+  await userEvent.click(results.getByRole("link", { name: "预览结果" }));
   await expect
     .element(
       screen
-        .getByRole("region", { name: "任务结果" })
+        .getByRole("dialog", { name: "正式交付物" })
         .getByText("正式结果仍可查看", { exact: true }),
     )
     .toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(results.getByRole("button", { name: "下载结果" })).toBeVisible();
   window.history.replaceState({}, "", "/");
 });

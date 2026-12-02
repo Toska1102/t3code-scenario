@@ -1,3 +1,4 @@
+import type { WorkbenchProjectChat } from "@t3tools/contracts";
 import {
   createContext,
   useCallback,
@@ -18,8 +19,43 @@ import { useResource } from "./useResource";
 function useProjectChat(projectId: string, routeKey: string) {
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
+  const page = useRef<WorkbenchProjectChat | undefined>(undefined);
+  const older = useRef<number | undefined>(undefined);
+  const [visiblePage, setVisiblePage] = useState<WorkbenchProjectChat>();
   const load = useCallback(
-    (signal: AbortSignal) => productClient.projectChat(projectId, signal),
+    async (signal: AbortSignal) => {
+      const current = page.current;
+      const before = older.current;
+      const next = await productClient.projectChat(
+        projectId,
+        signal,
+        before !== undefined
+          ? { before }
+          : current?.after !== undefined
+            ? { after: current.after }
+            : undefined,
+      );
+      if (signal.aborted) return next;
+      older.current = undefined;
+      if (!current) {
+        page.current = { ...next, after: next.after ?? 0 };
+      } else if (before !== undefined) {
+        const { before: _previous, ...rest } = current;
+        page.current = {
+          ...rest,
+          ...(next.before !== undefined && { before: next.before }),
+          messages: [...next.messages, ...current.messages],
+        };
+      } else if (next.messages.length && next.after !== undefined) {
+        page.current = {
+          ...current,
+          after: next.after,
+          messages: [...current.messages, ...next.messages],
+        };
+      }
+      if (page.current !== current) setVisiblePage(page.current);
+      return page.current!;
+    },
     [projectId],
   );
   const { resource, pending, retry } = useResource(load, `${routeKey}:${revision}`);
@@ -35,7 +71,18 @@ function useProjectChat(projectId: string, routeKey: string) {
       window.removeEventListener("online", refresh);
     };
   }, [pending, refresh]);
-  return { resource, retry, scrollRef, refresh };
+  return {
+    resource,
+    visiblePage,
+    pending,
+    retry,
+    scrollRef,
+    refresh,
+    loadOlder(before: number) {
+      older.current = before;
+      refresh();
+    },
+  };
 }
 
 const ProjectChatContext = createContext<ReturnType<typeof useProjectChat> | null>(null);
@@ -63,8 +110,10 @@ export function ProjectChat({
   children?: ReactNode;
 }) {
   const t = useCopy();
-  const { resource, retry, scrollRef } = useContext(ProjectChatContext)!;
-  const messages = resource.status === "ready" ? resource.value.messages : undefined;
+  const { resource, visiblePage, pending, retry, scrollRef, loadOlder } =
+    useContext(ProjectChatContext)!;
+  const messages = visiblePage?.messages;
+  const before = visiblePage?.before;
   const lastId = messages?.at(-1)?.id;
   const history = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -95,22 +144,31 @@ export function ProjectChat({
         }}
       >
         <ResourceMessage resource={resource} retry={retry} />
+        {before !== undefined && (
+          <button
+            className="product-button"
+            type="button"
+            disabled={pending}
+            onClick={() => loadOlder(before)}
+          >
+            {t("加载更早的消息", "Load older messages")}
+          </button>
+        )}
         {messages?.length ? (
           <ol
             className="goal-thread-messages"
             aria-label={t("项目群聊记录", "Project chat history")}
           >
             {messages.map((message) => {
-              const destination =
-                message.kind === "review" && message.step
-                  ? {
-                      section: "review" as const,
-                      stepId: message.step.id,
-                      attempt: message.step.attempt,
-                    }
-                  : message.kind === "delivery"
-                    ? { section: "results" as const }
-                    : undefined;
+              const destination = message.step
+                ? {
+                    section: message.kind === "review" ? ("review" as const) : ("step" as const),
+                    stepId: message.step.id,
+                    attempt: message.step.attempt,
+                  }
+                : message.kind === "delivery"
+                  ? { section: "results" as const }
+                  : undefined;
               return (
                 <li key={message.id} data-role={message.kind === "user" ? "user" : "assistant"}>
                   <p className="goal-thread-speaker">
@@ -120,12 +178,12 @@ export function ProjectChat({
                         ? t("工作台", "Workbench")
                         : (message.actorName ?? t("根岗位", "Root role"))}
                   </p>
-                  {message.kind === "review" && <p>{t("待评审", "Awaiting review")}</p>}
+                  {message.kind === "review" && <p>{t("已请求评审", "Review requested")}</p>}
                   {message.kind === "blocked" && <p>{t("任务受阻", "Task blocked")}</p>}
                   <GoalMarkdown text={message.text} />
                   <a
                     href={routeHref({
-                      page: "goal-task",
+                      page: message.taskKind === "manual" ? "task" : "goal-task",
                       projectId: message.projectId,
                       taskId: message.taskId,
                       ...(destination && { destination }),
@@ -135,7 +193,9 @@ export function ProjectChat({
                       ? t("查看评审", "View review")
                       : destination?.section === "results"
                         ? t("查看交付", "View delivery")
-                        : t("查看任务", "View task")}
+                        : destination?.section === "step"
+                          ? t("查看步骤尝试", "View step attempt")
+                          : t("查看任务", "View task")}
                   </a>
                 </li>
               );

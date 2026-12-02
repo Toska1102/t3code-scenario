@@ -45,9 +45,28 @@ it("submits a project goal once and opens its scoped root conversation and saved
           },
         ],
       });
+    if (path === "/api/workbench/tasks/older-task/review")
+      return Response.json({
+        currentUserId: "reviewer",
+        task: {
+          task: { taskId: "older-task", steps: [] },
+          stepRuns: {},
+          reviews: [1, 2].map((attempt) => ({
+            taskId: "older-task",
+            stepId: "review/research",
+            attempt,
+            assignedReviewerId: "reviewer",
+            decidedByActorId: "reviewer",
+            status: "approved",
+          })),
+        },
+      });
+    if (path === "/api/workbench/projects/project-a/chat?after=5")
+      return Response.json({ version: 1, messages: [] });
     if (path === "/api/workbench/projects/project-a/chat")
       return Response.json({
         version: 1,
+        after: 5,
         messages: [
           {
             id: "review-message",
@@ -60,7 +79,28 @@ it("submits a project goal once and opens its scoped root conversation and saved
             text: "请评审 **研究结果**。",
             step: { id: "review/research", attempt: 2 },
           },
+          {
+            id: "blocker-message",
+            projectId: project.id,
+            taskId: "older-task",
+            actorId: "root",
+            createdAt: "2025-12-01T12:00:00.000Z",
+            kind: "blocked",
+            text: "请补充材料。",
+            step: { id: "research", attempt: 1 },
+          },
         ],
+      });
+    if (
+      path.endsWith(
+        "/goals/older-task/steps/research/messages?expectedAttempt=2&historicalAttempt=1",
+      )
+    )
+      return Response.json({
+        messages: [
+          { id: "old-result", role: "assistant", text: "第一次尝试的运行记录", status: "sent" },
+        ],
+        nextCursor: null,
       });
     if (path.endsWith("/goals/older-task"))
       return Response.json({
@@ -69,7 +109,15 @@ it("submits a project goal once and opens its scoped root conversation and saved
         status: "completed",
         message: "旧会话记录",
         result: null,
-        steps: [],
+        steps: [
+          {
+            id: "research",
+            title: "招聘调研",
+            status: "succeeded",
+            attempt: 2,
+            output: "仅第二次尝试的产出",
+          },
+        ],
       });
     if (path === "/api/workbench/projects/project-a/activity")
       return Response.json({ tasks: [], workflows: [] });
@@ -131,6 +179,17 @@ it("submits a project goal once and opens its scoped root conversation and saved
   ]);
   await expect.element(screen.getByText("描述要做的事", { exact: false })).not.toBeInTheDocument();
   await userEvent.click(chat.getByRole("link", { name: "查看评审" }));
+  await expect
+    .element(screen.getByRole("region", { name: "评审 review/research · 尝试 2", exact: true }))
+    .toHaveFocus();
+  await userEvent.click(chat.getByRole("link", { name: "查看步骤尝试" }));
+  const attempt = screen.getByRole("region", { name: "节点运行详情" });
+  await expect.element(attempt).toHaveFocus();
+  await expect
+    .element(attempt.getByRole("heading", { name: "招聘调研 · 第 1 次尝试", exact: true }))
+    .toBeVisible();
+  await expect.element(attempt.getByText("第一次尝试的运行记录", { exact: true })).toBeVisible();
+  await expect.element(attempt.getByText("仅第二次尝试的产出")).not.toBeInTheDocument();
   await expect.element(chat.getByText("研究结果", { exact: true })).toBeVisible();
   await expect.element(chat.getByText("旧任务", { exact: false })).toBeVisible();
   await userEvent.click(chat.getByText("任务会话记录", { exact: true }));

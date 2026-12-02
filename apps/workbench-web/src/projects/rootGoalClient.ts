@@ -84,9 +84,12 @@ export const rootGoalClient = {
     attempt: number,
     signal: AbortSignal,
     onPage: (messages: readonly ChatMessage[]) => void,
+    historicalAttempt?: number,
   ) {
+    const query = new URLSearchParams({ expectedAttempt: String(attempt) });
+    if (historicalAttempt !== undefined) query.set("historicalAttempt", String(historicalAttempt));
     return readTaskHistory(
-      `${taskPath(projectId, taskId)}/steps/${encodeURIComponent(stepId)}/messages?expectedAttempt=${attempt}`,
+      `${taskPath(projectId, taskId)}/steps/${encodeURIComponent(stepId)}/messages?${query}`,
       workbenchFetch,
       signal,
       onPage,

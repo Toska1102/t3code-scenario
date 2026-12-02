@@ -5,6 +5,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
+import type { ProjectChatCursor, ProjectChatPage } from "./ProjectChat.ts";
 import type { ProjectActivity } from "../../../../workbench-contracts/src/projectActivity.ts";
 import * as TeamRepository from "../../teams/application/TeamRepository.ts";
 import { readProjectIdentity, type Project } from "../domain/Project.ts";
@@ -95,6 +96,15 @@ export class Projects extends Context.Service<
       | ProjectRepository.ProjectRepositoryError
       | ProjectNotFoundError
     >;
+    readonly loadChat: (
+      projectId: string,
+      cursor: ProjectChatCursor,
+    ) => Effect.Effect<
+      ProjectChatPage,
+      | ProjectActivityRepository.ProjectActivityRepositoryError
+      | ProjectRepository.ProjectRepositoryError
+      | ProjectNotFoundError
+    >;
     readonly create: (
       input: CreateProjectInput,
     ) => Effect.Effect<Project, ProjectsError | ProjectDeletedError>;
@@ -157,6 +167,11 @@ const make = Effect.gen(function* () {
       if (!(yield* repository.findById(projectId)))
         return yield* new ProjectNotFoundError({ id: projectId });
       return buildProjectActivity(yield* activity.read(projectId, actor));
+    }),
+    loadChat: Effect.fn("Projects.loadChat")(function* (projectId, cursor) {
+      if (!(yield* repository.findById(projectId)))
+        return yield* new ProjectNotFoundError({ id: projectId });
+      return yield* activity.readChat(projectId, cursor);
     }),
     create,
     update: Effect.fn("Projects.update")(function* (id, input) {

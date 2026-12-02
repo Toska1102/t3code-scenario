@@ -41,6 +41,7 @@ import * as DateTime from "effect/DateTime";
 import * as Stream from "effect/Stream";
 import type { WorkbenchTaskReviewState } from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore.ts";
 import { WorkflowAgentError, WorkflowAgents } from "../workflows/WorkflowAgents.ts";
+import * as WorkbenchBootstrap from "./bootstrap.ts";
 import { layerSchema } from "../../../../packages/workbench-adapters/src/sqlite/schema.ts";
 import { GoalProject, goalNativeProjectId } from "./goalProjectLocation.ts";
 import * as GoalStepDetails from "./GoalStepDetails.ts";
@@ -145,6 +146,8 @@ const withServer = <Value>(
     question?: boolean;
     failFollowup?: boolean;
     failLeaf?: boolean;
+    agentRequests?: Map<string, string>;
+    beforeProactiveResult?: Effect.Effect<void>;
     dbPath?: string;
     reopen?: boolean;
     review?: boolean;
@@ -159,7 +162,7 @@ const withServer = <Value>(
   let goals: Goals.WorkbenchGoals["Service"];
   let persisted: ReturnType<typeof GoalStore.openGoalStore>;
   let reviewerToken: string;
-  const requests = new Map<string, string>();
+  const requests = options.agentRequests ?? new Map<string, string>();
   let beforeActivityRead: (() => void) | undefined;
   const agents = Layer.succeed(
     WorkflowAgents,
@@ -167,58 +170,69 @@ const withServer = <Value>(
       start: (input) =>
         Effect.sync(() => {
           calls.push(input.origin.step);
-          requests.set(input.key, input.origin.step);
+          requests.set(
+            input.key,
+            input.origin.step === "proactive" && input.prompt.includes("is blocked")
+              ? "proactive-blocker"
+              : input.origin.step,
+          );
           return { threadId: input.thread ?? `thread-${input.origin.step}`, turnId: input.key };
         }),
       result: (turn) =>
-        options.failFollowup && requests.get(turn.turnId) === "message"
-          ? Effect.fail(new WorkflowAgentError({ reason: "Follow-up provider unavailable" }))
-          : options.failLeaf && requests.get(turn.turnId) === "leaf"
-            ? Effect.fail(new WorkflowAgentError({ reason: "Leaf provider unavailable" }))
-            : Effect.succeed({
-                ending: "completed" as const,
-                detail: "",
-                reply: "",
-                output:
-                  requests.get(turn.turnId) === "plan"
-                    ? options.question && calls.filter((stage) => stage === "plan").length === 1
-                      ? { message: "Which region?", needsInput: true, steps: [] }
-                      : {
-                          message: "Delegate",
-                          needsInput: false,
-                          steps: [
-                            {
-                              id: "leaf",
-                              nodeId: options.review ? explicitReview.ownerNodeId : "leaf",
-                              input: "Research",
-                              dependsOn: [],
-                              expectedOutput: "Evidence",
-                              taskType: "research",
-                              ...(options.review &&
-                                calls.filter((stage) => stage === "plan").length > 1 && {
-                                  reviewRules: [explicitReview],
-                                }),
-                            },
-                            ...(options.review
-                              ? [
-                                  {
-                                    id: "independent",
-                                    nodeId: "independent",
-                                    input: "Separate research",
-                                    dependsOn: [],
-                                    expectedOutput: "Independent evidence",
-                                    taskType: "other",
-                                  },
-                                ]
-                              : []),
-                          ],
-                        }
-                    : requests.get(turn.turnId) === "leaf"
-                      ? { needsInput: false, text: "Internal leaf evidence" }
-                      : requests.get(turn.turnId) === "independent"
-                        ? { needsInput: false, text: "Independent evidence" }
-                        : "Formal team report",
-              }),
+        requests.get(turn.turnId) === "proactive-blocker" && options.beforeProactiveResult
+          ? options.beforeProactiveResult.pipe(Effect.andThen(Effect.never))
+          : options.failFollowup && requests.get(turn.turnId) === "message"
+            ? Effect.fail(new WorkflowAgentError({ reason: "Follow-up provider unavailable" }))
+            : options.failLeaf && requests.get(turn.turnId) === "leaf"
+              ? Effect.fail(new WorkflowAgentError({ reason: "Leaf provider unavailable" }))
+              : Effect.succeed({
+                  ending: "completed" as const,
+                  detail: "",
+                  reply: "",
+                  output:
+                    requests.get(turn.turnId) === "plan"
+                      ? options.question && calls.filter((stage) => stage === "plan").length === 1
+                        ? { message: "Which region?", needsInput: true, steps: [] }
+                        : {
+                            message: "Delegate",
+                            needsInput: false,
+                            steps: [
+                              {
+                                id: "leaf",
+                                nodeId: options.review ? explicitReview.ownerNodeId : "leaf",
+                                input: "Research",
+                                dependsOn: [],
+                                expectedOutput: "Evidence",
+                                taskType: "research",
+                                ...(options.review &&
+                                  calls.filter((stage) => stage === "plan").length > 1 && {
+                                    reviewRules: [explicitReview],
+                                  }),
+                              },
+                              ...(options.review
+                                ? [
+                                    {
+                                      id: "independent",
+                                      nodeId: "independent",
+                                      input: "Separate research",
+                                      dependsOn: [],
+                                      expectedOutput: "Independent evidence",
+                                      taskType: "other",
+                                    },
+                                  ]
+                                : []),
+                            ],
+                          }
+                      : requests.get(turn.turnId) === "leaf"
+                        ? { needsInput: false, text: "Internal leaf evidence" }
+                        : requests.get(turn.turnId) === "independent"
+                          ? { needsInput: false, text: "Independent evidence" }
+                          : requests.get(turn.turnId) === "proactive"
+                            ? "Please review the current output."
+                            : requests.get(turn.turnId) === "proactive-blocker"
+                              ? "The research branch is blocked. Reconnect its provider to retry."
+                              : "Formal team report",
+                }),
       interrupt: () => Effect.succeed("ended" as const),
     }),
   );
@@ -387,6 +401,7 @@ const withServer = <Value>(
         ),
       ),
     ),
+    WorkbenchBootstrap.layer,
     FileRoutes.layer.pipe(Layer.provide(WorkbenchFiles.layerService)),
     Layer.mergeAll(
       Layer.unwrap(
@@ -625,6 +640,17 @@ it.effect(
         lastActivityAt: DateTime.formatIso(startedAt),
         currentAction: "已完成",
         activities: [{ stepId: "leaf", actor: "T3", attempt: 2 }],
+      });
+      const earlierHistory = await send(
+        handler,
+        "GET",
+        `${stepPath}/messages?expectedAttempt=2&historicalAttempt=1`,
+        admin,
+      );
+      expect(earlierHistory.status).toBe(200);
+      expect(await earlierHistory.json()).toMatchObject({
+        messages: [{ text: "Internal leaf evidence" }],
+        nextCursor: null,
       });
       const earlier = await send(
         handler,
@@ -1340,8 +1366,10 @@ it.effect("keeps the root blocker and task anchor after reopening the project ch
       const directory = yield* fs.makeTempDirectoryScoped({ prefix: "workbench-project-chat-" });
       const dbPath = paths.join(directory, "workbench.sqlite");
       const submission = { goal: "Investigate the outage", requestId: "blocked-project-task" };
+      const inFlight = yield* Deferred.make<void>();
+      const agentRequests = new Map<string, string>();
       const saved = yield* withServer(
-        (handler, _calls, awaitIdle) =>
+        (handler) =>
           Effect.gen(function* () {
             const admin = yield* Effect.promise(() => signIn(handler));
             const response = yield* Effect.promise(() =>
@@ -1349,18 +1377,21 @@ it.effect("keeps the root blocker and task anchor after reopening the project ch
             );
             expect(response.status).toBe(200);
             const { taskId } = (yield* Effect.promise(() => response.json())) as { taskId: string };
-            yield* awaitIdle(taskId);
-            const messages = yield* Effect.promise(() => readProjectChat(handler, admin));
-            expect(messages.filter((message) => message.kind === "blocked")).toEqual([
-              expect.objectContaining({
-                taskId,
-                actorId: "root",
-                step: { id: "leaf", attempt: 1 },
-              }),
-            ]);
-            return { taskId, messages };
+            yield* Deferred.await(inFlight);
+            const page = decodeChat(
+              yield* Effect.promise(async () =>
+                (await send(handler, "GET", chatPath, admin)).json(),
+              ),
+            );
+            expect(page.messages.some((message) => message.kind === "blocked")).toBe(false);
+            return { taskId, page };
           }),
-        { dbPath, failLeaf: true },
+        {
+          dbPath,
+          failLeaf: true,
+          agentRequests,
+          beforeProactiveResult: Deferred.succeed(inFlight, undefined).pipe(Effect.asVoid),
+        },
       );
       yield* withServer(
         (handler, calls, awaitIdle) =>
@@ -1372,9 +1403,37 @@ it.effect("keeps the root blocker and task anchor after reopening the project ch
             expect(duplicate.status).toBe(200);
             expect(yield* Effect.promise(() => duplicate.json())).toEqual({ taskId: saved.taskId });
             yield* awaitIdle(saved.taskId);
-            expect(yield* Effect.promise(() => readProjectChat(handler, admin))).toEqual(
-              saved.messages,
+            const resumed = yield* Effect.promise(() => readProjectChat(handler, admin));
+            const blocker = expect.objectContaining({
+              taskId: saved.taskId,
+              kind: "blocked",
+              actorId: "root",
+              text: "The research branch is blocked. Reconnect its provider to retry.",
+              step: { id: "leaf", attempt: 1 },
+            });
+            expect(resumed).toEqual([...saved.page.messages, blocker]);
+            const incremental = decodeChat(
+              yield* Effect.promise(async () =>
+                (await send(handler, "GET", `${chatPath}?after=${saved.page.after}`, admin)).json(),
+              ),
             );
+            expect(incremental.messages).toEqual([blocker]);
+            const older = decodeChat(
+              yield* Effect.promise(async () =>
+                (
+                  await send(handler, "GET", `${chatPath}?before=${incremental.after}`, admin)
+                ).json(),
+              ),
+            );
+            expect(older.messages).toEqual(saved.page.messages);
+            const unchanged = decodeChat(
+              yield* Effect.promise(async () =>
+                (
+                  await send(handler, "GET", `${chatPath}?after=${incremental.after}`, admin)
+                ).json(),
+              ),
+            );
+            expect(unchanged.messages).toEqual([]);
             expect(calls).toEqual([]);
             const fresh = yield* Effect.promise(() =>
               send(handler, "POST", path, admin, {
@@ -1387,7 +1446,7 @@ it.effect("keeps the root blocker and task anchor after reopening the project ch
             yield* awaitIdle(taskId);
             const history = yield* Effect.promise(() => readProjectChat(handler, admin));
             expect(history).toEqual([
-              ...saved.messages,
+              ...resumed,
               expect.objectContaining({ taskId, kind: "user" }),
               expect.objectContaining({ taskId, kind: "workbench", text: "42" }),
             ]);
@@ -1399,7 +1458,7 @@ it.effect("keeps the root blocker and task anchor after reopening the project ch
             ).toBe(404);
             expect(yield* Effect.promise(() => readProjectChat(handler, admin))).toEqual(history);
           }),
-        { dbPath, reopen: true },
+        { dbPath, reopen: true, agentRequests },
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   ),
@@ -1555,6 +1614,7 @@ it.effect(
                 expect.objectContaining({
                   taskId,
                   actorId: "root",
+                  text: "Please review the current output.",
                   step: { id: stepId, attempt },
                 }),
               ),

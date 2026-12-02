@@ -3,7 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
-import { SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t3tools/contracts";
+import { SERVER_EXIT_CODE_STATE_DIR_OWNED, WorkbenchProjectChat } from "@t3tools/contracts";
 import { getPairingTokenFromUrl } from "@t3tools/shared/remote";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -104,6 +104,8 @@ const start = Effect.fn("Test.startWorkbench")(function* (
   return { startup, request, get: (route: string) => request(route, { headers: { cookie } }) };
 });
 
+const decodeProjectChat = Schema.decodeUnknownSync(WorkbenchProjectChat);
+
 const history = async (
   server: Effect.Success<ReturnType<typeof start>>,
   projectDirectory: string,
@@ -153,6 +155,15 @@ const history = async (
       ],
     },
   });
+  const chat = decodeProjectChat(await getJson(`${project}/chat`));
+  expect(chat.messages.filter((message) => message.taskId === "saved-task")).toEqual([
+    expect.objectContaining({
+      taskKind: "manual",
+      actorId: "workbench",
+      kind: "review",
+      step: { id: "approval", attempt: 1 },
+    }),
+  ]);
   const result = await getJson(`${task}/result`);
   expect(result).toMatchObject({
     receipt: {

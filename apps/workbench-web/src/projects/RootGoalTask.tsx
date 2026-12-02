@@ -276,6 +276,7 @@ export function RootGoalTask({
         team={{ name: team?.name ?? "", description: team?.description ?? "" }}
         tasks={tasks}
         selectedTaskId={taskId}
+        stepDestination={destination?.section === "step" ? destination : undefined}
         onSelectTask={(id) => {
           const task = projectTasks.find((item) => item.id === id);
           if (task) window.location.hash = routeHref(projectTaskRoute(project.id, task));
@@ -337,12 +338,17 @@ export function RootGoalTask({
           if (!step) return null;
           return (
             <RootGoalStepDetails
-              key={JSON.stringify([project.id, taskId, node.id, step.attempt])}
+              key={JSON.stringify([project.id, taskId, node.id, node.attempt])}
               projectId={project.id}
               taskId={taskId}
               stepId={node.id}
               title={node.title}
-              step={{ ...step, executor: node.agentName }}
+              step={
+                node.attempt === step.attempt || node.attempt === undefined
+                  ? { ...step, executor: node.agentName }
+                  : { attempt: node.attempt, executor: node.agentName }
+              }
+              currentAttempt={typeof step.attempt === "number" ? step.attempt : undefined}
               snapshot={detail}
               onClose={close}
               onSelectStep={select}

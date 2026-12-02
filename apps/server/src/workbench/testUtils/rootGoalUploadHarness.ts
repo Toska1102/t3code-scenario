@@ -57,6 +57,7 @@ import * as Files from "../files/bootstrap.ts";
 import * as FileRoutes from "../files/http.ts";
 import * as GoalProject from "../goalProjectLocation.ts";
 import * as GoalRoutes from "../goals.ts";
+import * as WorkbenchBootstrap from "../bootstrap.ts";
 
 class AuthApi extends HttpApi.make("environment").add(EnvironmentHttpApi.groups.auth) {}
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -297,6 +298,7 @@ export async function createRootGoalUploadHarness() {
     Layer.provide(ServerEnvironment.layerIdentity),
   );
   const routes = Layer.mergeAll(
+    WorkbenchBootstrap.layer,
     Layer.unwrap(
       Effect.map(Goals.WorkbenchGoals, (service) => {
         goals = service;

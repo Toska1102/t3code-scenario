@@ -33,6 +33,7 @@ export interface TaskDetailPageProps {
   readonly ports?: TaskDetailPorts;
   readonly goalSnapshot?: TaskDetailSnapshot | undefined;
   readonly goalHeader?: ReactNode;
+  readonly stepDestination?: { readonly stepId: string; readonly attempt: number } | undefined;
   readonly renderGoalStepDetails?: (
     step: StepNode,
     close: () => void,
@@ -79,6 +80,7 @@ export function TaskDetailPage({
   ports,
   goalSnapshot,
   goalHeader,
+  stepDestination,
   renderGoalStepDetails,
   agentAvailability,
   onBackToProject,
@@ -133,8 +135,14 @@ export function TaskDetailPage({
   const [stepFocusByTask, setStepFocusByTask] = useState<ReadonlyMap<string, string | null>>(
     () => new Map(),
   );
-  const selectedStepId = stepFocusByTask.get(selectedTaskId) ?? null;
-  const selectedStep = snapshot?.graph.steps.find((step) => step.id === selectedStepId);
+  const destinationKey = stepDestination
+    ? JSON.stringify([selectedTaskId, stepDestination.stepId, stepDestination.attempt])
+    : undefined;
+  const [dismissedDestination, setDismissedDestination] = useState<string>();
+  const linkedStep = destinationKey !== dismissedDestination ? stepDestination : undefined;
+  const selectedStepId = linkedStep?.stepId ?? stepFocusByTask.get(selectedTaskId) ?? null;
+  const step = snapshot?.graph.steps.find((step) => step.id === selectedStepId);
+  const selectedStep = step && linkedStep ? { ...step, attempt: linkedStep.attempt } : step;
   const [scopeByTask, setScopeByTask] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [historyFailure, setHistoryError] = useState<"load" | "paging" | { message: string }>();
   const historyError =
@@ -323,9 +331,10 @@ export function TaskDetailPage({
 
   const focusStep = useCallback(
     (taskId: string, stepId: string | null) => {
+      setDismissedDestination(destinationKey);
       setStepFocusByTask((prev) => new Map(prev).set(taskId, stepId));
     },
-    [setStepFocusByTask],
+    [destinationKey],
   );
 
   const selectTask = useCallback(
@@ -337,9 +346,13 @@ export function TaskDetailPage({
 
   const stepIds = new Set(snapshot?.graph.steps.map((step) => step.id) ?? []);
   const selectedDetails = useRef<HTMLElement>(null);
+  const linkedAttempt = linkedStep?.attempt;
+  const focusedStepId = selectedStep?.id;
   useLayoutEffect(() => {
-    if (selectedStepId) selectedDetails.current?.scrollIntoView?.({ block: "nearest" });
-  }, [selectedStepId]);
+    if (!focusedStepId) return;
+    if (linkedAttempt !== undefined) selectedDetails.current?.focus();
+    else selectedDetails.current?.scrollIntoView?.({ block: "nearest" });
+  }, [linkedAttempt, focusedStepId]);
   const selectedAttempt =
     snapshot && selectedStep && (!renderGoalStepDetails || selectedStep.kind === "humanReview")
       ? stepAttemptEvidence(snapshot, selectedStep.id, selectedStep.attempt)
@@ -658,6 +671,7 @@ export function TaskDetailPage({
                     </div>
                     {!renderGoalStepDetails && (
                       <ActivityRail
+                        ref={selectedDetails}
                         feedTitle={t("{task} 运行活动", "{task} run activity", {
                           task: taskDisplayTitle(
                             snapshot.title,
@@ -687,6 +701,7 @@ export function TaskDetailPage({
                   {renderGoalStepDetails && selectedStep && (
                     <section
                       ref={selectedDetails}
+                      tabIndex={-1}
                       className="task-step-details"
                       aria-label={t("节点运行详情", "Node execution details")}
                     >

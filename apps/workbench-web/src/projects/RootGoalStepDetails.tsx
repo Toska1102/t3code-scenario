@@ -20,6 +20,7 @@ export function RootGoalStepDetails({
   stepId,
   title,
   step,
+  currentAttempt,
   snapshot,
   onClose,
   onSelectStep,
@@ -29,12 +30,15 @@ export function RootGoalStepDetails({
   stepId: string;
   title: string;
   step: Record<string, unknown>;
+  currentAttempt?: number | undefined;
   snapshot: TaskDetailSnapshot | undefined;
   onClose: () => void;
   onSelectStep: (stepId: string) => void;
 }) {
   const t = useCopy();
   const attempt = typeof step.attempt === "number" ? step.attempt : 1;
+  const expectedAttempt = currentAttempt ?? attempt;
+  const historicalAttempt = expectedAttempt > attempt ? attempt : undefined;
   const attemptTitle = t("{title} · 第 {attempt} 次尝试", "{title} · Attempt {attempt}", {
     title,
     attempt,
@@ -53,11 +57,19 @@ export function RootGoalStepDetails({
   useEffect(() => {
     const controller = new AbortController();
     void rootGoalClient
-      .stepHistory(projectId, taskId, stepId, attempt, controller.signal, (messages) => {
-        if (controller.signal.aborted) return;
-        for (const message of messages) historyCache.current.set(message.id, message);
-        setHistory([...historyCache.current.values()]);
-      })
+      .stepHistory(
+        projectId,
+        taskId,
+        stepId,
+        expectedAttempt,
+        controller.signal,
+        (messages) => {
+          if (controller.signal.aborted) return;
+          for (const message of messages) historyCache.current.set(message.id, message);
+          setHistory([...historyCache.current.values()]);
+        },
+        historicalAttempt,
+      )
       .then(
         (messages) => {
           if (!controller.signal.aborted) {
@@ -75,7 +87,7 @@ export function RootGoalStepDetails({
         },
       );
     return () => controller.abort();
-  }, [projectId, taskId, stepId, attempt, historyRevision]);
+  }, [projectId, taskId, stepId, expectedAttempt, historicalAttempt, historyRevision]);
   const running = step.status === "running";
   useEffect(() => {
     const controller = new AbortController();
@@ -86,8 +98,9 @@ export function RootGoalStepDetails({
           projectId,
           taskId,
           stepId,
-          attempt,
+          expectedAttempt,
           controller.signal,
+          historicalAttempt,
         );
         if (controller.signal.aborted) return;
         setActivity(value);
@@ -103,14 +116,21 @@ export function RootGoalStepDetails({
       signal: controller.signal,
     }).catch(() => undefined);
     return () => controller.abort();
-  }, [projectId, taskId, stepId, attempt, activityRevision, running]);
+  }, [projectId, taskId, stepId, expectedAttempt, historicalAttempt, activityRevision, running]);
   const [earlierAttempt, setEarlierAttempt] = useState<number>();
   const loadEarlier = useCallback(
     (signal: AbortSignal) =>
       earlierAttempt === undefined
         ? Promise.resolve(undefined)
-        : rootGoalClient.stepActivity(projectId, taskId, stepId, attempt, signal, earlierAttempt),
-    [projectId, taskId, stepId, attempt, earlierAttempt],
+        : rootGoalClient.stepActivity(
+            projectId,
+            taskId,
+            stepId,
+            expectedAttempt,
+            signal,
+            earlierAttempt,
+          ),
+    [projectId, taskId, stepId, expectedAttempt, earlierAttempt],
   );
   const { resource: earlier, retry: retryEarlier } = useResource(loadEarlier);
   const attemptDetails = stepAttemptEvidence(snapshot, stepId, attempt);
@@ -138,8 +158,8 @@ export function RootGoalStepDetails({
         <div>
           <h3>{attemptTitle}</h3>
           <p className="product-muted">
-            {String(step.executor || step.nodeId || t("团队岗位", "Team role"))} ·{" "}
-            {rootStatus(String(step.status ?? "pending"), t)}
+            {String(step.executor || step.nodeId || t("团队岗位", "Team role"))}
+            {typeof step.status === "string" && <> · {rootStatus(step.status, t)}</>}
           </p>
         </div>
         <button className="product-button" onClick={onClose}>
@@ -148,19 +168,21 @@ export function RootGoalStepDetails({
       </header>
       <div className="flex flex-col items-stretch xl:flex-row">
         <div className="root-goal-section flex-1 p-6">
-          <section
-            aria-label={t("步骤输入与产出", "Step inputs and outputs")}
-            className="root-goal-section"
-          >
-            <h3>{t("输入与产出", "Inputs and outputs")}</h3>
-            <RootGoalContent
-              value={{
-                input: step.input,
-                output: step.output ?? t("尚无产出", "No output yet"),
-                message: step.message,
-              }}
-            />
-          </section>
+          {historicalAttempt === undefined && (
+            <section
+              aria-label={t("步骤输入与产出", "Step inputs and outputs")}
+              className="root-goal-section"
+            >
+              <h3>{t("输入与产出", "Inputs and outputs")}</h3>
+              <RootGoalContent
+                value={{
+                  input: step.input,
+                  output: step.output ?? t("尚无产出", "No output yet"),
+                  message: step.message,
+                }}
+              />
+            </section>
+          )}
           <section
             aria-label={t("内部线程记录", "Internal thread history")}
             className="root-goal-section"

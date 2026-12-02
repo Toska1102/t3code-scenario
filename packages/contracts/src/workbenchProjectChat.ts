@@ -2,11 +2,14 @@ import * as Schema from "effect/Schema";
 
 export const WorkbenchProjectChat = Schema.Struct({
   version: Schema.Literal(1),
+  before: Schema.optional(Schema.Number),
+  after: Schema.optional(Schema.Number),
   messages: Schema.Array(
     Schema.Struct({
       id: Schema.String,
       projectId: Schema.String,
       taskId: Schema.String,
+      taskKind: Schema.optional(Schema.Literal("manual")),
       createdAt: Schema.String,
       actorId: Schema.String,
       actorName: Schema.optional(Schema.String),
