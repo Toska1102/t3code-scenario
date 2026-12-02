@@ -13,25 +13,26 @@ import {
 } from "../../../../packages/workbench-core/src/teams/application/RoleMemory.ts";
 import {
   createRoleMemoryLearning,
+  RoleMemoryExtractionUnusable,
   RoleMemoryLearningError,
   RoleMemoryOutput,
 } from "../../../../packages/workbench-core/src/teams/application/RoleMemoryLearning.ts";
 import { outputInstructions } from "../orchestration-v2/runOutput.ts";
 import { jsonSchemaOf } from "../workflows/workflow.ts";
-import { AgentTurn, type WorkflowAgents } from "../workflows/WorkflowAgents.ts";
-import type { GoalProject } from "./goalProjectLocation.ts";
-import type { GoalContext, GoalDatabase } from "./WorkbenchGoalStore.ts";
+import * as WorkflowAgents from "../workflows/WorkflowAgents.ts";
+import * as GoalProject from "./goalProjectLocation.ts";
+import * as GoalStore from "./WorkbenchGoalStore.ts";
 import type { makeRoleBinding } from "./workbenchRoleBinding.ts";
 import { isSqliteBusy } from "./workbenchSqlite.ts";
 
-const failure = (cause: unknown) => new RoleMemoryLearningError({ newTurn: false, cause });
+const failure = (cause: unknown) => new RoleMemoryLearningError({ cause });
 const busyRetry = {
   while: (error: RoleMemoryLearningError) => isSqliteBusy(error.cause),
   schedule: Schedule.spaced("25 millis"),
   times: 200,
 };
 
-const turnJson = Schema.fromJsonString(AgentTurn);
+const turnJson = Schema.fromJsonString(WorkflowAgents.AgentTurn);
 const encodeTurn = Schema.encodeSync(turnJson);
 const decodeTurn = Schema.decodeUnknownSync(turnJson);
 const outputSchema = jsonSchemaOf(RoleMemoryOutput, true);
@@ -68,19 +69,16 @@ function learningPrompt(
   return prompt;
 }
 
-export function makeRoleMemoryWorker({
-  database,
-  agents,
-  workspaces,
+export const makeRoleMemoryWorker = Effect.fn("WorkbenchRoleMemory.make")(function* ({
   bind,
   context,
 }: {
-  database: GoalDatabase["Service"]["database"];
-  agents: WorkflowAgents["Service"];
-  workspaces: GoalProject["Service"];
   bind: Effect.Success<typeof makeRoleBinding>["resolveWorkflow"];
-  context: (projectId: string) => GoalContext | undefined;
+  context: (projectId: string) => GoalStore.GoalContext | undefined;
 }) {
+  const { database } = yield* GoalStore.GoalDatabase;
+  const agents = yield* WorkflowAgents.WorkflowAgents;
+  const workspaces = yield* GoalProject.GoalProject;
   const store = openRoleMemoryLearningStore(database);
   const repository = openOrganizationRepository(database, "workbench");
   const io = <A>(read: () => A) =>
@@ -130,15 +128,14 @@ export function makeRoleMemoryWorker({
       const turn = saved ?? (yield* launch);
       if (!turn) return { operation: { kind: "skip" } };
       const result = yield* agents.result(turn).pipe(Effect.mapError(failure));
-      if (result.ending === "stopped") return { operation: { kind: "skip" } };
-      if (result.ending === "failed") return yield* new RoleMemoryLearningError({ newTurn: true });
+      if (result.ending !== "completed") return yield* new RoleMemoryExtractionUnusable({});
       return result.output;
     }),
     apply: ({ source, teamId, nodeId, taskType }, revision, operation) =>
       storage(() =>
         applyLearnedMemory(repository, { teamId, nodeId }, revision, source, operation, taskType),
       ),
-    finish: (job, error) => io(() => store.finish(job, error)),
+    finish: (job, settlement) => io(() => store.finish(job, settlement)),
   });
   return { process, pending: io(store.pending) };
-}
+});

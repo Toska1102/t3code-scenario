@@ -30,10 +30,17 @@ export interface RoleMemoryLearningJob extends RoleMemorySourceEvent {
   baseRevision: number | null;
 }
 
-export class RoleMemoryLearningError extends Schema.TaggedError<RoleMemoryLearningError>()(
-  "RoleMemoryLearningError",
-  { newTurn: Schema.Boolean, cause: Schema.optional(Schema.Defect()) },
-) {}
+export class RoleMemoryLearningError extends Schema.TaggedError<
+  RoleMemoryLearningError,
+  { readonly brand: unique symbol }
+>()("RoleMemoryLearningError", { cause: Schema.Defect() }) {}
+
+export class RoleMemoryExtractionUnusable extends Schema.TaggedError<
+  RoleMemoryExtractionUnusable,
+  { readonly brand: unique symbol }
+>()("RoleMemoryExtractionUnusable", { cause: Schema.optional(Schema.Defect()) }) {}
+
+export type RoleMemoryLearningSettlement = "complete" | "retry_saved_turn" | "retry_new_turn";
 
 type Result<A> = Effect.Effect<A, RoleMemoryLearningError>;
 
@@ -45,13 +52,13 @@ export function createRoleMemoryLearning(ports: {
     job: RoleMemoryLearningJob,
     instructions: string,
     entries: readonly { id: string; content: string }[],
-  ) => Result<unknown>;
+  ) => Effect.Effect<unknown, RoleMemoryLearningError | RoleMemoryExtractionUnusable>;
   apply: (
     job: RoleMemoryLearningJob,
     revision: number,
     operation: Exclude<MemoryOperation, { kind: "skip" }>,
   ) => Result<void>;
-  finish: (job: RoleMemoryLearningJob, failure?: RoleMemoryLearningError) => Result<void>;
+  finish: (job: RoleMemoryLearningJob, settlement: RoleMemoryLearningSettlement) => Result<void>;
 }) {
   const learn = Effect.fn("RoleMemoryLearning.learn")(function* (job: RoleMemoryLearningJob) {
     const base = yield* ports.base(job);
@@ -67,7 +74,7 @@ export function createRoleMemoryLearning(ports: {
     ].join("\n");
     const output = yield* ports.extract(job, instructions, entries);
     const { operation } = yield* decodeMemoryOutput(output).pipe(
-      Effect.mapError((cause) => new RoleMemoryLearningError({ newTurn: true, cause })),
+      Effect.mapError((cause) => new RoleMemoryExtractionUnusable({ cause })),
     );
     if (operation.kind !== "skip") yield* ports.apply(job, revision, operation);
   });
@@ -75,7 +82,13 @@ export function createRoleMemoryLearning(ports: {
   return Effect.fn("RoleMemoryLearning.process")(function* (id: string) {
     const job = yield* ports.load(id);
     if (!job) return;
-    const outcome = yield* Effect.result(learn(job));
-    yield* ports.finish(job, outcome._tag === "Failure" ? outcome.failure : undefined);
+    const settlement = yield* learn(job).pipe(
+      Effect.as("complete" as const),
+      Effect.catchTags({
+        RoleMemoryExtractionUnusable: () => Effect.succeed("retry_new_turn" as const),
+        RoleMemoryLearningError: () => Effect.succeed("retry_saved_turn" as const),
+      }),
+    );
+    yield* ports.finish(job, settlement);
   });
 }

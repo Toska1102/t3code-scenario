@@ -26,9 +26,7 @@ import type {
 import type { OrgNode } from "../../../../packages/workbench-core/src/teams/organization/Organization.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as WorkflowAgents from "../workflows/WorkflowAgents.ts";
 import * as WorkflowStore from "../workflows/WorkflowStore.ts";
-import * as GoalProject from "./goalProjectLocation.ts";
 import * as WorkbenchDispatchStore from "./WorkbenchDispatchStore.ts";
 import * as WorkbenchGoalStore from "./WorkbenchGoalStore.ts";
 import { makeRoleBinding } from "./workbenchRoleBinding.ts";
@@ -71,8 +69,6 @@ const make = Effect.gen(function* () {
   const { database, roleMemoryEvents } = yield* WorkbenchGoalStore.GoalDatabase;
   const providers = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const fs = yield* FileSystem.FileSystem;
-  const agents = yield* WorkflowAgents.WorkflowAgents;
-  const workspaces = yield* GoalProject.GoalProject;
   const manual = yield* WorkbenchDispatchStore.WorkbenchDispatchStore;
   const workflows = yield* WorkflowStore.WorkflowStore;
   const settings = yield* ServerSettings.ServerSettingsService;
@@ -274,13 +270,7 @@ const make = Effect.gen(function* () {
         ),
       { onlyIfMissing: true },
     );
-  const learning = makeRoleMemoryWorker({
-    database,
-    agents,
-    workspaces,
-    bind: resolveWorkflow,
-    context,
-  });
+  const learning = yield* makeRoleMemoryWorker({ bind: resolveWorkflow, context });
   const runMemory = (id: string) =>
     FiberMap.run(
       active,
