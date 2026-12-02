@@ -352,6 +352,7 @@ export function RootGoalTask({
               snapshot={detail}
               onClose={close}
               onSelectStep={select}
+              readActivity={rootGoalClient.stepActivity}
             />
           );
         }}

@@ -2,6 +2,7 @@ import { taskHint } from "../tasks/taskIdentity";
 import type { ReactNode } from "react";
 import { useCopy } from "../i18n/LanguageProvider";
 import type { Translate } from "../i18n/copy";
+import { GoalMarkdown } from "./GoalMarkdown";
 
 const labels: ReadonlyMap<string, readonly [string, string]> = new Map([
   ["stepId", ["子任务编号", "Subtask ID"]],
@@ -22,6 +23,7 @@ const labels: ReadonlyMap<string, readonly [string, string]> = new Map([
   ["content", ["正文", "Content"]],
   ["text", ["内容", "Content"]],
   ["message", ["说明", "Message"]],
+  ["failureSummary", ["失败摘要", "Failure summary"]],
   ["url", ["文件链接", "File link"]],
   ["downloadUrl", ["下载链接", "Download link"]],
 ]);
@@ -88,17 +90,24 @@ function contentLink(value: string): string | undefined {
   return undefined;
 }
 
-export function RootGoalContent({ value }: { value: unknown }): ReactNode {
+export function RootGoalContent({
+  value,
+  markdown = false,
+}: {
+  value: unknown;
+  markdown?: boolean;
+}): ReactNode {
   const t = useCopy();
   if (value === null || value === undefined || value === "")
     return <span className="product-muted">{t("尚无记录", "No record yet")}</span>;
+  if (markdown && typeof value === "string") return <GoalMarkdown text={value} />;
   if (typeof value !== "object") return <p className="root-goal-copy">{String(value)}</p>;
   if (Array.isArray(value))
     return value.length ? (
       <ul className="root-goal-values">
         {rootContentEntries(value).map((entry) => (
           <li key={entry.key}>
-            <RootGoalContent value={entry.value} />
+            <RootGoalContent value={entry.value} markdown={markdown} />
           </li>
         ))}
       </ul>
@@ -132,7 +141,7 @@ export function RootGoalContent({ value }: { value: unknown }): ReactNode {
               ) : field === "status" && typeof content === "string" ? (
                 rootStatus(content, t)
               ) : (
-                <RootGoalContent value={content} />
+                <RootGoalContent value={content} markdown={markdown} />
               )}
             </dd>
           </div>
