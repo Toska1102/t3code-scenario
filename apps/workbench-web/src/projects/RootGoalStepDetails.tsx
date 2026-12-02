@@ -11,6 +11,7 @@ import {
 } from "../workbench/task-detail/attemptEvidence";
 import { rootGoalClient } from "./rootGoalClient";
 import { RootGoalContent, rootStatus } from "./RootGoalContent";
+import { isGoalHandoff, RootGoalEvidence } from "./RootGoalEvidence";
 import { useCopy } from "../i18n/LanguageProvider";
 import { useResource } from "./useResource";
 
@@ -109,39 +110,50 @@ export function RootGoalStepDetails({
         />
       }
     >
-      <section
-        aria-label={t("内部线程记录", "Internal thread history")}
-        className="root-goal-section p-6"
-      >
-        <div className="product-title-row">
-          <h3>{t("内部线程记录", "Internal thread history")}</h3>
-          <button
-            className="product-button"
-            disabled={historyLoading}
-            onClick={() => setHistoryRevision((value) => value + 1)}
-          >
-            {historyError
-              ? t("重试内部线程记录", "Retry loading")
-              : t("刷新内部线程记录", "Reload conversation")}
-          </button>
-        </div>
-        <p className="product-muted">
-          {t(
-            "只读记录。如需补充信息，请返回根节点会话。",
-            "Read-only record. Return to the root conversation to add information.",
-          )}
-        </p>
-        {historyLoading && <p role="status">{t("正在读取内部线程记录…", "Loading…")}</p>}
-        {historyError && (
-          <p role="alert" className="product-error">
-            {historyError}
+      <div className="root-goal-section min-w-0 p-6">
+        {historicalAttempt === undefined && isGoalHandoff(step.handoff) && (
+          <RootGoalEvidence
+            projectId={projectId}
+            taskId={taskId}
+            stepId={stepId}
+            handoff={step.handoff}
+            onSelectStep={onSelectStep}
+          />
+        )}
+        <section
+          aria-label={t("内部线程记录", "Internal thread history")}
+          className="root-goal-section"
+        >
+          <div className="product-title-row">
+            <h3>{t("内部线程记录", "Internal thread history")}</h3>
+            <button
+              className="product-button"
+              disabled={historyLoading}
+              onClick={() => setHistoryRevision((value) => value + 1)}
+            >
+              {historyError
+                ? t("重试内部线程记录", "Retry loading")
+                : t("刷新内部线程记录", "Reload conversation")}
+            </button>
+          </div>
+          <p className="product-muted">
+            {t(
+              "只读记录。如需补充信息，请返回根节点会话。",
+              "Read-only record. Return to the root conversation to add information.",
+            )}
           </p>
-        )}
-        {!historyLoading && !historyError && history.length === 0 && (
-          <p>{t("此尝试暂无内部线程记录。", "No internal thread history for this attempt.")}</p>
-        )}
-        <ConversationMessages messages={history} collapseExecutionInputs />
-      </section>
+          {historyLoading && <p role="status">{t("正在读取内部线程记录…", "Loading…")}</p>}
+          {historyError && (
+            <p role="alert" className="product-error">
+              {historyError}
+            </p>
+          )}
+          {!historyLoading && !historyError && history.length === 0 && (
+            <p>{t("此尝试暂无内部线程记录。", "No internal thread history for this attempt.")}</p>
+          )}
+          <ConversationMessages messages={history} collapseExecutionInputs />
+        </section>
+      </div>
     </StepDetails>
   );
 }

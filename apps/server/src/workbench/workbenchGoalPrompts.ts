@@ -2,6 +2,10 @@ import type { WorkbenchGoalSnapshot } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import type { WorkbenchTaskReviewState } from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore.ts";
 import type { GoalState } from "./WorkbenchGoalStore.ts";
+import type { recoverGoalEvidence } from "../../../../packages/workbench-core/src/tasks/application/GoalEvidence.ts";
+import { jsonSchemaOf } from "../workflows/workflow.ts";
+
+export const goalOutputSchema = (schema: Schema.Top) => jsonSchemaOf(schema, true);
 
 const jsonText = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -91,6 +95,7 @@ export const goalLeafSections = (input: {
   materialIds: readonly string[];
   upstream: readonly unknown[];
   rework?: unknown;
+  recovery?: ReturnType<typeof recoverGoalEvidence> | undefined;
 }) => [
   {
     source: "role_handbook",
@@ -126,9 +131,17 @@ export const goalLeafSections = (input: {
         },
       ]
     : []),
+  ...(input.recovery
+    ? [
+        {
+          source: "evidence_recovery",
+          text: `Rebind the evidence from the saved failed attempt ${input.recovery.attempt}. Use these original paragraphs unchanged and preserve their IDs. For each prior evidence item, in order and with its original stance, cite a source that actually supports it. If an item has no source, return needsInput=true and name its item number and the source needed. Saved paragraphs: ${jsonText(input.recovery.blocks)}\nPrior handoff: ${jsonText(input.recovery.handoff)}`,
+        },
+      ]
+    : []),
   {
     source: "handoff_instructions",
-    text: "Return needsInput=false and text containing the full deliverable. Include a concise handoff with scoped conclusions, measurements with units, unresolved questions, and evidence. Label evidence supports or opposes. For own-output and material evidence, quote a unique exact excerpt (material also requires the attachment's material ID). To cite a direct dependency's registered evidence, copy its reference. To inspect more of that source first, return evidenceRequests using the exact reference and an optional UTF-16 start (inclusive) and end (exclusive) range up to 2,000 characters. Use at most four ranges in one round. If essential information is missing, return needsInput=true and text containing a specific question for the root to ask the user.",
+    text: "For a completed step, return version=2, needsInput=false, and ordered Markdown blocks with locally unique IDs. Put the full deliverable in blocks. Include a handoff with scoped conclusions, measurements with units, unresolved questions, and supporting or opposing evidence. For the step's own evidence, use kind=paragraph and cite its blockId. For material evidence, use the material ID and a unique exact excerpt. For a direct dependency, copy a current registered reference. To inspect more of a dependency source first, return needsInput=false, text, and up to four evidenceRequests with the exact reference and optional UTF-16 start (inclusive) and end (exclusive) range up to 2,000 characters. If essential information is missing, return needsInput=true and text containing the specific question for the root to ask.",
   },
 ];
 

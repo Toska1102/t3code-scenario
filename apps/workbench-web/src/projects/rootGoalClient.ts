@@ -6,6 +6,8 @@ import {
   WorkbenchPinnedGoalPlan,
   type SendWorkbenchDirectGoalMessage,
   type SubmitWorkbenchGoal,
+  type WorkbenchGoalEvidenceRead,
+  type WorkbenchGoalEvidenceReference,
   type WorkbenchGoalMessage,
   type TaskDetailSnapshot,
   type WorkbenchGoalStepActivity,
@@ -62,6 +64,16 @@ async function post(path: string, body: object, signal?: AbortSignal) {
 }
 
 export const rootGoalClient = {
+  async readEvidence(
+    projectId: string,
+    taskId: string,
+    reference: WorkbenchGoalEvidenceReference,
+    signal: AbortSignal,
+  ) {
+    return readResponse<WorkbenchGoalEvidenceRead>(
+      await post(`${taskPath(projectId, taskId)}/evidence/read`, { reference }, signal),
+    );
+  },
   async retryDelivery(projectId: string, taskId: string) {
     await readResponse(await post(`${taskPath(projectId, taskId)}/result/retry`, {}));
   },

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, it, vi } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
@@ -6,23 +6,19 @@ import { rootGoalUploadBrowser } from "../../test/rootGoalUploadBrowser";
 import { RootGoalComposer } from "./RootGoalComposer";
 import { RootGoalTask } from "./RootGoalTask";
 import { ProjectChatScope } from "./ProjectChat";
+import type { Project } from "./productClient";
 import { parseProductRoute } from "./productRoutes";
+import { rootGoalClient } from "./rootGoalClient";
 
-let fixture: Awaited<ReturnType<typeof rootGoalUploadBrowser>>;
-
-beforeAll(async () => {
+async function mountHarness(reviewMeter = false) {
   await page.viewport(1440, 900);
-  fixture = await rootGoalUploadBrowser();
-});
+  return rootGoalUploadBrowser(reviewMeter);
+}
 
-afterAll(async () => {
-  await fixture?.[Symbol.asyncDispose]();
-});
-
-function renderTask(taskId: string) {
+function renderTask(project: Project, taskId: string) {
   return render(
-    <ProjectChatScope projectId={fixture.project.id}>
-      <RootGoalTask project={fixture.project} taskId={taskId} />
+    <ProjectChatScope projectId={project.id}>
+      <RootGoalTask project={project} taskId={taskId} />
     </ProjectChatScope>,
   );
 }
@@ -48,19 +44,21 @@ async function downloadAttachments(container: HTMLElement) {
 }
 
 it("shows a direct answer in the task conversation without a formal deliverable", async () => {
+  await using fixture = await mountHarness();
   await using screen = await render(<RootGoalComposer project={fixture.project} />);
   await userEvent.fill(screen.getByRole("textbox", { name: "目标", exact: true }), "计算19+23");
   await userEvent.click(screen.getByRole("button", { name: "提交目标" }));
   await expect.element(screen.getByRole("link", { name: "最近提交的目标任务" })).toBeVisible();
   const route = parseProductRoute(window.location.hash);
   if (route.page !== "goal-task") throw new Error("Goal submission did not navigate to its task.");
-  await using task = await renderTask(route.taskId);
+  await using task = await renderTask(fixture.project, route.taskId);
   await expect.element(task.getByText("42", { exact: true })).toBeVisible();
   await expect.element(task.getByText("工作台", { exact: true })).toBeVisible();
   await expect.element(task.getByRole("link", { name: "预览结果" })).not.toBeInTheDocument();
 });
 
 it("delivers browser-selected file bytes through real goal HTTP, file storage and agent threads", async () => {
+  await using fixture = await mountHarness();
   sessionStorage.clear();
   const originalBytes = "预算：100000\n原始证据，不能只传文件名。\n";
   const clarificationBytes = "补充：预算包含税费。\n";
@@ -90,7 +88,7 @@ it("delivers browser-selected file bytes through real goal HTTP, file storage an
     expect(delivery.bytes).toEqual([originalBytes]);
   }
   {
-    await using screen = await renderTask(taskId);
+    await using screen = await renderTask(fixture.project, taskId);
     await expect.element(screen.getByRole("textbox", { name: "发给root" })).toBeVisible();
     await userEvent.click(screen.getByText("任务会话记录", { exact: true }));
     await expect.element(screen.getByRole("list", { name: "已提交附件" })).toBeVisible();
@@ -128,7 +126,7 @@ it("delivers browser-selected file bytes through real goal HTTP, file storage an
     }
   }
   {
-    await using screen = await renderTask(taskId);
+    await using screen = await renderTask(fixture.project, taskId);
     await expect.element(screen.getByRole("textbox", { name: "发给root" })).toBeVisible();
     await userEvent.click(screen.getByText("任务会话记录", { exact: true }));
     await expect.element(screen.getByRole("list", { name: "已提交附件" }).nth(1)).toBeVisible();
@@ -139,4 +137,48 @@ it("delivers browser-selected file bytes through real goal HTTP, file storage an
   }
   window.history.replaceState({}, "", "/");
   sessionStorage.clear();
+});
+
+it("opens the counterevidence paragraph from the current step attempt", async () => {
+  await using fixture = await mountHarness();
+  const taskId = await rootGoalClient.create(
+    fixture.project.id,
+    {
+      goal: "Verify the meter reading",
+      requestId: "browser-paragraph-evidence",
+    },
+    new AbortController().signal,
+  );
+  await using screen = await renderTask(fixture.project, taskId);
+  await expect.element(screen.getByRole("link", { name: "预览结果" })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "查看research" }));
+  await userEvent.click(screen.getByRole("button", { name: /反证.*meter/ }));
+  const citations = screen.getByRole("region", { name: "证据引用" });
+  await expect
+    .element(citations.getByText("The meter was overdue for calibration.", { exact: true }))
+    .toBeVisible();
+  await expect.element(citations.getByText(/leaf · 第 1 次尝试 · meter/)).toBeVisible();
+});
+
+it("opens counterevidence and identifies a partial excerpt in formal review", async () => {
+  await using fixture = await mountHarness(true);
+  const taskId = await rootGoalClient.create(
+    fixture.project.id,
+    {
+      goal: "Verify the meter reading for formal review",
+      requestId: "browser-review-evidence",
+    },
+    new AbortController().signal,
+  );
+  await using screen = await renderTask(fixture.project, taskId);
+  const review = screen.getByRole("region", { name: "待审产出" });
+  await expect.element(review.getByText("leaf · #1", { exact: true })).toBeVisible();
+  const citations = review.getByRole("region", { name: "证据引用" });
+  await expect.element(citations.getByRole("button", { name: /支持证据.*reading/ })).toBeVisible();
+  await userEvent.click(citations.getByRole("button", { name: /反证.*meter/ }));
+  await expect
+    .element(citations.getByText("The meter was overdue for calibration.", { exact: true }))
+    .toBeVisible();
+  await expect.element(citations.getByText(/leaf · 第 1 次尝试 · meter/)).toBeVisible();
+  await expect.element(citations.getByText("此摘录省略了部分引用原文。")).toBeVisible();
 });

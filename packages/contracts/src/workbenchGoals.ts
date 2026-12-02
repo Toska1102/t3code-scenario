@@ -90,6 +90,9 @@ export const WorkbenchGoalEvidenceReference = Schema.Struct({
   stepId: Schema.String,
   attempt: Schema.Int.check(Schema.isGreaterThan(0)),
   materialId: Schema.optional(Schema.String),
+  blockId: Schema.optional(Schema.String),
+  sourceRevision: Schema.optional(Schema.Int),
+  version: Schema.optional(Schema.Literal(2)),
   digest: Schema.String.check(
     Schema.isMinLength(64),
     Schema.isMaxLength(64),
@@ -111,46 +114,82 @@ export interface WorkbenchGoalEvidenceRead {
   readonly omittedBefore: boolean;
   readonly omittedAfter: boolean;
 }
-const evidenceClaim = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("own-output"), stance, quote }),
+const externalEvidenceClaims = [
   Schema.Struct({ kind: Schema.Literal("material"), stance, materialId: Schema.String, quote }),
   Schema.Struct({
     kind: Schema.Literal("dependency"),
     stance,
     reference: WorkbenchGoalEvidenceReference,
   }),
+] as const;
+const evidenceClaim = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("own-output"), stance, quote }),
+  ...externalEvidenceClaims,
 ]);
+const paragraphEvidenceClaim = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("paragraph"), stance, blockId: Schema.String }),
+  ...externalEvidenceClaims,
+]);
+const block = Schema.Struct({
+  id: Schema.String.check(Schema.isMinLength(1)),
+  markdown: text,
+});
+export type WorkbenchGoalBlock = typeof block.Type;
 const handoff = Schema.Struct({
+  version: Schema.optional(Schema.Literal(2)),
+  recoveredFromAttempt: Schema.optional(Schema.Int),
   question: Schema.String,
   ...evidenceSummary,
   evidence: Schema.Array(
-    Schema.Struct({ stance, quote, reference: WorkbenchGoalEvidenceReference }),
+    Schema.Struct({ stance, quote: text, reference: WorkbenchGoalEvidenceReference }),
   ),
 });
 export type WorkbenchGoalHandoff = typeof handoff.Type;
-const handoffPreview = Schema.Struct({
+export const WorkbenchGoalHandoffPreview = Schema.Struct({
   ...handoff.fields,
   evidence: Schema.Array(
     Schema.Struct({
       stance,
       reference: WorkbenchGoalEvidenceReference,
-      quote: Schema.optional(quote),
+      quote: Schema.optional(text),
     }),
   ),
 });
-export const WorkbenchGoalLeafResult = Schema.Struct({
-  needsInput: Schema.Boolean,
-  text,
-  evidenceRequests: Schema.optional(
-    Schema.Array(WorkbenchGoalEvidenceRequest).check(Schema.isMinLength(1), Schema.isMaxLength(4)),
-  ),
-  handoff: Schema.optional(
-    Schema.Struct({
-      ...evidenceSummary,
-      evidence: Schema.Array(evidenceClaim).check(Schema.isMinLength(1), Schema.isMaxLength(12)),
-    }),
-  ),
+const paragraphDelivery = Schema.Struct({
+  version: Schema.Literal(2),
+  needsInput: Schema.Literal(false),
+  blocks: Schema.Array(block).check(Schema.isMinLength(1)),
+  handoff: Schema.Struct({
+    ...evidenceSummary,
+    evidence: Schema.Array(paragraphEvidenceClaim).check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(12),
+    ),
+  }),
 });
+const evidenceRequests = Schema.Array(WorkbenchGoalEvidenceRequest).check(
+  Schema.isMinLength(1),
+  Schema.isMaxLength(4),
+);
+export const WorkbenchGoalLeafSubmission = Schema.Union([
+  paragraphDelivery,
+  Schema.Struct({ needsInput: Schema.Literal(true), text }),
+  Schema.Struct({ needsInput: Schema.Literal(false), text, evidenceRequests }),
+]);
+export const WorkbenchGoalLeafResult = Schema.Union([
+  paragraphDelivery,
+  Schema.Struct({
+    needsInput: Schema.Boolean,
+    text,
+    evidenceRequests: Schema.optional(evidenceRequests),
+    handoff: Schema.optional(
+      Schema.Struct({
+        ...evidenceSummary,
+        evidence: Schema.Array(evidenceClaim).check(Schema.isMinLength(1), Schema.isMaxLength(12)),
+      }),
+    ),
+  }),
+]);
 export const WorkbenchGoalExecutionAnswers = Schema.Struct({
   message: text,
   answers: Schema.Array(Schema.Struct({ stepId: Schema.String, input: text })),
@@ -224,7 +263,7 @@ export const WorkbenchGoalSnapshot = Schema.Struct({
         Schema.Array(Schema.Struct({ question: text, answer: text, requestId })),
       ),
       output: Schema.optional(Schema.String),
-      handoff: Schema.optional(handoffPreview),
+      handoff: Schema.optional(WorkbenchGoalHandoffPreview),
       message: Schema.optional(Schema.String),
     }),
   ),

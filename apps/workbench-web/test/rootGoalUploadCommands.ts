@@ -21,15 +21,18 @@ function harnessFor(context: BrowserCommandContext) {
 }
 
 export const rootGoalUploadCommands = {
-  async startRootGoalUploadHarness(context: BrowserCommandContext) {
+  async startRootGoalUploadHarness(context: BrowserCommandContext, reviewMeter: boolean) {
     if (harnesses.has(context.sessionId)) throw new Error("Root goal harness already started.");
     // Run the server harness in Node so the browser suite does not transform its backend graph.
     const moduleUrl = NodeURL.pathToFileURL(
       `${context.project.config.root}/../server/src/workbench/testUtils/rootGoalUploadHarness.ts`,
     );
-    const { createRootGoalUploadHarness }: { createRootGoalUploadHarness: () => Promise<Harness> } =
-      await import(moduleUrl.href);
-    const harness = await createRootGoalUploadHarness();
+    const {
+      createRootGoalUploadHarness,
+    }: {
+      createRootGoalUploadHarness: (reviewMeter: boolean) => Promise<Harness>;
+    } = await import(moduleUrl.href);
+    const harness = await createRootGoalUploadHarness(reviewMeter);
     harnesses.set(context.sessionId, harness);
     return harness.project;
   },

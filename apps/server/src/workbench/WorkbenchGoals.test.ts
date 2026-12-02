@@ -18,6 +18,7 @@ import {
   serializeAssistantCitation,
 } from "@t3tools/shared/assistantCitations";
 
+import { checkOutput } from "../orchestration-v2/runOutput.ts";
 import { WorkflowAgentError, WorkflowAgents } from "../workflows/WorkflowAgents.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { WorkbenchGoals, layer } from "./WorkbenchGoals.ts";
@@ -3512,95 +3513,436 @@ it.live.each(["success", "missing", "resume", "interrupted"] as const)(
     ).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it.effect("preserves structured handoffs and bounds reads to the authorized attempt", () =>
-  Effect.gen(function* () {
-    const db = database();
-    const report =
-      "Private fixture prefix\n42 kWh at Site A\nCalibration was overdue\nPrivate fixture suffix";
-    const agents = scriptedAgents((input) => {
-      if (input.origin.step === "draft" && !input.prompt.includes("Private fixture prefix")) {
-        const upstream = JSON.parse(input.prompt.split("Upstream outputs: ")[1]!.split("\n")[0]!);
-        return Effect.succeed({
-          needsInput: false,
-          text: "Read the preceding paragraph",
-          evidenceRequests: [
-            { reference: upstream[0].handoff.evidence[0].reference, range: { start: 0, end: 22 } },
-          ],
-        });
-      }
-      if (input.origin.step === "plan") {
-        return Effect.succeed({
-          message: "Plan",
-          needsInput: false,
-          steps: [plannedStep("research"), plannedStep("draft", ["research"])],
-        });
-      }
-      if (input.origin.step === "research") {
-        return Effect.succeed({
-          needsInput: false,
-          text: report,
-          handoff: {
+it.effect.each(["legacy", "codex", "pi", "claudeAgent"] as const)(
+  "preserves structured handoffs and bounds reads to the authorized attempt (%s)",
+  (driver) =>
+    Effect.gen(function* () {
+      const db = database();
+      const blocks = [
+        { id: "intro", markdown: "Private fixture prefix 🧪" },
+        { id: "reading", markdown: "42 kWh at Site A" },
+        { id: "calibration", markdown: "Calibration was overdue" },
+        { id: "notes", markdown: "Private fixture suffix" },
+      ];
+      const report = blocks
+        .map(({ markdown }) => markdown)
+        .join(driver === "legacy" ? "\n" : "\n\n");
+      const agents = scriptedAgents((input) => {
+        const submit = (output: object) =>
+          driver === "legacy"
+            ? Effect.succeed(output)
+            : checkOutput(input.outputSchema!, JSON.stringify(output)).pipe(
+                Effect.map((checked) => {
+                  expect(checked._tag).toBe("Success");
+                  return output;
+                }),
+              );
+        if (input.origin.step === "draft") {
+          const upstream = JSON.parse(input.prompt.split("Upstream outputs: ")[1]!.split("\n")[0]!);
+          const reference = upstream[0].handoff.evidence[0].reference;
+          if (input.prompt.includes("Authorized excerpts:")) {
+            return driver === "legacy"
+              ? Effect.succeed("Draft output")
+              : submit({
+                  version: 2,
+                  needsInput: false,
+                  blocks: [{ id: "summary", markdown: "The conclusion is limited to Site A." }],
+                  handoff: {
+                    conclusions: ["Site A only"],
+                    measurements: [],
+                    unresolved: [],
+                    evidence: [{ kind: "dependency", stance: "supports", reference }],
+                  },
+                });
+          }
+          return submit({
+            needsInput: false,
+            text: "Read the preceding paragraph",
+            evidenceRequests: [{ reference, range: { start: 0, end: 22 } }],
+          });
+        }
+        if (input.origin.step === "plan") {
+          return Effect.succeed({
+            message: "Plan",
+            needsInput: false,
+            steps: [plannedStep("research"), plannedStep("draft", ["research"])],
+          });
+        }
+        if (input.origin.step === "research") {
+          return submit({
+            needsInput: false,
+            ...(driver === "legacy" ? { text: report } : { version: 2, blocks }),
+            handoff: {
+              conclusions: ["Site A only"],
+              measurements: ["42 kWh"],
+              unresolved: ["Check Site B"],
+              evidence:
+                driver === "legacy"
+                  ? [
+                      { kind: "own-output", stance: "supports", quote: "42 kWh at Site A" },
+                      { kind: "own-output", stance: "opposes", quote: "Calibration was overdue" },
+                    ]
+                  : [
+                      { kind: "paragraph", stance: "supports", blockId: "reading" },
+                      { kind: "paragraph", stance: "opposes", blockId: "calibration" },
+                    ],
+            },
+          });
+        }
+        return Effect.succeed("Formal output");
+      });
+      yield* withGoals(
+        db,
+        agents.service,
+        Effect.gen(function* () {
+          const goals = yield* WorkbenchGoals;
+          const { taskId } = yield* goals.submit("project-1", "admin", {
+            goal: "Assess the site",
+            requestId: "evidence-handoff",
+          });
+          yield* goals.awaitIdle(taskId);
+          const task = yield* goals.get("project-1", taskId);
+          expect(task.status).toBe("completed");
+          expect(task.steps[0]?.output).toBe(report);
+          const handoff = task.steps[0]?.handoff;
+          expect(handoff).toMatchObject({
+            question: "research output",
             conclusions: ["Site A only"],
             measurements: ["42 kWh"],
             unresolved: ["Check Site B"],
-            evidence: [
-              { kind: "own-output", stance: "supports", quote: "42 kWh at Site A" },
-              { kind: "own-output", stance: "opposes", quote: "Calibration was overdue" },
-            ],
-          },
-        });
-      }
-      return Effect.succeed("Formal output");
-    });
-    yield* withGoals(
-      db,
-      agents.service,
+            evidence: [{ stance: "supports" }, { stance: "opposes" }],
+          });
+          const downstream = agents.calls.find((input) => input.origin.step === "draft")!.prompt;
+          expect(downstream).toContain("Calibration was overdue");
+          expect(downstream).not.toContain("Private fixture suffix");
+          const draftTurns = agents.calls.filter((input) => input.origin.step === "draft");
+          expect(draftTurns).toHaveLength(2);
+          expect(draftTurns[1]?.prompt).toContain("Private fixture prefix");
+          expect(draftTurns[1]?.prompt).not.toContain("Private fixture suffix");
+          const reference = handoff!.evidence[0]!.reference;
+          if (driver !== "legacy") {
+            expect(task.steps[1]?.handoff?.evidence[0]).toMatchObject({
+              reference,
+              quote: "42 kWh at Site A",
+              stance: "supports",
+            });
+            expect(handoff).toMatchObject({
+              version: 2,
+              evidence: [
+                { reference: { blockId: "reading", attempt: 1, start: 27, end: 43 } },
+                { reference: { blockId: "calibration", attempt: 1, start: 45, end: 68 } },
+              ],
+            });
+            expect(
+              yield* goals.readEvidence("project-1", taskId, "admin", {
+                reference: handoff!.evidence[1]!.reference,
+              }),
+            ).toMatchObject({ text: "Calibration was overdue" });
+          }
+          const read = (value = reference, actor = "admin") =>
+            goals.readEvidence("project-1", taskId, actor, { reference: value });
+          expect(yield* read()).toMatchObject({
+            text: "42 kWh at Site A",
+            omittedBefore: true,
+            omittedAfter: true,
+          });
+          for (const forged of [
+            { ...reference, taskId: "other-task" },
+            { ...reference, projectId: "other-project" },
+            { ...reference, attempt: 2 },
+            { ...reference, digest: "0".repeat(64) },
+            { ...reference, end: reference.end + 1 },
+          ]) {
+            expect((yield* Effect.result(read(forged)))._tag).toBe("Failure");
+          }
+          expect((yield* Effect.result(read(reference, "different-owner")))._tag).toBe("Failure");
+        }),
+        undefined,
+        Layer.mock(ProviderRegistry)({
+          getProviders: Effect.succeed([
+            Object.assign({}, providerSnapshots[0], {
+              driver: driver === "legacy" ? "codex" : driver,
+            }) as never,
+          ]),
+        }),
+      ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+    }),
+);
+
+it.effect.each(["recoverable", "missing source", "v2 retry", "failed rebinding"] as const)(
+  "resumes an H3-shaped incident from an isolated SQLite copy (%s)",
+  (mode) =>
+    Effect.scoped(
       Effect.gen(function* () {
-        const goals = yield* WorkbenchGoals;
-        const { taskId } = yield* goals.submit("project-1", "admin", {
-          goal: "Assess the site",
-          requestId: "evidence-handoff",
+        const fs = yield* FileSystem.FileSystem;
+        const folder = yield* fs.makeTempDirectoryScoped();
+        const original = `${folder}/original.sqlite`;
+        const copy = `${folder}/copy.sqlite`;
+        const siblingIds = ["H1", "H2", "H4"];
+        const downstreamIds = ["D1", "D2", "D3", "D4", "D5"];
+        const steps = [
+          plannedStep("startup"),
+          ...[...siblingIds, "H3"].map((id) => plannedStep(id, ["startup"])),
+          ...downstreamIds.map((id) => plannedStep(id, ["H3", ...siblingIds])),
+        ];
+        const paragraphId = (number: number) =>
+          mode === "v2 retry" ? `saved-${number}` : `p${number}`;
+        const longParagraph = `The meter calibration was overdue. ${"Calibration log recorded. ".repeat(85).trim()} End of log.`;
+        const originalBlocks = [
+          { id: paragraphId(1), markdown: "The source reports 42 kWh at Site A." },
+          { id: paragraphId(2), markdown: longParagraph },
+          ...Array.from({ length: 9 }, (_, index) => ({
+            id: paragraphId(index + 3),
+            markdown: `Independent cross-check ${index + 1}.`,
+          })),
+        ];
+        const report = originalBlocks.map(({ markdown }) => markdown).join("\n\n");
+        const db = database(original);
+        db.prepare("UPDATE workbench_organization_revisions SET snapshot = ?").run(
+          JSON.stringify({
+            organization: {
+              rootNodeId: "root",
+              nodes: [
+                node("root", []),
+                ...steps.map(({ id }) =>
+                  id === "H1"
+                    ? {
+                        ...node(id, ["root"]),
+                        reviewRules: [
+                          {
+                            id: "quality",
+                            taskType: "*",
+                            reviewerNodeId: "reviewer",
+                            required: true,
+                          },
+                        ],
+                      }
+                    : node(id, ["root"]),
+                ),
+                {
+                  ...node("reviewer", ["root"]),
+                  assignee: { kind: "person", personId: "review-owner" },
+                },
+              ],
+            },
+          }),
+        );
+        const originalAgents = scriptedAgents((input) =>
+          Effect.succeed(
+            input.origin.step === "plan"
+              ? {
+                  message: "Research",
+                  needsInput: false,
+                  steps: steps.map((step) =>
+                    step.id === "H1" ? { ...step, reviewRuleIds: ["quality"] } : step,
+                  ),
+                }
+              : input.origin.step === "H3"
+                ? {
+                    needsInput: false,
+                    ...(mode === "v2 retry"
+                      ? { version: 2, blocks: originalBlocks }
+                      : { text: report }),
+                    handoff: {
+                      conclusions: ["Site A only"],
+                      measurements: [],
+                      unresolved: [],
+                      evidence: Array.from({ length: 10 }, (_, index) => ({
+                        stance: index === 9 ? "opposes" : "supports",
+                        ...(mode === "v2 retry"
+                          ? {
+                              kind: "paragraph",
+                              blockId: index === 0 ? "wrong-id" : paragraphId(index + 1),
+                            }
+                          : {
+                              kind: "own-output",
+                              quote:
+                                index < 4
+                                  ? originalBlocks[index]!.markdown.slice(0, 34)
+                                  : `Paraphrased reading ${index + 1}`,
+                            }),
+                      })),
+                    },
+                  }
+                : "Accepted output",
+          ),
+        );
+        const taskId = yield* withGoals(
+          db,
+          originalAgents.service,
+          Effect.gen(function* () {
+            const goals = yield* WorkbenchGoals;
+            const { taskId } = yield* goals.submit("project-1", "admin", {
+              goal: "Compare the site readings and their limitations",
+              requestId: "h3-incident",
+            });
+            yield* goals.awaitIdle(taskId);
+            const reviews = createWorkbenchReviewService({
+              store: createWorkbenchReviewSqliteStore(db),
+            });
+            const [gate] = reviews.getTask(taskId)!.reviews;
+            reviews.decideReview({ ...gate!, decision: "approve" }, { actorId: "review-owner" });
+            const failed = yield* goals.get("project-1", taskId);
+            expect(failed).toMatchObject({ status: "failed", result: null });
+            expect(failed.message).toContain(
+              mode === "v2 retry" ? "missing paragraph ID" : "Evidence item 10",
+            );
+            expect(failed.steps.find(({ id }) => id === "H3")).toMatchObject({
+              attempt: 1,
+              status: "failed",
+            });
+            return taskId;
+          }),
+          folder,
+        ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+        yield* fs.copyFile(original, copy);
+        const answer = "The original calibration log confirms the meter calibration was overdue.";
+        let changeDraft = mode === "failed rebinding";
+        const recoveryAgents = scriptedAgents((input) => {
+          if (input.origin.step === "clarification-answer")
+            return Effect.succeed({
+              message: "Resuming H3",
+              answers: [{ stepId: "H3", input: answer }],
+            });
+          if (input.origin.step !== "H3") return Effect.succeed("Accepted output");
+          expect(input.prompt).toContain(
+            `"id":"${paragraphId(1)}","markdown":"The source reports 42 kWh at Site A."`,
+          );
+          expect(input.prompt).toContain(
+            mode === "v2 retry" ? "wrong-id" : "Paraphrased reading 10",
+          );
+          if (mode === "missing source" && !input.prompt.includes(answer))
+            return Effect.succeed({
+              needsInput: true,
+              text: "Evidence item 10 needs the original Site B calibration log.",
+            });
+          return Effect.succeed({
+            version: 2,
+            needsInput: false,
+            blocks: changeDraft
+              ? originalBlocks.map((block, index) =>
+                  index === 0 ? { ...block, markdown: "An incorrect replacement draft." } : block,
+                )
+              : originalBlocks,
+            handoff: {
+              conclusions: ["Site A only"],
+              measurements: ["42 kWh"],
+              unresolved: [],
+              evidence: [
+                ...Array.from({ length: 9 }, (_, index) => ({
+                  kind: "paragraph",
+                  stance: "supports",
+                  blockId: originalBlocks[index === 0 ? 0 : index + 1]!.id,
+                })),
+                { kind: "paragraph", stance: "opposes", blockId: paragraphId(2) },
+              ],
+            },
+          });
         });
-        yield* goals.awaitIdle(taskId);
-        const task = yield* goals.get("project-1", taskId);
-        expect(task.status).toBe("completed");
-        expect(task.steps[0]?.output).toBe(report);
-        const handoff = task.steps[0]?.handoff;
-        expect(handoff).toMatchObject({
-          question: "research output",
-          conclusions: ["Site A only"],
-          measurements: ["42 kWh"],
-          unresolved: ["Check Site B"],
-          evidence: [{ stance: "supports" }, { stance: "opposes" }],
-        });
-        const downstream = agents.calls.find((input) => input.origin.step === "draft")!.prompt;
-        expect(downstream).toContain("Calibration was overdue");
-        expect(downstream).not.toContain("Private fixture suffix");
-        const draftTurns = agents.calls.filter((input) => input.origin.step === "draft");
-        expect(draftTurns).toHaveLength(2);
-        expect(draftTurns[1]?.prompt).toContain("Private fixture prefix");
-        expect(draftTurns[1]?.prompt).not.toContain("Private fixture suffix");
-        const reference = handoff!.evidence[0]!.reference;
-        const read = (value = reference, actor = "admin") =>
-          goals.readEvidence("project-1", taskId, actor, { reference: value });
-        expect(yield* read()).toMatchObject({
-          text: "42 kWh at Site A",
-          omittedBefore: true,
-          omittedAfter: true,
-        });
-        for (const forged of [
-          { ...reference, taskId: "other-task" },
-          { ...reference, projectId: "other-project" },
-          { ...reference, attempt: 2 },
-          { ...reference, digest: "0".repeat(64) },
-          { ...reference, end: reference.end + 1 },
-        ]) {
-          expect((yield* Effect.result(read(forged)))._tag).toBe("Failure");
-        }
-        expect((yield* Effect.result(read(reference, "different-owner")))._tag).toBe("Failure");
+        const reopened = new NodeSqlite.DatabaseSync(copy);
+        yield* withGoals(
+          reopened,
+          recoveryAgents.service,
+          Effect.gen(function* () {
+            const goals = yield* WorkbenchGoals;
+            const retry = {
+              requestId: "recover-h3",
+              text: "Rebind the research evidence and continue.",
+            };
+            yield* goals.message("project-1", taskId, "admin", retry);
+            yield* goals.awaitIdle(taskId);
+            yield* goals.message("project-1", taskId, "admin", retry);
+            yield* goals.awaitIdle(taskId);
+            let task = yield* goals.get("project-1", taskId);
+            expect(task.steps.filter(({ id }) => ["startup", ...siblingIds].includes(id))).toEqual(
+              expect.arrayContaining(
+                ["startup", ...siblingIds].map((id) =>
+                  expect.objectContaining({ id, attempt: 1, status: "succeeded" }),
+                ),
+              ),
+            );
+            expect(
+              task.detail?.graph.steps.find(({ id }) => id === "review/H1/H1/quality")?.status,
+            ).toBe("done");
+            expect(
+              recoveryAgents.calls.filter(({ origin }) =>
+                ["startup", ...siblingIds, "plan"].includes(origin.step),
+              ),
+            ).toHaveLength(0);
+            expect(recoveryAgents.calls.filter(({ origin }) => origin.step === "H3")).toHaveLength(
+              1,
+            );
+            if (mode === "missing source") {
+              expect(task.result).toBeNull();
+              expect(task.steps.find(({ id }) => id === "H3")).toMatchObject({
+                attempt: 2,
+                status: "waiting_input",
+                message: "Evidence item 10 needs the original Site B calibration log.",
+              });
+              expect(
+                recoveryAgents.calls.filter(({ origin }) => downstreamIds.includes(origin.step)),
+              ).toHaveLength(0);
+              yield* goals.message("project-1", taskId, "admin", {
+                requestId: "supply-h3-log",
+                text: answer,
+              });
+              yield* goals.awaitIdle(taskId);
+              task = yield* goals.get("project-1", taskId);
+            }
+            if (mode === "failed rebinding") {
+              for (const attempt of [2, 3]) {
+                expect(task.result).toBeNull();
+                expect(task.steps.find(({ id }) => id === "H3")).toMatchObject({
+                  attempt,
+                  status: "failed",
+                  message: expect.stringContaining("saved paragraphs unchanged"),
+                });
+                changeDraft = attempt === 2;
+                yield* goals.message("project-1", taskId, "admin", {
+                  ...retry,
+                  requestId: `rebind-original-h3-after-${attempt}`,
+                });
+                yield* goals.awaitIdle(taskId);
+                task = yield* goals.get("project-1", taskId);
+              }
+            }
+            expect(task.status, task.message).toBe("completed");
+            const recovered = task.steps.find(({ id }) => id === "H3");
+            const attempt = mode === "failed rebinding" ? 4 : 2;
+            expect(recovered).toMatchObject({
+              attempt,
+              status: "succeeded",
+              output: report,
+              handoff: { version: 2, recoveredFromAttempt: 1 },
+            });
+            expect(recovered?.handoff?.evidence).toHaveLength(10);
+            const opposing = recovered!.handoff!.evidence[9]!;
+            expect(opposing).toMatchObject({
+              stance: "opposes",
+              reference: { blockId: paragraphId(2), attempt },
+            });
+            const { reference } = opposing;
+            expect(reference.end - reference.start).toBe(longParagraph.length);
+            expect(
+              yield* goals.readEvidence("project-1", taskId, "admin", { reference }),
+            ).toMatchObject({
+              text: longParagraph.slice(0, 2_000),
+              omittedAfter: true,
+            });
+            expect(
+              yield* goals.readEvidence("project-1", taskId, "admin", {
+                reference,
+                range: { start: reference.end - 11, end: reference.end },
+              }),
+            ).toMatchObject({ text: "End of log." });
+            expect(
+              recoveryAgents.calls.filter(({ origin }) => downstreamIds.includes(origin.step)),
+            ).toHaveLength(5);
+          }),
+          folder,
+        ).pipe(Effect.ensuring(Effect.sync(() => reopened.close())));
       }),
-    ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
-  }),
+    ).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.effect.each([
@@ -3716,7 +4058,7 @@ it.effect.each([
           expect(yield* goals.get("project-1", taskId)).toMatchObject({
             status: "failed",
             result: null,
-            message: expect.stringContaining("Required evidence is missing"),
+            message: expect.stringContaining("Evidence item 1 has no unique exact match"),
           });
           expect(agents.calls.some((input) => input.origin.step === "synthesis")).toBe(false);
           expect(openGoalStore(db).contextReceipts(taskId)).toContainEqual(
