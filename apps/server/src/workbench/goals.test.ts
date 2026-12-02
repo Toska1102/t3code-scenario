@@ -1836,9 +1836,9 @@ it.effect("reads the sent input and registered citations after a goal replan", (
             admin,
           );
           expect(legacy.status).toBe(200);
-          const { attemptDetails } = await legacy.json();
-          expect(attemptDetails.input).toBe(originalInput);
-          expect(attemptDetails.sentInput).toBeUndefined();
+          const payload = await legacy.json();
+          expect(payload).toMatchObject({ attemptDetails: { input: originalInput } });
+          expect(payload).not.toHaveProperty("attemptDetails.sentInput");
         });
       }),
     {
