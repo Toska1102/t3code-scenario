@@ -24,10 +24,10 @@ export const TranscriptionPostProcessingOutput = Schema.Struct({ transcription: 
 export type Operation =
   | Exclude<
       keyof ProviderTextGeneration,
-      "answerProjectQuestion" | "supportsToolFreeProjectQuestions"
+      "answerProjectQuestion" | "supportsToolFreeProjectQuestions" | "generateRoleMemory"
     >
   | "generateWorkflowDraft";
-export type ProjectAnswerOperation = Operation | "answerProjectQuestion";
+export type ProjectAnswerOperation = Operation | "answerProjectQuestion" | "generateRoleMemory";
 
 export interface Request<S extends Schema.Top, O extends string = Operation> {
   readonly operation: O;
@@ -68,6 +68,13 @@ export const projectAnswerFromRunner = (
       Effect.map(({ answer }) => answer),
     ),
   );
+
+export const roleMemoryFromRunner =
+  (
+    run: Runner<ProjectAnswerOperation>,
+  ): NonNullable<ProviderTextGeneration["generateRoleMemory"]> =>
+  (input) =>
+    run({ ...input, operation: "generateRoleMemory" });
 
 export const withoutInvestigation =
   (provider: string, run: Runner): Runner =>

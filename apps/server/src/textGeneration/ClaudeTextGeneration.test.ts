@@ -514,6 +514,43 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
     ),
   );
 
+  it.effect.each([false, true])(
+    "requires Claude's tool-free, ephemeral options for structured role memory (flag rejected: %s)",
+    (rejectsNoSessionPersistence) =>
+      withFakeClaudeEnv(
+        {
+          rejectsNoSessionPersistence,
+          output: JSON.stringify({ structured_output: { operation: "skip" } }),
+          expectedTools: "",
+          argsMustContain:
+            "--setting-sources  --disable-slash-commands --no-session-persistence --strict-mcp-config --permission-mode dontAsk",
+          stdinMustContain: "Recorded feedback",
+        },
+        (textGeneration) =>
+          Effect.gen(function* () {
+            const result = yield* Effect.result(
+              textGeneration.generateRoleMemory({
+                cwd: process.cwd(),
+                prompt: "Recorded feedback",
+                modelSelection: createModelSelection(
+                  ProviderInstanceId.make("claudeAgent"),
+                  "default",
+                ),
+                outputSchema: Schema.Struct({ operation: Schema.Literal("skip") }),
+              }),
+            );
+            expect(result).toMatchObject(
+              rejectsNoSessionPersistence
+                ? {
+                    _tag: "Failure",
+                    failure: { detail: expect.stringContaining("--no-session-persistence") },
+                  }
+                : { _tag: "Success", success: { operation: "skip" } },
+            );
+          }),
+      ),
+  );
+
   it.effect("retries without --no-session-persistence when the Claude CLI rejects it", () =>
     withFakeClaudeEnv(
       {

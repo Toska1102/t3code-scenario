@@ -329,10 +329,14 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
       const streamJson = withImages && imageStdin !== undefined;
       const stdin = streamJson ? imageStdin : prompt;
       const managedMcpConfig = yield* hasClaudeManagedMcpConfig();
-      if (managedMcpConfig && operation === "answerProjectQuestion")
+      const toolFree = operation === "answerProjectQuestion" || operation === "generateRoleMemory";
+      if (managedMcpConfig && toolFree)
         return yield* new TextGenerationError({
           operation,
-          detail: "Managed Claude MCP servers cannot be disabled for project questions.",
+          detail:
+            operation === "answerProjectQuestion"
+              ? "Managed Claude MCP servers cannot be disabled for project questions."
+              : "Managed Claude MCP servers cannot be disabled for role memory extraction.",
         });
       const spawnCommand = yield* resolveSpawnCommand(
         claudeSettings.binaryPath || "claude",
@@ -358,9 +362,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
                 CLAUDE_INVESTIGATION_DENIED,
               ]
             : ["--tools", ""]),
-          ...(investigate || operation === "answerProjectQuestion"
-            ? ["--setting-sources", ""]
-            : []),
+          ...(investigate || toolFree ? ["--setting-sources", ""] : []),
           "--disable-slash-commands",
           ...(noSessionPersistence ? [NO_SESSION_PERSISTENCE] : []),
           // managed-mcp.json already isolates servers and makes Claude reject this flag.
@@ -413,7 +415,9 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
       runClaudeCommand(true, withImages).pipe(
         Effect.filterOrElse(
           (result) =>
-            result.exitCode === 0 || !result.stderr.includes(NO_SESSION_PERSISTENCE_REJECTED),
+            result.exitCode === 0 ||
+            operation === "generateRoleMemory" ||
+            !result.stderr.includes(NO_SESSION_PERSISTENCE_REJECTED),
           () => runClaudeCommand(false, withImages),
         ),
       );
@@ -502,5 +506,6 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     ...TextGenerationOperations.fromRunner("ClaudeTextGeneration", run),
     supportsToolFreeProjectQuestions: true,
     answerProjectQuestion: TextGenerationOperations.projectAnswerFromRunner(run),
+    generateRoleMemory: TextGenerationOperations.roleMemoryFromRunner(run),
   };
 });
