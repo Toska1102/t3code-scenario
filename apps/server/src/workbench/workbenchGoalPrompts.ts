@@ -3,6 +3,9 @@ import * as Schema from "effect/Schema";
 import type { WorkbenchTaskReviewState } from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore.ts";
 import type { GoalState } from "./WorkbenchGoalStore.ts";
 import type { recoverGoalEvidence } from "../../../../packages/workbench-core/src/tasks/application/GoalEvidence.ts";
+import { jsonSchemaOf } from "../workflows/workflow.ts";
+
+export const goalOutputSchema = (schema: Schema.Top) => jsonSchemaOf(schema, true);
 
 const jsonText = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 

@@ -9,6 +9,7 @@ import {
   fetchManualReviewOutput,
   fetchTaskReviewSnapshot,
 } from "../tasks/workbenchReviewClient";
+import { isGoalHandoff, RootGoalEvidence } from "./RootGoalEvidence";
 import type { RootGoalSnapshot } from "./rootGoalClient";
 import type { TaskDestination } from "./productRoutes";
 import { TaskDestinationSection } from "./TaskDestinationSection";
@@ -83,11 +84,19 @@ function PendingReview({
               {goalOutputs?.map(
                 (step) =>
                   step && (
-                    <div key={String(step.id)}>
+                    <div key={`${String(step.id)}/${String(step.attempt)}`}>
                       <h5>
                         {String(step.id)} · #{String(step.attempt)}
                       </h5>
                       <p className="whitespace-pre-wrap break-words">{String(step.output)}</p>
+                      {isGoalHandoff(step.handoff) && step.handoff.evidence.length > 0 && (
+                        <RootGoalEvidence
+                          projectId={projectId}
+                          taskId={taskId}
+                          stepId={String(step.id)}
+                          handoff={step.handoff}
+                        />
+                      )}
                     </div>
                   ),
               )}

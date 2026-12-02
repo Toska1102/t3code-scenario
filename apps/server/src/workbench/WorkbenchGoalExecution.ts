@@ -63,7 +63,7 @@ import * as T3AgentDeltaFile from "./t3AgentDeltaFile.ts";
 import { modelsForInstance } from "./t3AgentInstanceStore.ts";
 import { WorkflowAgents, type AgentTurn } from "../workflows/WorkflowAgents.ts";
 import * as WorkflowProviderChecks from "../workflows/WorkflowProviderChecks.ts";
-import { jsonSchemaOf, RunContext, step, type InRun } from "../workflows/workflow.ts";
+import { RunContext, step, type InRun } from "../workflows/workflow.ts";
 import { SnapshotStep } from "./WorkbenchSchema.ts";
 import { GoalProject } from "./goalProjectLocation.ts";
 import { WorkbenchFiles, type WorkbenchFilesError } from "./files/WorkbenchFiles.ts";
@@ -75,6 +75,7 @@ import {
   goalAnswerPrompt,
   goalContinuityFacts,
   goalContinuityHistory,
+  goalOutputSchema,
   goalPlanningReplies,
   goalStepClarifications,
 } from "./workbenchGoalPrompts.ts";
@@ -281,7 +282,7 @@ const budgetContext = (
     sections,
     omitted,
     limit: PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
-    reservedChars: 4_000 + `\n\n${outputInstructions(jsonSchemaOf(returns, true))}`.length,
+    reservedChars: 4_000 + `\n\n${outputInstructions(goalOutputSchema(returns))}`.length,
     expand: (text) => projectComposerContextForProvider({ text, records: [] }),
   });
 const emptyContextReceipt = assembleContext({
@@ -539,9 +540,8 @@ const make = Effect.gen(function* () {
     let turn: AgentTurn;
     if (!savedTurn) {
       const thread = root && !activity.coldRebuild ? task.rootThread : undefined;
-      const outputSchema = jsonSchemaOf(
+      const outputSchema = goalOutputSchema(
         options?.evidence?.step ? WorkbenchGoalLeafSubmission : returns,
-        true,
       );
       const latestContext =
         continuityStage === "message" && task.status === "completed" && task.executionContext
@@ -1120,7 +1120,7 @@ const make = Effect.gen(function* () {
         limit: PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
         // Leave headroom for adapter text in addition to the serialized output schema.
         reservedChars:
-          4_000 + `\n\n${outputInstructions(jsonSchemaOf(WorkbenchGoalPlan, true))}`.length,
+          4_000 + `\n\n${outputInstructions(goalOutputSchema(WorkbenchGoalPlan))}`.length,
         expand: (text) => projectComposerContextForProvider({ text, records: [] }),
       });
       const { agentIds, text } = planningContext;
@@ -1282,12 +1282,22 @@ const make = Effect.gen(function* () {
         (entry) =>
           Effect.gen(function* () {
             let execution: ReturnType<typeof review.beginStep<GoalState["steps"][number]>>;
+            let recovery: ReturnType<typeof recoverGoalEvidenceFromActivity>;
             const current = yield* change(taskId, (state) => {
               execution = review.beginStep(state, entry.id, policy.gates);
-              if (execution) {
-                delete execution.item.handoff;
-                delete execution.item.blocks;
-              }
+              if (!execution) return;
+              const { item } = execution;
+              delete item.handoff;
+              delete item.blocks;
+              const sourceAttempt = state.evidenceRecoveryAttempts?.[item.id] ?? item.attempt - 1;
+              if (
+                sourceAttempt < 1 ||
+                !store.hasFailedEvidenceBinding(taskId, item.id, sourceAttempt)
+              )
+                return;
+              const output = store.leafActivity(taskId, item.id, sourceAttempt)?.activity.output;
+              recovery = recoverGoalEvidenceFromActivity(output, sourceAttempt);
+              if (recovery) (state.evidenceRecoveryAttempts ??= {})[item.id] = sourceAttempt;
             });
             if (!execution) return;
             const { item, dependencies, rework } = execution;
@@ -1302,16 +1312,6 @@ const make = Effect.gen(function* () {
             const { attempt } = item;
             const leafKey = `leaf/${item.id}/${attempt}/${item.clarifications?.length ?? 0}`;
             const readReviewed = io(() => review.get(taskId));
-            const previousAttempt = attempt - 1;
-            const recovery =
-              previousAttempt > 0
-                ? yield* io(() => {
-                    if (!store.hasFailedEvidenceBinding(taskId, item.id, previousAttempt)) return;
-                    const output = store.leafActivity(taskId, item.id, previousAttempt)?.activity
-                      .output;
-                    return recoverGoalEvidenceFromActivity(output, previousAttempt);
-                  })
-                : undefined;
             const leafSections = goalLeafSections({
               role,
               goal: current.goal,
@@ -1458,6 +1458,7 @@ const make = Effect.gen(function* () {
                 outcome._tag === "Success" &&
                 "delivery" in outcome.success
               ) {
+                delete state.evidenceRecoveryAttempts?.[item.id];
                 settled.handoff = outcome.success.delivery.handoff;
                 if (outcome.success.delivery.blocks)
                   settled.blocks = outcome.success.delivery.blocks;

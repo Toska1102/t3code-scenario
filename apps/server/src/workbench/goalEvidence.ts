@@ -8,10 +8,11 @@ import {
 import type { WorkbenchFiles } from "./files/WorkbenchFiles.ts";
 import { GoalError, goalKey } from "./WorkbenchGoalStore.ts";
 
-export const invalidEvidence = (reason?: string) =>
+export const invalidEvidence = (reason?: string, cause?: unknown) =>
   new GoalError({
     status: 422,
     code: "invalid_evidence",
+    cause,
     message:
       reason ??
       "Required evidence is missing, expired, or does not match its source. Check the current attempt and evidence location before retrying.",
@@ -40,13 +41,13 @@ export function makeGoalEvidence(files: WorkbenchFiles["Service"]) {
           materialId,
           requireActive: true,
         })
-        .pipe(Effect.mapError(() => invalidEvidence()));
+        .pipe(Effect.mapError((cause) => invalidEvidence(undefined, cause)));
       return yield* Effect.try({
         try: () => ({
           digest: file.digest,
           text: new TextDecoder("utf-8", { fatal: true }).decode(file.bytes),
         }),
-        catch: () => invalidEvidence(),
+        catch: (cause) => invalidEvidence(undefined, cause),
       });
     }),
   });

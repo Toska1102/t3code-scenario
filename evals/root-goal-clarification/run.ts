@@ -8,7 +8,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
-import { jsonSchemaOf } from "../../apps/server/src/workflows/workflow.ts";
+import { goalOutputSchema } from "../../apps/server/src/workbench/workbenchGoalPrompts.ts";
 import { proxyConfig } from "../shared/proxy.ts";
 import { cases } from "./cases.ts";
 import { grade } from "./grade.ts";
@@ -80,10 +80,9 @@ await Effect.runPromise(
     yield* fs.makeDirectory(out, { recursive: true });
     for (const entry of fixtures) {
       for (let sample = 0; sample < samples; sample++) {
-        const schema =
-          entry.stage === "leaf"
-            ? jsonSchemaOf(WorkbenchGoalLeafSubmission)
-            : jsonSchemaOf(WorkbenchGoalExecutionAnswers);
+        const schema = goalOutputSchema(
+          entry.stage === "leaf" ? WorkbenchGoalLeafSubmission : WorkbenchGoalExecutionAnswers,
+        );
         const response = yield* HttpClientRequest.post(`${proxy.url}/responses`).pipe(
           HttpClientRequest.setHeaders(proxy.headers),
           HttpClientRequest.bodyJson({

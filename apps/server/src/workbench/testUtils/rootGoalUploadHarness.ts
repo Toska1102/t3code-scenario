@@ -57,14 +57,14 @@ import * as Files from "../files/bootstrap.ts";
 import * as FileRoutes from "../files/http.ts";
 import * as GoalProject from "../goalProjectLocation.ts";
 import * as GoalRoutes from "../goals.ts";
+import * as ReviewRoutes from "../reviewRoutes.ts";
 
 class AuthApi extends HttpApi.make("environment").add(EnvironmentHttpApi.groups.auth) {}
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodePlan = Schema.decodeEffect(WorkbenchGoalPlan);
 const decodeRun = Schema.decodeEffect(OrchestrationV2Run);
 const decodeJson = Schema.decodeUnknownEffect(Schema.Json);
-
-export async function createRootGoalUploadHarness() {
+export async function createRootGoalUploadHarness(reviewMeter = false) {
   const project = {
     id: "upload-project",
     teamId: "upload-team",
@@ -107,7 +107,31 @@ export async function createRootGoalUploadHarness() {
         reviewRules: [],
       });
       const snapshot = encodeJson({
-        organization: { rootNodeId: "root", nodes: [role("root", []), role("leaf", ["root"])] },
+        organization: {
+          rootNodeId: "root",
+          nodes: [
+            role("root", []),
+            ...(reviewMeter
+              ? [
+                  {
+                    ...role("leaf", ["root"]),
+                    reviewRules: [
+                      {
+                        id: "meter",
+                        taskType: "meter-review",
+                        reviewerNodeId: "human",
+                        required: true,
+                      },
+                    ],
+                  },
+                  {
+                    ...role("human", ["root"]),
+                    assignee: { kind: "person", personId: "reviewer" },
+                  },
+                ]
+              : [role("leaf", ["root"])]),
+          ],
+        },
       });
       yield* sql`INSERT INTO workbench_organization_revisions VALUES (${project.teamId},1,${snapshot})`;
     }),
@@ -162,7 +186,8 @@ export async function createRootGoalUploadHarness() {
                     input: "Research",
                     dependsOn: [],
                     expectedOutput: "Evidence",
-                    taskType: "research",
+                    taskType: reviewMeter ? "meter-review" : "research",
+                    ...(reviewMeter && { reviewRuleIds: ["meter"] }),
                   },
                 ],
               })
@@ -172,7 +197,12 @@ export async function createRootGoalUploadHarness() {
                   needsInput: false,
                   blocks: [
                     { id: "reading", markdown: "Verified leaf evidence" },
-                    { id: "meter", markdown: "The meter was overdue for calibration." },
+                    {
+                      id: "meter",
+                      markdown: reviewMeter
+                        ? `The meter was overdue for calibration.\n\n${"A calibration entry was recorded. ".repeat(70)}End of log.`
+                        : "The meter was overdue for calibration.",
+                    },
                   ],
                   handoff: {
                     conclusions: ["Review the reading"],
@@ -321,6 +351,7 @@ export async function createRootGoalUploadHarness() {
         );
       }),
     ).pipe(Layer.provide(goalLayer)),
+    ReviewRoutes.layer.pipe(Layer.provide(goalLayer)),
     FileRoutes.layer.pipe(Layer.provide(Files.layerService)),
     HttpApiBuilder.layer(AuthApi).pipe(
       Layer.provide(AuthHttp.layer),

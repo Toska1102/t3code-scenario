@@ -3466,7 +3466,7 @@ it.effect.each(["legacy", "codex", "pi", "claudeAgent"] as const)(
     }),
 );
 
-it.effect.each(["recoverable", "missing source", "v2 retry"] as const)(
+it.effect.each(["recoverable", "missing source", "v2 retry", "failed rebinding"] as const)(
   "resumes an H3-shaped incident from an isolated SQLite copy (%s)",
   (mode) =>
     Effect.scoped(
@@ -3594,6 +3594,7 @@ it.effect.each(["recoverable", "missing source", "v2 retry"] as const)(
         ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
         yield* fs.copyFile(original, copy);
         const answer = "The original calibration log confirms the meter calibration was overdue.";
+        let changeDraft = mode === "failed rebinding";
         const recoveryAgents = scriptedAgents((input) => {
           if (input.origin.step === "clarification-answer")
             return Effect.succeed({
@@ -3615,7 +3616,11 @@ it.effect.each(["recoverable", "missing source", "v2 retry"] as const)(
           return Effect.succeed({
             version: 2,
             needsInput: false,
-            blocks: originalBlocks,
+            blocks: changeDraft
+              ? originalBlocks.map((block, index) =>
+                  index === 0 ? { ...block, markdown: "An incorrect replacement draft." } : block,
+                )
+              : originalBlocks,
             handoff: {
               conclusions: ["Site A only"],
               measurements: ["42 kWh"],
@@ -3681,10 +3686,28 @@ it.effect.each(["recoverable", "missing source", "v2 retry"] as const)(
               yield* goals.awaitIdle(taskId);
               task = yield* goals.get("project-1", taskId);
             }
+            if (mode === "failed rebinding") {
+              for (const attempt of [2, 3]) {
+                expect(task.result).toBeNull();
+                expect(task.steps.find(({ id }) => id === "H3")).toMatchObject({
+                  attempt,
+                  status: "failed",
+                  message: expect.stringContaining("saved paragraphs unchanged"),
+                });
+                changeDraft = attempt === 2;
+                yield* goals.message("project-1", taskId, "admin", {
+                  ...retry,
+                  requestId: `rebind-original-h3-after-${attempt}`,
+                });
+                yield* goals.awaitIdle(taskId);
+                task = yield* goals.get("project-1", taskId);
+              }
+            }
             expect(task.status, task.message).toBe("completed");
             const recovered = task.steps.find(({ id }) => id === "H3");
+            const attempt = mode === "failed rebinding" ? 4 : 2;
             expect(recovered).toMatchObject({
-              attempt: 2,
+              attempt,
               status: "succeeded",
               output: report,
               handoff: { version: 2, recoveredFromAttempt: 1 },
@@ -3693,7 +3716,7 @@ it.effect.each(["recoverable", "missing source", "v2 retry"] as const)(
             const opposing = recovered!.handoff!.evidence[9]!;
             expect(opposing).toMatchObject({
               stance: "opposes",
-              reference: { blockId: paragraphId(2), attempt: 2 },
+              reference: { blockId: paragraphId(2), attempt },
             });
             const { reference } = opposing;
             expect(reference.end - reference.start).toBe(longParagraph.length);

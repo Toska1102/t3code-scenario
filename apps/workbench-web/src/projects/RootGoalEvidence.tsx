@@ -1,9 +1,12 @@
 import { useCallback, useState } from "react";
-import type { WorkbenchGoalHandoffPreview } from "@t3tools/contracts";
+import { WorkbenchGoalHandoffPreview } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { useCopy } from "../i18n/LanguageProvider";
 import { GoalMarkdown } from "./GoalMarkdown";
 import { rootGoalClient } from "./rootGoalClient";
 import { useResource } from "./useResource";
+
+export const isGoalHandoff = Schema.is(WorkbenchGoalHandoffPreview);
 
 export function RootGoalEvidence({
   projectId,
@@ -16,7 +19,7 @@ export function RootGoalEvidence({
   taskId: string;
   stepId: string;
   handoff: typeof WorkbenchGoalHandoffPreview.Type;
-  onSelectStep: (stepId: string) => void;
+  onSelectStep?: (stepId: string) => void;
 }) {
   const t = useCopy();
   const [selected, setSelected] = useState<number>();
@@ -72,9 +75,20 @@ export function RootGoalEvidence({
                   )}
                   {resource.status === "failed" && <p role="alert">{resource.message}</p>}
                   {resource.status === "ready" && resource.value && (
-                    <GoalMarkdown text={resource.value.text} />
+                    <>
+                      <GoalMarkdown text={resource.value.text} />
+                      {(resource.value.range.start > reference.start ||
+                        resource.value.range.end < reference.end) && (
+                        <p className="product-muted">
+                          {t(
+                            "此摘录省略了部分引用原文。",
+                            "This excerpt omits part of the cited text.",
+                          )}
+                        </p>
+                      )}
+                    </>
                   )}
-                  {reference.stepId !== stepId && (
+                  {onSelectStep && reference.stepId !== stepId && (
                     <button
                       className="product-button"
                       type="button"

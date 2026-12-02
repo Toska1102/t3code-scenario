@@ -81,7 +81,7 @@ export function createGoalEvidence<Error>(ports: {
   readonly sameReference: (left: GoalEvidenceReference, right: GoalEvidenceReference) => boolean;
   readonly validReference: (reference: GoalEvidenceReference) => boolean;
   readonly digest: (text: string) => string;
-  readonly invalid: (reason?: string) => Error;
+  readonly invalid: (reason?: string, cause?: Error) => Error;
 }) {
   const { digest, invalid, material, sameReference, validReference } = ports;
   const resolve = Effect.fn("WorkbenchGoals.resolveEvidence")(function* (
@@ -208,12 +208,15 @@ export function createGoalEvidence<Error>(ports: {
     const revision = blocks ? { version: 2 as const, sourceRevision: task.revision } : {};
     const bound = yield* Effect.forEach(claims, (claim, index) =>
       Effect.gen(function* () {
-        const item = (reason: string) => invalid(`Evidence item ${index + 1} ${reason}`);
+        const item = (reason: string, cause?: Error) =>
+          invalid(`Evidence item ${index + 1} ${reason}`, cause);
         if (claim.kind === "dependency") {
           if (!step.dependsOn.includes(claim.reference.stepId))
             return yield* Effect.fail(item("must cite a direct dependency."));
           const found = yield* read(task, reviewed, claim.reference).pipe(
-            Effect.mapError(() => item("does not cite current registered dependency evidence.")),
+            Effect.mapError((cause) =>
+              item("does not cite current registered dependency evidence.", cause),
+            ),
           );
           return { stance: claim.stance, quote: found.text, reference: found.reference };
         }
@@ -250,7 +253,7 @@ export function createGoalEvidence<Error>(ports: {
         const source =
           claim.kind === "material"
             ? yield* material(task, claim.materialId).pipe(
-                Effect.mapError(() => item("references unavailable material.")),
+                Effect.mapError((cause) => item("references unavailable material.", cause)),
               )
             : { text, digest: digest(text) };
         const location = locateUniqueQuote(source.text, claim.quote);
