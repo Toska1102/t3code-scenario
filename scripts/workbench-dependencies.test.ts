@@ -7,11 +7,13 @@ import ts from "typescript-legacy";
 
 const core = "packages/workbench-core/src/";
 const domain = `${core}tasks/domain/GoalPlan.ts`;
+const reviewDomain = `${core}tasks/workbenchReview.ts`;
+const reviewContract = "packages/contracts/src/workbenchTaskDetail.ts";
 
 function layerOf(file: string) {
   if (
     (file.startsWith(core) && file.includes("/domain/")) ||
-    file === `${core}tasks/workbenchReview.ts` ||
+    file === reviewDomain ||
     file === `${core}teams/organization/Organization.ts`
   ) {
     return "domain";
@@ -24,7 +26,8 @@ function layerOf(file: string) {
     return "application";
   }
   if (file.startsWith(core)) return "core";
-  if (file === "packages/contracts/src/workbenchGoals.ts") return "contracts";
+  if (file === "packages/contracts/src/workbenchGoals.ts" || file === reviewContract)
+    return "contracts";
   if (file.startsWith("packages/workbench-contracts/")) return "contracts";
   if (file.startsWith("packages/workbench-adapters/src/http/")) return "inbound";
   if (file.startsWith("packages/workbench-adapters/src/yaml/")) return "yaml";
@@ -40,6 +43,7 @@ function allowsDependency(from: string, target: string, specifier: string): bool
     case "domain":
       return (
         to === "domain" ||
+        (from === reviewDomain && target === reviewContract) ||
         (from === `${core}projects/domain/ProjectActivity.ts` &&
           target === "packages/workbench-contracts/src/projectActivity.ts")
       );

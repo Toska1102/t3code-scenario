@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { NonNegativeInt } from "./baseSchemas.ts";
+import { NonNegativeInt, PositiveInt } from "./baseSchemas.ts";
 
 const taskDetailScopeFields = {
   taskId: Schema.String,
@@ -148,9 +148,72 @@ export interface TaskDetailAttemptEvidence {
   readonly lastActivityAt: string;
 }
 
+const WorkbenchReviewStep = Schema.Struct({
+  stepId: Schema.String,
+  dependsOn: Schema.Array(Schema.String),
+  executor: Schema.String,
+  reviewerId: Schema.optionalKey(Schema.String),
+  assignedReviewerOnly: Schema.optionalKey(Schema.Boolean),
+});
+export type WorkbenchReviewStep = typeof WorkbenchReviewStep.Type;
+
+const WorkbenchReviewTask = Schema.Struct({
+  taskId: Schema.String,
+  steps: Schema.Array(WorkbenchReviewStep),
+});
+export type WorkbenchReviewTask = typeof WorkbenchReviewTask.Type;
+
+const WorkbenchStepStatus = Schema.Literals([
+  "pending",
+  "running",
+  "succeeded",
+  "waitingReview",
+  "approved",
+  "returned",
+]);
+export type WorkbenchStepStatus = typeof WorkbenchStepStatus.Type;
+
+const WorkbenchStepRun = Schema.Struct({
+  stepId: Schema.mutableKey(Schema.String),
+  attempt: Schema.mutableKey(PositiveInt),
+  status: Schema.mutableKey(WorkbenchStepStatus),
+});
+export type WorkbenchStepRun = typeof WorkbenchStepRun.Type;
+
+const WorkbenchReviewRecord = Schema.Struct({
+  taskId: Schema.mutableKey(Schema.String),
+  stepId: Schema.mutableKey(Schema.String),
+  // An approval belongs to the reviewed output attempt (D05).
+  attempt: Schema.mutableKey(PositiveInt),
+  status: Schema.mutableKey(Schema.Literals(["open", "invalidated", "approved", "returned"])),
+  outputAttempts: Schema.mutableKey(
+    Schema.optionalKey(Schema.Record(Schema.String, Schema.mutableKey(PositiveInt))),
+  ),
+  assignedReviewerId: Schema.mutableKey(Schema.String),
+  // The effective assignee may differ from the pinned one. Acting as deputy does not transfer ownership.
+  effectiveReviewerId: Schema.mutableKey(Schema.optionalKey(Schema.String)),
+  decidedByActorId: Schema.mutableKey(Schema.optionalKey(Schema.String)),
+  decidedAt: Schema.mutableKey(Schema.optionalKey(Schema.String)),
+  reason: Schema.mutableKey(Schema.optionalKey(Schema.String)),
+  returnToStepId: Schema.mutableKey(Schema.optionalKey(Schema.String)),
+  requestId: Schema.mutableKey(Schema.optionalKey(Schema.String)),
+});
+export type WorkbenchReviewRecord = typeof WorkbenchReviewRecord.Type;
+
+const WorkbenchTaskReviewState = Schema.Struct({
+  task: Schema.mutableKey(WorkbenchReviewTask),
+  stepRuns: Schema.mutableKey(Schema.Record(Schema.String, Schema.mutableKey(WorkbenchStepRun))),
+  reviews: Schema.mutableKey(Schema.mutable(Schema.Array(WorkbenchReviewRecord))),
+  // Goal tasks pinned before assigned-reviewer-only gates still require the assignee.
+  legacyGoal: Schema.mutableKey(Schema.optionalKey(Schema.Literal(true))),
+  // Compare-and-set version for the whole task state.
+  version: Schema.mutableKey(NonNegativeInt),
+});
+export type WorkbenchTaskReviewState = typeof WorkbenchTaskReviewState.Type;
+
 export const WorkbenchTaskReviewSnapshot = Schema.Struct({
   currentUserId: Schema.String.check(Schema.isMinLength(1)),
-  task: Schema.Unknown,
+  task: WorkbenchTaskReviewState,
   // Older servers omit these fields. Preserve their review controls and hide the count badge.
   canOperate: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
   actionableReviewCount: NonNegativeInt.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),

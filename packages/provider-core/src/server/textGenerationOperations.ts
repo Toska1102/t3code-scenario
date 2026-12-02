@@ -24,7 +24,7 @@ export const TranscriptionPostProcessingOutput = Schema.Struct({ transcription: 
 export type Operation =
   | Exclude<
       keyof ProviderTextGeneration,
-      "answerProjectQuestion" | "supportsToolFreeProjectQuestions" | "generateRoleMemory"
+      "answerProjectQuestion" | "supportsToolFreeRoleOperations" | "generateRoleMemory"
     >
   | "generateWorkflowDraft";
 export type ProjectAnswerOperation = Operation | "answerProjectQuestion" | "generateRoleMemory";

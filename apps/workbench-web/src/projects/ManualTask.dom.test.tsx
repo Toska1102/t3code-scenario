@@ -467,7 +467,8 @@ it("keeps an uncertain review decision retryable while refreshing the mounted ma
               { stepId: "draft", executor: "人工评审", dependsOn: [], reviewerId: "reviewer" },
             ],
           },
-          stepRuns: { draft: { status: "waitingReview", attempt: 1 } },
+          stepRuns: { draft: { stepId: "draft", status: "waitingReview", attempt: 1 } },
+          version: 1,
           reviews: [
             {
               taskId: "manual-2",

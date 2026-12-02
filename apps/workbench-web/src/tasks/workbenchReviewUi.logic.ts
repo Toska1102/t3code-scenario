@@ -1,18 +1,14 @@
 import type {
   WorkbenchReviewRecord,
+  WorkbenchReviewStep,
+  WorkbenchStepRun,
   WorkbenchStepStatus,
-} from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore";
+} from "@t3tools/contracts";
 import type { Translate } from "../i18n/copy";
 
-export interface ReviewDiagramStep {
-  stepId: string;
-  dependsOn: readonly string[];
-  executor: string;
-  status: WorkbenchStepStatus;
-  attempt?: number;
-  /** Set on review steps; the decision form anchors on it. */
-  reviewerId?: string;
-  assignedReviewerOnly?: boolean;
+export interface ReviewDiagramStep
+  extends WorkbenchReviewStep, Pick<WorkbenchStepRun, "status"> {
+  attempt?: WorkbenchStepRun["attempt"];
 }
 
 export interface DiagramNode {

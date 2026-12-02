@@ -222,7 +222,7 @@ const make = Effect.gen(function* () {
     if (
       role.tokenLimit !== null ||
       (role.tools !== null &&
-        (role.tools.length > 0 || !instance.textGeneration.supportsToolFreeProjectQuestions))
+        (role.tools.length > 0 || !instance.textGeneration.supportsToolFreeRoleOperations))
     )
       return yield* unavailable();
     const snapshot = yield* instance.snapshot.getSnapshot;

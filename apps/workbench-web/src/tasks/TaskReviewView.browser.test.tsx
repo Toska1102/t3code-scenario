@@ -4,7 +4,7 @@ import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../test/render";
 import { TaskReviewView } from "./TaskReviewView";
 import type { TaskReviewSnapshot } from "./TaskReviewView";
-import type { WorkbenchReviewRecord } from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore";
+import type { WorkbenchReviewRecord } from "@t3tools/contracts";
 
 function waitingSnapshot(): TaskReviewSnapshot {
   const reviews: WorkbenchReviewRecord[] = [

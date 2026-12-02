@@ -504,7 +504,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
   ) => Effect.scoped(runClaudeJson(request));
   return {
     ...TextGenerationOperations.fromRunner("ClaudeTextGeneration", run),
-    supportsToolFreeProjectQuestions: true,
+    supportsToolFreeRoleOperations: true,
     answerProjectQuestion: TextGenerationOperations.projectAnswerFromRunner(run),
     generateRoleMemory: TextGenerationOperations.roleMemoryFromRunner(run),
   };

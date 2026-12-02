@@ -145,7 +145,7 @@ export const makeRoleMemoryWorker = Effect.fn("WorkbenchRoleMemory.make")(functi
       if (
         !instance?.textGeneration.generateRoleMemory ||
         role.tokenLimit !== null ||
-        (role.tools !== null && !instance.textGeneration.supportsToolFreeProjectQuestions)
+        (role.tools !== null && !instance.textGeneration.supportsToolFreeRoleOperations)
       )
         return yield* failure("provider-capability", source)();
       const { generateRoleMemory: generate } = instance.textGeneration;

@@ -83,6 +83,7 @@ it("submits a project goal once and opens its scoped root conversation and saved
         task: {
           task: { taskId: "older-task", steps: [] },
           stepRuns: {},
+          version: 2,
           reviews: [1, 2].map((attempt) => ({
             taskId: "older-task",
             stepId: "review/research",
@@ -646,13 +647,18 @@ it("keeps assigned reviews actionable on a failed goal and preserves review hist
             ],
           },
           stepRuns: Object.fromEntries([
-            ["evidence", { status: "succeeded", attempt: 2 }],
+            ["evidence", { stepId: "evidence", status: "succeeded", attempt: 2 }],
             ...reviews.map((entry) => [
               entry.stepId,
-              { status: entry.status === "open" ? "waitingReview" : entry.status, attempt: 2 },
+              {
+                stepId: entry.stepId,
+                status: entry.status === "open" ? "waitingReview" : entry.status,
+                attempt: 2,
+              },
             ]),
           ]),
           reviews,
+          version: 1,
         },
       });
     if (path.endsWith("/goals/reviewed-goal"))

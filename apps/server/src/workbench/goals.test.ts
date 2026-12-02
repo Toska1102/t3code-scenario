@@ -426,7 +426,7 @@ const withServer = <Value>(
               textGeneration:
                 options.textGeneration ??
                 ({
-                  supportsToolFreeProjectQuestions: true,
+                  supportsToolFreeRoleOperations: true,
                   generateRoleMemory: ({ cwd, modelSelection, prompt, outputSchema }) =>
                     Effect.gen(function* () {
                       options.memoryStarts?.push({ cwd, model: modelSelection.model });
@@ -464,7 +464,7 @@ const withServer = <Value>(
                 } satisfies Pick<
                   ProviderInstance["textGeneration"],
                   | "answerProjectQuestion"
-                  | "supportsToolFreeProjectQuestions"
+                  | "supportsToolFreeRoleOperations"
                   | "generateRoleMemory"
                 >),
             } as ProviderInstance;

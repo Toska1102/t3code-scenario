@@ -1,20 +1,21 @@
-export interface WorkbenchReviewStep {
-  readonly stepId: string;
-  readonly dependsOn: readonly string[];
-  /** Human-readable executor label shown on the branch diagram, e.g. "招聘 / Codex". */
-  readonly executor: string;
-  /** Set only on review steps; the assigned reviewer owns the decision (D03/D04). */
-  readonly reviewerId?: string;
-  readonly assignedReviewerOnly?: boolean;
-}
+import type {
+  WorkbenchReviewRecord,
+  WorkbenchReviewStep,
+  WorkbenchReviewTask,
+  WorkbenchTaskReviewState,
+} from "../../../contracts/src/workbenchTaskDetail.ts";
+
+export type {
+  WorkbenchReviewRecord,
+  WorkbenchReviewStep,
+  WorkbenchReviewTask,
+  WorkbenchStepRun,
+  WorkbenchStepStatus,
+  WorkbenchTaskReviewState,
+} from "../../../contracts/src/workbenchTaskDetail.ts";
 
 export const reviewerForSeat = (assignedReviewerId: string, localReviewerId?: string) =>
   localReviewerId ?? assignedReviewerId;
-
-export interface WorkbenchReviewTask {
-  readonly taskId: string;
-  readonly steps: readonly WorkbenchReviewStep[];
-}
 
 export function buildReviewTask(input: {
   taskId: string;
@@ -90,50 +91,6 @@ export interface WorkbenchStepAttempt {
 /** Returning work starts an independent attempt; history from earlier attempts is kept. */
 export function attemptCreated(previous: WorkbenchStepAttempt): WorkbenchStepAttempt {
   return { attempt: previous.attempt + 1 };
-}
-
-export type WorkbenchStepStatus =
-  | "pending"
-  | "running"
-  | "succeeded"
-  | "waitingReview"
-  | "approved"
-  | "returned";
-
-export interface WorkbenchStepRun {
-  stepId: string;
-  attempt: number;
-  status: WorkbenchStepStatus;
-}
-
-export type WorkbenchReviewDecision = "approved" | "returned";
-
-export interface WorkbenchReviewRecord {
-  taskId: string;
-  stepId: string;
-  /** Attempt of the reviewed output; an approval belongs to exactly one attempt (D05). */
-  attempt: number;
-  status: "open" | "invalidated" | WorkbenchReviewDecision;
-  outputAttempts?: Record<string, number>;
-  assignedReviewerId: string;
-  /** Present on open review reads when the effective assignee differs from the pinned one. */
-  effectiveReviewerId?: string;
-  /** The admin who actually acted; a deputy never gains ownership (D03). */
-  decidedByActorId?: string;
-  decidedAt?: string;
-  reason?: string;
-  returnToStepId?: string;
-  requestId?: string;
-}
-
-export interface WorkbenchTaskReviewState {
-  task: WorkbenchReviewTask;
-  stepRuns: Record<string, WorkbenchStepRun>;
-  reviews: WorkbenchReviewRecord[];
-  /** Goal tasks pinned before assigned-reviewer-only gates still require the assignee for new decisions. */
-  legacyGoal?: true;
-  /** Monotonic version for compare-and-set over the whole task state. */
-  version: number;
 }
 
 export function isCurrentOpenReview(

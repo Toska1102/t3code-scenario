@@ -2,7 +2,7 @@ import { useId, useRef, useState, type ReactNode } from "react";
 import { useCopy } from "../i18n/LanguageProvider";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
-import type { WorkbenchReviewRecord } from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore";
+import type { WorkbenchReviewRecord } from "@t3tools/contracts";
 import { affectedDownstream, findOpenReview, statusLabel } from "./workbenchReviewUi.logic";
 import type { ReviewDiagramStep } from "./workbenchReviewUi.logic";
 import "./workbenchReview.css";

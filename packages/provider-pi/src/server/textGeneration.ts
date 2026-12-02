@@ -199,7 +199,7 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
       "PiTextGeneration",
       TextGenerationOperations.withoutInvestigation("Pi", runPiJson),
     ),
-    supportsToolFreeProjectQuestions: true,
+    supportsToolFreeRoleOperations: true,
     answerProjectQuestion: TextGenerationOperations.projectAnswerFromRunner(runPiJson),
     generateRoleMemory: TextGenerationOperations.roleMemoryFromRunner(runPiJson),
   };

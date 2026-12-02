@@ -1,5 +1,5 @@
 import { taskDisplayTitle, taskHint } from "./taskIdentity";
-import type { WorkbenchReviewRecord } from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore";
+import type { WorkbenchReviewRecord } from "@t3tools/contracts";
 import { ReviewBranchDiagram } from "./ReviewBranchDiagram";
 import { useCopy } from "../i18n/LanguageProvider";
 import { ReviewDecisionForm } from "./ReviewDecisionForm";

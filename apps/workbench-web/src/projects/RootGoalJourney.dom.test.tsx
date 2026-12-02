@@ -59,15 +59,20 @@ it("handles exact open root reviews and reloads only persisted root-user convers
             ],
           },
           stepRuns: Object.fromEntries([
-            ["source", { status: "succeeded", attempt: 1 }],
-            ["evidence", { status: "succeeded", attempt: 2 }],
-            ["independent", { status: "succeeded", attempt: 1 }],
+            ["source", { stepId: "source", status: "succeeded", attempt: 1 }],
+            ["evidence", { stepId: "evidence", status: "succeeded", attempt: 2 }],
+            ["independent", { stepId: "independent", status: "succeeded", attempt: 1 }],
             ...records.map((record) => [
               record.stepId,
-              { status: record.status === "open" ? "waitingReview" : record.status, attempt: 2 },
+              {
+                stepId: record.stepId,
+                status: record.status === "open" ? "waitingReview" : record.status,
+                attempt: 2,
+              },
             ]),
           ]),
           reviews: records,
+          version: 1,
         },
       });
     if (path.endsWith("/goals/review-goal"))

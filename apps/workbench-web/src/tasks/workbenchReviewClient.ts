@@ -9,7 +9,6 @@ import { workbenchFetch } from "../http";
 import type { ReviewDecision } from "./ReviewDecisionForm";
 import type { ReviewQueueEntry } from "./ReviewQueue";
 import type { TaskReviewSnapshot } from "./TaskReviewView";
-import type { WorkbenchTaskReviewState } from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore";
 
 const decodeOutput = Schema.decodeUnknownSync(TaskDetailReviewOutput);
 const decodeSnapshot = Schema.decodeUnknownOption(WorkbenchTaskReviewSnapshot);
@@ -86,10 +85,9 @@ export async function fetchTaskReviewSnapshot(
     });
   const decoded = decodeSnapshot(body);
   const snapshot = decoded._tag === "Some" ? decoded.value : undefined;
-  const task = snapshot?.task as WorkbenchTaskReviewState | undefined;
-  if (!snapshot || task?.task?.taskId !== taskId)
+  if (!snapshot || snapshot.task.task.taskId !== taskId)
     throw new Error("评审身份或任务数据不完整，请重新读取。");
-  const { currentUserId, canOperate, actionableReviewCount } = snapshot;
+  const { currentUserId, canOperate, actionableReviewCount, task } = snapshot;
   return {
     taskId,
     currentUserId,

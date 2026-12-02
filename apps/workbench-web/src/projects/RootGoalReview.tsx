@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { TaskFileList, useTaskFileActions } from "../files/TaskFileActions";
-import type { WorkbenchReviewRecord } from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore";
+import type { WorkbenchReviewRecord } from "@t3tools/contracts";
 import { useCopy } from "../i18n/LanguageProvider";
 
 import { ReviewDecisionForm, type ReviewDecision } from "../tasks/ReviewDecisionForm";
