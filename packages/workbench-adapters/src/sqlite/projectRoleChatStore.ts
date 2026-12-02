@@ -70,7 +70,11 @@ export function openProjectRoleChatStore(
     const row = readReceipt.get(projectId, requestId) as { receipt: string } | undefined;
     return row && (JSON.parse(row.receipt) as RoleChatReceipt);
   };
-  const io = <A>(read: () => A) =>
+  const io = <A>(
+    operation: keyof RoleChatStore,
+    context: { projectId?: string; requestId?: string; messageId?: string },
+    read: () => A,
+  ) =>
     Effect.try({
       try: read,
       catch: (cause) =>
@@ -78,11 +82,17 @@ export function openProjectRoleChatStore(
           ? cause
           : new RoleChatStorageFailed({
               message: "Could not save or read project chat.",
+              operation,
+              ...context,
               cause,
             }),
     });
-  const transaction = <A>(write: () => A) =>
-    io(() => {
+  const transaction = <A>(
+    operation: "accept" | "claimQuestion" | "finish",
+    context: { projectId?: string; messageId: string },
+    write: () => A,
+  ) =>
+    io(operation, context, () => {
       database.exec("BEGIN IMMEDIATE");
       try {
         const result = write();
@@ -94,11 +104,12 @@ export function openProjectRoleChatStore(
       }
     });
   return {
-    receipt: (projectId, requestId) => io(() => receipt(projectId, requestId)),
-    accept: (entry) =>
-      transaction(() => {
-        const { message, question, feedback, receipt: saved } = entry;
-        const { projectId } = message;
+    receipt: (projectId, requestId) =>
+      io("receipt", { projectId, requestId }, () => receipt(projectId, requestId)),
+    accept: (entry) => {
+      const { message, question, feedback, receipt: saved } = entry;
+      const { projectId } = message;
+      return transaction("accept", { projectId, messageId: message.id }, () => {
         const previous = receipt(projectId, saved.input.requestId);
         if (previous) return previous;
         const context = currentContext(projectId);
@@ -126,10 +137,13 @@ export function openProjectRoleChatStore(
         );
         chat.append(message, feedback?.createdAt);
         return saved;
-      }),
-    pending: io(() => (pending.all() as { message_id: string }[]).map((row) => row.message_id)),
+      });
+    },
+    pending: io("pending", {}, () =>
+      (pending.all() as { message_id: string }[]).map((row) => row.message_id),
+    ),
     claimQuestion: (id) =>
-      transaction(() => {
+      transaction("claimQuestion", { messageId: id }, () => {
         const row = readQuestion.get(id) as { question: string | null } | undefined;
         if (!row?.question) return undefined;
         const { started, ...question } = JSON.parse(row.question) as RoleQuestion & { started?: 1 };
@@ -146,11 +160,11 @@ export function openProjectRoleChatStore(
         return { question: { ...question, history: preceding }, interrupted: false };
       }),
     finish: (id, message) =>
-      transaction(() => {
+      transaction("finish", { projectId: message.projectId, messageId: id }, () => {
         if (Number(clearQuestion.run(id).changes) > 0) chat.append(message);
       }),
     feedback: (projectId) =>
-      io(() =>
+      io("feedback", { projectId }, () =>
         (readFeedback.all(projectId) as { feedback: string }[]).map(
           (row) => JSON.parse(row.feedback) as ProjectRoleFeedback,
         ),

@@ -199,6 +199,7 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
       "PiTextGeneration",
       TextGenerationOperations.withoutInvestigation("Pi", runPiJson),
     ),
+    supportsToolFreeProjectQuestions: true,
     answerProjectQuestion: TextGenerationOperations.projectAnswerFromRunner(runPiJson),
   };
 });

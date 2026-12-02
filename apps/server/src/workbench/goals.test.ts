@@ -135,12 +135,13 @@ const fixtures = (review: boolean, roleChat: boolean) =>
               ...(roleChat && {
                 models: ["role-answer-model"],
                 prompt: "Independent role instructions",
+                tools: [],
               }),
             },
             ...(roleChat
               ? [
                   { ...role("offline", ["root"]), models: ["unavailable-model"] },
-                  { ...role("limited-tools", ["root"]), tools: [] },
+                  { ...role("limited-tools", ["root"]), tools: ["read"] },
                   { ...role("limited-tokens", ["root"]), tokenLimit: 4000 },
                 ]
               : []),
@@ -384,6 +385,7 @@ const withServer = <Value>(
             return {
               snapshot: { getSnapshot: Effect.succeed(snapshot!) } as ProviderInstance["snapshot"],
               textGeneration: {
+                supportsToolFreeProjectQuestions: true,
                 answerProjectQuestion: ({ modelSelection, prompt }) =>
                   Effect.gen(function* () {
                     calls.push("role-question");
@@ -399,7 +401,10 @@ const withServer = <Value>(
                       });
                     return "I verified the sources.";
                   }),
-              } satisfies Pick<ProviderInstance["textGeneration"], "answerProjectQuestion">,
+              } satisfies Pick<
+                ProviderInstance["textGeneration"],
+                "answerProjectQuestion" | "supportsToolFreeProjectQuestions"
+              >,
             } as ProviderInstance;
           }).pipe(Effect.provide(providers)),
   });

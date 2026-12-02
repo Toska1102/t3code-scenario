@@ -23,11 +23,11 @@ import type {
   ProjectRoleChatInput,
 } from "../../../../packages/workbench-core/src/projects/domain/ProjectRoleChat.ts";
 import type { OrgNode } from "../../../../packages/workbench-core/src/teams/organization/Organization.ts";
-import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
-import { ServerSettingsService } from "../serverSettings.ts";
-import { WorkflowStore } from "../workflows/WorkflowStore.ts";
-import { WorkbenchDispatchStore } from "./WorkbenchDispatchStore.ts";
-import { GoalDatabase, GoalError, GoalPersistence } from "./WorkbenchGoalStore.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as WorkflowStore from "../workflows/WorkflowStore.ts";
+import * as WorkbenchDispatchStore from "./WorkbenchDispatchStore.ts";
+import * as WorkbenchGoalStore from "./WorkbenchGoalStore.ts";
 import { makeRoleBinding } from "./workbenchRoleBinding.ts";
 import { isSqliteBusy } from "./workbenchSqlite.ts";
 
@@ -37,7 +37,7 @@ export class WorkbenchRoleChat extends Context.Service<
   Pick<Chat, "roles" | "submit" | "feedback"> & { readonly awaitIdle: Effect.Effect<void> }
 >()("t3/workbench/WorkbenchRoleChat") {}
 
-const isGoalError = Schema.is(GoalError);
+const isGoalError = Schema.is(WorkbenchGoalStore.GoalError);
 const isRoleChatError = Schema.is(ProjectRoleChatError);
 const missingTask = (cause?: unknown) =>
   new RoleChatNotFound({
@@ -49,29 +49,36 @@ const unavailable = (cause?: unknown) =>
     message: "The selected AI role is unavailable. Check its agent connection and model.",
     cause,
   });
-const goalError = (cause: GoalError) => {
+const goalError = (
+  cause: WorkbenchGoalStore.GoalError,
+  context: { operation: "context"; projectId: string } | { operation: "bind"; roleId: string },
+) => {
   if (cause.status === 404)
     return new RoleChatNotFound({ message: "The project was not found.", cause });
   if (cause.code === "not_executable") return unavailable(cause);
-  return new RoleChatStorageFailed({ message: "Could not read project chat context.", cause });
+  return new RoleChatStorageFailed({
+    message: "Could not read project chat context.",
+    ...context,
+    cause,
+  });
 };
 
 const make = Effect.gen(function* () {
-  const { database } = yield* GoalDatabase;
-  const providers = yield* ProviderInstanceRegistry;
+  const { database } = yield* WorkbenchGoalStore.GoalDatabase;
+  const providers = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const fs = yield* FileSystem.FileSystem;
-  const manual = yield* WorkbenchDispatchStore;
-  const workflows = yield* WorkflowStore;
-  const settings = yield* ServerSettingsService;
-  const bind = yield* makeRoleBinding;
-  const { store: goals } = yield* GoalPersistence;
+  const manual = yield* WorkbenchDispatchStore.WorkbenchDispatchStore;
+  const workflows = yield* WorkflowStore.WorkflowStore;
+  const settings = yield* ServerSettings.ServerSettingsService;
+  const { resolve } = yield* makeRoleBinding;
+  const { store: goals } = yield* WorkbenchGoalStore.GoalPersistence;
   const context = (projectId: string) => {
     try {
       return goals.context(projectId);
     } catch (error) {
       if (isGoalError(error) && ["project_unbound", "organization_missing"].includes(error.code))
         return undefined;
-      if (isGoalError(error)) throw goalError(error);
+      if (isGoalError(error)) throw goalError(error, { operation: "context", projectId });
       throw error;
     }
   };
@@ -83,6 +90,8 @@ const make = Effect.gen(function* () {
           ? cause
           : new RoleChatStorageFailed({
               message: "Could not read the project organization.",
+              operation: "context",
+              projectId,
               cause,
             }),
     }),
@@ -102,6 +111,9 @@ const make = Effect.gen(function* () {
       if (run?.run_id !== task.runId || Number(run.version) !== task.executorVersion)
         return yield* new RoleChatStorageFailed({
           message: "Could not read the task's recorded attempts.",
+          operation: "manualAttempts",
+          projectId,
+          taskId: anchor.taskId,
         });
       const stepNames = new Set(task.snapshot.steps.map(({ id }) => `step/${id}`));
       const steps = yield* workflows.steps(task.runId);
@@ -124,6 +136,9 @@ const make = Effect.gen(function* () {
           ? missingTask(cause)
           : new RoleChatStorageFailed({
               message: "Could not read the task.",
+              operation: "task",
+              projectId,
+              taskId: anchor.taskId,
               cause,
             }),
     });
@@ -186,9 +201,17 @@ const make = Effect.gen(function* () {
     );
   });
   const bindQuestion = Effect.fn("WorkbenchRoleChat.bindQuestion")(function* (role: OrgNode) {
-    const model = yield* bind(role).pipe(Effect.mapError(goalError));
+    const model = yield* resolve(role).pipe(
+      Effect.mapError((cause) => goalError(cause, { operation: "bind", roleId: role.id })),
+    );
     const instance = yield* providers.getInstance(ProviderInstanceId.make(model.instanceId));
     if (!instance?.textGeneration.answerProjectQuestion) return yield* unavailable();
+    if (
+      role.tokenLimit !== null ||
+      (role.tools !== null &&
+        (role.tools.length > 0 || !instance.textGeneration.supportsToolFreeProjectQuestions))
+    )
+      return yield* unavailable();
     const snapshot = yield* instance.snapshot.getSnapshot;
     if (
       snapshot.models.find((candidate) => candidate.slug === model.model)

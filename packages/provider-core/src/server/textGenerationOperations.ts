@@ -22,7 +22,10 @@ import {
 export const TranscriptionPostProcessingOutput = Schema.Struct({ transcription: Schema.String });
 
 export type Operation =
-  | Exclude<keyof ProviderTextGeneration, "answerProjectQuestion">
+  | Exclude<
+      keyof ProviderTextGeneration,
+      "answerProjectQuestion" | "supportsToolFreeProjectQuestions"
+    >
   | "generateWorkflowDraft";
 export type ProjectAnswerOperation = Operation | "answerProjectQuestion";
 
