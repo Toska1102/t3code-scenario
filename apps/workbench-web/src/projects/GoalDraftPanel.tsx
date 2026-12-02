@@ -130,7 +130,7 @@ export function GoalDraftPanel({
           <textarea
             value={fields[field]}
             rows={field === "goal" ? 3 : 1}
-            disabled={busy || planning}
+            disabled={busy}
             onChange={(event) => setFields({ ...fields, [field]: event.target.value })}
           />
         </label>
@@ -141,7 +141,7 @@ export function GoalDraftPanel({
         emptyText={t("可上传文件作为任务材料。", "Upload files as task materials.")}
         onUpload={upload}
         onRemoveUploaded={removeMaterial}
-        disabled={busy || planning}
+        disabled={busy}
       />
       {selected
         .filter((id) => !materialsState.items.some((item) => item.materialId === id))
@@ -153,7 +153,7 @@ export function GoalDraftPanel({
               type="button"
               className="product-button"
               aria-label={t("移除附件", "Remove attachment")}
-              disabled={busy || planning}
+              disabled={busy}
               onClick={() => removeMaterial(id)}
             >
               {t("移除", "Remove")}
@@ -165,7 +165,7 @@ export function GoalDraftPanel({
           <button
             type="button"
             className="product-button"
-            disabled={busy || planning}
+            disabled={busy}
             onClick={() => void act(save)}
           >
             {t("保存草稿", "Save draft")}

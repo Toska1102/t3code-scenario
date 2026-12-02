@@ -14,7 +14,7 @@ afterEach(() => {
   sessionStorage.clear();
 });
 
-it("submits a project goal once and opens its scoped root conversation and saved result", async () => {
+it("opens a scoped root conversation, replies to a clarification and previews the saved result", async () => {
   window.history.replaceState({}, "", "/");
   const writes: { path: string; body: unknown }[] = [];
   const activityReads: string[] = [];
@@ -197,13 +197,7 @@ it("submits a project goal once and opens its scoped root conversation and saved
   const list = screen.getByRole("region", { name: "项目任务", exact: true });
   await expect.element(list.getByText("暂无项目任务。", { exact: true })).toBeVisible();
   await expect.element(list.getByRole("link", { name: "描述要做的事" })).not.toBeInTheDocument();
-  const newTask = screen.getByRole("button", { name: "新建任务" });
-  await expect.element(newTask).toBeVisible();
-  await userEvent.click(newTask);
-  await expect.element(screen.getByRole("textbox", { name: "目标", exact: true })).toBeVisible();
-  await userEvent.fill(screen.getByRole("textbox", { name: "目标", exact: true }), "研究招聘方案");
-  await userEvent.fill(screen.getByRole("textbox", { name: "补充材料（可选）" }), "预算为十万元");
-  await userEvent.click(screen.getByRole("button", { name: "提交目标" }));
+  window.location.hash = "#/projects/project-a/goals/root-task";
   await expect.element(chat.getByRole("heading", { name: "项目群聊" })).toBeVisible();
   await expect.element(chat.getByText("研究结果", { exact: true })).toBeVisible();
   expect(chat.getByText("研究结果", { exact: true }).element().tagName).toBe("STRONG");
@@ -231,10 +225,6 @@ it("submits a project goal once and opens its scoped root conversation and saved
   await userEvent.keyboard("{Escape}");
   await expect.element(screen.getByRole("dialog", { name: "正式交付物" })).not.toBeInTheDocument();
   expect(writes).toEqual([
-    {
-      path: "/api/workbench/projects/project-a/goals",
-      body: { goal: "研究招聘方案\n\n补充材料\n预算为十万元", requestId: expect.any(String) },
-    },
     {
       path: "/api/workbench/projects/project-a/goals/root-task/messages",
       body: { text: "上海", requestId: expect.any(String) },
@@ -287,11 +277,14 @@ it("submits a project goal once and opens its scoped root conversation and saved
   await expect.element(chat.getByText("旧任务", { exact: false })).toBeVisible();
   await userEvent.click(chat.getByText("任务会话记录", { exact: true }));
   await expect.element(chat.getByText("旧会话记录", { exact: true })).toBeVisible();
-  await userEvent.click(chat.getByRole("button", { name: "新建任务", exact: true }));
-  expect(window.location.hash).toBe("#/projects/project-a?section=assistant");
-  await expect.element(chat).toHaveFocus();
-  await userEvent.click(chat.getByRole("button", { name: "新建任务", exact: true }));
-  await expect.element(chat.getByRole("textbox", { name: "目标", exact: true })).toBeVisible();
+  await userEvent.click(screen.getByRole("link", { name: "返回项目详情", exact: true }));
+  await expect
+    .element(
+      screen
+        .getByRole("region", { name: "项目任务", exact: true })
+        .getByRole("button", { name: "新建任务", exact: true }),
+    )
+    .toBeVisible();
 });
 
 it("asks a selected role and files task feedback from project chat", async () => {
@@ -931,16 +924,16 @@ it("keeps a step-scoped draft and request anchor across page and sidebar switche
     window.location.hash = "#/projects/project-a/goals/root-task";
     // The pinned step scope and its draft survive the round trip.
     await expect.element(screen.getByRole("button", { name: "research · #1" })).toBeVisible();
-    await expect.element(screen.getByRole("textbox", { name: "发给根节点" })).toHaveValue(
-      "针对调研的问题",
-    );
+    await expect
+      .element(screen.getByRole("textbox", { name: "发给根节点" }))
+      .toHaveValue("针对调研的问题");
     // Narrow-screen sidebar toggle must not lose the pinned step either.
     const conversationToggle = screen.getByRole("button", { name: /[收展].*右栏/ });
     await userEvent.click(conversationToggle);
     await userEvent.click(conversationToggle);
-    await expect.element(screen.getByRole("textbox", { name: "发给根节点" })).toHaveValue(
-      "针对调研的问题",
-    );
+    await expect
+      .element(screen.getByRole("textbox", { name: "发给根节点" }))
+      .toHaveValue("针对调研的问题");
   }
   // A reload drops component state: the pinned scope and its draft must survive.
   {
@@ -948,9 +941,9 @@ it("keeps a step-scoped draft and request anchor across page and sidebar switche
     const pinned = reloaded.getByRole("button", { name: "research · #1" });
     await expect.element(pinned).toBeVisible();
     await expect.element(pinned).toHaveAttribute("aria-pressed", "true");
-    await expect.element(reloaded.getByRole("textbox", { name: "发给根节点" })).toHaveValue(
-      "针对调研的问题",
-    );
+    await expect
+      .element(reloaded.getByRole("textbox", { name: "发给根节点" }))
+      .toHaveValue("针对调研的问题");
     await userEvent.click(reloaded.getByRole("button", { name: "发送给根节点" }));
   }
   expect(writes).toHaveLength(1);
@@ -1025,8 +1018,7 @@ it("sends project-level ordinary chat through the root role queue without creati
           ],
         },
       });
-    if (path === "/api/workbench/projects/project-a/chat")
-      return Response.json(chat);
+    if (path === "/api/workbench/projects/project-a/chat") return Response.json(chat);
     if (path === "/api/workbench/projects/project-a/chat?after=0")
       return Response.json({ version: 1, messages: [] });
     if (path === "/api/workbench/projects/project-a/activity")
@@ -1060,9 +1052,9 @@ it("sends project-level ordinary chat through the root role queue without creati
   );
   const projectScope = screen.getByRole("link", { name: "项目群聊" });
   expect((projectScope.element() as HTMLAnchorElement).hash).toBe("#/projects/project-a");
-  // The explicit New Task action still exposes the goal composer.
   await userEvent.click(screen.getByRole("button", { name: "新建任务" }));
-  await expect.element(screen.getByRole("textbox", { name: "目标", exact: true })).toBeVisible();
+  await expect.poll(() => window.location.hash).toBe("#/projects/project-a/goals/surprise");
+  expect(goalWrites).toEqual(["/api/workbench/projects/project-a/goals/drafts"]);
   window.history.replaceState({}, "", "/");
   sessionStorage.clear();
 });

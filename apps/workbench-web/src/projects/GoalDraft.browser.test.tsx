@@ -1,8 +1,9 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
 import { rootGoalUploadBrowser } from "../../test/rootGoalUploadBrowser";
+import { GoalDraftPanel } from "./GoalDraftPanel";
 import { ProjectChatScope } from "./ProjectChat";
 import { ProjectDetail } from "./ProjectDetail";
 import { RootGoalTask } from "./RootGoalTask";
@@ -65,4 +66,41 @@ it("creates a draft from the project, previews its split, and starts it only on 
     "synthesis",
   ]);
   window.history.replaceState({}, "", "/");
+});
+
+it("lets a user save changed requirements while their preview is planning", async () => {
+  const requests: { path: string; body: unknown }[] = [];
+  const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    requests.push({ path: String(input), body: JSON.parse(String(init?.body)) });
+    return Response.json({ taskId: "task-1" });
+  });
+  try {
+    await using screen = await render(
+      <GoalDraftPanel
+        projectId="project-1"
+        snapshot={{
+          taskId: "task-1",
+          draft: { goal: "核实预算" },
+          goal: "核实预算",
+          status: "planning",
+          message: "",
+          result: null,
+          steps: [],
+        }}
+        onChanged={() => {}}
+      />,
+    );
+    const deliverable = screen.getByRole("textbox", { name: "交付物" });
+    await expect.element(deliverable).toBeEnabled();
+    await userEvent.fill(deliverable, "只提交一页摘要");
+    await userEvent.click(screen.getByRole("button", { name: "保存草稿" }));
+    expect(requests).toEqual([
+      {
+        path: "/api/workbench/projects/project-1/goals/task-1/draft",
+        body: { goal: "核实预算", deliverable: "只提交一页摘要" },
+      },
+    ]);
+  } finally {
+    fetch.mockRestore();
+  }
 });
