@@ -240,20 +240,26 @@ it.effect(
                   Layer.provide(
                     Layer.succeed(TaskDetailThreads.TaskDetailThreads, {
                       history: (target) =>
-                        Effect.sync(() => {
-                          readTargets.push(target);
-                          return {
-                            messages: [
-                              {
-                                id: `${target.threadId}/message-1`,
-                                role: "assistant" as const,
-                                text: target.threadId,
-                                status: "sent" as const,
-                              },
-                            ],
-                            nextPosition: null,
-                          };
-                        }),
+                        target.threadId === "unavailable-thread"
+                          ? Effect.fail(
+                              new TaskDetailThreads.TaskDetailThreadError({
+                                message: "Thread unavailable",
+                              }),
+                            )
+                          : Effect.sync(() => {
+                              readTargets.push(target);
+                              return {
+                                messages: [
+                                  {
+                                    id: `${target.threadId}/message-1`,
+                                    role: "assistant" as const,
+                                    text: target.threadId,
+                                    status: "sent" as const,
+                                  },
+                                ],
+                                nextPosition: null,
+                              };
+                            }),
                       changes: Stream.empty,
                     }),
                   ),
@@ -454,6 +460,7 @@ it.effect(
           ["kind=observer&stepIndex=1", 400],
           ["kind=observer&stepIndex=0&afterPosition=NaN", 400],
           ["kind=observer&stepId=draft", 404],
+          ["kind=observer&attempt=1", 400],
           ["kind=project-assistant", 403],
           ["kind=root", 400],
         ] as const)
@@ -636,6 +643,59 @@ it.effect(
           snapshot: { ...savedRecord.snapshot, workflowVersionId: "wrong-version" },
         });
         expect((yield* get("project-a", "/workflow-version")).status).toBe(503);
+        yield* seed("workbench/task/task-025", savedRecord);
+        yield* store.stepResult("run-025", "step/draft", "Old draft");
+        yield* store.stepEnded("run-025", "step/draft", "completed", null);
+        yield* store.stepStarted("run-025", "step/draft/attempt/2", "agent");
+        yield* store.stepThread(
+          "run-025",
+          "step/draft/attempt/2",
+          "thread-draft-2",
+          null,
+          "turn-2",
+        );
+        yield* store.stepResult("run-025", "step/draft/attempt/2", { text: "**Revised draft**" });
+        yield* store.stepEnded("run-025", "step/draft/attempt/2", "completed", null);
+        yield* store.stepStarted("run-025", "step/publish/attempt/2", "agent");
+        yield* store.stepEnded("run-025", "step/publish/attempt/2", "failed", "Publication failed");
+        const detail = yield* get("project-a");
+        expect(detail.status).toBe(200);
+        const overview = (yield* Effect.promise(() => detail.json())) as TaskDetailSnapshot;
+        expect(overview.graph.steps[0]).toMatchObject({ id: "draft", attempt: 2 });
+        expect(overview.graph.steps[0]).not.toHaveProperty("output");
+        expect(overview.graph.steps[1]).not.toHaveProperty("failureSummary");
+
+        const draft = yield* get("project-a", "/messages?kind=step-thread&stepId=draft&attempt=2");
+        expect(draft.status).toBe(200);
+        expect(yield* Effect.promise(() => draft.json())).toMatchObject({
+          stepDetails: { output: { text: "**Revised draft**" } },
+        });
+        const publish = yield* get(
+          "project-a",
+          "/messages?kind=step-thread&stepId=publish&attempt=2",
+        );
+        expect(publish.status).toBe(200);
+        expect(yield* Effect.promise(() => publish.json())).toMatchObject({
+          messages: [],
+          stepDetails: { failureSummary: "Publication failed" },
+        });
+        yield* store.stepThread(
+          "run-025",
+          "step/draft/attempt/2",
+          "unavailable-thread",
+          null,
+          "turn-2",
+        );
+        const unavailable = yield* get(
+          "project-a",
+          "/messages?kind=step-thread&stepId=draft&attempt=2",
+        );
+        expect(unavailable.status).toBe(200);
+        expect(yield* Effect.promise(() => unavailable.json())).toMatchObject({
+          messages: [],
+          historyError: "Task detail is unavailable",
+          stepDetails: { output: { text: "**Revised draft**" } },
+        });
       });
       yield* program.pipe(Effect.provide(Layer.mergeAll(database, NodeCrypto.layer)));
     }).pipe(Effect.provide(NodeServices.layer)),

@@ -1,4 +1,8 @@
-import { TaskDetailScope, TaskDetailSend, TaskDetailHistoryCursor } from "@t3tools/contracts";
+import {
+  TaskDetailHistoryCursor,
+  TaskDetailHistoryRequest,
+  TaskDetailSend,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -13,7 +17,7 @@ import * as TaskDetail from "./TaskDetail.ts";
 
 const json = (body: unknown, status = 200) =>
   HttpServerResponse.jsonUnsafe(body, { status, headers: { "cache-control": "no-store" } });
-const decodeScope = Schema.decodeUnknownEffect(TaskDetailScope);
+const decodeHistory = Schema.decodeUnknownEffect(TaskDetailHistoryRequest);
 const decodeCursor = Schema.decodeUnknownEffect(TaskDetailHistoryCursor);
 const decodeSend = Schema.decodeUnknownEffect(TaskDetailSend, { onExcessProperty: "error" });
 const cursorInteger = (value: string | null) =>
@@ -119,7 +123,14 @@ export const layer = Layer.unwrap(
               if (
                 [...url.searchParams.keys()].some(
                   (key) =>
-                    !["kind", "stepId", "stepIndex", "afterPosition", "binding"].includes(key),
+                    ![
+                      "kind",
+                      "stepId",
+                      "attempt",
+                      "stepIndex",
+                      "afterPosition",
+                      "binding",
+                    ].includes(key),
                 ) ||
                 [...url.searchParams.keys()].some(
                   (key) => url.searchParams.getAll(key).length !== 1,
@@ -130,17 +141,20 @@ export const layer = Layer.unwrap(
                   message: "Expected an exact conversation scope",
                 });
               }
-              const scope = yield* decodeScope({
+              const attempt = url.searchParams.get("attempt");
+              const history = yield* decodeHistory({
                 projectId,
                 taskId,
                 kind: url.searchParams.get("kind"),
                 stepId: url.searchParams.get("stepId"),
+                ...(attempt !== null && { attempt: cursorInteger(attempt) }),
               }).pipe(
                 Effect.mapError(
                   () =>
                     new TaskDetail.TaskDetailError({
                       status: 400,
-                      message: "Invalid conversation scope",
+                      message:
+                        attempt === null ? "Invalid conversation scope" : "Invalid step attempt",
                     }),
                 ),
               );
@@ -162,7 +176,7 @@ export const layer = Layer.unwrap(
                       ),
                     )
                   : undefined;
-              return yield* service.history(projectId, scope, cursor);
+              return yield* service.history(projectId, history, cursor);
             }),
           ),
         ),

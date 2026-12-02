@@ -7,6 +7,7 @@ import {
   type TaskDetailScope,
   type TaskDetailSnapshot,
   type TaskDetailHistoryCursor,
+  type TaskDetailHistoryRequest,
   type TaskDetailHistoryPage,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -62,7 +63,7 @@ export class TaskDetail extends Context.Service<
     ) => Effect.Effect<TaskDetailResult | null, TaskDetailError>;
     readonly history: (
       projectId: string,
-      scope: TaskDetailScope,
+      request: TaskDetailHistoryRequest,
       cursor?: TaskDetailHistoryCursor,
     ) => Effect.Effect<TaskDetailHistoryPage, TaskDetailError>;
     readonly send: (
@@ -95,6 +96,15 @@ const decodeReviewRequest = Schema.decodeUnknownEffect(
 );
 const binding = (target: TaskDetailThreads.TaskThreadTarget) =>
   JSON.stringify([target.environmentId, target.threadId]);
+
+function historyTarget(record: WorkbenchTask, step: WorkflowStore.WorkflowStep | undefined) {
+  if (!step || step.threadId === null) return undefined;
+  return {
+    projectId: record.snapshot.runtimeProjectId ?? record.projectId,
+    threadId: step.threadId,
+    environmentId: step.environmentId,
+  };
+}
 
 const MAX_LOCAL_ATTEMPT_READS = 25;
 const ATTEMPT_READ_CONCURRENCY = 4;
@@ -488,9 +498,9 @@ const make = Effect.gen(function* () {
       stepAgentTrail,
     };
   });
-  const targets = Effect.fn("TaskDetail.targets")(function* (
+  const historySelection = Effect.fn("TaskDetail.historySelection")(function* (
     projectId: string,
-    scope: TaskDetailScope,
+    scope: TaskDetailHistoryRequest,
   ) {
     if (scope.projectId !== undefined && scope.projectId !== projectId) return yield* missing();
     const record = yield* task(projectId, scope.taskId);
@@ -500,13 +510,41 @@ const make = Effect.gen(function* () {
         message: "Root conversations are not served by the internal task adapter",
       });
     }
+    if (scope.kind === "step-thread" && scope.attempt !== undefined) {
+      const step = record.snapshot.steps.find((step) => step.id === scope.stepId);
+      const reviews =
+        record.snapshot.reviews ?? (record.snapshot.review ? [record.snapshot.review] : []);
+      const review = reviews.find(
+        (review) => (review.id ?? `review/${review.stepId}`) === scope.stepId,
+      );
+      const name = step ? `step/${step.id}` : review && `review/${review.id ?? review.stepId}`;
+      if (name === undefined) return yield* missing();
+      const kind = step ? "agent" : "ask";
+      const detail = yield* runtime(record);
+      const actual = detail?.steps.find(
+        (entry) => entry.kind === kind && attemptNumber(entry.name, name) === scope.attempt,
+      );
+      const target = step ? historyTarget(record, actual) : undefined;
+      const output = actual?.result ?? undefined;
+      const failureSummary = actual?.status === "failed" ? actual.detail || undefined : undefined;
+      return {
+        linked: target ? [target] : [],
+        stepDetails:
+          output !== undefined || failureSummary !== undefined
+            ? {
+                ...(output !== undefined && { output }),
+                ...(failureSummary !== undefined && { failureSummary }),
+              }
+            : undefined,
+      };
+    }
     if (
       (scope.kind === "observer" && scope.stepId !== null) ||
       (scope.kind === "step-thread" &&
         !record.snapshot.steps.some((step) => step.id === scope.stepId))
     )
       return yield* missing();
-    return yield* linkedTargets(record, scope.stepId);
+    return { linked: yield* linkedTargets(record, scope.stepId), stepDetails: undefined };
   });
   const linkedTargets = Effect.fn("TaskDetail.linkedTargets")(function* (
     record: WorkbenchTask,
@@ -515,15 +553,11 @@ const make = Effect.gen(function* () {
     const detail = yield* runtime(record);
     return record.snapshot.steps.flatMap((step) => {
       if (stepId !== null && step.id !== stepId) return [];
-      const actual = latestAttempt(detail?.steps, `step/${step.id}`, "agent");
-      if (!actual || actual.threadId === null) return [];
-      return [
-        {
-          projectId: record.snapshot.runtimeProjectId ?? record.projectId,
-          threadId: actual.threadId,
-          environmentId: actual.environmentId,
-        },
-      ];
+      const target = historyTarget(
+        record,
+        latestAttempt(detail?.steps, `step/${step.id}`, "agent"),
+      );
+      return target ? [target] : [];
     });
   });
   return TaskDetail.of({
@@ -578,31 +612,39 @@ const make = Effect.gen(function* () {
         ),
       ).pipe(Effect.map((entries) => entries.flat()));
     }),
-    history: Effect.fn("TaskDetail.history")(function* (projectId, scope, cursor) {
-      const linked = yield* targets(projectId, scope);
+    history: Effect.fn("TaskDetail.history")(function* (projectId, request, cursor) {
+      const { linked, stepDetails } = yield* historySelection(projectId, request);
+      const details = !cursor && stepDetails ? { stepDetails } : {};
+      const empty = { messages: [], nextCursor: null, ...details };
       const stepIndex = cursor?.stepIndex ?? 0;
       const target = linked[stepIndex];
       if (!target) {
         if (cursor) return yield* missing();
-        return { messages: [], nextCursor: null };
+        return empty;
       }
       if (cursor && cursor.binding !== binding(target)) return yield* missing();
-      const page = yield* threads
-        .history(target, cursor?.afterPosition)
-        .pipe(Effect.mapError(unavailable));
-      return {
-        messages: page.messages,
-        nextCursor:
-          page.nextPosition !== null
-            ? { stepIndex, afterPosition: page.nextPosition, binding: binding(target) }
-            : stepIndex + 1 < linked.length
-              ? {
-                  stepIndex: stepIndex + 1,
-                  afterPosition: -1,
-                  binding: binding(linked[stepIndex + 1]!),
-                }
-              : null,
-      };
+      return yield* threads.history(target, cursor?.afterPosition).pipe(
+        Effect.map((page) => ({
+          messages: page.messages,
+          ...details,
+          nextCursor:
+            page.nextPosition !== null
+              ? { stepIndex, afterPosition: page.nextPosition, binding: binding(target) }
+              : stepIndex + 1 < linked.length
+                ? {
+                    stepIndex: stepIndex + 1,
+                    afterPosition: -1,
+                    binding: binding(linked[stepIndex + 1]!),
+                  }
+                : null,
+        })),
+        Effect.catch((cause) => {
+          const error = unavailable(cause);
+          return details.stepDetails
+            ? Effect.succeed({ ...empty, historyError: error.message })
+            : Effect.fail(error);
+        }),
+      );
     }),
     send: Effect.fn("TaskDetail.send")(function* (projectId, scope) {
       if (scope.projectId !== undefined && scope.projectId !== projectId) return yield* missing();

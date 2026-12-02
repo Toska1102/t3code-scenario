@@ -29,12 +29,16 @@ const tags = new Set([
   "td",
 ]);
 
+const tableContainers = new Set(["table", "thead", "tbody", "tr"]);
+
 type MarkdownNode = ReturnType<typeof parseMessageMarkdown>["children"][number];
 
 function renderNode(node: MarkdownNode, key: number): ReactNode {
   if (node.type === "text") return node.value;
   if (node.type !== "element") return null;
-  const children = node.children.map(renderNode);
+  const children = tableContainers.has(node.tagName)
+    ? node.children.filter((child) => child.type === "element").map(renderNode)
+    : node.children.map(renderNode);
   if (node.tagName === "a") {
     const href = node.properties.href;
     return typeof href === "string" && /^(https?:|mailto:)/iu.test(href) ? (

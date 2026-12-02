@@ -2,6 +2,7 @@ import {
   TaskDetailStatus,
   type TaskDetailHistoryCursor,
   type TaskDetailHistoryPage,
+  type TaskDetailHistoryRequest,
   type TaskDetailResult,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -85,13 +86,14 @@ export function createTaskDetailClient(
     return readTaskDetailSnapshot(value, taskId);
   }
   async function readHistoryPage(
-    scope: ConversationScope,
+    scope: TaskDetailHistoryRequest,
     cursor?: TaskDetailHistoryCursor,
     signal?: AbortSignal,
   ) {
     if (scope.kind === "project-assistant") throw new Error("内部任务会话只读，请返回项目助手。");
     const query = new URLSearchParams({ kind: scope.kind });
     if (scope.stepId !== null) query.set("stepId", scope.stepId);
+    if (scope.attempt !== undefined) query.set("attempt", String(scope.attempt));
     if (cursor) {
       query.set("stepIndex", String(cursor.stepIndex));
       query.set("afterPosition", String(cursor.afterPosition));
@@ -215,6 +217,23 @@ export function createTaskDetailClient(
   };
   return {
     snapshot,
+    async stepDetails(
+      taskId: string,
+      stepId: string,
+      attempt: number | undefined,
+      signal: AbortSignal,
+    ) {
+      const { messages, stepDetails, historyError } = await readHistoryPage(
+        { taskId, kind: "step-thread", stepId, ...(attempt !== undefined && { attempt }) },
+        undefined,
+        signal,
+      );
+      return {
+        ...stepDetails,
+        input: messages.find((message) => message.role === "user"),
+        historyError,
+      };
+    },
     tasks: (signal?: AbortSignal) => read<TaskSummary[]>(base, signal),
     async version(taskId: string, signal?: AbortSignal) {
       const value = await read<WorkflowDispatchDefinition["snapshot"]>(

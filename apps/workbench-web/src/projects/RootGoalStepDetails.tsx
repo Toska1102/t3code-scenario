@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import type { TaskDetailSnapshot, WorkbenchGoalStepActivity } from "@t3tools/contracts";
@@ -23,6 +23,7 @@ export function RootGoalStepDetails({
   snapshot,
   onClose,
   onSelectStep,
+  readActivity,
 }: {
   projectId: string;
   taskId: string;
@@ -32,24 +33,16 @@ export function RootGoalStepDetails({
   snapshot: TaskDetailSnapshot | undefined;
   onClose: () => void;
   onSelectStep: (stepId: string) => void;
+  readActivity: ReadStepActivity;
 }) {
   const t = useCopy();
   const attempt = typeof step.attempt === "number" ? step.attempt : 1;
-  const attemptTitle = t("{title} · 第 {attempt} 次尝试", "{title} · Attempt {attempt}", {
-    title,
-    attempt,
-  });
   const [history, setHistory] = useState<readonly ChatMessage[]>([]);
   const historyCache = useRef(new Map<string, ChatMessage>());
   const [historyError, setHistoryError] = useState<string>();
   const [historyRevision, setHistoryRevision] = useState(0);
   const [settledHistoryRevision, setSettledHistoryRevision] = useState(-1);
   const historyLoading = settledHistoryRevision !== historyRevision;
-  const [activity, setActivity] = useState<WorkbenchGoalStepActivity & AttemptEvidence>();
-  const [activityError, setActivityError] = useState<string>();
-  const [activityRevision, setActivityRevision] = useState(0);
-  const [settledActivityRevision, setSettledActivityRevision] = useState(-1);
-  const activityLoading = settledActivityRevision !== activityRevision;
   useEffect(() => {
     const controller = new AbortController();
     void rootGoalClient
@@ -76,19 +69,182 @@ export function RootGoalStepDetails({
       );
     return () => controller.abort();
   }, [projectId, taskId, stepId, attempt, historyRevision]);
-  const running = step.status === "running";
+  return (
+    <StepDetails
+      title={title}
+      attempt={attempt}
+      byline={`${String(step.executor || step.nodeId || t("团队岗位", "Team role"))} · ${rootStatus(String(step.status ?? "pending"), t)}`}
+      input={step.input}
+      output={step.output}
+      failed={step.status === "failed"}
+      message={step.message}
+      onClose={onClose}
+      activity={
+        <RootGoalStepActivity
+          projectId={projectId}
+          taskId={taskId}
+          stepId={stepId}
+          attempt={attempt}
+          running={step.status === "running"}
+          snapshot={snapshot}
+          onClose={onClose}
+          onSelectStep={onSelectStep}
+          readActivity={readActivity}
+        />
+      }
+    >
+      <section
+        aria-label={t("内部线程记录", "Internal thread history")}
+        className="root-goal-section p-6"
+      >
+        <div className="product-title-row">
+          <h3>{t("内部线程记录", "Internal thread history")}</h3>
+          <button
+            className="product-button"
+            disabled={historyLoading}
+            onClick={() => setHistoryRevision((value) => value + 1)}
+          >
+            {historyError
+              ? t("重试内部线程记录", "Retry loading")
+              : t("刷新内部线程记录", "Reload conversation")}
+          </button>
+        </div>
+        <p className="product-muted">
+          {t(
+            "只读记录。如需补充信息，请返回根节点会话。",
+            "Read-only record. Return to the root conversation to add information.",
+          )}
+        </p>
+        {historyLoading && <p role="status">{t("正在读取内部线程记录…", "Loading…")}</p>}
+        {historyError && (
+          <p role="alert" className="product-error">
+            {historyError}
+          </p>
+        )}
+        {!historyLoading && !historyError && history.length === 0 && (
+          <p>{t("此尝试暂无内部线程记录。", "No internal thread history for this attempt.")}</p>
+        )}
+        <ConversationMessages messages={history} collapseExecutionInputs />
+      </section>
+    </StepDetails>
+  );
+}
+
+export function StepDetails({
+  title,
+  attempt,
+  byline,
+  input,
+  inputNotice,
+  output,
+  failed,
+  message,
+  onClose,
+  activity,
+  children,
+}: {
+  title: string;
+  attempt: number | undefined;
+  byline: string;
+  input: unknown;
+  inputNotice?: ReactNode;
+  output: unknown;
+  failed: boolean;
+  message: unknown;
+  onClose: () => void;
+  activity: ReactNode;
+  children?: ReactNode;
+}) {
+  const t = useCopy();
+  const [activityOpen, setActivityOpen] = useState(false);
+  const attemptTitle =
+    attempt === undefined
+      ? title
+      : t("{title} · 第 {attempt} 次尝试", "{title} · Attempt {attempt}", { title, attempt });
+  return (
+    <section className="border-t border-[var(--product-border)]" aria-label={attemptTitle}>
+      <header className="product-title-row px-6 py-5">
+        <div>
+          <h3>{attemptTitle}</h3>
+          <p className="product-muted">{byline}</p>
+        </div>
+        <button className="product-button" onClick={onClose}>
+          {t("返回任务总览", "Back to task overview")}
+        </button>
+      </header>
+      <div className="grid xl:grid-cols-[minmax(0,1fr)_300px] xl:grid-rows-[auto_1fr]">
+        <section
+          aria-label={t("步骤输入与产出", "Step inputs and outputs")}
+          className="root-goal-section p-6"
+        >
+          <h3>{t("输入与产出", "Inputs and outputs")}</h3>
+          {inputNotice}
+          <RootGoalContent
+            markdown
+            value={{
+              input,
+              output: output ?? t("尚无产出", "No output yet"),
+              [failed ? "failureSummary" : "message"]: message,
+            }}
+          />
+        </section>
+        <details
+          className="xl:col-start-2 xl:row-span-2 xl:row-start-1"
+          onToggle={(event) => setActivityOpen(event.currentTarget.open)}
+        >
+          <summary className="cursor-pointer px-6 py-4 text-sm font-medium">
+            {t("步骤活动", "Step activity")}
+          </summary>
+          {activityOpen && activity}
+        </details>
+        {children}
+      </div>
+    </section>
+  );
+}
+
+type ReadStepActivity = (
+  projectId: string,
+  taskId: string,
+  stepId: string,
+  attempt: number,
+  signal: AbortSignal,
+  historicalAttempt?: number,
+) => Promise<WorkbenchGoalStepActivity>;
+
+function RootGoalStepActivity({
+  projectId,
+  taskId,
+  stepId,
+  attempt,
+  running,
+  snapshot,
+  onClose,
+  onSelectStep,
+  readActivity,
+}: {
+  projectId: string;
+  taskId: string;
+  stepId: string;
+  attempt: number;
+  running: boolean;
+  snapshot: TaskDetailSnapshot | undefined;
+  onClose: () => void;
+  onSelectStep: (stepId: string) => void;
+  readActivity: ReadStepActivity;
+}) {
+  const t = useCopy();
+  const [activity, setActivity] = useState<WorkbenchGoalStepActivity & AttemptEvidence>();
+  const [activityError, setActivityError] = useState<string>();
+  const [activityRevision, setActivityRevision] = useState(0);
+  const [settledActivityRevision, setSettledActivityRevision] = useState(-1);
+  const activityLoading = settledActivityRevision !== activityRevision;
   useEffect(() => {
     const controller = new AbortController();
     const read = Effect.promise(async () => {
       if (running && document.visibilityState !== "visible") return;
       try {
-        const value = await rootGoalClient.stepActivity(
-          projectId,
-          taskId,
-          stepId,
-          attempt,
-          controller.signal,
-        );
+        const value = await readActivity(projectId, taskId, stepId, attempt, controller.signal);
         if (controller.signal.aborted) return;
         setActivity(value);
         setActivityError(undefined);
@@ -103,14 +259,14 @@ export function RootGoalStepDetails({
       signal: controller.signal,
     }).catch(() => undefined);
     return () => controller.abort();
-  }, [projectId, taskId, stepId, attempt, activityRevision, running]);
+  }, [projectId, taskId, stepId, attempt, activityRevision, running, readActivity]);
   const [earlierAttempt, setEarlierAttempt] = useState<number>();
   const loadEarlier = useCallback(
     (signal: AbortSignal) =>
       earlierAttempt === undefined
         ? Promise.resolve(undefined)
-        : rootGoalClient.stepActivity(projectId, taskId, stepId, attempt, signal, earlierAttempt),
-    [projectId, taskId, stepId, attempt, earlierAttempt],
+        : readActivity(projectId, taskId, stepId, attempt, signal, earlierAttempt),
+    [projectId, taskId, stepId, attempt, earlierAttempt, readActivity],
   );
   const { resource: earlier, retry: retryEarlier } = useResource(loadEarlier);
   const attemptDetails = stepAttemptEvidence(snapshot, stepId, attempt);
@@ -133,135 +289,70 @@ export function RootGoalStepDetails({
           count: activity?.activities.filter((entry) => entry.kind === "agenttrail").length ?? 0,
         });
   return (
-    <section className="border-t border-[var(--product-border)]" aria-label={attemptTitle}>
-      <header className="product-title-row px-6 py-5">
-        <div>
-          <h3>{attemptTitle}</h3>
-          <p className="product-muted">
-            {String(step.executor || step.nodeId || t("团队岗位", "Team role"))} ·{" "}
-            {rootStatus(String(step.status ?? "pending"), t)}
-          </p>
-        </div>
-        <button className="product-button" onClick={onClose}>
-          {t("返回任务总览", "Back to task overview")}
-        </button>
-      </header>
-      <div className="flex flex-col items-stretch xl:flex-row">
-        <div className="root-goal-section flex-1 p-6">
-          <section
-            aria-label={t("步骤输入与产出", "Step inputs and outputs")}
-            className="root-goal-section"
+    <ActivityRail
+      activities={currentEvidence?.activities ?? []}
+      agentTrail={
+        activityError
+          ? { available: false, reason: activityError }
+          : (currentEvidence?.agentTrail ??
+            (activityLoading
+              ? { available: false, reason: t("正在读取 AgentTrail…", "Loading…") }
+              : undefined))
+      }
+      attemptDetails={{ ...attemptDetails, current: currentEvidence, history: earlierEvidence }}
+      attemptPicker={
+        attempt > 1 && (
+          <form
+            className="mx-5 mb-3 flex flex-wrap items-end gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const value = Number(new FormData(event.currentTarget).get("historicalAttempt"));
+              if (!Number.isSafeInteger(value) || value < 1 || value >= attempt) return;
+              if (value === earlierAttempt) retryEarlier();
+              else setEarlierAttempt(value);
+            }}
           >
-            <h3>{t("输入与产出", "Inputs and outputs")}</h3>
-            <RootGoalContent
-              value={{
-                input: step.input,
-                output: step.output ?? t("尚无产出", "No output yet"),
-                message: step.message,
-              }}
-            />
-          </section>
-          <section
-            aria-label={t("内部线程记录", "Internal thread history")}
-            className="root-goal-section"
-          >
-            <div className="product-title-row">
-              <h3>{t("内部线程记录", "Internal thread history")}</h3>
-              <button
-                className="product-button"
-                disabled={historyLoading}
-                onClick={() => setHistoryRevision((value) => value + 1)}
-              >
-                {historyError
-                  ? t("重试内部线程记录", "Retry loading")
-                  : t("刷新内部线程记录", "Reload conversation")}
-              </button>
-            </div>
-            <p className="product-muted">
-              {t(
-                "只读记录。如需补充信息，请返回根节点会话。",
-                "Read-only record. Return to the root conversation to add information.",
-              )}
-            </p>
-            {historyLoading && <p role="status">{t("正在读取内部线程记录…", "Loading…")}</p>}
-            {historyError && (
-              <p role="alert" className="product-error">
-                {historyError}
+            <label className="flex flex-col text-xs">
+              {t("历史尝试", "Earlier attempt")}
+              <input
+                className="product-input w-24"
+                type="number"
+                name="historicalAttempt"
+                min={1}
+                max={attempt - 1}
+                defaultValue={attempt - 1}
+                required
+              />
+            </label>
+            <button
+              className="product-button"
+              type="submit"
+              disabled={earlierAttempt !== undefined && earlier.status === "loading"}
+            >
+              {t("查看历史活动", "View earlier activity")}
+            </button>
+            {earlier.status === "failed" && (
+              <p className="w-full" role="alert">
+                {earlier.message}
               </p>
             )}
-            {!historyLoading && !historyError && history.length === 0 && (
-              <p>{t("此尝试暂无内部线程记录。", "No internal thread history for this attempt.")}</p>
-            )}
-            <ConversationMessages messages={history} collapseExecutionInputs />
-          </section>
-        </div>
-        <ActivityRail
-          feedTitle={t("步骤活动", "Step activity")}
-          activities={currentEvidence?.activities ?? []}
-          agentTrail={
-            activityError
-              ? { available: false, reason: activityError }
-              : (currentEvidence?.agentTrail ??
-                (activityLoading
-                  ? { available: false, reason: t("正在读取 AgentTrail…", "Loading…") }
-                  : undefined))
-          }
-          attemptDetails={{ ...attemptDetails, current: currentEvidence, history: earlierEvidence }}
-          attemptPicker={
-            attempt > 1 && (
-              <form
-                className="mx-5 mb-3 flex flex-wrap items-end gap-2"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  const value = Number(new FormData(event.currentTarget).get("historicalAttempt"));
-                  if (!Number.isSafeInteger(value) || value < 1 || value >= attempt) return;
-                  if (value === earlierAttempt) retryEarlier();
-                  else setEarlierAttempt(value);
-                }}
-              >
-                <label className="flex flex-col text-xs">
-                  {t("历史尝试", "Earlier attempt")}
-                  <input
-                    className="product-input w-24"
-                    type="number"
-                    name="historicalAttempt"
-                    min={1}
-                    max={attempt - 1}
-                    defaultValue={attempt - 1}
-                    required
-                  />
-                </label>
-                <button
-                  className="product-button"
-                  type="submit"
-                  disabled={earlierAttempt !== undefined && earlier.status === "loading"}
-                >
-                  {t("查看历史活动", "View earlier activity")}
-                </button>
-                {earlier.status === "failed" && (
-                  <p className="w-full" role="alert">
-                    {earlier.message}
-                  </p>
-                )}
-              </form>
-            )
-          }
-          stepIds={new Set([stepId])}
-          focusedStepId={null}
-          onJumpToStep={onSelectStep}
-          onClearStepFocus={onClose}
-          onRetryAgentTrail={() => setActivityRevision((value) => value + 1)}
-          retrying={activityLoading}
-          retryFeedback={
-            activityRevision > 0 && !activityLoading
-              ? t("第 {attempt} 次重试完成。{result}", "Retry {attempt} finished. {result}", {
-                  attempt: activityRevision,
-                  result: retryResult,
-                })
-              : undefined
-          }
-        />
-      </div>
-    </section>
+          </form>
+        )
+      }
+      stepIds={new Set([stepId])}
+      focusedStepId={null}
+      onJumpToStep={onSelectStep}
+      onClearStepFocus={onClose}
+      onRetryAgentTrail={() => setActivityRevision((value) => value + 1)}
+      retrying={activityLoading}
+      retryFeedback={
+        activityRevision > 0 && !activityLoading
+          ? t("第 {attempt} 次重试完成。{result}", "Retry {attempt} finished. {result}", {
+              attempt: activityRevision,
+              result: retryResult,
+            })
+          : undefined
+      }
+    />
   );
 }

@@ -116,7 +116,8 @@ it("keeps the production task's step inspection read-only and independently reco
   const detail = getByRole(screen.container, "region", { name: "子任务 1 · 第 2 次尝试" });
   await vi.waitFor(() => expect(getByText(detail, "历史核实过程")).toBeTruthy());
   expect(getByText(detail, "记录已截断")).toBeTruthy();
-  expect(getByText(detail, "AgentTrail 连接中断")).toBeTruthy();
+  await act(() => getByText(detail, "步骤活动").click());
+  await vi.waitFor(() => expect(getByText(detail, "AgentTrail 连接中断")).toBeTruthy());
   expect(getByText(detail, "研究产出")).toBeTruthy();
   expect(
     detail.querySelector('textarea, input:not([name="historicalAttempt"]), [contenteditable=true]'),
@@ -166,7 +167,9 @@ it("keeps the production task's step inspection read-only and independently reco
   await act(() => getByRole(screen.container, "button", { name: "返回任务总览" }).click());
   expect(screen.container.querySelector('[aria-label="子任务 2 · 第 1 次尝试"]')).toBeNull();
   expect(
-    getByText(getByRole(screen.container, "region", { name: "任务结果" }), "正式结果"),
+    getByRole(getByRole(screen.container, "region", { name: "任务结果" }), "link", {
+      name: "预览结果",
+    }),
   ).toBeTruthy();
   window.history.replaceState({}, "", "/");
 });

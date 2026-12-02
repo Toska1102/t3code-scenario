@@ -18,7 +18,7 @@ export function ActivityRail({
   retrying = false,
   retryFeedback,
 }: {
-  feedTitle: string;
+  feedTitle?: string;
   activities: readonly ActivityItem[];
   agentTrail: AgentTrailStatus | undefined;
   attemptDetails?: ReturnType<typeof stepAttemptEvidence> | undefined;
@@ -36,20 +36,22 @@ export function ActivityRail({
 
   return (
     <aside className="flex w-full shrink-0 flex-col border-t border-border bg-inset xl:w-[300px] xl:border-t-0 xl:border-l">
-      <div className="flex items-center justify-between px-5 pt-5">
-        <h3 className="text-sm font-medium text-foreground">
-          {focusedStepId !== null ? t("已聚焦步骤活动", "Focused step activity") : feedTitle}
-        </h3>
-        {focusedStepId !== null ? (
-          <button
-            type="button"
-            onClick={onClearStepFocus}
-            className="rounded-md border border-border px-3 py-1 text-xs text-foreground hover:bg-hover"
-          >
-            {t("查看全部活动", "View all activity")}
-          </button>
-        ) : null}
-      </div>
+      {(focusedStepId !== null || feedTitle) && (
+        <div className="flex items-center justify-between px-5 pt-5">
+          <h3 className="text-sm font-medium text-foreground">
+            {focusedStepId !== null ? t("已聚焦步骤活动", "Focused step activity") : feedTitle}
+          </h3>
+          {focusedStepId !== null && (
+            <button
+              type="button"
+              onClick={onClearStepFocus}
+              className="rounded-md border border-border px-3 py-1 text-xs text-foreground hover:bg-hover"
+            >
+              {t("查看全部活动", "View all activity")}
+            </button>
+          )}
+        </div>
+      )}
       {attemptDetails && (
         <section className="mx-5 mt-3" aria-label={t("当前尝试", "Current attempt")}>
           {attemptDetails.attempt !== undefined && (
