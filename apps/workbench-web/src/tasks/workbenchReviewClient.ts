@@ -1,4 +1,4 @@
-import { TaskDetailReviewOutput } from "@t3tools/contracts";
+import { TaskDetailReviewOutput, type WorkbenchTaskReviewSummary } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { readResponse } from "../projects/productClient";
 import { workbenchFetch } from "../http";
@@ -65,7 +65,7 @@ export async function fetchTaskReviewSnapshot(
   baseUrl: string,
   taskId: string,
   signal?: AbortSignal,
-): Promise<TaskReviewSnapshot & { currentUserId: string }> {
+): Promise<TaskReviewSnapshot & WorkbenchTaskReviewSummary> {
   const response = await workbenchFetch(
     `${baseUrl}/workbench/tasks/${encodeURIComponent(taskId)}/review`,
     {
@@ -89,6 +89,8 @@ export async function fetchTaskReviewSnapshot(
   return {
     taskId,
     currentUserId: body.currentUserId,
+    canOperate: body.canOperate !== false,
+    actionableReviewCount: body.actionableReviewCount,
     title: `${taskId} 运行进度`,
     steps: task.task.steps.map((step) => {
       const run = task.stepRuns[step.stepId];

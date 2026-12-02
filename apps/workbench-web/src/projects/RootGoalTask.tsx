@@ -9,7 +9,7 @@ import { createWorkbenchFilesClient } from "../files/filesClient";
 import { productClient, type Project } from "./productClient";
 import { RootGoalComposer } from "./RootGoalComposer";
 import { ProjectChat, useRefreshProjectChat } from "./ProjectChat";
-import { RootGoalReview } from "./RootGoalReview";
+import { RootGoalReview, useTaskReview } from "./RootGoalReview";
 import { RootGoalStepDetails } from "./RootGoalStepDetails";
 import { hasSavedResult, isRootSuccess, rootStatus, RootGoalContent } from "./RootGoalContent";
 import { rootGoalClient, type RootGoalSnapshot } from "./rootGoalClient";
@@ -248,6 +248,7 @@ export function RootGoalTask({
   );
   const { resource: teamResource } = useResource(loadTeam);
   const team = teamResource.status === "ready" ? teamResource.value : undefined;
+  const reviewRead = useTaskReview(snapshot);
   const detail = snapshot ? (snapshot.detail ?? legacyGoalDetail(snapshot, t)) : undefined;
   const loadRootRole = useCallback(
     async (signal: AbortSignal) => {
@@ -441,6 +442,7 @@ export function RootGoalTask({
             <RootGoalReview
               projectId={project.id}
               snapshot={snapshot}
+              reviewRead={reviewRead}
               onChanged={refresh}
               destination={destination?.section === "review" ? destination : undefined}
             />
@@ -496,6 +498,7 @@ export function RootGoalTask({
             </TaskDestinationSection>
           )
         }
+        actionableReviewCount={reviewRead.review?.actionableReviewCount ?? 0}
         reviewHref={routeHref({ ...taskRoute, destination: { section: "review" } })}
         resultsHref={routeHref({ ...taskRoute, destination: { section: "results" } })}
       />

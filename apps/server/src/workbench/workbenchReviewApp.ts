@@ -1,5 +1,8 @@
+import type { WorkbenchTaskReviewSummary } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 import {
   WorkbenchReviewError,
+  type DecideReviewInput,
   type WorkbenchReviewQueueEntry,
   type WorkbenchReviewService,
 } from "../../../../packages/workbench-core/src/tasks/workbenchReviewService.ts";
@@ -29,18 +32,37 @@ export type WorkbenchReviewAppResponse<Body> =
   | { status: 200; body: Body }
   | { status: 401 | 400 | 403 | 404 | 409 | 422; body: WorkbenchReviewErrorBody };
 
+export interface WorkbenchReviewOperationFailed {
+  _tag: "ReviewOperationFailed";
+  cause: unknown;
+}
+
 export interface WorkbenchReviewApp {
-  readonly service: WorkbenchReviewService;
   handleQueue(
     request: WorkbenchReviewRequest,
-  ): WorkbenchReviewAppResponse<{ reviews: WorkbenchReviewQueueEntry[] }>;
+  ): Effect.Effect<
+    WorkbenchReviewAppResponse<{ reviews: WorkbenchReviewQueueEntry[] }>,
+    WorkbenchReviewOperationFailed
+  >;
   handleTaskSnapshot(
-    request: WorkbenchReviewRequest & { taskId: string },
-  ): WorkbenchReviewAppResponse<{ task: WorkbenchTaskReviewState; currentUserId: string }>;
+    request: WorkbenchReviewRequest & { taskId: string; canOperate: boolean },
+  ): Effect.Effect<
+    WorkbenchReviewAppResponse<WorkbenchTaskReviewSummary & { task: WorkbenchTaskReviewState }>,
+    WorkbenchReviewOperationFailed
+  >;
   handleDecide(
     request: WorkbenchReviewRequest,
-  ): WorkbenchReviewAppResponse<{ review: WorkbenchReviewRecord }>;
+  ): Effect.Effect<
+    WorkbenchReviewAppResponse<{ review: WorkbenchReviewRecord }>,
+    WorkbenchReviewOperationFailed
+  >;
 }
+
+export type WorkbenchReviewRuntime = (
+  taskId: string,
+) => Effect.Effect<
+  { kind: "goal" } | { kind: "manual"; run?: { status: string; retired: boolean } }
+>;
 
 const ERROR_STATUS: Record<string, 400 | 403 | 404 | 409 | 422> = {
   invalid_request: 400,
@@ -48,6 +70,7 @@ const ERROR_STATUS: Record<string, 400 | 403 | 404 | 409 | 422> = {
   unknown_task: 404,
   unknown_step: 404,
   review_not_open: 409,
+  review_read_only: 409,
   idempotency_conflict: 409,
   invalid_step_completion: 409,
   blank_reason: 422,
@@ -61,10 +84,31 @@ function errorResponse(error: WorkbenchReviewError): WorkbenchReviewAppResponse<
   };
 }
 
+function reviewResponse<Body>(action: () => Body) {
+  return Effect.try({
+    try: (): WorkbenchReviewAppResponse<Body> => {
+      try {
+        return { status: 200, body: action() };
+      } catch (error) {
+        if (error instanceof WorkbenchReviewError) return errorResponse(error);
+        throw error;
+      }
+    },
+    catch: (cause): WorkbenchReviewOperationFailed => ({ _tag: "ReviewOperationFailed", cause }),
+  });
+}
+
 export function createWorkbenchReviewApp(deps: {
   service: WorkbenchReviewService;
+  runtime: WorkbenchReviewRuntime;
 }): WorkbenchReviewApp {
   const { service } = deps;
+  const canResume = Effect.fn("WorkbenchReview.canResume")(function* (taskId: string) {
+    const runtime = yield* deps.runtime(taskId);
+    if (runtime.kind === "goal") return true;
+    const run = runtime.run;
+    return !!run && !run.retired && (run.status === "running" || run.status === "waiting");
+  });
 
   function requireActor(request: WorkbenchReviewRequest): WorkbenchReviewAppResponse<never> | null {
     if (!request.authenticatedUserId) {
@@ -77,30 +121,28 @@ export function createWorkbenchReviewApp(deps: {
   }
 
   return {
-    service,
     handleQueue(request) {
       const denied = requireActor(request);
-      if (denied) return denied;
+      if (denied) return Effect.succeed(denied);
       // The personal pending queue counts by assigned reviewer (D04); deputies act
       // through decide, which audits them separately.
-      const reviews = service.listOpenReviews({ reviewerId: request.authenticatedUserId! });
-      return { status: 200, body: { reviews } };
+      return reviewResponse(() => ({
+        reviews: service.listOpenReviews({ reviewerId: request.authenticatedUserId! }),
+      }));
     },
 
-    handleTaskSnapshot(request) {
+    handleTaskSnapshot: Effect.fn("WorkbenchReview.getTaskSnapshot")(function* (
+      request: WorkbenchReviewRequest & { taskId: string; canOperate: boolean },
+    ) {
       const denied = requireActor(request);
       if (denied) return denied;
-      const state = service.getReviewSnapshot(request.taskId);
-      if (!state) {
-        return {
-          status: 404,
-          body: { error: { code: "unknown_task", message: `Unknown task: ${request.taskId}` } },
-        };
-      }
-      return { status: 200, body: { task: state, currentUserId: request.authenticatedUserId! } };
-    },
+      const canOperate = request.canOperate && (yield* canResume(request.taskId));
+      return yield* reviewResponse(() =>
+        service.getTaskSnapshot(request.taskId, request.authenticatedUserId!, canOperate),
+      );
+    }),
 
-    handleDecide(request) {
+    handleDecide: Effect.fn("WorkbenchReview.decide")(function* (request: WorkbenchReviewRequest) {
       const denied = requireActor(request);
       if (denied) return denied;
       const body =
@@ -133,28 +175,25 @@ export function createWorkbenchReviewApp(deps: {
               message: "taskId, stepId, attempt and decision are required",
             },
           },
-        };
+        } satisfies WorkbenchReviewAppResponse<never>;
       }
-      try {
-        const review = service.decideReview(
-          {
-            taskId,
-            stepId,
-            attempt,
-            decision,
-            ...(reason === undefined ? {} : { reason }),
-            ...(returnToStepId === undefined ? {} : { returnToStepId }),
-            ...(requestId === undefined ? {} : { requestId }),
-          },
-          // The actor comes from authentication only; any actor field in the payload
-          // is deliberately not read (D03).
-          { actorId: request.authenticatedUserId! },
-        );
-        return { status: 200, body: { review } };
-      } catch (error) {
-        if (error instanceof WorkbenchReviewError) return errorResponse(error);
-        throw error;
-      }
-    },
+      const input: DecideReviewInput = {
+        taskId,
+        stepId,
+        attempt,
+        decision,
+        ...(reason === undefined ? {} : { reason }),
+        ...(returnToStepId === undefined ? {} : { returnToStepId }),
+        ...(requestId === undefined ? {} : { requestId }),
+      };
+      const actor = { actorId: request.authenticatedUserId! };
+      const resumable = yield* canResume(taskId);
+      return yield* reviewResponse(() => {
+        if (resumable) return { review: service.decideReview(input, actor) };
+        const receipt = service.replayDecision(input, actor);
+        if (receipt) return { review: receipt };
+        throw new WorkbenchReviewError("review_read_only", "This task can no longer resume.");
+      });
+    }),
   };
 }

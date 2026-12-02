@@ -6,11 +6,15 @@ import * as Option from "effect/Option";
 import { createWorkbenchReviewSqliteStore } from "../../../../packages/workbench-adapters/src/sqlite/workbenchReviewSqliteStore.ts";
 import { createWorkbenchReviewService } from "../../../../packages/workbench-core/src/tasks/workbenchReviewService.ts";
 import { ServerConfig } from "../config.ts";
+import { createWorkbenchReviewApp, type WorkbenchReviewRuntime } from "./workbenchReviewApp.ts";
 import { createWorkbenchReviewHttpLayer } from "./workbenchReviewHttp.ts";
 import { WorkbenchGoals } from "./WorkbenchGoals.ts";
 import { WorkbenchRuntimeReviews } from "./WorkbenchRuntimeReviews.ts";
 import { Workflows } from "../workflows/Workflows.ts";
+import { layerKeyValues } from "../workflows/stepServices.ts";
 import * as LocalWorkbenchUser from "./LocalWorkbenchUser.ts";
+import * as DispatchStore from "./WorkbenchDispatchStore.ts";
+import * as ManualDispatch from "./ManualDispatch.ts";
 
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
@@ -19,6 +23,20 @@ export const layer = Layer.unwrap(
     const localReviewerId = yield* LocalWorkbenchUser.LocalWorkbenchUser;
     const runtimeReviews = yield* Effect.serviceOption(WorkbenchRuntimeReviews);
     const workflows = yield* Effect.serviceOption(Workflows);
+    const manualDispatch = yield* Effect.serviceOption(ManualDispatch.ManualDispatch);
+    const tasks = yield* DispatchStore.WorkbenchDispatchStore;
+    const runtime: WorkbenchReviewRuntime = Effect.fn("WorkbenchReview.runtime")(
+      function* (taskId) {
+        const task = yield* Effect.option(tasks.get(taskId));
+        if (Option.isNone(task)) return { kind: "goal" } as const;
+        if (Option.isNone(manualDispatch) || Option.isNone(workflows) || !task.value.runId)
+          return { kind: "manual" } as const;
+        const snapshot = yield* Effect.option(workflows.value.get(task.value.runId));
+        return Option.isSome(snapshot)
+          ? ({ kind: "manual", run: snapshot.value.run } as const)
+          : ({ kind: "manual" } as const);
+      },
+    );
     const database = yield* Effect.acquireRelease(
       Effect.sync(() => new NodeSqlite.DatabaseSync(dbPath)),
       (connection) => Effect.sync(() => connection.close()),
@@ -34,8 +52,8 @@ export const layer = Layer.unwrap(
         ? runtimeReviews.value.wakePending(workflows.value)
         : Effect.void;
     return createWorkbenchReviewHttpLayer({
-      service,
+      app: createWorkbenchReviewApp({ service, runtime }),
       onDecision: Effect.all([goals.wakePending, notify], { discard: true }),
     });
   }),
-);
+).pipe(Layer.provide(DispatchStore.layer), Layer.provide(layerKeyValues));

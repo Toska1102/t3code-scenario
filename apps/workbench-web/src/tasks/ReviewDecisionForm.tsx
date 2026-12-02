@@ -27,6 +27,7 @@ interface ReviewDecisionFormProps {
   onDecide: (input: ReviewDecision) => Promise<void>;
   output?: ReactNode;
   outputReady?: boolean;
+  readOnly?: boolean;
 }
 
 export function ReviewDecisionForm(props: ReviewDecisionFormProps) {
@@ -132,7 +133,7 @@ function ReviewDecisionFields(
   const downstream = target ? affectedDownstream(props.steps, target) : [];
   const reviewerId = openReview.effectiveReviewerId ?? openReview.assignedReviewerId;
   const isDeputy = reviewerId !== props.currentUserId;
-  const readOnly = isDeputy && reviewStep.assignedReviewerOnly;
+  const readOnly = props.readOnly || (isDeputy && reviewStep.assignedReviewerOnly);
 
   const submit = async (decision: "approve" | "return") => {
     if (readOnly || inFlight.current || submitted || props.outputReady === false) return;

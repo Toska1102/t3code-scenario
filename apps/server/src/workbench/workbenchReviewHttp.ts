@@ -12,7 +12,6 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
-import type { WorkbenchReviewService } from "../../../../packages/workbench-core/src/tasks/workbenchReviewService.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import {
   failEnvironmentAuthInvalid,
@@ -20,7 +19,11 @@ import {
   failEnvironmentScopeRequired,
 } from "../auth/http.ts";
 import * as ServerHttp from "../http.ts";
-import { createWorkbenchReviewApp, type WorkbenchReviewAppResponse } from "./workbenchReviewApp.ts";
+import type {
+  WorkbenchReviewApp,
+  WorkbenchReviewAppResponse,
+  WorkbenchReviewOperationFailed,
+} from "./workbenchReviewApp.ts";
 import { isSqliteBusy } from "./workbenchSqlite.ts";
 
 const authenticateAdmin = Effect.gen(function* () {
@@ -43,15 +46,15 @@ const authenticateAdmin = Effect.gen(function* () {
     return yield* failEnvironmentScopeRequired(AuthOrchestrationReadScope);
   if (request.method === "POST" && !session.scopes.includes(AuthOrchestrationOperateScope))
     return yield* failEnvironmentScopeRequired(AuthOrchestrationOperateScope);
-  return yield* auth.workbenchReviewerId(session);
+  return {
+    authenticatedUserId: yield* auth.workbenchReviewerId(session),
+    canOperate: session.scopes.includes(AuthOrchestrationOperateScope),
+  };
 });
 
 const respond = Effect.fn("WorkbenchReviewHttp.respond")(
-  (action: () => WorkbenchReviewAppResponse<unknown>) =>
-    Effect.try({
-      try: action,
-      catch: (cause) => ({ _tag: "ReviewOperationFailed" as const, cause }),
-    }).pipe(
+  (action: Effect.Effect<WorkbenchReviewAppResponse<unknown>, WorkbenchReviewOperationFailed>) =>
+    action.pipe(
       Effect.retry({
         while: (error) => isSqliteBusy(error.cause),
         schedule: Schedule.spaced("25 millis"),
@@ -69,7 +72,7 @@ const respond = Effect.fn("WorkbenchReviewHttp.respond")(
 
 const withAdmin = <Requirements>(
   handle: (
-    subject: string,
+    actor: Effect.Success<typeof authenticateAdmin>,
   ) => Effect.Effect<HttpServerResponse.HttpServerResponse, EnvironmentInternalError, Requirements>,
 ) =>
   authenticateAdmin.pipe(
@@ -82,25 +85,25 @@ const withAdmin = <Requirements>(
   );
 
 export function createWorkbenchReviewHttpLayer(deps: {
-  service: WorkbenchReviewService;
+  app: WorkbenchReviewApp;
   onDecision?: Effect.Effect<void>;
 }) {
-  const app = createWorkbenchReviewApp(deps);
+  const { app } = deps;
   return HttpRouter.addAll(
     [
       HttpRouter.route(
         "GET",
         "/reviews",
-        withAdmin((authenticatedUserId) => respond(() => app.handleQueue({ authenticatedUserId }))),
+        withAdmin((actor) => respond(app.handleQueue(actor))),
       ),
       HttpRouter.route(
         "GET",
         "/tasks/:taskId/review",
-        withAdmin((authenticatedUserId) =>
+        withAdmin(({ authenticatedUserId, canOperate }) =>
           Effect.gen(function* () {
             const { taskId } = yield* HttpRouter.params;
-            return yield* respond(() =>
-              app.handleTaskSnapshot({ authenticatedUserId, taskId: taskId! }),
+            return yield* respond(
+              app.handleTaskSnapshot({ authenticatedUserId, taskId: taskId!, canOperate }),
             );
           }),
         ),
@@ -108,7 +111,7 @@ export function createWorkbenchReviewHttpLayer(deps: {
       HttpRouter.route(
         "POST",
         "/reviews/decide",
-        withAdmin((authenticatedUserId) =>
+        withAdmin(({ authenticatedUserId }) =>
           Effect.gen(function* () {
             const request = yield* HttpServerRequest.HttpServerRequest;
             return yield* request.json.pipe(
@@ -126,7 +129,7 @@ export function createWorkbenchReviewHttpLayer(deps: {
                     ),
                   ),
                 onSuccess: (body) =>
-                  respond(() => app.handleDecide({ authenticatedUserId, body })).pipe(
+                  respond(app.handleDecide({ authenticatedUserId, body })).pipe(
                     Effect.tap((response) =>
                       response.status === 200 ? (deps.onDecision ?? Effect.void) : Effect.void,
                     ),

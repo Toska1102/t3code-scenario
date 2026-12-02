@@ -66,7 +66,8 @@ import * as WorkbenchFiles from "./files/WorkbenchFiles.ts";
 import { layerTasks } from "./files/bootstrap.ts";
 import * as WorkflowHttp from "./workflowHttp.ts";
 import * as WorkbenchRuntimeReviews from "./WorkbenchRuntimeReviews.ts";
-import { createWorkbenchReviewHttpLayer } from "./workbenchReviewHttp.ts";
+import { WorkbenchGoals } from "./WorkbenchGoals.ts";
+import * as ReviewRoutes from "./reviewRoutes.ts";
 
 const authLayer = EnvironmentAuth.layer.pipe(
   Layer.provide(ManagedPolicy.layerTest()),
@@ -137,6 +138,7 @@ const harness = Effect.fnUntraced(function* (
   const filesystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const auth = yield* EnvironmentAuth.EnvironmentAuth;
+  const config = yield* ServerConfig.ServerConfig;
   const folder = yield* filesystem.makeTempDirectoryScoped({ prefix: "manual-dispatch-http-" });
   const filename = path.join(folder, "statev2.sqlite");
   let db = new NodeSqlite.DatabaseSync(filename);
@@ -355,6 +357,7 @@ const harness = Effect.fnUntraced(function* (
   const boot = Effect.fnUntraced(function* (
     options: {
       enabled?: boolean;
+      retiredExecutor?: boolean;
       providers?: readonly ServerProvider[];
       blocked?: boolean;
       modelEnabled?: boolean;
@@ -438,9 +441,11 @@ const harness = Effect.fnUntraced(function* (
               }),
       interrupt: () => Effect.succeed("ended" as const),
     });
-    const engine = WorkflowEngine.layer([
-      makeWorkbenchExecutor(authorizeWorkbenchStart(store), bridge),
-    ]).pipe(
+    const engine = WorkflowEngine.layer(
+      options.retiredExecutor
+        ? []
+        : [makeWorkbenchExecutor(authorizeWorkbenchStart(store), bridge)],
+    ).pipe(
       Layer.provide(Layer.succeed(WorkflowAgents.WorkflowAgents, agents)),
       Layer.provide(Layer.succeed(WorkflowForge, unavailable)),
       Layer.provide(persistence),
@@ -515,10 +520,11 @@ const harness = Effect.fnUntraced(function* (
               ),
             )
           : Layer.empty,
-        createWorkbenchReviewHttpLayer({
-          service: bridge.service,
-          onDecision: bridge.wakePending(Context.get(context, Workflows.Workflows)),
-        }),
+        ReviewRoutes.layer.pipe(
+          Layer.provide(Layer.succeed(WorkbenchRuntimeReviews.WorkbenchRuntimeReviews, bridge)),
+          Layer.provide(Layer.mock(WorkbenchGoals)({ wakePending: Effect.void })),
+          Layer.provide(Layer.succeed(ServerConfig.ServerConfig, { ...config, dbPath: filename })),
+        ),
       ).pipe(
         Layer.provide(Layer.succeedContext(context)),
         Layer.provide(Layer.succeed(EnvironmentAuth.EnvironmentAuth, auth)),
@@ -649,7 +655,11 @@ const live = <Value, Error>(
   test: Effect.Effect<
     Value,
     Error,
-    EnvironmentAuth.EnvironmentAuth | FileSystem.FileSystem | Path.Path | Scope.Scope
+    | EnvironmentAuth.EnvironmentAuth
+    | ServerConfig.ServerConfig
+    | FileSystem.FileSystem
+    | Path.Path
+    | Scope.Scope
   >,
 ) => Effect.scoped(test).pipe(Effect.provide(authLayer));
 
@@ -1498,6 +1508,54 @@ it.live("recovers the second durable review attempt after rebuilding the SQLite 
         }),
       );
       fixture.reopen();
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const server = yield* fixture.boot({ retiredExecutor: true });
+          expect((yield* server.workflows.get(launched.runId)).run).toMatchObject({
+            status: "waiting",
+            retired: true,
+          });
+          const snapshot = yield* server.readRoot(`/api/workbench/tasks/${launched.taskId}/review`);
+          expect(snapshot.status).toBe(200);
+          expect(yield* Effect.promise(() => snapshot.json())).toMatchObject({
+            canOperate: false,
+            actionableReviewCount: 0,
+            task: {
+              reviews: [
+                { attempt: 1, status: "returned" },
+                { attempt: 2, status: "open" },
+              ],
+            },
+          });
+          const approve = yield* server.request(
+            { taskId: launched.taskId, stepId: "review/final", attempt: 2, decision: "approve" },
+            fixture.anotherSession.token,
+            "/api/workbench/reviews/decide",
+          );
+          expect(approve.status).toBe(409);
+          expect(yield* Effect.promise(() => approve.json())).toMatchObject({
+            error: { code: "review_read_only" },
+          });
+          const replay = yield* server.request(
+            {
+              taskId: launched.taskId,
+              stepId: "review/final",
+              attempt: 1,
+              decision: "return",
+              returnToStepId: "draft",
+              reason: "Recheck the evidence",
+              requestId: "return-before-restart",
+            },
+            fixture.otherActor.token,
+            "/api/workbench/reviews/decide",
+          );
+          expect(replay.status).toBe(200);
+          expect(yield* Effect.promise(() => replay.json())).toMatchObject({
+            review: { attempt: 1, status: "returned", requestId: "return-before-restart" },
+          });
+          expect(server.starts).toEqual([]);
+        }),
+      );
       yield* Effect.scoped(
         Effect.gen(function* () {
           const server = yield* fixture.boot({ output: (key) => key });

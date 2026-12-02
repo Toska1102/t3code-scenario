@@ -17,6 +17,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import { currentOpenReviewSteps } from "../../../../packages/workbench-core/src/tasks/workbenchReview.ts";
 import * as Workflows from "../workflows/Workflows.ts";
 import * as WorkflowStore from "../workflows/WorkflowStore.ts";
 import * as TaskDetailThreads from "./TaskDetailThreads.ts";
@@ -252,8 +253,10 @@ const make = Effect.gen(function* () {
     for (const upstream of blocked) {
       for (const downstream of dependents.get(upstream) ?? []) blocked.add(downstream);
     }
+    const openGates = currentOpenReviewSteps(reviewState);
     const steps = nodes.map((node) => {
       const actual = currentSteps.get(node.id);
+      const reviewRun = node.kind === "ask" ? reviewState?.stepRuns[node.id] : undefined;
       return {
         id: node.id,
         title: node.title,
@@ -266,27 +269,27 @@ const make = Effect.gen(function* () {
           attemptNumber(actual?.name ?? "", node.name) ?? 1,
         ),
         status:
-          actual?.status === "completed"
+          reviewRun?.status === "approved" || (!reviewRun && actual?.status === "completed")
             ? ("done" as const)
-            : actual?.status === "failed"
-              ? ("failed" as const)
-              : actual
-                ? node.kind === "ask"
-                  ? ("waiting-review" as const)
-                  : ("running" as const)
-                : blocked.has(node.id)
-                  ? ("blocked" as const)
-                  : ("pending" as const),
+            : openGates.has(node.id)
+              ? ("waiting-review" as const)
+              : actual?.status === "failed"
+                ? ("failed" as const)
+                : actual && !reviewRun
+                  ? node.kind === "ask"
+                    ? ("waiting-review" as const)
+                    : ("running" as const)
+                  : blocked.has(node.id)
+                    ? ("blocked" as const)
+                    : ("pending" as const),
       };
     });
     const saved =
       record.status === "completed" &&
       detail?.run.status === "completed" &&
       (yield* stored(`workbench/result/${taskId}`)) !== undefined;
-    const review = nodes.some(
-      (node) => node.kind === "ask" && currentSteps.get(node.id)?.status === "running",
-    );
-    const failed =
+    const review = steps.some((step) => step.status === "waiting-review");
+    const terminalFailure =
       record.status === "failed" ||
       detail?.run.status === "stopped" ||
       detail?.run.status === "cancelled";
@@ -383,7 +386,7 @@ const make = Effect.gen(function* () {
     );
     const evidenceByStep = new Map<string, TaskDetailAttemptEvidence>();
     const attemptEvidence: TaskDetailAttemptEvidence[] = [];
-    const inactiveStatus = failed
+    const inactiveStatus = terminalFailure
       ? detail?.run.status === "cancelled"
         ? "cancelled"
         : "failed"
@@ -464,7 +467,7 @@ const make = Effect.gen(function* () {
         ? "done"
         : detail?.run.status === "cancelled"
           ? "cancelled"
-          : failed
+          : terminalFailure || steps.some((step) => step.status === "failed")
             ? "failed"
             : paused
               ? "paused"

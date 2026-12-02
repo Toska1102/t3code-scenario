@@ -270,11 +270,12 @@ it("recovers a task read and retries a failed root message without changing its 
   expect(screen.container.querySelector('[aria-label="子任务进度（只读）"] textarea')).toBeNull();
 });
 
-it("reviews the current root goal with authenticated identity, exact requests, retries and reloaded conversation history", async () => {
+it("keeps assigned reviews actionable on a failed goal and preserves review history", async () => {
   window.history.replaceState({}, "", "/#/projects/project-a/goals/reviewed-goal");
   const reviewIds = ["review/evidence/root/sources", "review/evidence/root/quality"];
   const decisions: Record<string, unknown>[] = [];
   let currentUserId = "signed-in-non-reviewer";
+  let canOperate = true;
   const reviews = reviewIds.map((stepId) => ({
     taskId: "reviewed-goal",
     stepId,
@@ -305,6 +306,11 @@ it("reviews the current root goal with authenticated identity, exact requests, r
     if (path === "/api/workbench/tasks/reviewed-goal/review")
       return Response.json({
         currentUserId,
+        canOperate,
+        actionableReviewCount:
+          currentUserId === "review-owner" && canOperate
+            ? reviews.filter((entry) => entry.status === "open").length
+            : 0,
         task: {
           task: {
             taskId: "reviewed-goal",
@@ -333,8 +339,8 @@ it("reviews the current root goal with authenticated identity, exact requests, r
       return Response.json({
         taskId: "reviewed-goal",
         goal: "研究招聘方案",
-        status: "waiting_review",
-        message: "Required review is pending.",
+        status: "failed",
+        message: "Independent drafting branch failed.",
         result: null,
         conversation,
         steps: [
@@ -348,23 +354,43 @@ it("reviews the current root goal with authenticated identity, exact requests, r
     const first = screen.getByRole("region", { name: `评审 ${reviewIds[0]}`, exact: true });
     await expect.element(first.getByText("Internal leaf evidence")).toBeVisible();
     await expect.element(first.getByText(/指定负责人 review-owner/)).toBeVisible();
+    await expect.element(screen.getByRole("link", { name: /待我处理/ })).not.toBeInTheDocument();
     await expect
       .element(first.getByRole("button", { name: "通过", exact: true }))
       .not.toBeInTheDocument();
   }
   currentUserId = "review-owner";
+  canOperate = false;
   {
     await using screen = await render(<ProductApp />);
     const first = screen.getByRole("region", { name: `评审 ${reviewIds[0]}`, exact: true });
+    await expect.element(first.getByText("Internal leaf evidence")).toBeVisible();
+    await expect
+      .element(first.getByRole("button", { name: "通过", exact: true }))
+      .not.toBeInTheDocument();
+    await expect.element(screen.getByRole("link", { name: /待我处理/ })).not.toBeInTheDocument();
+  }
+  canOperate = true;
+  {
+    await using screen = await render(<ProductApp />);
+    const first = screen.getByRole("region", { name: `评审 ${reviewIds[0]}`, exact: true });
+    await expect
+      .element(screen.getByRole("status", { name: "任务状态" }))
+      .toHaveTextContent("失败");
+    const pending = screen.getByRole("link", { name: "待我处理 · 2 条" });
+    await userEvent.click(pending);
+    await expect.element(screen.getByRole("region", { name: "人工评审" })).toHaveFocus();
     await userEvent.click(first.getByRole("button", { name: "通过", exact: true }));
     await expect.element(first.getByRole("alert")).toBeVisible();
     await userEvent.click(first.getByRole("button", { name: "通过", exact: true }));
     await expect.element(screen.getByRole("region", { name: "评审历史" })).toBeVisible();
+    await expect.element(screen.getByRole("link", { name: "待我处理 · 1 条" })).toBeVisible();
     const second = screen.getByRole("region", { name: `评审 ${reviewIds[1]}`, exact: true });
     await userEvent.fill(second.getByRole("textbox", { name: "退回原因（必填）" }), "核实来源");
     await userEvent.selectOptions(second.getByRole("combobox", { name: "返工目标" }), "evidence");
     await userEvent.click(second.getByRole("button", { name: "退回", exact: true }));
     await expect.element(screen.getByText("核实来源", { exact: true })).toBeVisible();
+    await expect.element(screen.getByRole("link", { name: /待我处理/ })).not.toBeInTheDocument();
     expect(decisions[0]).toEqual(decisions[1]);
     expect(decisions[1]).toMatchObject({
       taskId: "reviewed-goal",

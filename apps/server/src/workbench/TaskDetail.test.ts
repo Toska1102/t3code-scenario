@@ -314,6 +314,7 @@ it.effect("projects pending rework attempts before their replacement journal ent
     );
     yield* store.stepEnded("run-task", "step/draft/attempt/2", "failed", null);
     const failed = yield* detail.snapshot("project", "task");
+    expect(failed.status).toBe("failed");
     expect(failed.graph.steps).toMatchObject([
       { id: "draft", status: "failed" },
       { id: "publish", status: "blocked" },
@@ -341,6 +342,9 @@ it.effect("projects pending rework attempts before their replacement journal ent
     reviews.decideReview(
       { taskId: "task", stepId: "approval", attempt: 2, decision: "approve" },
       { actorId: "private-deputy" },
+    );
+    expect((yield* detail.snapshot("project", "task")).graph.steps).toContainEqual(
+      expect.objectContaining({ id: "approval", attempt: 2, status: "done" }),
     );
     yield* store.stepEnded("run-task", "review/approval/attempt/2", "completed", "Approved");
     const approved = yield* detail.snapshot("project", "task");

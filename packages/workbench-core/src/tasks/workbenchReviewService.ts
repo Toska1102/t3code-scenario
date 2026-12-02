@@ -1,5 +1,7 @@
 import {
   attemptCreated,
+  canDecideReview,
+  isCurrentOpenReview,
   buildReviewTask,
   downstreamStepIds,
   invalidateApprovalsForReturn,
@@ -17,6 +19,7 @@ export type WorkbenchReviewErrorCode =
   | "unknown_task"
   | "unknown_step"
   | "review_not_open"
+  | "review_read_only"
   | "wrong_reviewer"
   | "idempotency_conflict"
   | "invalid_step_completion"
@@ -71,6 +74,30 @@ export interface DecideReviewInput {
 export interface DecideReviewActor {
   /** Always derived from authentication by the transport layer, never from a payload. */
   actorId: string;
+}
+
+function decisionReceipt(
+  state: WorkbenchTaskReviewState,
+  input: DecideReviewInput,
+  actor: DecideReviewActor,
+) {
+  if (!input.requestId) return undefined;
+  const receipt = state.reviews.find((review) => review.requestId === input.requestId);
+  if (!receipt) return undefined;
+  if (
+    receipt.stepId !== input.stepId ||
+    receipt.attempt !== input.attempt ||
+    receipt.status !== (input.decision === "approve" ? "approved" : "returned") ||
+    receipt.decidedByActorId !== actor.actorId ||
+    (input.decision === "return" &&
+      (receipt.reason !== input.reason || receipt.returnToStepId !== input.returnToStepId))
+  ) {
+    throw new WorkbenchReviewError(
+      "idempotency_conflict",
+      "Request ID already belongs to another decision",
+    );
+  }
+  return receipt;
 }
 
 export function createWorkbenchReviewService(options: CreateWorkbenchReviewServiceOptions) {
@@ -182,7 +209,7 @@ export function createWorkbenchReviewService(options: CreateWorkbenchReviewServi
       for (const state of store.listTasks()) {
         const byStep = new Map(state.task.steps.map((step) => [step.stepId, step]));
         for (const record of state.reviews) {
-          if (record.status !== "open") continue;
+          if (!isCurrentOpenReview(state, record)) continue;
           const effectiveReviewerId = reviewerForSeat(record.assignedReviewerId, localReviewerId);
           if (query.reviewerId && effectiveReviewerId !== query.reviewerId) continue;
           entries.push({
@@ -198,27 +225,43 @@ export function createWorkbenchReviewService(options: CreateWorkbenchReviewServi
       return entries;
     },
 
+    getTaskSnapshot(taskId: string, currentUserId: string, canOperate: boolean) {
+      const state = requireTask(taskId);
+      const reviews = state.reviews.map((record) => {
+        if (record.status !== "open") return record;
+        const effectiveReviewerId = reviewerForSeat(record.assignedReviewerId, localReviewerId);
+        return effectiveReviewerId === record.assignedReviewerId
+          ? record
+          : { ...record, effectiveReviewerId };
+      });
+      const actionableReviewCount = canOperate
+        ? reviews.filter((record) => {
+            const step = findStep(state.task, record.stepId);
+            return (
+              step &&
+              isCurrentOpenReview(state, record) &&
+              canDecideReview(
+                state,
+                step,
+                currentUserId,
+                record.effectiveReviewerId ?? record.assignedReviewerId,
+              )
+            );
+          }).length
+        : 0;
+      return { task: { ...state, reviews }, currentUserId, canOperate, actionableReviewCount };
+    },
+
     getTask(taskId: string): WorkbenchTaskReviewState | undefined {
       return store.getTask(taskId);
     },
 
-    getReviewSnapshot(taskId: string): WorkbenchTaskReviewState | undefined {
-      const state = store.getTask(taskId);
-      if (!state || localReviewerId === undefined) return state;
-      return {
-        ...state,
-        reviews: state.reviews.map((record) => {
-          if (record.status !== "open") return record;
-          const effectiveReviewerId = reviewerForSeat(record.assignedReviewerId, localReviewerId);
-          return effectiveReviewerId === record.assignedReviewerId
-            ? record
-            : { ...record, effectiveReviewerId };
-        }),
-      };
-    },
-
     getReviewHistory(query: { taskId: string; stepId: string }): WorkbenchReviewRecord[] {
       return requireTask(query.taskId).reviews.filter((record) => record.stepId === query.stepId);
+    },
+
+    replayDecision(input: DecideReviewInput, actor: DecideReviewActor) {
+      return decisionReceipt(requireTask(input.taskId), input, actor);
     },
 
     /**
@@ -230,23 +273,8 @@ export function createWorkbenchReviewService(options: CreateWorkbenchReviewServi
       requireTask(input.taskId);
       let decided: WorkbenchReviewRecord | undefined;
       mutateTask(input.taskId, (state, emit) => {
-        const receipt = input.requestId
-          ? state.reviews.find((review) => review.requestId === input.requestId)
-          : undefined;
+        const receipt = decisionReceipt(state, input, actor);
         if (receipt) {
-          if (
-            receipt.stepId !== input.stepId ||
-            receipt.attempt !== input.attempt ||
-            receipt.status !== (input.decision === "approve" ? "approved" : "returned") ||
-            receipt.decidedByActorId !== actor.actorId ||
-            (input.decision === "return" &&
-              (receipt.reason !== input.reason || receipt.returnToStepId !== input.returnToStepId))
-          ) {
-            throw new WorkbenchReviewError(
-              "idempotency_conflict",
-              "Request ID already belongs to another decision",
-            );
-          }
           decided = receipt;
           return state;
         }
@@ -257,25 +285,14 @@ export function createWorkbenchReviewService(options: CreateWorkbenchReviewServi
         );
         // The compare-and-set: only an open record at the exact (step, attempt) key commits.
         const run = state.stepRuns[input.stepId];
-        if (
-          !record ||
-          !run ||
-          record.status !== "open" ||
-          run.attempt !== input.attempt ||
-          Object.entries(record.outputAttempts ?? {}).some(
-            ([stepId, attempt]) => state.stepRuns[stepId]?.attempt !== attempt,
-          ) ||
-          run.status !== "waitingReview"
-        ) {
+        if (!record || !run || !isCurrentOpenReview(state, record)) {
           throw new WorkbenchReviewError(
             "review_not_open",
             `Review ${input.stepId} attempt ${input.attempt} is not open`,
           );
         }
-        if (
-          (step.assignedReviewerOnly || state.legacyGoal) &&
-          actor.actorId !== reviewerForSeat(record.assignedReviewerId, localReviewerId)
-        ) {
+        const reviewerId = reviewerForSeat(record.assignedReviewerId, localReviewerId);
+        if (!canDecideReview(state, step, actor.actorId, reviewerId)) {
           throw new WorkbenchReviewError(
             "wrong_reviewer",
             "Only the assigned reviewer can decide this review.",

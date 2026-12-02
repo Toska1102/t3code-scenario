@@ -22,6 +22,8 @@ import { WorkflowAgentError, WorkflowAgents } from "../workflows/WorkflowAgents.
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { WorkbenchGoals, layer } from "./WorkbenchGoals.ts";
 import * as GoalExecution from "./WorkbenchGoalExecution.ts";
+import * as GoalStepDetails from "./GoalStepDetails.ts";
+import * as TaskDetailThreads from "./TaskDetailThreads.ts";
 import * as WorkflowEngine from "../workflows/WorkflowEngine.ts";
 import * as WorkflowForge from "../workflows/WorkflowForge.ts";
 import { workflow } from "../workflows/workflow.ts";
@@ -44,6 +46,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as T3AgentDeltaFile from "./t3AgentDeltaFile.ts";
 import { GoalProject } from "./goalProjectLocation.ts";
+import { ProjectOperationError } from "../project/ProjectService.ts";
 import { followupKey, openGoalStore, GoalDatabase, type GoalState } from "./WorkbenchGoalStore.ts";
 import * as Files from "./files/WorkbenchFiles.ts";
 import * as WorkflowStore from "../workflows/WorkflowStore.ts";
@@ -465,6 +468,7 @@ it.effect(
             store: createWorkbenchReviewSqliteStore(db),
             localReviewerId,
           }),
+          runtime: () => Effect.succeed({ kind: "goal" }),
         });
         const fs = yield* FileSystem.FileSystem;
         const storageRoot = yield* fs.makeTempDirectoryScoped();
@@ -494,13 +498,32 @@ it.effect(
           agents.service,
           Effect.gen(function* () {
             const goals = yield* WorkbenchGoals;
+            expect(
+              yield* reviewApp.handleTaskSnapshot({
+                authenticatedUserId: localReviewerId,
+                taskId,
+                canOperate: true,
+              }),
+            ).toMatchObject({
+              body: {
+                actionableReviewCount: 2,
+                task: {
+                  reviews: expect.arrayContaining([
+                    expect.objectContaining({
+                      assignedReviewerId: "old-pairing",
+                      effectiveReviewerId: localReviewerId,
+                    }),
+                  ]),
+                },
+              },
+            });
             for (const [ruleId, assignedReviewerId, status] of [
               ["quality", localReviewerId, "waiting_review"],
               ["release", "old-pairing", "completed"],
             ]) {
               const stepId = `review/research/research/${ruleId}`;
               expect(
-                reviewApp.handleDecide({
+                yield* reviewApp.handleDecide({
                   authenticatedUserId: localReviewerId,
                   body: {
                     taskId,
@@ -1531,7 +1554,7 @@ it.live(
     ).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it.effect("reviews the successful output attempt after a failed leaf retry", () =>
+it.effect("keeps an independent review actionable while a failed leaf awaits retry", () =>
   Effect.gen(function* () {
     const db = database();
     db.prepare("UPDATE workbench_organization_revisions SET snapshot = ?").run(
@@ -1558,7 +1581,10 @@ it.effect("reviews the successful output attempt after a failed leaf retry", () 
           ? {
               message: "Draft report",
               needsInput: false,
-              steps: [{ ...plannedStep("draft"), input: "Document the literal {customer_name}." }],
+              steps: [
+                { ...plannedStep("draft"), input: "Document the literal {customer_name}." },
+                { ...plannedStep("draft"), id: "independent" },
+              ],
             }
           : input.origin.step === "draft" && fail
             ? null
@@ -1575,12 +1601,61 @@ it.effect("reviews the successful output attempt after a failed leaf retry", () 
           requestId: "retry-review",
         });
         yield* goals.awaitIdle(taskId);
-        fail = false;
-        yield* goals.message("project-1", taskId, "admin", { text: "Retry", requestId: "retry" });
-        yield* goals.awaitIdle(taskId);
         const reviews = createWorkbenchReviewService({
           store: createWorkbenchReviewSqliteStore(db),
         });
+        const [independent] = reviews.listOpenReviews();
+        const reviewApp = createWorkbenchReviewApp({
+          service: reviews,
+          runtime: () => Effect.succeed({ kind: "goal" }),
+        });
+        const owner = { authenticatedUserId: "owner" };
+        expect(independent).toMatchObject({ attempt: 1 });
+        expect(yield* goals.get("project-1", taskId)).toMatchObject({
+          status: "failed",
+          detail: {
+            status: "failed",
+            graph: {
+              steps: expect.arrayContaining([
+                expect.objectContaining({ id: "draft", attempt: 1, status: "failed" }),
+                expect.objectContaining({ id: independent!.stepId, status: "waiting-review" }),
+              ]),
+            },
+          },
+        });
+        expect(
+          yield* reviewApp.handleTaskSnapshot({ ...owner, taskId, canOperate: true }),
+        ).toMatchObject({
+          body: { actionableReviewCount: 1 },
+        });
+        expect(
+          yield* reviewApp.handleTaskSnapshot({
+            authenticatedUserId: "deputy",
+            taskId,
+            canOperate: true,
+          }),
+        ).toMatchObject({ body: { actionableReviewCount: 0 } });
+        expect(
+          yield* reviewApp.handleDecide({
+            ...owner,
+            body: { ...independent, decision: "approve" },
+          }),
+        ).toMatchObject({ status: 200 });
+        yield* goals.wakePending;
+        yield* goals.awaitIdle(taskId);
+        expect(yield* goals.get("project-1", taskId)).toMatchObject({
+          detail: {
+            status: "failed",
+            graph: {
+              steps: expect.arrayContaining([
+                expect.objectContaining({ id: independent!.stepId, attempt: 1, status: "done" }),
+              ]),
+            },
+          },
+        });
+        fail = false;
+        yield* goals.message("project-1", taskId, "admin", { text: "Retry", requestId: "retry" });
+        yield* goals.awaitIdle(taskId);
         const [entry] = reviews.listOpenReviews();
         expect(entry, JSON.stringify(yield* goals.get("project-1", taskId))).toMatchObject({
           attempt: 2,
@@ -2986,9 +3061,12 @@ it.effect.each([false, true])(
             store: createWorkbenchReviewSqliteStore(db),
           });
           const entry = reviews.listOpenReviews({ reviewerId: "review-owner" })[0]!;
-          const reviewApp = createWorkbenchReviewApp({ service: reviews });
+          const reviewApp = createWorkbenchReviewApp({
+            service: reviews,
+            runtime: () => Effect.succeed({ kind: "goal" }),
+          });
           expect(
-            reviewApp.handleDecide({
+            yield* reviewApp.handleDecide({
               authenticatedUserId: "deputy",
               body: { ...entry, decision: "approve", actorId: "review-owner" },
             }),
@@ -3018,6 +3096,13 @@ it.effect.each([false, true])(
               requestId: "return-1",
             },
             { actorId: "review-owner" },
+          );
+          expect((yield* goals.get("project-1", taskId)).detail?.graph.steps).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({ id: "research", attempt: 2, status: "pending" }),
+              expect.objectContaining({ id: entry.stepId, attempt: 2, status: "pending" }),
+              expect.objectContaining({ id: "independent", attempt: 1, status: "done" }),
+            ]),
           );
           yield* goals.wakePending;
           yield* goals.awaitIdle(taskId);
@@ -3524,6 +3609,8 @@ it.effect.each([
   "tampered material",
   "revoked material",
   "invented excerpt",
+  "pre-provider failure",
+  "workspace failure before provider",
 ] as const)("rechecks approvals and evidence on formal-result persistence retry (%s)", (mode) =>
   Effect.gen(function* () {
     const db = database();
@@ -3533,6 +3620,7 @@ it.effect.each([
           rootNodeId: "root",
           nodes: [
             node("root", []),
+            node("draft", ["root"]),
             {
               ...node("research", ["root"]),
               reviewRules: [
@@ -3547,15 +3635,26 @@ it.effect.each([
         },
       }),
     );
+    const preProviderFailure = mode === "pre-provider failure";
+    const workspaceFailure = mode === "workspace failure before provider";
+    const retriesFailedAttempt = preProviderFailure || workspaceFailure;
+    let workspaceUnavailable = false;
     const usesMaterial =
-      mode === "tampered material" || mode === "revoked material" || mode === "invented excerpt";
+      preProviderFailure ||
+      mode === "tampered material" ||
+      mode === "revoked material" ||
+      mode === "invented excerpt";
+    const sourceText = "Private source. Measured 42 kWh, Site A only.";
     let materialId: string;
     const agents = scriptedAgents((input) => {
       if (input.origin.step === "plan") {
         return Effect.succeed({
           message: "Research",
           needsInput: false,
-          steps: [plannedStep("research")],
+          steps: [
+            plannedStep("research"),
+            ...(retriesFailedAttempt ? [plannedStep("draft", ["research"])] : []),
+          ],
         });
       }
       if (usesMaterial && input.origin.step === "research") {
@@ -3594,7 +3693,7 @@ it.effect.each([
               file: {
                 name: "reading.txt",
                 mimeType: "text/plain",
-                bytes: new TextEncoder().encode("Private source. Measured 42 kWh, Site A only."),
+                bytes: new TextEncoder().encode(sourceText),
               },
             })
           : undefined;
@@ -3641,9 +3740,71 @@ it.effect.each([
         const reviewStore = createWorkbenchReviewSqliteStore(db);
         const reviews = createWorkbenchReviewService({ store: reviewStore });
         const [entry] = reviews.listOpenReviews();
+        const goalStore = openGoalStore(db);
+        const originalHandoff = preProviderFailure
+          ? goalStore.get(taskId).steps[0]!.handoff!
+          : undefined;
+        if (originalHandoff) {
+          goalStore.mutate(taskId, (goal) => {
+            goal.steps[0]!.handoff = {
+              ...originalHandoff,
+              evidence: originalHandoff.evidence.map((claim) => ({
+                ...claim,
+                quote: "Mismatched upstream quote",
+              })),
+            };
+          });
+        }
         reviews.decideReview({ ...entry!, decision: "approve" }, { actorId: "review-owner" });
+        workspaceUnavailable = workspaceFailure;
         yield* goals.wakePending;
         yield* goals.awaitIdle(taskId);
+        if (retriesFailedAttempt) {
+          const snapshot = yield* goals.get("project-1", taskId);
+          const failed = snapshot.steps.find((step) => step.id === "draft");
+          expect(failed, snapshot.message).toMatchObject({
+            attempt: 1,
+            status: "failed",
+            message: expect.stringContaining(
+              workspaceFailure ? "无法打开项目工作目录" : "Required evidence",
+            ),
+          });
+          expect(agents.calls.some((call) => call.origin.step === "draft")).toBe(false);
+          workspaceUnavailable = false;
+          if (originalHandoff) {
+            goalStore.mutate(taskId, (goal) => {
+              goal.steps[0]!.handoff = originalHandoff;
+            });
+          }
+          yield* goals.message(
+            "project-1",
+            taskId,
+            "admin",
+            { text: "Retry", requestId: "retry-draft" },
+            { allowMaterials: true },
+          );
+          yield* goals.awaitIdle(taskId);
+          expect(agents.calls.filter((call) => call.origin.step === "draft")).toHaveLength(1);
+          const earlier = yield* Effect.gen(function* () {
+            const details = yield* GoalStepDetails.GoalStepDetails;
+            return yield* details.activity("project-1", taskId, "draft", 2, 1);
+          }).pipe(
+            Effect.provide(
+              GoalStepDetails.layer.pipe(
+                Layer.provide(Layer.succeed(GoalDatabase, { database: db })),
+                Layer.provide(Layer.mock(GoalProject)({})),
+                Layer.provide(Layer.mock(TaskDetailThreads.TaskDetailThreads)({})),
+              ),
+            ),
+          );
+          expect(earlier).toMatchObject({
+            stepId: "draft",
+            attempt: 1,
+            currentAction: "失败",
+            activities: [{ title: failed!.message, stepId: "draft", attempt: 1 }],
+          });
+          return;
+        }
         expect(yield* goals.get("project-1", taskId)).toMatchObject({
           status: "pending_delivery",
           result: null,
@@ -3669,6 +3830,15 @@ it.effect.each([
         expect(agents.calls.filter((item) => item.origin.step === "synthesis")).toHaveLength(1);
         expect(agents.calls.filter((item) => item.origin.step === "research")).toHaveLength(1);
       }).pipe(Effect.provide(NodeServices.layer)),
+      () =>
+        workspaceUnavailable
+          ? Effect.fail(
+              new ProjectOperationError({
+                operation: "normalize-workspace",
+                cause: "Workspace missing",
+              }),
+            )
+          : Effect.succeed(ProjectId.make("t3-project-1")),
     ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
   }),
 );

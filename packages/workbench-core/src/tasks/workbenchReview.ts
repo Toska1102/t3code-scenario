@@ -135,3 +135,35 @@ export interface WorkbenchTaskReviewState {
   /** Monotonic version for compare-and-set over the whole task state. */
   version: number;
 }
+
+export function isCurrentOpenReview(
+  state: WorkbenchTaskReviewState,
+  record: WorkbenchReviewRecord,
+): boolean {
+  const run = state.stepRuns[record.stepId];
+  return (
+    record.status === "open" &&
+    run?.status === "waitingReview" &&
+    run.attempt === record.attempt &&
+    Object.entries(record.outputAttempts ?? {}).every(
+      ([stepId, attempt]) => state.stepRuns[stepId]?.attempt === attempt,
+    )
+  );
+}
+
+export function currentOpenReviewSteps(state: WorkbenchTaskReviewState | undefined): Set<string> {
+  return new Set(
+    state?.reviews
+      .filter((record) => isCurrentOpenReview(state, record))
+      .map((record) => record.stepId),
+  );
+}
+
+export function canDecideReview(
+  state: WorkbenchTaskReviewState,
+  step: WorkbenchReviewStep,
+  actorId: string,
+  effectiveReviewerId: string,
+): boolean {
+  return !(step.assignedReviewerOnly || state.legacyGoal) || actorId === effectiveReviewerId;
+}
