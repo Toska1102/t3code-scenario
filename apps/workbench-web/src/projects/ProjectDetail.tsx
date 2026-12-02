@@ -87,9 +87,32 @@ export function ProjectDetail({
     if (reviewsOnly) pendingList.current?.focus();
   }, [reviewsOnly]);
   const tasks = activity.resource.status === "ready" ? activity.resource.value.tasks : [];
-  const pending = tasks.flatMap((task) =>
-    (task.pendingReviews ?? []).map((review) => ({ task, ...review })),
-  );
+  const pending = tasks.flatMap((task) => [
+    ...(task.pendingReviews ?? []).map((review) => ({
+      task,
+      kind: "review" as const,
+      ...review,
+    })),
+    ...(task.clarifications ?? []).map(({ stepId, attempt }) => ({
+      task,
+      kind: "clarification" as const,
+      stepId,
+      attempt,
+    })),
+  ]);
+  const blockers = tasks.filter((task) => task.teamBlocked);
+  const pendingDestination = ({
+    kind,
+    stepId,
+    attempt,
+  }: {
+    kind: "review" | "clarification";
+    stepId: string;
+    attempt: number;
+  }): TaskDestination =>
+    kind === "review"
+      ? { section: "review", stepId, attempt }
+      : { section: "step", stepId, attempt };
   function taskLink(task: ProjectTask, destination?: TaskDestination) {
     return routeHref({
       ...projectTaskRoute(projectId, task),
@@ -169,11 +192,7 @@ export function ProjectDetail({
                   (pending.length === 1 ? (
                     <a
                       className="product-pending"
-                      href={taskLink(pending[0]!.task, {
-                        section: "review",
-                        stepId: pending[0]!.stepId,
-                        attempt: pending[0]!.attempt,
-                      })}
+                      href={taskLink(pending[0]!.task, pendingDestination(pending[0]!))}
                     >
                       {t("待我处理 · {count} 条", "Needs my attention · {count}", { count: 1 })}
                     </a>
@@ -194,6 +213,20 @@ export function ProjectDetail({
                   ))}
               </div>
               <ResourceMessage resource={activity.resource} retry={activity.retry} />
+              {blockers.length > 0 && (
+                <section aria-label={t("团队阻塞", "Team blockers")}>
+                  <h3>{t("团队阻塞 · 可由团队重试", "Team blockers · retryable by the team")}</h3>
+                  <ul className="product-task-list">
+                    {blockers.map((task) => (
+                      <li key={`${task.kind}:${task.id}:blocked`}>
+                        <a {...taskHint(task.id)} href={taskLink(task)}>
+                          {taskDisplayTitle(task.title, task.id, t("任务", "Task"))}
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
               {activity.resource.status === "ready" && reviewsOnly && (
                 <ul
                   ref={pendingList}
@@ -203,14 +236,16 @@ export function ProjectDetail({
                     count: pending.length,
                   })}
                 >
-                  {pending.map(({ task, stepId, attempt }) => (
-                    <li key={JSON.stringify([task.kind, task.id, stepId, attempt])}>
+                  {pending.map(({ task, kind, stepId, attempt }) => (
+                    <li key={JSON.stringify([task.kind, task.id, kind, stepId, attempt])}>
                       <a
                         {...taskHint(task.id)}
-                        href={taskLink(task, { section: "review", stepId, attempt })}
+                        href={taskLink(task, pendingDestination({ kind, stepId, attempt }))}
                       >
                         {taskDisplayTitle(task.title, task.id, t("任务", "Task"))} · {stepId} ·{" "}
-                        {t("尝试 {attempt}", "Attempt {attempt}", { attempt })}
+                        {kind === "review"
+                          ? t("尝试 {attempt}", "Attempt {attempt}", { attempt })
+                          : t("待补充", "Needs your input")}
                       </a>
                     </li>
                   ))}

@@ -1,4 +1,5 @@
 import type { ReactNode, Ref } from "react";
+import { useState } from "react";
 import { useCopy } from "../../i18n/LanguageProvider";
 import type { AttemptEvidence, stepAttemptEvidence } from "./attemptEvidence";
 import type { ActivityItem, AgentTrailStatus } from "./domain";
@@ -15,6 +16,7 @@ export function ActivityRail({
   focusedStepId,
   onJumpToStep,
   onClearStepFocus,
+  steps,
   onRetryAgentTrail,
   retrying = false,
   retryFeedback,
@@ -29,12 +31,17 @@ export function ActivityRail({
   focusedStepId: string | null;
   onJumpToStep: (stepId: string) => void;
   onClearStepFocus: () => void;
+  steps?: ReadonlyArray<{ readonly id: string; readonly title: string }>;
   onRetryAgentTrail: () => void;
   retrying?: boolean;
   retryFeedback?: string | undefined;
 }) {
   const t = useCopy();
+  const [filterStepId, setFilterStepId] = useState("");
   const reason = agentTrailReason(agentTrail, t);
+  const shown = filterStepId
+    ? activities.filter((activity) => activity.stepId === filterStepId)
+    : activities;
 
   return (
     <aside
@@ -87,13 +94,30 @@ export function ActivityRail({
       <div role="status" aria-live="polite">
         {retryFeedback && <p className="mx-5 mt-2 text-sm text-foreground">{retryFeedback}</p>}
       </div>
+      {steps && steps.length > 0 && (
+        <div className="mx-5 mt-3">
+          <select
+            aria-label={t("按步骤筛选活动", "Filter activity by step")}
+            value={filterStepId}
+            onChange={(event) => setFilterStepId(event.currentTarget.value)}
+            className="w-full rounded-md border border-border bg-background px-2 py-1 text-sm text-foreground"
+          >
+            <option value="">{t("全部活动", "All activity")}</option>
+            {steps.map((step) => (
+              <option key={step.id} value={step.id}>
+                {step.title}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
       <ol className="m-0 mt-2 shrink-0 list-none px-5 pb-5">
-        {activities.length === 0 ? (
+        {shown.length === 0 ? (
           <li className="pt-2 text-xs text-muted-foreground">
             {t("该步骤暂无活动", "No activity for this step yet")}
           </li>
         ) : null}
-        {activities.map((activity) => {
+        {shown.map((activity) => {
           const linked = activity.stepId !== null && stepIds.has(activity.stepId);
           return (
             <li key={activity.id} className="relative flex gap-3 py-3 pl-1">

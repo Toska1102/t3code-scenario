@@ -265,6 +265,15 @@ export const WorkbenchGoalMessage = Schema.Struct({
   role: Schema.Literals(["user", "assistant"]),
   text: Schema.String,
   actorId: Schema.String,
+  // Delivery provenance on recorded formal results; older messages stay valid without it.
+  resultProvenance: Schema.optional(
+    Schema.Struct({
+      planVersionId: Schema.optional(Schema.String),
+      attempts: Schema.optional(
+        Schema.Array(Schema.Struct({ stepId: Schema.String, attempt: Schema.Number })),
+      ),
+    }),
+  ),
   materialIds,
   reviewRequirements,
 });
@@ -319,7 +328,17 @@ export const WorkbenchGoalSnapshot = Schema.Struct({
   ),
   directAnswer: Schema.optional(Schema.Literal(true)),
   conversation: Schema.optional(Schema.Array(WorkbenchGoalMessage)),
-  result: Schema.NullOr(Schema.Struct({ id: Schema.String, text: Schema.String })),
+  result: Schema.NullOr(
+    Schema.Struct({
+      id: Schema.String,
+      text: Schema.String,
+      // Delivery provenance on new results; older saves stay valid without it.
+      planVersionId: Schema.optional(Schema.String),
+      attempts: Schema.optional(
+        Schema.Array(Schema.Struct({ stepId: Schema.String, attempt: Schema.Number })),
+      ),
+    }),
+  ),
   steps: Schema.Array(
     Schema.Struct({
       id: Schema.String,

@@ -3899,8 +3899,8 @@ it.effect(
           ]);
           expect(changed.conversation).toEqual(
             expect.arrayContaining([
-              expect.objectContaining(original.result!),
-              expect.objectContaining(changed.result!),
+              expect.objectContaining({ id: original.result!.id, text: original.result!.text }),
+              expect.objectContaining({ id: changed.result!.id, text: changed.result!.text }),
             ]),
           );
           expect(history.map((entry) => entry.kind)).toEqual([
@@ -4046,6 +4046,138 @@ it.effect.each(["root reply", "Workbench fallback"] as const)(
       },
     );
   },
+);
+
+it.effect("keeps provenance on each exact formal result and reads legacy bare records", () =>
+  withServer(
+    (handler, _calls, awaitIdle, persisted) =>
+      Effect.gen(function* () {
+      const admin = yield* Effect.promise(() => signIn(handler));
+      const created = yield* Effect.promise(
+        async () =>
+          (
+            await send(handler, "POST", path, admin, {
+              goal: "Investigate the outage",
+              requestId: "provenance-history",
+            })
+          ).json() as Promise<{ taskId: string }>,
+      );
+      const { taskId } = created;
+      yield* awaitIdle(taskId);
+      const taskPath = `${path}/${taskId}`;
+      const read = () =>
+        Effect.promise(async () =>
+          decodeGoal(await (await send(handler, "GET", taskPath, admin)).json()),
+        );
+      const adjust = (input: object) =>
+        Effect.promise(() => send(handler, "POST", `${taskPath}/adjustments`, admin, input));
+      const original = yield* read();
+      expect(original.result?.text).toBe("Original formal report");
+      expect(original.result?.planVersionId).toBe(original.execution?.workflowVersionId);
+      expect(original.result?.attempts).toEqual([{ stepId: "leaf", attempt: 1 }]);
+      const request = {
+        requestId: "provenance-replan",
+        action: "replan",
+        stepId: "leaf",
+        attempt: 1,
+        nodeId: "leaf",
+        planVersionId: original.execution!.workflowVersionId!,
+        text: "Include regional counts.",
+      };
+      expect((yield* adjust(request)).status).toBe(202);
+      yield* awaitIdle(taskId);
+      expect(
+        (yield* adjust({
+          ...request,
+          requestId: "provenance-answer",
+          clarifies: request.requestId,
+          text: "Use the Asia region.",
+        })).status,
+      ).toBe(202);
+      yield* awaitIdle(taskId);
+      const changed = yield* read();
+      expect(changed.result?.text).toBe("Revised formal report");
+      expect(changed.result?.id).not.toBe(original.result?.id);
+      expect(changed.result?.planVersionId).toBe(changed.execution?.workflowVersionId);
+      expect(changed.result?.planVersionId).not.toBe(original.result?.planVersionId);
+      expect(changed.result?.attempts).toEqual([{ stepId: "leaf", attempt: 2 }]);
+      // Each conversation result record carries the provenance of its own delivery.
+      const byId = new Map(
+        (changed.conversation ?? [])
+          .filter((message) => message.role === "assistant")
+          .map((message) => [message.id, message]),
+      );
+      expect(byId.get(original.result!.id)).toMatchObject({
+        resultProvenance: {
+          planVersionId: original.result!.planVersionId,
+          attempts: [{ stepId: "leaf", attempt: 1 }],
+        },
+      });
+      expect(byId.get(changed.result!.id)).toMatchObject({
+        resultProvenance: { planVersionId: changed.result!.planVersionId },
+      });
+      // Records saved before provenance existed stay readable without it.
+      persisted().mutate(taskId, (goal) => {
+        goal.conversation = goal.conversation?.map(
+          ({ resultProvenance: _dropped, ...rest }) => rest,
+        );
+        if (goal.result && !Array.isArray(goal.result)) {
+          const { planVersionId: _plan, attempts: _attempts, ...rest } = goal.result;
+          goal.result = rest;
+        }
+      });
+      const legacy = yield* read();
+      expect(legacy.result?.text).toBe(changed.result?.text);
+      expect(legacy.conversation?.some((message) => message.id === original.result!.id)).toBe(
+        true,
+      );
+      }),
+    {
+      roleChat: true,
+      adjustmentOutput: (prompt) =>
+        prompt.includes("Use the Asia region.")
+          ? {
+              decision: "confirm",
+              message: "Use Asia counts for the research step.",
+              replacement: {
+                input: "Research Asia outage counts",
+                expectedOutput: "Asia outage counts by region",
+              },
+            }
+          : { decision: "clarify", message: "Which region?" },
+      synthesisOutput: (starts) =>
+        starts === 1 ? "Original formal report" : "Revised formal report",
+    },
+  ),
+);
+
+it.effect("records delivery provenance on the saved formal result", () =>
+  withServer((handler, _calls, awaitIdle) =>
+    Effect.gen(function* () {
+      const admin = yield* Effect.promise(() => signIn(handler));
+      const created = yield* Effect.promise(
+        async () =>
+          (
+            await send(handler, "POST", path, admin, {
+              goal: "Produce a formal report",
+              requestId: "delivery-provenance",
+            })
+          ).json() as Promise<{ taskId: string }>,
+      );
+      const { taskId } = created;
+      yield* awaitIdle(taskId);
+      const completed = yield* Effect.promise(
+        async () =>
+          decodeGoal(await (await send(handler, "GET", `${path}/${taskId}`, admin)).json()),
+      );
+      expect(completed.status).toBe("completed");
+      expect(completed.result).toMatchObject({
+        text: "Formal team report",
+        planVersionId: expect.any(String),
+        attempts: [{ stepId: "leaf", attempt: 1 }],
+      });
+    }),
+  ),
 );
 
 it.effect(

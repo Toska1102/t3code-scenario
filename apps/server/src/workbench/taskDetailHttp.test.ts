@@ -351,6 +351,8 @@ it.effect(
           },
         });
         expect(snapshot.activities.map((activity) => activity.stepId)).toEqual([
+          null,
+          null,
           "draft",
           "publish",
           null,

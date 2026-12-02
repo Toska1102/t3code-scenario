@@ -684,13 +684,43 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
         const saved = database
           .prepare("SELECT result_id, text FROM workbench_goal_results WHERE task_id = ?")
           .get(taskId) as { result_id: string; text: string };
-        const result = { id: saved.result_id, text: saved.text };
+        // Provenance describes the delivery that produced this exact result: fresh when this
+        // write landed, otherwise carried from the result already on the goal.
+        const landed = saved.result_id === resultId;
+        const carried =
+          !landed && state.result?.id === saved.result_id ? state.result : undefined;
+        const planVersionId =
+          landed && state.execution?.workflowVersionId
+            ? state.execution.workflowVersionId
+            : carried?.planVersionId;
+        const attempts = landed
+          ? state.steps
+              .filter((step) => step.status === "succeeded")
+              .map(({ id, attempt }) => ({ stepId: id, attempt }))
+          : carried?.attempts;
+        const result = {
+          id: saved.result_id,
+          text: saved.text,
+          ...(planVersionId && { planVersionId }),
+          ...(attempts && { attempts }),
+        };
         state.result = result;
         delete state.pendingResult;
         delete state.retryDelivery;
         state.message = result.text;
         state.status = "completed";
-        recordGoalMessage(state, { id: result.id, role: "assistant", text: result.text, actorId });
+        recordGoalMessage(state, {
+          id: result.id,
+          role: "assistant",
+          text: result.text,
+          actorId,
+          ...((planVersionId || attempts) && {
+            resultProvenance: {
+              ...(planVersionId && { planVersionId }),
+              ...(attempts && { attempts }),
+            },
+          }),
+        });
         chat.recordGoalChange(previous, state);
         write(state);
         return events.map((event) => {

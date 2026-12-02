@@ -436,6 +436,52 @@ const make = Effect.gen(function* () {
     const activities: TaskDetailSnapshot["activities"][number][] = attempts.map(
       ({ journal }) => journal,
     );
+    // Compose persisted plan, dispatch and delivery facts from existing records; absent
+    // history stays absent rather than being inferred.
+    const savedResultOption =
+      record.status === "completed" && detail?.run.status === "completed"
+        ? yield* stored(`workbench/result/${taskId}`).pipe(
+            Effect.mapError(unavailable),
+            Effect.flatMap((value) =>
+              value === undefined
+                ? Effect.succeed(Option.none<TaskDetailResult>())
+                : decodeResult(value).pipe(
+                    Effect.asSome,
+                    Effect.orElseSucceed(() => Option.none()),
+                  ),
+            ),
+          )
+        : Option.none();
+    const savedResult = Option.getOrUndefined(savedResultOption);
+    const taskFacts: TaskDetailSnapshot["activities"] = [
+      {
+        id: `plan/${record.workflowVersionId}`,
+        kind: "plan",
+        title: `已确认计划 · ${record.workflowVersionId}`,
+        time: record.createdAt,
+        actor: "T3",
+        stepId: null,
+      },
+    ];
+    if (record.runId !== undefined && detail)
+      taskFacts.push({
+        id: `dispatch/${record.runId}`,
+        kind: "dispatch",
+        title: `已派发执行 · ${record.runId}`,
+        time: detail.run.startedAt,
+        actor: "T3",
+        stepId: null,
+      });
+    if (savedResult)
+      taskFacts.push({
+        id: `delivery/${savedResult.resultId}`,
+        kind: "delivery",
+        title: `正式交付 · ${savedResult.resultId}`,
+        time: savedResult.savedAt,
+        actor: "T3",
+        stepId: null,
+      });
+    activities.unshift(...taskFacts);
     const nativeIds = new Set<string>();
     for (const evidence of attemptEvidence) {
       for (const activity of evidence.activities.slice(1)) {

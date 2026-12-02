@@ -15,6 +15,8 @@ const activity: ProjectActivity = {
       statusLabel: "已完成",
       hasOpenReview: false,
       pendingReviews: [],
+      clarifications: [],
+      teamBlocked: false,
       workflow: null,
       plan: { stepCount: 2 },
     },
@@ -29,6 +31,8 @@ const activity: ProjectActivity = {
         { stepId: "screening", attempt: 1 },
         { stepId: "approval", attempt: 2 },
       ],
+      clarifications: [],
+      teamBlocked: false,
       workflow: { id: "flow-a", version: "1", name: "招聘流程" },
       plan: { stepCount: 1 },
     },
@@ -39,6 +43,85 @@ const activity: ProjectActivity = {
     { id: "flow-a", version: "2", state: "confirmed", name: "招聘流程新版", description: "第二版" },
   ],
 };
+
+it("splits exact user todos from team blockers on the project overview", async () => {
+  window.history.replaceState({}, "", "/workbench#/projects/project-a");
+  using _transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const path = String(input);
+    if (path === "/api/workbench/teams")
+      return Response.json({ teams: [{ id: "team-a", name: "招聘团队" }] });
+    if (path === "/api/workbench/projects/project-a")
+      return Response.json({
+        id: "project-a",
+        name: "招聘项目",
+        teamId: "team-a",
+        workDirectory: null,
+      });
+    if (path === "/api/workbench/teams/team-a/organization")
+      return Response.json({
+        organization: {
+          rootNodeId: "lead",
+          nodes: [{ id: "lead", name: "招聘负责人", reviewRules: [] }],
+        },
+      });
+    if (path === "/api/workbench/projects/project-a/activity")
+      return Response.json({
+        tasks: [
+          {
+            kind: "goal",
+            id: "goal-todo",
+            title: "补充资料目标",
+            status: "running",
+            statusLabel: "执行中",
+            hasOpenReview: false,
+            pendingReviews: [],
+            clarifications: [{ stepId: "leaf", attempt: 1 }],
+            teamBlocked: false,
+            workflow: null,
+            plan: { stepCount: 1 },
+          },
+          {
+            kind: "goal",
+            id: "goal-blocked",
+            title: "团队受阻目标",
+            status: "running",
+            statusLabel: "执行中",
+            hasOpenReview: false,
+            pendingReviews: [],
+            clarifications: [],
+            teamBlocked: true,
+            workflow: null,
+            plan: { stepCount: 1 },
+          },
+        ],
+        workflows: [],
+      });
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  const mounts: ProductMounts = {
+    renderGoalTask: ({ destination }) => (
+      <main>
+        <h1>Goal detail</h1>
+        {destination?.section === "step" && (
+          <p>{`${destination.stepId}/${destination.attempt}`}</p>
+        )}
+      </main>
+    ),
+    renderTask: () => <main><h1>Manual detail</h1></main>,
+  };
+  await using screen = await render(<ProductApp mounts={mounts} />);
+  await expect.element(screen.getByRole("link", { name: "团队受阻目标", exact: true })).toBeVisible();
+  expect(screen.container.textContent).not.toContain("待我处理 · 2 条");
+  const todoLink = screen.getByRole("link", { name: "待我处理 · 1 条" });
+  await expect
+    .element(todoLink)
+    .toHaveAttribute(
+      "href",
+      "#/projects/project-a/goals/goal-todo?section=step&step=leaf&attempt=1",
+    );
+  await userEvent.click(todoLink);
+  await expect.element(screen.getByText("leaf/1")).toBeVisible();
+});
 
 it("the normal project route loads durable activity without workflow controls and routes goal and manual tasks to different mounts on return", async () => {
   window.history.replaceState({}, "", "/workbench#/projects/project-a");

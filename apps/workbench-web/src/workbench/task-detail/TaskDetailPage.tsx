@@ -712,6 +712,7 @@ export function TaskDetailPage({
                         }
                         attemptDetails={selectedAttempt}
                         stepIds={stepIds}
+                        steps={snapshot.graph.steps.map(({ id, title }) => ({ id, title }))}
                         focusedStepId={selectedStep?.id ?? null}
                         onJumpToStep={(stepId) => focusStep(selectedTaskId, stepId)}
                         onClearStepFocus={() => focusStep(selectedTaskId, null)}

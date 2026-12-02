@@ -43,6 +43,8 @@ it.effect(
           statusLabel: "规划中",
           workflow: null,
           plan: null,
+          clarifications: [],
+          teamBlocked: false,
           pendingReviews: [],
           hasOpenReview: false,
         },
@@ -68,6 +70,56 @@ it.effect(
       expect((yield* Effect.flip(projects.loadActivity("other-project", "admin")))._tag).toBe(
         "ProjectNotFoundError",
       );
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "separates exact user clarifications and actionable reviews from team blockers",
+  () =>
+    Effect.gen(function* () {
+      const projects = yield* Projects.Projects;
+      const sql = yield* SqlClient.SqlClient;
+      const project = yield* projects.create({
+        requestId: "project-todo",
+        name: "待办项目",
+        actor: "admin",
+        teamId: null,
+        workDirectory: null,
+      });
+      yield* sql`CREATE TABLE workbench_goals(task_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, request_id TEXT NOT NULL, goal TEXT NOT NULL, snapshot TEXT NOT NULL)`;
+      yield* sql`CREATE TABLE workbench_reviews(task_id TEXT NOT NULL, step_id TEXT NOT NULL, attempt INTEGER NOT NULL, snapshot TEXT NOT NULL, PRIMARY KEY(task_id, step_id, attempt))`;
+      // A goal with one clarification waiting on the user (second attempt) and one open review assigned to admin.
+      yield* sql`INSERT INTO workbench_goals VALUES('goal-todo', ${project.id}, 'request-todo', '调研目标', ${JSON.stringify(
+        {
+          status: "running",
+          steps: [
+            { id: "leaf", status: "waiting_input", attempt: 3 },
+            { id: "done", status: "succeeded", attempt: 1 },
+          ],
+        },
+      )})`;
+      yield* sql`INSERT INTO workbench_reviews VALUES('goal-todo', 'review-step', 2, ${JSON.stringify({
+        status: "open",
+        assignedReviewerId: "admin",
+      })})`;
+      // A second goal blocked on the team (recoverable provider blocker) with no user action.
+      yield* sql`INSERT INTO workbench_goals VALUES('goal-blocked', ${project.id}, 'request-blocked', '受阻目标', ${JSON.stringify(
+        {
+          status: "running",
+          steps: [{ id: "leaf", status: "waiting_input", attempt: 1 }],
+          goalBlocker: { runId: "run-1", cycle: 1 },
+        },
+      )})`;
+      const tasks = (yield* projects.loadActivity(project.id, "admin")).tasks;
+      const todo = tasks.find((task) => task.id === "goal-todo")!;
+      const blocked = tasks.find((task) => task.id === "goal-blocked")!;
+      // The exact attempt of the waiting step is carried so todos deep-link precisely.
+      expect(todo.clarifications).toEqual([{ stepId: "leaf", attempt: 3 }]);
+      expect(todo.teamBlocked).toBe(false);
+      expect(todo.pendingReviews).toEqual([{ stepId: "review-step", attempt: 2 }]);
+      // A team-recoverable blocker and a genuine user clarification can coexist on one task.
+      expect(blocked.clarifications).toEqual([{ stepId: "leaf", attempt: 1 }]);
+      expect(blocked.teamBlocked).toBe(true);
     }).pipe(Effect.provide(layer)),
 );
 
