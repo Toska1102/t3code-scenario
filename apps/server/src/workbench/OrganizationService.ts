@@ -26,6 +26,11 @@ import {
   type SaveRolePromptCommand,
   type SaveRolePromptResult,
 } from "../../../../packages/workbench-core/src/teams/application/SaveRolePrompt.ts";
+import {
+  loadRoleMemory,
+  saveRoleMemory,
+  type SaveRoleMemoryCommand,
+} from "../../../../packages/workbench-core/src/teams/application/RoleMemory.ts";
 import * as ServerConfig from "../config.ts";
 import { isSqliteBusy } from "./workbenchSqlite.ts";
 
@@ -58,6 +63,14 @@ export class OrganizationService extends Context.Service<
       command: SaveRolePromptCommand,
       actor: string,
     ) => Effect.Effect<SaveRolePromptResult, RolePromptStorageError>;
+    readonly loadRoleMemory: (
+      teamId: string,
+      nodeId: string,
+      actor: string,
+    ) => Effect.Effect<Awaited<ReturnType<typeof loadRoleMemory>>, OrganizationRequestError>;
+    readonly saveRoleMemory: (
+      command: SaveRoleMemoryCommand,
+    ) => Effect.Effect<Awaited<ReturnType<typeof saveRoleMemory>>, OrganizationRequestError>;
     readonly impact: (
       target: ConfigurationImpactTarget,
     ) => Effect.Effect<ConfigurationImpact, OrganizationRequestError>;
@@ -150,12 +163,33 @@ const make = Effect.gen(function* () {
           new RolePromptStorageError({ teamId: command.teamId, nodeId: command.nodeId, cause }),
       }).pipe(Effect.retry(busyRetry)),
   );
+  const readMemory = Effect.fn("OrganizationService.loadRoleMemory")(
+    (teamId: string, nodeId: string, actor: string) =>
+      Effect.tryPromise({
+        try: () => loadRoleMemory(openOrganizationRepository(db, actor), { teamId, nodeId }),
+        catch: failure,
+      }).pipe(Effect.retry(busyRetry)),
+  );
+  const publishMemory = Effect.fn("OrganizationService.saveRoleMemory")(
+    (command: SaveRoleMemoryCommand) =>
+      Effect.tryPromise({
+        try: () => saveRoleMemory(openOrganizationRepository(db, command.actor), command),
+        catch: failure,
+      }).pipe(Effect.retry(busyRetry)),
+  );
   const impact = Effect.fn("OrganizationService.impact")((target: ConfigurationImpactTarget) =>
     Effect.try({ try: () => readConfigurationImpact(db, target), catch: failure }).pipe(
       Effect.retry(busyRetry),
     ),
   );
-  return OrganizationService.of({ load, save, saveRolePrompt: publishPrompt, impact });
+  return OrganizationService.of({
+    load,
+    save,
+    saveRolePrompt: publishPrompt,
+    loadRoleMemory: readMemory,
+    saveRoleMemory: publishMemory,
+    impact,
+  });
 });
 
 export const layer = Layer.effect(OrganizationService, make);

@@ -15,8 +15,10 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import {
   ORGANIZATION_ROUTE,
+  ROLE_MEMORY_ROUTE,
   ROLE_PROMPT_ROUTE,
   SaveOrganizationRequest,
+  SaveRoleMemoryRequest,
   SaveRolePromptRequest,
 } from "@t3tools/contracts/workbenchOrganization";
 import { layerAuthenticatedAdmin, WorkbenchAdminScopes } from "./auth.ts";
@@ -165,6 +167,59 @@ const putPrompt = Effect.gen(function* () {
   }),
 );
 
+const roleNotFound = () =>
+  json({ error: { code: "not_found", message: "The role was not found." } }, 404);
+
+const getMemory = Effect.gen(function* () {
+  const { subject } = yield* WorkbenchActor.WorkbenchActor;
+  const { teamId, nodeId } = yield* HttpRouter.params;
+  const service = yield* OrganizationService.OrganizationService;
+  const memory = yield* service.loadRoleMemory(teamId!, nodeId!, subject);
+  return memory ? json(memory) : roleNotFound();
+}).pipe(Effect.catchTags({ OrganizationRequestError: respond }));
+
+const putMemory = Effect.gen(function* () {
+  const { subject } = yield* WorkbenchActor.WorkbenchActor;
+  const { teamId, nodeId } = yield* HttpRouter.params;
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  const input = yield* decodeBody(request, Schema.decodeUnknownEffect(SaveRoleMemoryRequest));
+  const service = yield* OrganizationService.OrganizationService;
+  const result = yield* service.saveRoleMemory({
+    ...input,
+    teamId: teamId!,
+    nodeId: nodeId!,
+    actor: subject,
+  });
+  switch (result.kind) {
+    case "saved":
+      return json({ stored: result.stored, memory: result.memory });
+    case "roleMissing":
+      return roleNotFound();
+    case "requestReused":
+      return json(
+        {
+          error: {
+            code: "request_conflict",
+            message: "This memory request ID was already used with different content.",
+          },
+        },
+        409,
+      );
+    case "memoryChanged":
+      return json(
+        {
+          error: {
+            code: "memory_conflict",
+            message: "The role memory changed since you opened this revision.",
+            currentRevision: result.current?.revision ?? 0,
+            currentMemory: result.current?.content ?? null,
+          },
+        },
+        409,
+      );
+  }
+}).pipe(Effect.catchTags({ OrganizationRequestError: respond }));
+
 const organizationImpact = Effect.gen(function* () {
   const { subject } = yield* WorkbenchActor.WorkbenchActor;
   const { teamId } = yield* HttpRouter.params;
@@ -191,6 +246,8 @@ export const layer = HttpRouter.addAll([
   HttpRouter.route("GET", "/api/workbench/configuration-impact", agentImpact),
   HttpRouter.route("PUT", ORGANIZATION_ROUTE, put),
   HttpRouter.route("PUT", ROLE_PROMPT_ROUTE, putPrompt),
+  HttpRouter.route("GET", ROLE_MEMORY_ROUTE, getMemory),
+  HttpRouter.route("PUT", ROLE_MEMORY_ROUTE, putMemory),
 ]).pipe(
   Layer.provide(layerAuthenticatedAdmin),
   HttpRouter.provideRequest(OrganizationService.layer),

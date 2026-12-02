@@ -1,4 +1,4 @@
-import type { StoredOrganization } from "@t3tools/contracts/workbenchOrganization";
+import type { RoleMemory, StoredOrganization } from "@t3tools/contracts/workbenchOrganization";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../test/render";
@@ -56,6 +56,8 @@ it("edits and saves one role prompt while keeping organization drafts and keyboa
         stored = { ...stored, ...payload, revision: 9 };
         return Response.json({ revision: stored.revision });
       }
+      case `${organizationPath}/nodes/root/memory`:
+        return Response.json({ revisions: [] });
       case `${organizationPath}/nodes/root/prompt`: {
         expect(init?.method).toBe("PUT");
         const payload = JSON.parse(String(init?.body));
@@ -212,4 +214,124 @@ it("edits and saves one role prompt while keeping organization drafts and keyboa
     }),
     expect.objectContaining({ name: "新岗位", prompt: "## New role prompt" }),
   ]);
+});
+
+it("edits and withdraws role memory in fullscreen while preserving other drafts", async () => {
+  await page.viewport(1440, 1000);
+  window.history.replaceState({}, "", "/workbench#/");
+  const team = { id: "team-a", name: "研究团队", description: "Published description" };
+  const path = `/api/workbench/teams/${team.id}/organization`;
+  let stored: StoredOrganization = {
+    revision: 3,
+    team,
+    organization: {
+      rootNodeId: "root",
+      nodes: [
+        {
+          id: "root",
+          name: "Research lead",
+          type: "role",
+          responsibility: "Published duty",
+          assignee: null,
+          parentIds: [],
+          reviewRules: [],
+          prompt: "## Published prompt",
+          tools: null,
+          tokenLimit: null,
+          models: [],
+        },
+      ],
+    },
+  };
+  let memory: RoleMemory = {
+    revisions: [
+      {
+        revision: 1,
+        organizationRevision: 3,
+        content: "## Check the sources",
+        source: { kind: "manual", actor: "owner" },
+        withdrawsRevision: null,
+      },
+    ],
+  };
+  using _transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    switch (String(input)) {
+      case "/api/workbench/teams":
+        return Response.json({ teams: [team] });
+      case "/api/workbench/projects":
+        return Response.json({ projects: [] });
+      case "/api/workbench/summary":
+        return Response.json({ teams: 1, projects: 0, tasks: 0 });
+      case path:
+        if (init?.method === "PUT") {
+          const { expectedRevision, organization } = JSON.parse(String(init.body));
+          expect(expectedRevision).toBe(5);
+          expect(organization.nodes[0].responsibility).toBe("Unpublished duty");
+          return Response.json({ revision: 6 });
+        }
+        return Response.json(stored);
+      case `${path}/nodes/root/memory`: {
+        if (init?.method !== "PUT") return Response.json(memory);
+        const previous = memory.revisions[0]!;
+        const { requestId, expectedRevision, content } = JSON.parse(String(init.body));
+        expect(requestId).toEqual(expect.any(String));
+        expect(expectedRevision).toBe(previous.revision);
+        expect(content).toBe(previous.revision === 1 ? "## Review the evidence" : null);
+        stored = { ...stored, revision: stored.revision + 1 };
+        memory = {
+          revisions: [
+            {
+              revision: previous.revision + 1,
+              organizationRevision: stored.revision,
+              content,
+              source: previous.source,
+              withdrawsRevision: content === null ? previous.revision : null,
+            },
+            ...memory.revisions,
+          ],
+        };
+        return Response.json({ stored, memory });
+      }
+    }
+    throw new Error(`Unexpected request ${init?.method ?? "GET"} ${input}`);
+  });
+  await using screen = await render(
+    <ProductApp
+      mounts={{ loadOrganizationReferences: async () => ({ people: [], agentInstances: [] }) }}
+    />,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "组织架构" }));
+  const organization = screen.getByRole("dialog", { name: "组织架构" });
+  await userEvent.click(organization.getByRole("button", { name: /Research lead/ }));
+  const duty = organization.getByRole("textbox", { name: "职责", exact: true });
+  await userEvent.fill(duty, "Unpublished duty");
+  const openMemory = organization.getByRole("button", { name: "打开岗位记忆" });
+  await userEvent.click(openMemory);
+  const dialog = screen.getByRole("dialog", { name: "岗位记忆" });
+  await expect.element(dialog.getByRole("heading", { name: "Check the sources" })).toBeVisible();
+  await expect.element(dialog.getByText("手动编辑", { exact: true })).toBeVisible();
+  await userEvent.click(dialog.getByRole("button", { name: "全屏" }));
+  expect(dialog.element().getBoundingClientRect().width).toBe(window.innerWidth);
+  await userEvent.click(dialog.getByRole("button", { name: "编辑", exact: true }));
+  const editor = dialog.getByRole("textbox", { name: "岗位记忆" });
+  await expect.element(editor).toHaveValue("## Check the sources");
+  await userEvent.fill(editor, "## Review the evidence");
+  await userEvent.click(dialog.getByRole("button", { name: "保存", exact: true }));
+  await expect.element(dialog.getByRole("heading", { name: "Review the evidence" })).toBeVisible();
+  await expect.element(dialog.getByText("版本 2", { exact: true })).toBeVisible();
+  expect(stored.organization.nodes[0]!.responsibility).toBe("Published duty");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(openMemory).toHaveFocus();
+  await expect.element(duty).toHaveValue("Unpublished duty");
+  await userEvent.click(openMemory);
+  await userEvent.click(dialog.getByRole("button", { name: "撤回当前修订" }));
+  await expect.element(dialog.getByText("尚无有效岗位记忆。", { exact: true })).toBeVisible();
+  await expect.element(dialog.getByText("已撤回版本 2", { exact: true })).toBeVisible();
+  await userEvent.click(dialog.getByText("修订历史", { exact: true }));
+  await expect.element(dialog.getByRole("heading", { name: "Review the evidence" })).toBeVisible();
+  await expect.element(dialog.getByText("组织修订 4", { exact: true })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(duty).toHaveValue("Unpublished duty");
+  await userEvent.click(organization.getByRole("button", { name: "保存团队" }));
+  await expect.element(organization).not.toBeInTheDocument();
 });

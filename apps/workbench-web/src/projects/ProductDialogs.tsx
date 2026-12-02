@@ -82,6 +82,8 @@ export function OrganizationMount({
       onClose={onClose}
       onLoadLatest={() => productClient.organization(teamId)}
       onSaveRolePrompt={(nodeId, input) => organizationClient.saveRolePrompt(teamId, nodeId, input)}
+      loadRoleMemory={(nodeId, signal) => organizationClient.getRoleMemory(teamId, nodeId, signal)}
+      onSaveRoleMemory={(nodeId, input) => organizationClient.saveRoleMemory(teamId, nodeId, input)}
       onSave={async (input) => {
         try {
           const result = await productClient.saveOrganization(teamId, input);

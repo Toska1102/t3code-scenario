@@ -90,6 +90,31 @@ export const StoredOrganization = Schema.Struct({
 });
 export type StoredOrganization = typeof StoredOrganization.Type;
 
+export const ROLE_MEMORY_ROUTE = `${ORGANIZATION_ROUTE}/nodes/:nodeId/memory`;
+export const roleMemoryPath = (teamId: string, nodeId: string) =>
+  `${organizationPath(teamId)}/nodes/${encodeURIComponent(nodeId)}/memory`;
+
+export const SaveRoleMemoryRequest = Schema.Struct({
+  requestId: Schema.String,
+  expectedRevision: revision,
+  content: Schema.NullOr(Schema.String),
+});
+export type SaveRoleMemoryRequest = typeof SaveRoleMemoryRequest.Type;
+
+const roleMemoryRevision = Schema.Struct({
+  revision,
+  organizationRevision: revision,
+  content: Schema.NullOr(Schema.String),
+  source: Schema.Struct({ kind: Schema.Literal("manual"), actor: Schema.String }),
+  withdrawsRevision: Schema.NullOr(revision),
+});
+export type RoleMemoryRevision = typeof roleMemoryRevision.Type;
+
+export const RoleMemory = Schema.Struct({ revisions: Schema.Array(roleMemoryRevision) });
+export type RoleMemory = typeof RoleMemory.Type;
+
+export const SavedRoleMemory = Schema.Struct({ stored: StoredOrganization, memory: RoleMemory });
+
 export const SavedOrganization = Schema.Struct({ revision });
 
 export const OrganizationIssue = Schema.Struct({
@@ -121,5 +146,6 @@ export const OrganizationFailure = Schema.Struct({
     expectedRevision: Schema.optionalKey(revision),
     currentRevision: Schema.optionalKey(revision),
     currentPrompt: Schema.optionalKey(Schema.String),
+    currentMemory: Schema.optionalKey(Schema.NullOr(Schema.String)),
   }),
 });
