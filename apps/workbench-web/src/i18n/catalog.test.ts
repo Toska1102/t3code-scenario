@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import { expect, it } from "vite-plus/test";
 import gtConfig from "../../../web/gt.config.json";
-import { catalogs } from "./catalog";
+import { hostedCatalogs as catalogs } from "./hosted";
 
 const sources = import.meta.glob<string>(
   ["../**/*.{ts,tsx}", "../../features/**/*.{ts,tsx}", "!**/*.test.{ts,tsx}"],
@@ -21,7 +21,7 @@ function placeholders(value: string) {
   return (value.match(/\{\w+\}/g) ?? []).sort();
 }
 
-it("covers workbench source copy with matching placeholders in every locale", () => {
+it("covers hosted workbench source copy with matching placeholders in every locale", () => {
   const sourceKeys = new Set<string>();
   for (const [file, source] of Object.entries(sources)) {
     for (const match of source.matchAll(literalCall)) sourceKeys.add(JSON.parse(match[1]!));

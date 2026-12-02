@@ -18,7 +18,7 @@ it("renders the real hosted workbench through the selected transport without rep
   };
   const preferences = JSON.stringify({
     ...DEFAULT_CLIENT_SETTINGS,
-    language: "en",
+    language: "fr",
     confirmQuit: false,
     futurePreference: { keep: true },
   });
@@ -51,8 +51,25 @@ it("renders the real hosted workbench through the selected transport without rep
   {
     await using screen = await renderDom(<EmbeddedWorkbench transport={transport} />);
     await vi.waitFor(() => expect(screen.container.textContent).toContain("Remote team"));
-    expect(screen.container.textContent).toContain("Team overview");
-    expect(screen.container.textContent).toContain("Agent connections");
+    expect(screen.container.textContent).toContain("Vue d’ensemble des équipes");
+    expect(screen.container.textContent).toContain("Connexions des agents");
+    const picker = screen.container.querySelector<HTMLSelectElement>(
+      "select.workbench-language-picker",
+    )!;
+    expect(picker.value).toBe("fr");
+    expect([...picker.options].map(({ value }) => value)).toEqual([
+      "system",
+      "en",
+      "de",
+      "es",
+      "fr",
+      "ja",
+      "ko",
+      "pt-BR",
+      "ru",
+      "sv",
+      "zh",
+    ]);
     expect(window.localStorage.getItem(key)).toBe(preferences);
     expect(nativeFetch).not.toHaveBeenCalled();
   }

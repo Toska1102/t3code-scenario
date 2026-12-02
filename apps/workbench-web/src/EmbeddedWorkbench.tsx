@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 
 import { getInitialSession, WorkbenchSession } from "./WorkbenchSession";
 import { installWorkbenchTransport } from "./http";
-import { initialLanguage, LanguageProvider } from "./i18n/LanguageProvider";
+import { hostedLanguages } from "./i18n/hosted";
+import { LanguageProvider } from "./i18n/LanguageProvider";
+import { initialLanguage } from "./i18n/runtime";
 import { ProductApp } from "./projects/ProductApp";
 import "./session.css";
 
@@ -22,7 +24,7 @@ export function EmbeddedWorkbench({ transport }: { transport: typeof fetch }) {
           : controller.signal,
       }),
     );
-    void Promise.all([initialLanguage(), getInitialSession()]).then(
+    void Promise.all([initialLanguage(hostedLanguages), getInitialSession()]).then(
       ([language, session]) => {
         if (!controller.signal.aborted) setBoot({ language, session });
       },
@@ -38,7 +40,7 @@ export function EmbeddedWorkbench({ transport }: { transport: typeof fetch }) {
   if (error) throw error;
   if (!boot) return null;
   return (
-    <LanguageProvider initial={boot.language}>
+    <LanguageProvider initial={boot.language} languages={hostedLanguages}>
       <WorkbenchSession initial={boot.session}>
         <ProductApp />
       </WorkbenchSession>

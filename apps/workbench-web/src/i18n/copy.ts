@@ -4,8 +4,12 @@ export type Translate = (
   values?: Readonly<Record<string, string | number>>,
 ) => string;
 
+export function interpolateCopy(text: string, values?: Parameters<Translate>[2]) {
+  return text.replace(/\{(\w+)\}/g, (match, key) => String(values?.[key] ?? match));
+}
+
 export const nativeCopy: Translate = (chinese, _english, values) =>
-  chinese.replace(/\{(\w+)\}/g, (match, key) => String(values?.[key] ?? match));
+  interpolateCopy(chinese, values);
 
 type ErrorMessage = (t: Translate) => string;
 export type LocalizedError = Error & { messageFor: ErrorMessage };

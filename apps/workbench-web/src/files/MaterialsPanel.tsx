@@ -1,6 +1,6 @@
 import { useId, useSyncExternalStore, type ReactNode } from "react";
 import { useCopy } from "../i18n/LanguageProvider";
-import type { Translate } from "../i18n/runtime";
+import type { Translate } from "../i18n/copy";
 
 import {
   createMaterialsDraftController,
