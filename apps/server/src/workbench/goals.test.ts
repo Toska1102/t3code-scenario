@@ -39,6 +39,7 @@ import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import type { WorkbenchTaskReviewState } from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore.ts";
 import { WorkflowAgentError, WorkflowAgents } from "../workflows/WorkflowAgents.ts";
 import * as WorkbenchBootstrap from "./bootstrap.ts";
@@ -63,6 +64,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as T3AgentDeltaFile from "./t3AgentDeltaFile.ts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import { layerWorkbenchAgentConnections } from "./workbenchAgentConnections.ts";
+import { sqliteEffect } from "./workbenchSqlite.ts";
 
 const decodeGoal = Schema.decodeUnknownSync(WorkbenchGoalSnapshot);
 const credential = "goal-integration-test-credential";
@@ -146,6 +148,7 @@ const withServer = <Value>(
     question?: boolean;
     failFollowup?: boolean;
     failLeaf?: boolean;
+    failDeliveryNotice?: boolean;
     agentRequests?: Map<string, string>;
     beforeProactiveResult?: Effect.Effect<void>;
     dbPath?: string;
@@ -174,15 +177,19 @@ const withServer = <Value>(
             input.key,
             input.origin.step === "proactive" && input.prompt.includes("is blocked")
               ? "proactive-blocker"
-              : input.origin.step,
+              : input.origin.step === "proactive" &&
+                  input.prompt.includes("formal result could not be saved")
+                ? "proactive-delivery"
+                : input.origin.step,
           );
           return { threadId: input.thread ?? `thread-${input.origin.step}`, turnId: input.key };
         }),
       result: (turn) =>
         requests.get(turn.turnId) === "proactive-blocker" && options.beforeProactiveResult
           ? options.beforeProactiveResult.pipe(Effect.andThen(Effect.never))
-          : options.failFollowup && requests.get(turn.turnId) === "message"
-            ? Effect.fail(new WorkflowAgentError({ reason: "Follow-up provider unavailable" }))
+          : (options.failFollowup && requests.get(turn.turnId) === "message") ||
+              (options.failDeliveryNotice && requests.get(turn.turnId) === "proactive-delivery")
+            ? Effect.fail(new WorkflowAgentError({ reason: "Root provider unavailable" }))
             : options.failLeaf && requests.get(turn.turnId) === "leaf"
               ? Effect.fail(new WorkflowAgentError({ reason: "Leaf provider unavailable" }))
               : Effect.succeed({
@@ -231,7 +238,9 @@ const withServer = <Value>(
                             ? "Please review the current output."
                             : requests.get(turn.turnId) === "proactive-blocker"
                               ? "The research branch is blocked. Reconnect its provider to retry."
-                              : "Formal team report",
+                              : requests.get(turn.turnId) === "proactive-delivery"
+                                ? "The report is ready but could not be saved. Retry saving it."
+                                : "Formal team report",
                 }),
       interrupt: () => Effect.succeed("ended" as const),
     }),
@@ -579,171 +588,226 @@ it.effect("reads a persisted goal's leaf history through authenticated project s
 it.effect(
   "reads only the pinned leaf attempt and independently reports unavailable AgentTrail",
   () =>
-    withServer(async (handler, calls, _awaitIdle, persisted, beforeNextActivityRead) => {
-      const admin = await signIn(handler);
-      const submitted = await send(handler, "POST", path, admin, {
-        goal: "Pinned attempt evidence",
-        requestId: "pinned-history",
-      });
-      const { taskId } = (await submitted.json()) as { taskId: string };
-      await expect
-        .poll(
-          async () =>
-            (
-              (await (await send(handler, "GET", `${path}/${taskId}`, admin)).json()) as {
-                status: string;
-              }
-            ).status,
-        )
-        .toBe("completed");
-      const store = persisted();
-      await advanceLeafAttempt(store, taskId);
-      const startedAt = DateTime.makeUnsafe("2026-11-29T00:00:00Z");
-      store.saveActivity(taskId, "leaf/leaf/2/saved", {
-        attempt: 1,
-        turn: {
-          threadId: "current-leaf",
-          turnId: "current-turn",
-          startedAt: DateTime.toEpochMillis(startedAt),
-        },
-        output: "Saved output",
-      });
-      store.saveActivity(taskId, "leaf/leaf/3/future", {
-        attempt: 1,
-        turn: { threadId: "future-leaf", turnId: "future-turn" },
-      });
-      store.saveActivity(taskId, "leaf/leaf/2/nested/1/hash", {
-        attempt: 1,
-        turn: { threadId: "nested", turnId: "nested" },
-      });
-      store.saveActivity(taskId, "plan/root", {
-        attempt: 1,
-        turn: { threadId: "private-root", turnId: "root-turn" },
-      });
-      const stepPath = `${path}/${taskId}/steps/leaf`;
-      expect(
-        await (await send(handler, "GET", `${stepPath}/messages`, admin)).json(),
-      ).toMatchObject({
-        messages: [{ text: "current-leaf" }],
-        nextCursor: null,
-      });
-      const activity = await send(handler, "GET", `${stepPath}/activity`, admin);
-      expect(activity.status).toBe(200);
-      expect(await activity.json()).toMatchObject({
-        stepId: "leaf",
-        attempt: 2,
-        agentTrail: {
-          available: false,
-          reasonCode: "unlinked",
-          reason: expect.stringContaining("AgentTrail"),
-        },
-        lastActivityAt: DateTime.formatIso(startedAt),
-        currentAction: "已完成",
-        activities: [{ stepId: "leaf", actor: "T3", attempt: 2 }],
-      });
-      const earlierHistory = await send(
-        handler,
-        "GET",
-        `${stepPath}/messages?expectedAttempt=2&historicalAttempt=1`,
-        admin,
-      );
-      expect(earlierHistory.status).toBe(200);
-      expect(await earlierHistory.json()).toMatchObject({
-        messages: [{ text: "Internal leaf evidence" }],
-        nextCursor: null,
-      });
-      const earlier = await send(
-        handler,
-        "GET",
-        `${stepPath}/activity?expectedAttempt=2&historicalAttempt=1`,
-        admin,
-      );
-      expect(earlier.status).toBe(200);
-      expect(await earlier.json()).toMatchObject({
-        stepId: "leaf",
-        attempt: 1,
-        currentAction: "尝试已结束",
-      });
-      for (const query of [
-        "historicalAttempt=1",
-        "expectedAttempt=2&historicalAttempt=2",
-        "expectedAttempt=2&historicalAttempt=3",
-      ])
-        expect((await send(handler, "GET", `${stepPath}/activity?${query}`, admin)).status).toBe(
-          400,
+    withServer(
+      Effect.fnUntraced(function* (handler, calls, awaitIdle, persisted, beforeNextActivityRead) {
+        const admin = yield* Effect.promise(() => signIn(handler));
+        const submitted = yield* Effect.promise(() =>
+          send(handler, "POST", path, admin, {
+            goal: "Pinned attempt evidence",
+            requestId: "pinned-history",
+          }),
         );
-      for (const suffix of ["messages", "activity"]) {
-        expect(
-          (await send(handler, "GET", `${stepPath}/${suffix}?expectedAttempt=1`, admin)).status,
-        ).toBe(409);
-        expect(
-          (await send(handler, "GET", `${stepPath}/${suffix}?expectedAttempt=2`, admin)).status,
-        ).toBe(200);
-        for (const invalid of ["0", "-1", "1.5", "nope"]) {
-          expect(
-            (await send(handler, "GET", `${stepPath}/${suffix}?expectedAttempt=${invalid}`, admin))
-              .status,
-          ).toBe(400);
-        }
-        for (const query of [
-          "threadId=private-root",
-          "projectId=other-project",
-          "attempt=3",
-          "environmentId=other",
-        ]) {
-          expect((await send(handler, "GET", `${stepPath}/${suffix}?${query}`, admin)).status).toBe(
-            400,
-          );
-        }
-        expect((await send(handler, "GET", `${stepPath}/${suffix}`)).status).toBe(401);
-      }
-      const pairing = await send(handler, "POST", "/api/auth/pairing-token", admin, {
-        scopes: ["settings:write"],
-      });
-      const restricted = await signIn(
-        handler,
-        ((await pairing.json()) as { credential: string }).credential,
-      );
-      expect((await send(handler, "GET", `${stepPath}/messages`, restricted)).status).toBe(403);
-      expect((await send(handler, "GET", `${stepPath}/activity`, restricted)).status).toBe(403);
-      store.mutate(taskId, (goal) => {
-        goal.steps[0]!.status = "waiting_input";
-      });
-      const waiting = await send(handler, "GET", `${stepPath}/activity?expectedAttempt=2`, admin);
-      expect(await waiting.json()).toMatchObject({
-        waitReason: "input",
-        lastActivityAt: DateTime.formatIso(startedAt),
-      });
-      store.mutate(taskId, (goal) => {
-        const leaf = goal.steps[0]!;
-        leaf.status = "running";
-        leaf.clarifications = [
-          { question: "Which region?", answer: "North", requestId: "clarification" },
-        ];
-      });
-      const retry = await send(handler, "GET", `${stepPath}/activity?expectedAttempt=2`, admin);
-      expect(await retry.json()).toMatchObject({
-        waitReason: "unknown",
-        lastActivityAt: "",
-        activities: [],
-        agentTrail: { reasonCode: "unlinked" },
-      });
-      expect(
-        await (await send(handler, "GET", `${stepPath}/messages?expectedAttempt=2`, admin)).json(),
-      ).toEqual({ messages: [], nextCursor: null });
-      expect(calls).toEqual(["plan", "leaf", "synthesis"]);
-      const key = ["leaf", "leaf", 2, 1, "fixture"].join("/");
-      store.saveActivity(taskId, key, { attempt: 1, turn: { threadId: "stale", turnId: "old" } });
-      beforeNextActivityRead(() => {
-        store.saveActivity(taskId, key, {
-          attempt: 2,
-          turn: { threadId: "replacement", turnId: "new" },
+        const { taskId } = (yield* Effect.promise(() => submitted.json())) as { taskId: string };
+        yield* awaitIdle(taskId);
+        const store = persisted();
+        expect(store.get(taskId).status).toBe("completed");
+        yield* Effect.promise(() => advanceLeafAttempt(store, taskId));
+        const startedAt = DateTime.makeUnsafe("2026-11-29T00:00:00Z");
+        const writeFixture = (write: () => void) => sqliteEffect(write).pipe(TestClock.withLive);
+        yield* writeFixture(() => {
+          store.saveActivity(taskId, "leaf/leaf/2/saved", {
+            attempt: 1,
+            turn: {
+              threadId: "current-leaf",
+              turnId: "current-turn",
+              startedAt: DateTime.toEpochMillis(startedAt),
+            },
+            output: "Saved output",
+          });
+          store.saveActivity(taskId, "leaf/leaf/3/future", {
+            attempt: 1,
+            turn: { threadId: "future-leaf", turnId: "future-turn" },
+          });
+          store.saveActivity(taskId, "leaf/leaf/2/nested/1/hash", {
+            attempt: 1,
+            turn: { threadId: "nested", turnId: "nested" },
+          });
+          store.saveActivity(taskId, "plan/root", {
+            attempt: 1,
+            turn: { threadId: "private-root", turnId: "root-turn" },
+          });
         });
-      });
-      expect(
-        (await send(handler, "GET", `${stepPath}/activity?expectedAttempt=2`, admin)).status,
-      ).toBe(409);
-    }),
+        const stepPath = `${path}/${taskId}/steps/leaf`;
+        yield* Effect.promise(async () => {
+          expect(
+            await (await send(handler, "GET", `${stepPath}/messages`, admin)).json(),
+          ).toMatchObject({
+            messages: [{ text: "current-leaf" }],
+            nextCursor: null,
+          });
+          const activity = await send(handler, "GET", `${stepPath}/activity`, admin);
+          expect(activity.status).toBe(200);
+          expect(await activity.json()).toMatchObject({
+            stepId: "leaf",
+            attempt: 2,
+            agentTrail: {
+              available: false,
+              reasonCode: "unlinked",
+              reason: expect.stringContaining("AgentTrail"),
+            },
+            lastActivityAt: DateTime.formatIso(startedAt),
+            currentAction: "已完成",
+            activities: [{ stepId: "leaf", actor: "T3", attempt: 2 }],
+          });
+          const earlierHistory = await send(
+            handler,
+            "GET",
+            `${stepPath}/messages?expectedAttempt=2&historicalAttempt=1`,
+            admin,
+          );
+          expect(earlierHistory.status).toBe(200);
+          expect(await earlierHistory.json()).toMatchObject({
+            messages: [{ text: "Internal leaf evidence" }],
+            nextCursor: null,
+            attemptDetails: { input: "Research", output: "Internal leaf evidence" },
+          });
+          const earlier = await send(
+            handler,
+            "GET",
+            `${stepPath}/activity?expectedAttempt=2&historicalAttempt=1`,
+            admin,
+          );
+          expect(earlier.status).toBe(200);
+          expect(await earlier.json()).toMatchObject({
+            stepId: "leaf",
+            attempt: 1,
+            currentAction: "尝试已结束",
+          });
+        });
+        yield* writeFixture(() =>
+          store.saveActivity(taskId, "leaf/leaf/1/1/pre-provider", {
+            attempt: 1,
+            preProviderFailure: {
+              message: "Workspace is unavailable",
+              time: DateTime.formatIso(startedAt),
+            },
+          }),
+        );
+        yield* Effect.promise(async () => {
+          expect(
+            await (
+              await send(
+                handler,
+                "GET",
+                `${stepPath}/messages?expectedAttempt=2&historicalAttempt=1`,
+                admin,
+              )
+            ).json(),
+          ).toEqual({
+            messages: [],
+            nextCursor: null,
+            attemptDetails: { input: "Research", failureSummary: "Workspace is unavailable" },
+          });
+          for (const query of [
+            "historicalAttempt=1",
+            "expectedAttempt=2&historicalAttempt=2",
+            "expectedAttempt=2&historicalAttempt=3",
+          ])
+            expect(
+              (await send(handler, "GET", `${stepPath}/activity?${query}`, admin)).status,
+            ).toBe(400);
+          for (const suffix of ["messages", "activity"]) {
+            expect(
+              (await send(handler, "GET", `${stepPath}/${suffix}?expectedAttempt=1`, admin)).status,
+            ).toBe(409);
+            expect(
+              (await send(handler, "GET", `${stepPath}/${suffix}?expectedAttempt=2`, admin)).status,
+            ).toBe(200);
+            for (const invalid of ["0", "-1", "1.5", "nope"]) {
+              expect(
+                (
+                  await send(
+                    handler,
+                    "GET",
+                    `${stepPath}/${suffix}?expectedAttempt=${invalid}`,
+                    admin,
+                  )
+                ).status,
+              ).toBe(400);
+            }
+            for (const query of [
+              "threadId=private-root",
+              "projectId=other-project",
+              "attempt=3",
+              "environmentId=other",
+            ]) {
+              expect(
+                (await send(handler, "GET", `${stepPath}/${suffix}?${query}`, admin)).status,
+              ).toBe(400);
+            }
+            expect((await send(handler, "GET", `${stepPath}/${suffix}`)).status).toBe(401);
+          }
+        });
+        yield* writeFixture(() =>
+          store.mutate(taskId, (goal) => {
+            goal.steps[0]!.status = "waiting_input";
+          }),
+        );
+        yield* Effect.promise(async () => {
+          const waiting = await send(
+            handler,
+            "GET",
+            `${stepPath}/activity?expectedAttempt=2`,
+            admin,
+          );
+          expect(await waiting.json()).toMatchObject({
+            waitReason: "input",
+            lastActivityAt: DateTime.formatIso(startedAt),
+          });
+        });
+        yield* writeFixture(() =>
+          store.mutate(taskId, (goal) => {
+            const leaf = goal.steps[0]!;
+            leaf.status = "running";
+            leaf.clarifications = [
+              { question: "Which region?", answer: "North", requestId: "clarification" },
+            ];
+          }),
+        );
+        yield* Effect.promise(async () => {
+          const retry = await send(handler, "GET", `${stepPath}/activity?expectedAttempt=2`, admin);
+          expect(await retry.json()).toMatchObject({
+            waitReason: "unknown",
+            lastActivityAt: "",
+            activities: [],
+            agentTrail: { reasonCode: "unlinked" },
+          });
+          expect(
+            await (
+              await send(handler, "GET", `${stepPath}/messages?expectedAttempt=2`, admin)
+            ).json(),
+          ).toEqual({ messages: [], nextCursor: null });
+          expect(calls).toEqual(["plan", "leaf", "synthesis"]);
+        });
+        const key = ["leaf", "leaf", 2, 1, "fixture"].join("/");
+        yield* writeFixture(() =>
+          store.saveActivity(taskId, key, {
+            attempt: 1,
+            turn: { threadId: "stale", turnId: "old" },
+          }),
+        );
+        yield* Effect.promise(async () => {
+          beforeNextActivityRead(() => {
+            store.saveActivity(taskId, key, {
+              attempt: 2,
+              turn: { threadId: "replacement", turnId: "new" },
+            });
+          });
+          expect(
+            (await send(handler, "GET", `${stepPath}/activity?expectedAttempt=2`, admin)).status,
+          ).toBe(409);
+          const pairing = await send(handler, "POST", "/api/auth/pairing-token", admin, {
+            scopes: ["settings:write"],
+          });
+          const restricted = await signIn(
+            handler,
+            ((await pairing.json()) as { credential: string }).credential,
+          );
+          expect((await send(handler, "GET", `${stepPath}/messages`, restricted)).status).toBe(403);
+          expect((await send(handler, "GET", `${stepPath}/activity`, restricted)).status).toBe(403);
+        });
+      }),
+    ),
 );
 
 it.effect("reads historical leaf threads in an already registered native workspace", () =>
@@ -1464,64 +1528,93 @@ it.effect("keeps the root blocker and task anchor after reopening the project ch
   ),
 );
 
-it.effect("retries only the staged conclusion after a formal result save failure", () => {
-  let rejectSave = true;
-  return withServer(
-    (handler, calls, awaitIdle) =>
-      Effect.gen(function* () {
-        const admin = yield* Effect.promise(() => signIn(handler));
-        const created = yield* Effect.promise(
-          async () =>
-            (
-              await send(handler, "POST", path, admin, {
-                goal: "Produce a formal report",
-                requestId: "retry-formal-save",
-              })
-            ).json() as Promise<{ taskId: string }>,
-        );
-        const { taskId } = created;
-        const read = () =>
-          Effect.promise(async () =>
-            decodeGoal(await (await send(handler, "GET", `${path}/${taskId}`, admin)).json()),
+it.effect.each(["root reply", "Workbench fallback"] as const)(
+  "retries only the staged conclusion after a formal result save failure with a %s",
+  (noticeKind) => {
+    const failDeliveryNotice = noticeKind === "Workbench fallback";
+    let rejectSave = true;
+    return withServer(
+      (handler, calls, awaitIdle) =>
+        Effect.gen(function* () {
+          const admin = yield* Effect.promise(() => signIn(handler));
+          const created = yield* Effect.promise(
+            async () =>
+              (
+                await send(handler, "POST", path, admin, {
+                  goal: "Produce a formal report",
+                  requestId: "retry-formal-save",
+                })
+              ).json() as Promise<{ taskId: string }>,
           );
-        yield* awaitIdle(taskId);
-        const pending = yield* read();
-        expect(pending.status).toBe("pending_delivery");
-        expect(pending.result).toBeNull();
-        expect(pending.steps).toEqual(
-          expect.arrayContaining([expect.objectContaining({ status: "succeeded" })]),
-        );
-        const before = [...calls];
-        rejectSave = false;
-        const retry = yield* Effect.promise(() =>
-          send(handler, "POST", `${path}/${taskId}/result/retry`, admin, {}),
-        );
-        expect(retry.status).toBe(202);
-        yield* awaitIdle(taskId);
-        const completed = yield* read();
-        expect(completed.status).toBe("completed");
-        expect(completed.result?.text).toBe("Formal team report");
-        expect(completed.steps).toEqual(pending.steps);
-        expect(calls).toEqual(before);
+          const { taskId } = created;
+          const read = () =>
+            Effect.promise(async () =>
+              decodeGoal(await (await send(handler, "GET", `${path}/${taskId}`, admin)).json()),
+            );
+          yield* awaitIdle(taskId);
+          const pending = yield* read();
+          expect(pending.status).toBe("pending_delivery");
+          expect(pending.result).toBeNull();
+          expect(pending.steps).toEqual(
+            expect.arrayContaining([expect.objectContaining({ status: "succeeded" })]),
+          );
+          const notices = () =>
+            Effect.promise(async () =>
+              (await readProjectChat(handler, admin)).filter(
+                (message) => message.kind === "blocked",
+              ),
+            );
+          const blocked = yield* notices();
+          expect(blocked).toEqual([
+            expect.objectContaining({
+              taskId,
+              actorId: failDeliveryNotice ? "workbench" : "root",
+              text: failDeliveryNotice
+                ? pending.message
+                : "The report is ready but could not be saved. Retry saving it.",
+            }),
+          ]);
+          expect(calls.filter((stage) => stage === "proactive")).toHaveLength(1);
+          const before = [...calls];
+          const failedAgain = yield* Effect.promise(() =>
+            send(handler, "POST", `${path}/${taskId}/result/retry`, admin, {}),
+          );
+          expect(failedAgain.status).toBe(202);
+          yield* awaitIdle(taskId);
+          expect(yield* notices()).toEqual(blocked);
+          expect(calls).toEqual(before);
+          rejectSave = false;
+          const retry = yield* Effect.promise(() =>
+            send(handler, "POST", `${path}/${taskId}/result/retry`, admin, {}),
+          );
+          expect(retry.status).toBe(202);
+          yield* awaitIdle(taskId);
+          const completed = yield* read();
+          expect(completed.status).toBe("completed");
+          expect(completed.result?.text).toBe("Formal team report");
+          expect(completed.steps).toEqual(pending.steps);
+          expect(calls).toEqual(before);
 
-        const repeated = yield* Effect.promise(() =>
-          send(handler, "POST", `${path}/${taskId}/result/retry`, admin, {}),
-        );
-        expect(repeated.status).toBe(202);
-        yield* awaitIdle(taskId);
-        const afterRepeat = yield* read();
-        expect(afterRepeat.result).toEqual(completed.result);
-        expect(calls).toEqual(before);
-      }),
-    {
-      prepareDatabase(database) {
-        database.function("should_reject_formal_save", () => Number(rejectSave));
-        database.exec(`CREATE TEMP TRIGGER reject_formal_save BEFORE INSERT ON workbench_goal_results WHEN should_reject_formal_save()
+          const repeated = yield* Effect.promise(() =>
+            send(handler, "POST", `${path}/${taskId}/result/retry`, admin, {}),
+          );
+          expect(repeated.status).toBe(202);
+          yield* awaitIdle(taskId);
+          const afterRepeat = yield* read();
+          expect(afterRepeat.result).toEqual(completed.result);
+          expect(calls).toEqual(before);
+        }),
+      {
+        failDeliveryNotice,
+        prepareDatabase(database) {
+          database.function("should_reject_formal_save", () => Number(rejectSave));
+          database.exec(`CREATE TEMP TRIGGER reject_formal_save BEFORE INSERT ON workbench_goal_results WHEN should_reject_formal_save()
           BEGIN SELECT RAISE(ABORT, 'test storage failure'); END;`);
+        },
       },
-    },
-  );
-});
+    );
+  },
+);
 
 it.effect(
   "reviews a real root goal through authenticated HTTP, reworks only the returned branch and resumes after every required approval",
@@ -1586,7 +1679,7 @@ it.effect(
             expect(await reply.json()).toEqual({ taskId });
           });
           yield* awaitIdle(taskId);
-          yield* Effect.promise(async () => {
+          const { original, plan, decide } = yield* Effect.promise(async () => {
             const original = await read();
             expect(original.status).toBe("waiting_review");
             const planResponse = await send(handler, "GET", planPath, admin);
@@ -1648,22 +1741,18 @@ it.effect(
               );
             expect((await decide(returned)).status).toBe(200);
             expect((await decide(returned)).status).toBe(200);
-            await vi.waitFor(async () =>
-              expect(
-                (await reviews()).task.reviews.filter(
-                  (entry: { status: string; attempt: number }) =>
-                    entry.status === "open" && entry.attempt === 2,
-                ),
-              ).toHaveLength(2),
-            );
+            return { original, plan, decide };
+          });
+          yield* awaitIdle(taskId);
+          yield* Effect.promise(async () => {
+            const next = await reviews();
+            const reopened = next.task.reviews.filter((entry) => entry.status === "open");
+            expect(reopened.map((entry) => entry.attempt)).toEqual([2, 2]);
             const reworked = await read();
             expect(
               reworked.steps.find((step: { id: string }) => step.id === "independent"),
             ).toEqual(original.steps.find((step: { id: string }) => step.id === "independent"));
-            const next = await reviews();
-            for (const entry of next.task.reviews.filter(
-              (entry: { status: string }) => entry.status === "open",
-            )) {
+            for (const entry of reopened) {
               expect(
                 (
                   await decide({
@@ -1676,7 +1765,11 @@ it.effect(
                 ).status,
               ).toBe(200);
             }
-            await vi.waitFor(async () => expect((await read()).status).toBe("completed"));
+          });
+          yield* awaitIdle(taskId);
+          yield* Effect.promise(async () => {
+            const completed = await read();
+            expect(completed.status).toBe("completed");
             const history = (await reviews()).task.reviews;
             expect(
               (await readProjectChat(handler, admin))
@@ -1693,7 +1786,7 @@ it.effect(
                 .filter((entry: { decidedByActorId?: string }) => entry.decidedByActorId)
                 .every((entry) => entry.decidedByActorId === goalReviewerId),
             ).toBe(true);
-            expect((await read()).result).toMatchObject({ text: "Formal team report" });
+            expect(completed.result).toMatchObject({ text: "Formal team report" });
             expect(await (await send(handler, "GET", planPath, admin)).json()).toEqual(plan);
           });
         }),

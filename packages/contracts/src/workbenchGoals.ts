@@ -1,7 +1,19 @@
 import * as Schema from "effect/Schema";
-import type { TaskDetailAttemptEvidence, TaskDetailSnapshot } from "./workbenchTaskDetail.ts";
+import type {
+  TaskDetailAttemptEvidence,
+  TaskDetailHistoryPage,
+  TaskDetailSnapshot,
+} from "./workbenchTaskDetail.ts";
 
 export interface WorkbenchGoalStepActivity extends TaskDetailAttemptEvidence {}
+
+export interface WorkbenchGoalStepHistoryPage extends TaskDetailHistoryPage {
+  readonly attemptDetails?: {
+    readonly input?: string;
+    readonly output?: string;
+    readonly failureSummary?: string;
+  };
+}
 
 const text = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(100_000));
 const requestId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200));

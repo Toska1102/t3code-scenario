@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
-import type { TaskDetailSnapshot, WorkbenchGoalStepActivity } from "@t3tools/contracts";
+import type {
+  TaskDetailSnapshot,
+  WorkbenchGoalStepActivity,
+  WorkbenchGoalStepHistoryPage,
+} from "@t3tools/contracts";
 import type { ChatMessage } from "../workbench/task-detail/conversations";
 import { ConversationMessages } from "../workbench/task-detail/ConversationMessages";
 import { ActivityRail } from "../workbench/task-detail/ActivityRail";
@@ -44,6 +48,8 @@ export function RootGoalStepDetails({
   const historicalAttempt = expectedAttempt > attempt ? attempt : undefined;
   const role = String(step.executor || step.nodeId || t("团队岗位", "Team role"));
   const [history, setHistory] = useState<readonly ChatMessage[]>([]);
+  const [attemptDetails, setAttemptDetails] =
+    useState<WorkbenchGoalStepHistoryPage["attemptDetails"]>();
   const historyCache = useRef(new Map<string, ChatMessage>());
   const [historyError, setHistoryError] = useState<string>();
   const [historyRevision, setHistoryRevision] = useState(0);
@@ -58,8 +64,9 @@ export function RootGoalStepDetails({
         stepId,
         expectedAttempt,
         controller.signal,
-        (messages) => {
+        (messages, page) => {
           if (controller.signal.aborted) return;
+          if (page.attemptDetails) setAttemptDetails(page.attemptDetails);
           for (const message of messages) historyCache.current.set(message.id, message);
           setHistory([...historyCache.current.values()]);
         },
@@ -88,11 +95,14 @@ export function RootGoalStepDetails({
       title={title}
       attempt={attempt}
       byline={typeof step.status === "string" ? `${role} · ${rootStatus(step.status, t)}` : role}
-      hideInputsAndOutputs={historicalAttempt !== undefined}
-      input={step.input}
-      output={step.output}
-      failed={step.status === "failed"}
-      message={step.message}
+      input={historicalAttempt === undefined ? step.input : attemptDetails?.input}
+      output={historicalAttempt === undefined ? step.output : attemptDetails?.output}
+      failed={
+        historicalAttempt === undefined
+          ? step.status === "failed"
+          : attemptDetails?.failureSummary !== undefined
+      }
+      message={historicalAttempt === undefined ? step.message : attemptDetails?.failureSummary}
       onClose={onClose}
       activity={
         <RootGoalStepActivity
@@ -164,7 +174,6 @@ export function StepDetails({
   byline,
   input,
   inputNotice,
-  hideInputsAndOutputs = false,
   output,
   failed,
   message,
@@ -177,7 +186,6 @@ export function StepDetails({
   byline: string;
   input: unknown;
   inputNotice?: ReactNode;
-  hideInputsAndOutputs?: boolean;
   output: unknown;
   failed: boolean;
   message: unknown;
@@ -203,23 +211,21 @@ export function StepDetails({
         </button>
       </header>
       <div className="grid xl:grid-cols-[minmax(0,1fr)_300px] xl:grid-rows-[auto_1fr]">
-        {!hideInputsAndOutputs && (
-          <section
-            aria-label={t("步骤输入与产出", "Step inputs and outputs")}
-            className="root-goal-section p-6"
-          >
-            <h3>{t("输入与产出", "Inputs and outputs")}</h3>
-            {inputNotice}
-            <RootGoalContent
-              markdown
-              value={{
-                input,
-                output: output ?? t("尚无产出", "No output yet"),
-                [failed ? "failureSummary" : "message"]: message,
-              }}
-            />
-          </section>
-        )}
+        <section
+          aria-label={t("步骤输入与产出", "Step inputs and outputs")}
+          className="root-goal-section p-6"
+        >
+          <h3>{t("输入与产出", "Inputs and outputs")}</h3>
+          {inputNotice}
+          <RootGoalContent
+            markdown
+            value={{
+              input,
+              output: output ?? t("尚无产出", "No output yet"),
+              [failed ? "failureSummary" : "message"]: message,
+            }}
+          />
+        </section>
         <details
           className="xl:col-start-2 xl:row-span-2 xl:row-start-1"
           onToggle={(event) => setActivityOpen(event.currentTarget.open)}

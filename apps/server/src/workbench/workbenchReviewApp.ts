@@ -1,7 +1,9 @@
 import type { WorkbenchTaskReviewSummary } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 import {
   WorkbenchReviewError,
+  type DecideReviewActor,
   type DecideReviewInput,
   type WorkbenchReviewQueueEntry,
   type WorkbenchReviewService,
@@ -10,6 +12,7 @@ import type {
   WorkbenchReviewRecord,
   WorkbenchTaskReviewState,
 } from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore.ts";
+import { isSqliteBusy } from "./workbenchSqlite.ts";
 
 /**
  * App port the server's HTTP/WS transport mounts: derive `authenticatedUserId`
@@ -61,7 +64,8 @@ export interface WorkbenchReviewApp {
 export type WorkbenchReviewRuntime = (
   taskId: string,
 ) => Effect.Effect<
-  { kind: "goal" } | { kind: "manual"; run?: { status: string; retired: boolean } }
+  | { kind: "goal" }
+  | { kind: "manual"; projectId?: string; run?: { status: string; retired: boolean } }
 >;
 
 const ERROR_STATUS: Record<string, 400 | 403 | 404 | 409 | 422> = {
@@ -98,17 +102,31 @@ function reviewResponse<Body>(action: () => Body) {
   });
 }
 
+const retryBusy = <A>(action: Effect.Effect<A, WorkbenchReviewOperationFailed>) =>
+  action.pipe(
+    Effect.retry({
+      while: (error) => isSqliteBusy(error.cause),
+      schedule: Schedule.spaced("25 millis"),
+      times: 200,
+    }),
+  );
+
 export function createWorkbenchReviewApp(deps: {
   service: WorkbenchReviewService;
   runtime: WorkbenchReviewRuntime;
+  decideReview?: (
+    projectId: string | undefined,
+    input: DecideReviewInput,
+    actor: DecideReviewActor,
+  ) => WorkbenchReviewRecord;
+  wakeAfterDecision?: Effect.Effect<void>;
 }): WorkbenchReviewApp {
   const { service } = deps;
-  const canResume = Effect.fn("WorkbenchReview.canResume")(function* (taskId: string) {
-    const runtime = yield* deps.runtime(taskId);
+  const canResume = (runtime: Effect.Success<ReturnType<WorkbenchReviewRuntime>>) => {
     if (runtime.kind === "goal") return true;
     const run = runtime.run;
     return !!run && !run.retired && (run.status === "running" || run.status === "waiting");
-  });
+  };
 
   function requireActor(request: WorkbenchReviewRequest): WorkbenchReviewAppResponse<never> | null {
     if (!request.authenticatedUserId) {
@@ -126,9 +144,11 @@ export function createWorkbenchReviewApp(deps: {
       if (denied) return Effect.succeed(denied);
       // The personal pending queue counts by assigned reviewer (D04); deputies act
       // through decide, which audits them separately.
-      return reviewResponse(() => ({
-        reviews: service.listOpenReviews({ reviewerId: request.authenticatedUserId! }),
-      }));
+      return retryBusy(
+        reviewResponse(() => ({
+          reviews: service.listOpenReviews({ reviewerId: request.authenticatedUserId! }),
+        })),
+      );
     },
 
     handleTaskSnapshot: Effect.fn("WorkbenchReview.getTaskSnapshot")(function* (
@@ -136,64 +156,76 @@ export function createWorkbenchReviewApp(deps: {
     ) {
       const denied = requireActor(request);
       if (denied) return denied;
-      const canOperate = request.canOperate && (yield* canResume(request.taskId));
+      const canOperate = request.canOperate && canResume(yield* deps.runtime(request.taskId));
       return yield* reviewResponse(() =>
         service.getTaskSnapshot(request.taskId, request.authenticatedUserId!, canOperate),
       );
-    }),
+    }, retryBusy),
 
-    handleDecide: Effect.fn("WorkbenchReview.decide")(function* (request: WorkbenchReviewRequest) {
-      const denied = requireActor(request);
-      if (denied) return denied;
-      const body =
-        typeof request.body === "object" && request.body !== null && !Array.isArray(request.body)
-          ? (request.body as Record<string, unknown>)
-          : undefined;
-      const taskId = typeof body?.taskId === "string" ? body.taskId : undefined;
-      const stepId = typeof body?.stepId === "string" ? body.stepId : undefined;
-      const attempt = typeof body?.attempt === "number" ? body.attempt : undefined;
-      const decision =
-        body?.decision === "approve" || body?.decision === "return" ? body.decision : undefined;
-      const reason = typeof body?.reason === "string" ? body.reason : undefined;
-      const returnToStepId =
-        typeof body?.returnToStepId === "string" ? body.returnToStepId : undefined;
-      const requestId = typeof body?.requestId === "string" ? body.requestId : undefined;
-      if (
-        !taskId ||
-        !stepId ||
-        attempt === undefined ||
-        !Number.isSafeInteger(attempt) ||
-        attempt < 1 ||
-        !decision ||
-        (body?.requestId !== undefined && !requestId?.trim())
-      ) {
-        return {
-          status: 400,
-          body: {
-            error: {
-              code: "invalid_request",
-              message: "taskId, stepId, attempt and decision are required",
+    handleDecide: Effect.fn("WorkbenchReview.decide")(
+      function* (request: WorkbenchReviewRequest) {
+        const denied = requireActor(request);
+        if (denied) return denied;
+        const body =
+          typeof request.body === "object" && request.body !== null && !Array.isArray(request.body)
+            ? (request.body as Record<string, unknown>)
+            : undefined;
+        const taskId = typeof body?.taskId === "string" ? body.taskId : undefined;
+        const stepId = typeof body?.stepId === "string" ? body.stepId : undefined;
+        const attempt = typeof body?.attempt === "number" ? body.attempt : undefined;
+        const decision =
+          body?.decision === "approve" || body?.decision === "return" ? body.decision : undefined;
+        const reason = typeof body?.reason === "string" ? body.reason : undefined;
+        const returnToStepId =
+          typeof body?.returnToStepId === "string" ? body.returnToStepId : undefined;
+        const requestId = typeof body?.requestId === "string" ? body.requestId : undefined;
+        if (
+          !taskId ||
+          !stepId ||
+          attempt === undefined ||
+          !Number.isSafeInteger(attempt) ||
+          attempt < 1 ||
+          !decision ||
+          (body?.requestId !== undefined && !requestId?.trim())
+        ) {
+          return {
+            status: 400,
+            body: {
+              error: {
+                code: "invalid_request",
+                message: "taskId, stepId, attempt and decision are required",
+              },
             },
-          },
-        } satisfies WorkbenchReviewAppResponse<never>;
-      }
-      const input: DecideReviewInput = {
-        taskId,
-        stepId,
-        attempt,
-        decision,
-        ...(reason === undefined ? {} : { reason }),
-        ...(returnToStepId === undefined ? {} : { returnToStepId }),
-        ...(requestId === undefined ? {} : { requestId }),
-      };
-      const actor = { actorId: request.authenticatedUserId! };
-      const resumable = yield* canResume(taskId);
-      return yield* reviewResponse(() => {
-        if (resumable) return { review: service.decideReview(input, actor) };
-        const receipt = service.replayDecision(input, actor);
-        if (receipt) return { review: receipt };
-        throw new WorkbenchReviewError("review_read_only", "This task can no longer resume.");
-      });
-    }),
+          } satisfies WorkbenchReviewAppResponse<never>;
+        }
+        const input: DecideReviewInput = {
+          taskId,
+          stepId,
+          attempt,
+          decision,
+          ...(reason === undefined ? {} : { reason }),
+          ...(returnToStepId === undefined ? {} : { returnToStepId }),
+          ...(requestId === undefined ? {} : { requestId }),
+        };
+        const actor = { actorId: request.authenticatedUserId! };
+        const runtime = yield* deps.runtime(taskId);
+        return yield* reviewResponse(() => {
+          if (canResume(runtime)) {
+            const projectId = runtime.kind === "manual" ? runtime.projectId : undefined;
+            return {
+              review:
+                deps.decideReview?.(projectId, input, actor) ?? service.decideReview(input, actor),
+            };
+          }
+          const receipt = service.replayDecision(input, actor);
+          if (receipt) return { review: receipt };
+          throw new WorkbenchReviewError("review_read_only", "This task can no longer resume.");
+        });
+      },
+      retryBusy,
+      Effect.tap((response) =>
+        response.status === 200 ? (deps.wakeAfterDecision ?? Effect.void) : Effect.void,
+      ),
+    ),
   };
 }

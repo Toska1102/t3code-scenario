@@ -29,12 +29,11 @@ export const layer = Layer.unwrap(
       function* (taskId) {
         const task = yield* Effect.option(tasks.get(taskId));
         if (Option.isNone(task)) return { kind: "goal" } as const;
+        const manual = { kind: "manual", projectId: task.value.projectId } as const;
         if (Option.isNone(manualDispatch) || Option.isNone(workflows) || !task.value.runId)
-          return { kind: "manual" } as const;
+          return manual;
         const snapshot = yield* Effect.option(workflows.value.get(task.value.runId));
-        return Option.isSome(snapshot)
-          ? ({ kind: "manual", run: snapshot.value.run } as const)
-          : ({ kind: "manual" } as const);
+        return Option.isSome(snapshot) ? { ...manual, run: snapshot.value.run } : manual;
       },
     );
     const database = yield* Effect.acquireRelease(
@@ -52,8 +51,12 @@ export const layer = Layer.unwrap(
         ? runtimeReviews.value.wakePending(workflows.value)
         : Effect.void;
     return createWorkbenchReviewHttpLayer({
-      app: createWorkbenchReviewApp({ service, runtime }),
-      onDecision: Effect.all([goals.wakePending, notify], { discard: true }),
+      app: createWorkbenchReviewApp({
+        service,
+        runtime,
+        ...(Option.isSome(runtimeReviews) && { decideReview: runtimeReviews.value.decideReview }),
+        wakeAfterDecision: Effect.all([goals.wakePending, notify], { discard: true }),
+      }),
     });
   }),
 ).pipe(Layer.provide(DispatchStore.layer), Layer.provide(layerKeyValues));

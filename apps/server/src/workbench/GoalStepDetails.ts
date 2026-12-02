@@ -1,7 +1,8 @@
-import type {
-  TaskDetailHistoryCursor,
-  TaskDetailHistoryPage,
-  WorkbenchGoalStepActivity,
+import {
+  WorkbenchGoalLeafResult,
+  type TaskDetailHistoryCursor,
+  type WorkbenchGoalStepActivity,
+  type WorkbenchGoalStepHistoryPage,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -10,6 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { locateGoalBlocks } from "../../../../packages/workbench-core/src/tasks/domain/GoalEvidence.ts";
 import { currentGoalAttempt } from "../../../../packages/workbench-core/src/tasks/domain/GoalStatus.ts";
 import { isCurrentOpenReview } from "../../../../packages/workbench-core/src/tasks/workbenchReview.ts";
 import { GoalProject } from "./goalProjectLocation.ts";
@@ -35,7 +37,7 @@ export class GoalStepDetails extends Context.Service<
       cursor?: TaskDetailHistoryCursor,
       expectedAttempt?: number,
       historicalAttempt?: number,
-    ) => Effect.Effect<TaskDetailHistoryPage, GoalError>;
+    ) => Effect.Effect<WorkbenchGoalStepHistoryPage, GoalError>;
   }
 >()("t3/workbench/GoalStepDetails") {}
 
@@ -60,6 +62,16 @@ const stepChanged = () =>
   });
 const encodeBinding = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const isGoalError = Schema.is(GoalError);
+const decodeLeafOutput = Schema.decodeUnknownOption(WorkbenchGoalLeafResult);
+
+function recordedOutput(output: unknown) {
+  if (typeof output === "string") return output;
+  return Option.getOrUndefined(
+    Option.map(decodeLeafOutput(output), (leaf) =>
+      "blocks" in leaf ? locateGoalBlocks(leaf.blocks).text : leaf.text,
+    ),
+  );
+}
 
 const make = Effect.gen(function* () {
   const { database } = yield* GoalDatabase;
@@ -258,9 +270,25 @@ const make = Effect.gen(function* () {
           historicalAttempt === undefined
             ? current
             : yield* readEarlier(taskId, stepId, step.attempt, historicalAttempt);
+        const attemptDetails = yield* Effect.try({
+          try: () => {
+            if (cursor || historicalAttempt === undefined || !saved) return {};
+            const input = store.pinnedPlan(goal)?.steps.find((entry) => entry.id === stepId)?.input;
+            const output = recordedOutput(saved.activity.output);
+            const failureSummary = saved.activity.preProviderFailure?.message;
+            return {
+              attemptDetails: {
+                ...(input !== undefined && { input }),
+                ...(output !== undefined && { output }),
+                ...(failureSummary !== undefined && { failureSummary }),
+              },
+            };
+          },
+          catch: unavailable,
+        });
         if (!saved?.activity.turn?.threadId) {
           if (cursor) return yield* missing();
-          return { messages: [], nextCursor: null };
+          return { messages: [], nextCursor: null, ...attemptDetails };
         }
         if (!goal.executionContext) return yield* unavailable();
         const nativeProjectId = yield* projects
@@ -290,6 +318,7 @@ const make = Effect.gen(function* () {
         const latest = yield* readStep(projectId, taskId, stepId, step.attempt);
         if (latest.binding !== pinnedBinding) return yield* stepChanged();
         return {
+          ...attemptDetails,
           messages: page.messages,
           nextCursor:
             page.nextPosition === null

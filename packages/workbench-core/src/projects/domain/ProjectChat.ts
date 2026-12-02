@@ -68,8 +68,8 @@ export function goalChatMessages(previous: GoalChatState | undefined, current: G
   if (
     previous &&
     current.status !== previous.status &&
-    (current.status === "pending_delivery" ||
-      (current.status === "failed" && !current.steps.some((step) => step.status === "failed")))
+    current.status === "failed" &&
+    !current.steps.some((step) => step.status === "failed")
   ) {
     return [
       ...messages,

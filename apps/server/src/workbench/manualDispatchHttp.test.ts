@@ -29,7 +29,7 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import { createWorkflowService } from "../../../../packages/workbench-core/src/workflow/service.ts";
 import type { WorkflowDraft } from "../../../../packages/workbench-contracts/src/workflow/types.ts";
 import type { NodeAssignee } from "../../../../packages/workbench-core/src/teams/organization/Organization.ts";
-import { createWorkbenchReviewService } from "../../../../packages/workbench-core/src/tasks/workbenchReviewService.ts";
+import { openProjectChatStore } from "../../../../packages/workbench-adapters/src/sqlite/projectChatStore.ts";
 import { createWorkbenchReviewSqliteStore } from "../../../../packages/workbench-adapters/src/sqlite/workbenchReviewSqliteStore.ts";
 import { openSqliteWorkflowStore } from "../../../../packages/workbench-adapters/src/sqlite/workflowStore.ts";
 import * as SqliteProjects from "../../../../packages/workbench-adapters/src/sqlite/SqliteProjects.ts";
@@ -387,8 +387,13 @@ const harness = Effect.fnUntraced(function* (
     );
     const store = Context.get(storeContext, WorkbenchDispatchStore.WorkbenchDispatchStore);
     const storeLayer = Layer.succeedContext(storeContext);
-    const reviews = createWorkbenchReviewService({ store: createWorkbenchReviewSqliteStore(db) });
-    const bridge = WorkbenchRuntimeReviews.make(reviews, store.unsettled);
+    const reviewContext = yield* Layer.build(
+      WorkbenchRuntimeReviews.layer.pipe(
+        Layer.provide(storeLayer),
+        Layer.provide(Layer.succeed(ServerConfig.ServerConfig, { ...config, dbPath: filename })),
+      ),
+    );
+    const bridge = Context.get(reviewContext, WorkbenchRuntimeReviews.WorkbenchRuntimeReviews);
     const filesLayer = WorkbenchFiles.layerAt({ storageRoot: path.join(folder, "files") }).pipe(
       Layer.provide(layerTasks),
       Layer.provide(WorkflowStore.layer.pipe(Layer.provide(persistence))),
@@ -597,11 +602,11 @@ const harness = Effect.fnUntraced(function* (
       started,
       prompts,
       starts,
-      reviews,
       runtimeProjects,
       projectResolutions,
       files: Context.get(context, WorkbenchFiles.WorkbenchFiles),
       dispatch: Context.get(context, WorkbenchDispatch.WorkbenchDispatch),
+      reviews: bridge,
       workflows: Context.get(context, Workflows.Workflows),
       manual: Context.get(context, ManualDispatch.ManualDispatch),
     };
@@ -640,6 +645,18 @@ const harness = Effect.fnUntraced(function* (
       db = new NodeSqlite.DatabaseSync(filename);
       db.exec("PRAGMA foreign_keys=ON");
     },
+    hasReviewNotice: (taskId: string, attempt: number) =>
+      openProjectChatStore(db).has(JSON.stringify([taskId, "review", "review/final", attempt])),
+    removeReviewNotice: (taskId: string, attempt: number) =>
+      db
+        .prepare("DELETE FROM workbench_project_chat_messages WHERE id = ?")
+        .run(JSON.stringify([taskId, "review", "review/final", attempt])),
+    withWriter: <A, E, R>(action: Effect.Effect<A, E, R>) =>
+      Effect.acquireUseRelease(
+        Effect.sync(() => db.exec("BEGIN IMMEDIATE")),
+        () => action,
+        () => Effect.sync(() => db.exec("ROLLBACK")),
+      ),
     readReview: (taskId: string) => {
       const database = new NodeSqlite.DatabaseSync(filename);
       try {
@@ -1285,6 +1302,10 @@ it.live(
             run.detail === firstWait || (run.status !== "running" && run.status !== "waiting"),
         );
         expect(first.status).toBe("waiting");
+        expect(fixture.hasReviewNotice(result.taskId, 1)).toBe(true);
+        fixture.removeReviewNotice(result.taskId, 1);
+        const detail = yield* fixture.withWriter(server.reviews.read(result.taskId));
+        expect(detail?.reviews).toMatchObject([{ attempt: 1, status: "open" }]);
         expect((yield* server.store.get(result.taskId)).snapshot.review).toMatchObject({
           reviewerId: "actual-admin",
           ownerNodeId: "human-reviewer",
@@ -1347,6 +1368,8 @@ it.live(
             run.detail === secondWait || (run.status !== "running" && run.status !== "waiting"),
         );
         expect(second.status).toBe("waiting");
+        expect(fixture.hasReviewNotice(result.taskId, 1)).toBe(false);
+        expect(fixture.hasReviewNotice(result.taskId, 2)).toBe(true);
         const reworked = fixture.readReview(result.taskId);
         expect(reworked).toMatchObject({
           stepRuns: {

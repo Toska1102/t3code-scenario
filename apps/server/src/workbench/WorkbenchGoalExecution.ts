@@ -813,11 +813,19 @@ const make = Effect.gen(function* () {
         }),
       );
     });
-    yield* verifyAndSave.pipe(
+    return yield* verifyAndSave.pipe(
       Effect.catch((error) =>
         change(taskId, (state) => {
           delete state.retryDelivery;
-          if (!state.result) {
+          if (!state.result && state.pendingResult && state.status !== "cancelled") {
+            // Legacy pending deliveries already recorded their Workbench notice.
+            if (state.status !== "pending_delivery") {
+              state.pendingResult.blockerEvent = [
+                state.round,
+                "pending_delivery",
+                state.messages.length,
+              ];
+            }
             state.status = "pending_delivery";
             state.message = error.message;
           }
@@ -872,10 +880,61 @@ const make = Effect.gen(function* () {
       if (result.outcome === "failed") return yield* invalid(result.reason);
       return result.value;
     });
+    const publish = Effect.fnUntraced(function* (
+      task: GoalState,
+      root: OrgNode | undefined,
+      notice: Parameters<typeof store.recordGoalNotice>[1],
+      details?: unknown,
+    ) {
+      if (yield* io(() => store.hasGoalNotice(task, notice))) return;
+      let reply: string | undefined;
+      if (root) {
+        const context = budgetContext(readText, [
+          {
+            source: "instructions",
+            text:
+              notice.kind === "review"
+                ? "Tell the user that this exact output was submitted for formal review. Briefly explain what the review covers. Do not claim approval or delivery."
+                : "eventId" in notice
+                  ? "Tell the user that the formal result could not be saved. Ask them to retry saving the staged result. Do not claim delivery."
+                  : "Tell the user that this exact attempt is blocked and what they can do next. Do not claim success.",
+          },
+          { source: "root_instructions", text: root.prompt },
+          { source: "goal", text: task.goal },
+          { source: "event", text: jsonText({ ...notice, taskId, details }) },
+        ]);
+        const event = "step" in notice ? [notice.step.id, notice.step.attempt] : notice.eventId;
+        reply = yield* call(
+          `proactive/${notice.kind}/${goalKey(event)}`,
+          "proactive",
+          root,
+          context.text,
+          readText,
+          true,
+          [],
+          { context },
+        ).pipe(Effect.catch(() => Effect.undefined));
+      }
+      if ((yield* run.store.run(run.runId))?.status === "cancelled") return;
+      yield* change(taskId, (state) => {
+        store.recordGoalNotice(
+          state,
+          reply === undefined ? notice : { ...notice, text: reply, actor: root },
+        );
+      });
+    });
+    const saveDelivery = Effect.fnUntraced(function* () {
+      const pending = yield* saveResult(taskId);
+      const eventId = pending?.pendingResult?.blockerEvent;
+      if (pending?.status !== "pending_delivery" || !eventId) return;
+      const organization = pending.executionContext?.organization;
+      const root = organization?.nodes.find((node) => node.id === organization.rootNodeId);
+      yield* publish(pending, root, { kind: "blocked", eventId, text: pending.message });
+    });
     let task = yield* io(() => store.get(taskId));
     if (task.status === "completed" && !pendingFollowup(task, key)) return;
     if (task.pendingResult && !task.messages.some((message) => !message.handled)) {
-      yield* saveResult(taskId);
+      yield* saveDelivery();
       return;
     }
     if (
@@ -1027,7 +1086,7 @@ const make = Effect.gen(function* () {
     }
     if (task.result || task.status === "completed") return;
     if (task.pendingResult) {
-      yield* saveResult(taskId);
+      yield* saveDelivery();
       return;
     }
     if (
@@ -1512,65 +1571,36 @@ const make = Effect.gen(function* () {
     const currentSteps = task.steps.filter(
       (item) => reviewed?.stepRuns[item.id]?.attempt === item.attempt,
     );
-    const publish = Effect.fnUntraced(function* (
-      kind: "blocked" | "review",
-      step: { id: string; attempt: number },
-      text: string,
-      details: unknown,
-    ) {
-      const notice = { kind, step, text };
-      if (yield* io(() => store.hasGoalNotice(task, notice))) return;
-      const context = budgetContext(readText, [
-        {
-          source: "instructions",
-          text:
-            kind === "review"
-              ? "Tell the user that this exact output was submitted for formal review. Briefly explain what the review covers. Do not claim approval or delivery."
-              : "Tell the user that this exact attempt is blocked and what they can do next. Do not claim success.",
-        },
-        { source: "root_instructions", text: root.prompt },
-        { source: "goal", text: task.goal },
-        { source: "event", text: jsonText({ ...notice, taskId, details }) },
-      ]);
-      const reply = yield* call(
-        `proactive/${kind}/${goalKey([step.id, step.attempt])}`,
-        "proactive",
-        root,
-        context.text,
-        readText,
-        true,
-        [],
-        { context },
-      ).pipe(Effect.catch(() => Effect.undefined));
-      if ((yield* run.store.run(run.runId))?.status === "cancelled") return;
-      yield* change(taskId, (state) => {
-        store.recordGoalNotice(
-          state,
-          reply === undefined ? notice : { ...notice, text: reply, actor: root },
-        );
-      });
-    });
     for (const item of currentSteps) {
       if (item.status === "failed" && item.message)
         yield* publish(
-          "blocked",
-          { id: item.id, attempt: item.attempt },
-          item.message,
+          task,
+          root,
+          { kind: "blocked", step: { id: item.id, attempt: item.attempt }, text: item.message },
           item.expectedOutput,
         );
     }
     for (const record of reviewed?.reviews ?? []) {
       const gate = reviewed?.task.steps.find((step) => step.stepId === record.stepId);
       if (gate)
-        yield* publish("review", { id: record.stepId, attempt: record.attempt }, gate.executor, {
-          outputs: task.steps
-            .filter((item) => gate.dependsOn.includes(item.id))
-            .map((item) => ({
-              stepId: item.id,
-              attempt: record.outputAttempts?.[item.id],
-              expectedOutput: item.expectedOutput,
-            })),
-        });
+        yield* publish(
+          task,
+          root,
+          {
+            kind: "review",
+            step: { id: record.stepId, attempt: record.attempt },
+            text: gate.executor,
+          },
+          {
+            outputs: task.steps
+              .filter((item) => gate.dependsOn.includes(item.id))
+              .map((item) => ({
+                stepId: item.id,
+                attempt: record.outputAttempts?.[item.id],
+                expectedOutput: item.expectedOutput,
+              })),
+          },
+        );
     }
     const waiting = currentSteps.filter((item) => item.status === "waiting_input");
     if (waiting.length > 0) {
@@ -1747,7 +1777,7 @@ const make = Effect.gen(function* () {
       state.status = "saving";
       state.message = "Saving the formal result.";
     });
-    yield* saveResult(taskId);
+    yield* saveDelivery();
   });
 
   const cancelGoal = Effect.fn("GoalExecution.cancel")(function* (
