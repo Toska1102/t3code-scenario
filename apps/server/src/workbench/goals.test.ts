@@ -3544,7 +3544,7 @@ const batchOutput = (stage: string) =>
     : /^h\d$/.test(stage)
       ? { needsInput: false, text: `Evidence ${stage}` }
       : undefined;
-const batchSteps = (goal: typeof WorkbenchGoalSnapshot.Type) =>
+const batchSteps = (goal: WorkbenchGoalSnapshot) =>
   goal.steps.map(({ id, attempt, status }) => ({ id, attempt, status }));
 type AgentStart = { stage: string; key: string; prompt: string };
 
