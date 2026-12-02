@@ -1319,6 +1319,10 @@ const make = Effect.gen(function* () {
         const step = task.steps.find((item) => item.id === reply.action!.stepId);
         if (!step) {
           adjustmentNote = "\n\n没有找到要重做的步骤，请指明当前计划中的步骤后再试。";
+        } else if (!task.execution?.workflowVersionId) {
+          // The message stage always has a pinned plan; an absent version must not
+          // masquerade as the empty-string anchor.
+          adjustmentNote = "\n\n这个任务还没有可重做的计划版本，请等计划确定后再试。";
         } else {
           const submitted = yield* adjustments
             .submit(
@@ -1330,7 +1334,7 @@ const make = Effect.gen(function* () {
                 stepId: step.id,
                 attempt: step.attempt,
                 nodeId: step.nodeId,
-                planVersionId: task.execution?.workflowVersionId ?? "",
+                planVersionId: task.execution.workflowVersionId,
                 text: reply.action.requirement?.trim() || message.text,
               },
               message.allowMaterials === true,

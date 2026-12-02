@@ -140,22 +140,20 @@ const make = Effect.gen(function* () {
             state._tag === "Some" &&
             state.value.messages.some((message) => !message.handled && message.adjustment);
           if (continues > 0 && !queuedCommand) break;
-          {
-            yield* workflows.answer(
-              runId,
-              question.name,
-              { choice: "continue" },
-              { label: intent.payload.ownerId },
-            );
-            settled = yield* workflows.waitFor(
-              runId,
-              (run) =>
-                (run.status === "waiting" && run.detail !== question.name) ||
-                run.status === "paused" ||
-                run.endedAt !== null,
-            );
-            continues += 1;
-          }
+          yield* workflows.answer(
+            runId,
+            question.name,
+            { choice: "continue" },
+            { label: intent.payload.ownerId },
+          );
+          settled = yield* workflows.waitFor(
+            runId,
+            (run) =>
+              (run.status === "waiting" && run.detail !== question.name) ||
+              run.status === "paused" ||
+              run.endedAt !== null,
+          );
+          continues += 1;
         }
         if (settled.status === "cancelled")
           return yield* execution.cancel(taskId, intent.payload.key, runId);

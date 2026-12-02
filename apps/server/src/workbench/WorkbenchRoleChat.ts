@@ -12,6 +12,7 @@ import * as Stream from "effect/Stream";
 import { openProjectRoleChatStore } from "../../../../packages/workbench-adapters/src/sqlite/projectRoleChatStore.ts";
 import {
   createProjectRoleChat,
+  roleChatReceiptConflicts,
   ProjectRoleChatError,
   RoleChatAnswerFailed,
   RoleChatNotFound,
@@ -497,19 +498,13 @@ const make = Effect.gen(function* () {
     const role = context?.organization.nodes.find(
       (node) => node.id === input.roleId && node.type === "role" && node.assignee?.kind === "agent",
     );
-    // Only the current root role (Router) may confirm a card; other roles stay ask/answer.
-    if (!context || !role || context.organization.rootNodeId !== role.id)
-      return yield* chat.submit(projectId, actorId, input);
+    // Only the current root role (Router) may confirm a card; for anyone else the
+    // caller falls through to the ordinary submit/run path.
+    if (!context || !role || context.organization.rootNodeId !== role.id) return undefined;
     const id = chatMessageId(projectId, input.requestId);
     const previous = yield* chat.receipt(projectId, input.requestId);
     if (previous) {
-      if (
-        previous.actorId !== actorId ||
-        previous.input.kind !== input.kind ||
-        previous.input.roleId !== input.roleId ||
-        previous.input.text !== input.text ||
-        previous.input.replyTo !== input.replyTo
-      )
+      if (roleChatReceiptConflicts(previous, actorId, input))
         return yield* new RoleChatRequestConflict({
           message: "This request ID already belongs to another chat message.",
         });
@@ -584,7 +579,10 @@ const make = Effect.gen(function* () {
       startCommands.has(input.text.trim().toLowerCase())
     ) {
       const card = parsePreviewCard(input.replyTo);
-      if (card) return yield* confirmCardStart(projectId, actorId, input, card);
+      if (card) {
+        const confirmed = yield* confirmCardStart(projectId, actorId, input, card);
+        if (confirmed) return confirmed;
+      }
     }
     const receipt = yield* chat.submit(projectId, actorId, input);
     if (input.kind === "question") yield* run(receipt.messageId);

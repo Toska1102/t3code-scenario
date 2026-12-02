@@ -293,20 +293,32 @@ export function createProjectRoleChat(ports: {
 
 const isAiRole = (role: OrgNode) => role.type === "role" && role.assignee?.kind === "agent";
 
+/**
+ * Whether a stored chat receipt was created by a different request: a retry that
+ * reuses a requestId for another message must fail instead of replaying. One
+ * comparison shared by every submit path so conflict semantics cannot drift.
+ */
+export const roleChatReceiptConflicts = (
+  saved: RoleChatReceipt,
+  actorId: string,
+  input: ProjectRoleChatInput,
+): boolean =>
+  saved.actorId !== actorId ||
+  saved.input.kind !== input.kind ||
+  saved.input.roleId !== input.roleId ||
+  saved.input.text !== input.text ||
+  saved.input.task?.taskId !== input.task?.taskId ||
+  saved.input.task?.taskKind !== input.task?.taskKind ||
+  (saved.input.kind === "question" &&
+    input.kind === "question" &&
+    saved.input.replyTo !== input.replyTo);
+
 const checkReceipt = Effect.fn("ProjectRoleChat.checkReceipt")(function* (
   saved: RoleChatReceipt,
   actorId: string,
   input: ProjectRoleChatInput,
 ) {
-  if (
-    saved.actorId !== actorId ||
-    saved.input.kind !== input.kind ||
-    saved.input.roleId !== input.roleId ||
-    saved.input.text !== input.text ||
-    saved.input.task?.taskId !== input.task?.taskId ||
-    saved.input.task?.taskKind !== input.task?.taskKind ||
-    saved.input.replyTo !== input.replyTo
-  )
+  if (roleChatReceiptConflicts(saved, actorId, input))
     return yield* new RoleChatRequestConflict({
       message: "This request ID already belongs to another chat message.",
     });

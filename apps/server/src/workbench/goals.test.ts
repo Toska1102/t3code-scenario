@@ -4759,6 +4759,37 @@ it.effect(
   },
 );
 
+it.effect("a non-root role replying to a preview card is still answered as ordinary chat", () => {
+  return withServer(
+    (handler, calls, _idle, _store, _before, _token, roleChat) =>
+      Effect.gen(function* () {
+        const admin = yield* Effect.promise(() => signIn(handler));
+        // A card-shaped replyTo plus the exact start command must not strand the
+        // question when the addressee is not the configured root: the message is
+        // accepted and then answered through the ordinary ask/answer path.
+        yield* Effect.promise(() =>
+          send(handler, "POST", chatPath, admin, {
+            kind: "question",
+            requestId: "independent-card",
+            roleId: "independent",
+            replyTo: previewCardId("root-task", "preview-1"),
+            text: "按这一版启动",
+          }),
+        );
+        yield* roleChat().awaitIdle;
+        const messages = yield* Effect.promise(() => readProjectChat(handler, admin));
+        expect(messages.map(({ kind }) => kind)).toEqual(["role_question", "role_reply"]);
+        const reply = messages.at(-1)!;
+        expect("action" in reply && reply.action).toBeFalsy();
+        expect(calls).toEqual(["role-question"]);
+      }),
+    {
+      roleChat: true,
+      roleAnswer: () => ({ answer: "这个版本由 root 负责，请直接回复 root 的预览卡。" }),
+    },
+  );
+});
+
 it.effect(
   "a non-root project role cannot create tasks even when its output proposes an action",
   () => {
