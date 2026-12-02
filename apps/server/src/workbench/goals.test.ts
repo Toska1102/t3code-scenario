@@ -141,11 +141,12 @@ const fixtures = (review: boolean, roleChat: boolean) =>
             },
             {
               ...role("independent", ["root"]),
-              ...(roleChat && {
-                models: ["role-answer-model"],
-                prompt: "Independent role instructions",
-                tools: [],
-              }),
+              ...(roleChat &&
+                !review && {
+                  models: ["role-answer-model"],
+                  prompt: "Independent role instructions",
+                  tools: [],
+                }),
             },
             ...(roleChat
               ? [
