@@ -98,7 +98,7 @@ const make = Effect.gen(function* () {
               yield* sql`SELECT 1 FROM workbench_goals g WHERE g.project_id = ${projectId} ${scope}
           AND NOT EXISTS (SELECT 1 FROM workbench_tombstones d WHERE d.kind = 'goal' AND d.id = g.task_id)
           AND ((COALESCE(json_extract(g.snapshot, '$.status'), '') != 'cancelled' AND (
-            COALESCE(json_extract(g.snapshot, '$.status'), '') NOT IN ('completed', 'failed', 'waiting_input')
+            COALESCE(json_extract(g.snapshot, '$.status'), '') NOT IN ('completed', 'failed', 'waiting_input', 'draft', 'awaiting_start')
             OR json_extract(g.snapshot, '$.retryDelivery') = 1
             OR EXISTS (SELECT 1 FROM json_each(g.snapshot, '$.messages') WHERE COALESCE(json_extract(value, '$.handled'), 0) = 0)
           )) ${runPending}) LIMIT 1`;

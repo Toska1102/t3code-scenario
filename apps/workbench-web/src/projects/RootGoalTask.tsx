@@ -8,6 +8,7 @@ import { ProductModal } from "../product-shell/ProductModal";
 import { createWorkbenchFilesClient } from "../files/filesClient";
 import { productClient, type Project } from "./productClient";
 import { RootGoalComposer } from "./RootGoalComposer";
+import { GoalDraftPanel } from "./GoalDraftPanel";
 import { ProjectChat, useRefreshProjectChat } from "./ProjectChat";
 import { RootGoalAdjustment } from "./RootGoalAdjustment";
 import { RootGoalReview, useTaskReview } from "./RootGoalReview";
@@ -325,6 +326,17 @@ export function RootGoalTask({
         readOnly
         showNavigation={false}
         goalSnapshot={detail}
+        draftSlot={
+          snapshot?.draft &&
+          !snapshot.startConfirmation &&
+          snapshot.status !== "cancelled" && (
+            <GoalDraftPanel
+              projectId={project.id}
+              snapshot={{ ...snapshot, draft: snapshot.draft }}
+              onChanged={refresh}
+            />
+          )
+        }
         taskListNotice={<ResourceMessage resource={activity.resource} retry={activity.retry} />}
         goalHeader={
           <>
@@ -478,7 +490,7 @@ export function RootGoalTask({
                       <RootGoalContent value={snapshot.message} />
                     </div>
                   )}
-                {!error && snapshot.status !== "cancelled" && (
+                {!error && snapshot.status !== "cancelled" && snapshot.status !== "draft" && (
                   <RootGoalComposer
                     project={project}
                     taskId={taskId}

@@ -22,6 +22,9 @@ import {
   GOAL_EXECUTOR_VERSION,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type SubmitWorkbenchGoal,
+  type CreateWorkbenchGoalDraft,
+  type StartWorkbenchGoal,
+  type WorkbenchGoalDraft,
   type SendWorkbenchDirectGoalMessage,
   type WorkbenchPinnedGoalPlan,
 } from "@t3tools/contracts";
@@ -58,6 +61,10 @@ import {
   goalDeliveryIdentity,
 } from "../../../../packages/workbench-core/src/tasks/domain/GoalAdjustment.ts";
 import { layersOf } from "../../../../packages/workbench-core/src/tasks/domain/ExecutionLayers.ts";
+import {
+  goalDraftText,
+  goalStartRefusal,
+} from "../../../../packages/workbench-core/src/tasks/domain/GoalDraft.ts";
 import {
   gateId,
   goalPlanIssue,
@@ -135,6 +142,26 @@ export class GoalExecution extends Context.Service<
       input: typeof SubmitWorkbenchGoal.Type,
       access?: { readonly allowMaterials: boolean },
     ) => Effect.Effect<{ taskId: string }, GoalError>;
+    readonly createDraft: (
+      projectId: string,
+      actor: string,
+      input: typeof CreateWorkbenchGoalDraft.Type,
+    ) => Effect.Effect<{ taskId: string }, GoalError>;
+    readonly updateDraft: (
+      projectId: string,
+      taskId: string,
+      draft: WorkbenchGoalDraft,
+    ) => Effect.Effect<{ taskId: string }, GoalError>;
+    readonly preview: (projectId: string, taskId: string) => Effect.Effect<boolean, GoalError>;
+    readonly start: (
+      projectId: string,
+      taskId: string,
+      actor: string,
+      input: StartWorkbenchGoal,
+    ) => Effect.Effect<
+      { taskId: string } & NonNullable<WorkbenchGoalDetail["startConfirmation"]>,
+      GoalError
+    >;
     readonly get: (
       projectId: string,
       taskId: string,
@@ -384,6 +411,31 @@ const make = Effect.gen(function* () {
         action(state);
       }),
     );
+  const resetPreview = (state: GoalState) => {
+    state.planSaved = false;
+    state.steps = [];
+    delete state.executionContext;
+    if (state.execution) {
+      const { workflowVersionId: _, ...execution } = state.execution;
+      state.execution = execution;
+    }
+  };
+  const draftOf = (state: GoalState) => {
+    if (!state.draft)
+      throw new GoalError({
+        status: 409,
+        code: "not_draft",
+        message: "This task was not created as a draft.",
+      });
+    if (state.startConfirmation)
+      throw new GoalError({
+        status: 409,
+        code: "draft_started",
+        message: "This draft has already started. Use step adjustments to change it.",
+        currentPlanVersionId: state.startConfirmation.planVersionId,
+      });
+    return state.draft;
+  };
   const resetUnregisteredPlan = (state: GoalState) => {
     if (state.status !== "completed" && !state.pendingResult && !review.get(state.taskId)) {
       state.planSaved = false;
@@ -1308,6 +1360,7 @@ const make = Effect.gen(function* () {
           "The organization is invalid. Save a valid organization and reply here to retry.",
         );
       const directAnswer =
+        !task.draft &&
         task.round === 0 &&
         incoming.length === 0 &&
         !task.materialIds?.length &&
@@ -1433,19 +1486,21 @@ const make = Effect.gen(function* () {
           status: "pending",
           attempt: 1,
         }));
-        store.pinPlan(state, context);
+        const versionId = store.pinPlan(state, context);
         state.revision = context.revision;
         state.teamId = context.teamId;
-        const summary = "已固定本次执行计划。运行进度中可查看执行步骤、依赖、预期产出和人工评审。";
+        const summary = state.draft
+          ? "已生成拆分预览。确认启动前不会派发任何岗位。"
+          : "已固定本次执行计划。运行进度中可查看执行步骤、依赖、预期产出和人工评审。";
         state.message = summary;
         recordGoalMessage(state, {
-          id: `plan/${state.round}`,
+          id: state.draft ? `preview/${versionId}` : `plan/${state.round}`,
           role: "assistant",
           text: summary,
           actorId: "workbench",
         });
         state.planSaved = true;
-        state.status = "running";
+        state.status = state.draft ? "awaiting_start" : "running";
         for (const item of state.messages)
           if (incoming.some((entry) => entry.requestId === item.requestId)) {
             item.handled = true;
@@ -1453,6 +1508,7 @@ const make = Effect.gen(function* () {
           }
       });
     }
+    if (task.draft && !task.startConfirmation) return;
     if (task.revision !== context.revision)
       return yield* invalid(
         "The organization changed after planning. Restore the pinned revision or submit a new goal; no stale assignments were dispatched.",
@@ -1981,7 +2037,7 @@ const make = Effect.gen(function* () {
         if (state.status === "cancelled") return;
         if (
           parkedOnly &&
-          (state.status !== "waiting_input" ||
+          (!["waiting_input", "draft", "awaiting_start"].includes(state.status) ||
             state.retryDelivery ||
             state.messages.some((entry) => !entry.handled))
         ) {
@@ -2103,6 +2159,118 @@ const make = Effect.gen(function* () {
       );
       yield* capture(task);
       return { taskId: task.taskId };
+    }),
+    createDraft: Effect.fn("GoalExecution.createDraft")(function* (projectId, actor, input) {
+      if (!input.requestId.trim()) return yield* invalid("A nonblank requestId is required.");
+      const { requestId, ...draft } = input;
+      const task = yield* io(() =>
+        store.create(projectId, actor, { requestId, goal: goalDraftText(draft) }, () => {}, draft),
+      );
+      return { taskId: task.taskId };
+    }),
+    updateDraft: Effect.fn("GoalExecution.updateDraft")(function* (projectId, taskId, draft) {
+      yield* scopedTask(projectId, taskId);
+      yield* change(taskId, (state) => {
+        const current = draftOf(state);
+        if (goalDraftText(current) === goalDraftText(draft)) return;
+        if (state.status === "queued" || state.status === "planning")
+          throw new GoalError({
+            status: 409,
+            code: "draft_planning",
+            message: "The preview is being planned. Edit the draft after planning finishes.",
+          });
+        state.draft = draft;
+        state.goal = goalDraftText(draft);
+        resetPreview(state);
+        state.status = "draft";
+        state.message = "草稿已更新。请重新生成拆分预览。";
+      });
+      return { taskId };
+    }),
+    preview: Effect.fn("GoalExecution.preview")(function* (projectId, taskId) {
+      yield* scopedTask(projectId, taskId);
+      const saved = yield* change(taskId, (state) => {
+        const draft = draftOf(state);
+        if (state.status === "queued" || state.status === "planning") return;
+        if (state.status === "awaiting_start") {
+          const live = store.context(state.projectId);
+          const pinned = state.executionContext;
+          if (
+            pinned?.teamId === live.teamId &&
+            pinned.revision === live.revision &&
+            pinned.project === live.project
+          )
+            return;
+        }
+        if (!draft.goal.trim()) throw invalid("Describe the goal before generating a preview.");
+        resetPreview(state);
+        const key = `workbench-goal/${taskId}`;
+        (state.runIntents ??= {})[key] ??= {
+          key,
+          taskId,
+          projectId: state.projectId,
+          ownerId: state.actor,
+        };
+        state.status = "queued";
+        state.message = "正在生成拆分预览。";
+      });
+      return saved.status === "queued";
+    }),
+    start: Effect.fn("GoalExecution.start")(function* (projectId, taskId, actor, input) {
+      const confirmed = (state: GoalState) => {
+        const existing = state.startConfirmation;
+        if (!existing) return undefined;
+        if (existing.planVersionId !== input.planVersionId)
+          throw new GoalError({
+            status: 409,
+            code: "draft_started",
+            message: "This draft already started from another preview version.",
+            currentPlanVersionId: existing.planVersionId,
+          });
+        return existing;
+      };
+      const refuse = (state: GoalState) => {
+        if (!state.draft)
+          throw new GoalError({
+            status: 409,
+            code: "not_draft",
+            message: "This task was not created as a draft.",
+          });
+        const refusal = goalStartRefusal(
+          {
+            status: state.status,
+            planVersionId: state.execution?.workflowVersionId,
+            organization: state.executionContext,
+          },
+          input.planVersionId,
+          store.context(state.projectId),
+        );
+        if (refusal) throw new GoalError({ status: 409, ...refusal });
+      };
+      const task = yield* scopedTask(projectId, taskId);
+      const early = yield* io(() => confirmed(task));
+      if (early) return { taskId, ...early };
+      yield* io(() => refuse(task));
+      const nodes = task.executionContext!.organization.nodes;
+      yield* Effect.forEach(
+        task.steps,
+        (step) => binding(nodes.find((node) => node.id === step.nodeId)),
+        { discard: true },
+      );
+      const saved = yield* change(taskId, (state) => {
+        if (confirmed(state)) return;
+        refuse(state);
+        state.startConfirmation = { ...input, actorId: actor };
+        state.status = "queued";
+        state.message = "已确认启动，等待调度。";
+        recordGoalMessage(state, {
+          id: `start/${input.requestId}`,
+          role: "user",
+          text: "按拆分预览确认启动。",
+          actorId: actor,
+        });
+      });
+      return { taskId, ...saved.startConfirmation! };
     }),
     get: Effect.fn("WorkbenchGoals.get")(function* (projectId, taskId) {
       const task = yield* scopedTask(projectId, taskId);
@@ -2235,6 +2403,8 @@ const make = Effect.gen(function* () {
         ];
       });
       const detailStatuses = {
+        draft: "draft",
+        awaiting_start: "awaiting-start",
         queued: "planning",
         planning: "planning",
         waiting_input: "awaiting-input",
@@ -2249,10 +2419,12 @@ const make = Effect.gen(function* () {
       const summaryStatus =
         status !== "cancelled" && currentSteps.some((step) => step.status === "failed")
           ? "failed"
-          : detailStatuses[status];
+          : status === "queued" && task.startConfirmation
+            ? "scheduled"
+            : detailStatuses[status];
       const detail: TaskDetailSnapshot = {
         taskId,
-        title: goal,
+        title: task.draft?.goal ?? goal,
         status: summaryStatus,
         workflowVersion: execution?.workflowVersionId ?? "",
         planOrigin: "goal",
@@ -2295,6 +2467,8 @@ const make = Effect.gen(function* () {
             }),
         })),
         ...(materialIds && { materialIds }),
+        ...(task.draft && { draft: task.draft }),
+        ...(task.startConfirmation && { startConfirmation: task.startConfirmation }),
         ...(reviewRequirements?.rules.length ? { reviewRequirements } : {}),
         ...(canEditReviewRequirements(task) && { canEditReviewRequirements: true }),
         ...(conversation && { conversation }),
@@ -2321,6 +2495,12 @@ const make = Effect.gen(function* () {
       function* (projectId, taskId, actor, input, access) {
         const task = yield* scopedTask(projectId, taskId);
         if (task.status === "cancelled") return yield* cancelled();
+        if (task.status === "draft")
+          return yield* new GoalError({
+            status: 409,
+            code: "draft_unplanned",
+            message: "Edit the draft or generate a preview before messaging the root role.",
+          });
         if (!input.text.trim() || !input.requestId.trim())
           return yield* invalid("A nonblank message and requestId are required.");
         yield* io(() =>
@@ -2426,6 +2606,7 @@ const make = Effect.gen(function* () {
       io(() => {
         const task = store.get(taskId);
         return (
+          task.status === "queued" ||
           Boolean(task.retryDelivery) ||
           task.messages.some((message) => !message.handled) ||
           (review.get(taskId)?.version ?? 0) !== version

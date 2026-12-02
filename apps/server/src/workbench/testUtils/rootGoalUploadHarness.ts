@@ -376,7 +376,7 @@ export async function createRootGoalUploadHarness(reviewMeter = false) {
     if (
       request.method === "POST" &&
       response.ok &&
-      /\/goals(?:\/[^/]+\/messages)?$/.test(new URL(request.url).pathname)
+      /\/goals(?:\/[^/]+\/(?:messages|preview|start))?$/.test(new URL(request.url).pathname)
     ) {
       const { taskId } = (await response.clone().json()) as { taskId: string };
       taskIds.add(taskId);

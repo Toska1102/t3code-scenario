@@ -8,6 +8,8 @@ import {
   type RequestWorkbenchGoalAdjustment,
   type SendWorkbenchDirectGoalMessage,
   type SubmitWorkbenchGoal,
+  type StartWorkbenchGoal,
+  WorkbenchGoalDraft,
   type WorkbenchGoalEvidenceRead,
   type WorkbenchGoalEvidenceReference,
   type ReadWorkbenchGoalEvidence,
@@ -23,6 +25,8 @@ import type { ChatMessage } from "../workbench/task-detail/conversations";
 const isExecution = Schema.is(WorkbenchGoalExecution);
 const isReviewRequirements = Schema.is(WorkbenchGoalReviewRequirements);
 const isAdjustmentQuestion = Schema.is(WorkbenchGoalSnapshot.fields.adjustmentQuestion);
+const isDraft = Schema.is(WorkbenchGoalDraft);
+const isStartConfirmation = Schema.is(WorkbenchGoalSnapshot.fields.startConfirmation);
 
 const decodePlan = Schema.decodeUnknownSync(WorkbenchPinnedGoalPlan);
 
@@ -46,6 +50,8 @@ export interface RootGoalSnapshot {
   adjustmentQuestion?: typeof WorkbenchGoalSnapshot.Type.adjustmentQuestion;
   directAnswer?: true;
   conversation?: readonly WorkbenchGoalMessage[];
+  draft?: WorkbenchGoalDraft;
+  startConfirmation?: typeof WorkbenchGoalSnapshot.Type.startConfirmation;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -145,6 +151,23 @@ export const rootGoalClient = {
       throw new Error("步骤活动已变化或数据不完整，请刷新任务。");
     return value;
   },
+  async createDraft(projectId: string, requestId: string) {
+    const result = await readResponse<{ taskId?: unknown }>(
+      await post(`${projectPath(projectId)}/drafts`, { requestId, goal: "" }),
+    );
+    if (typeof result.taskId !== "string" || !result.taskId)
+      throw new Error("草稿回执缺少任务编号。请重试以找回同一草稿。");
+    return result.taskId;
+  },
+  async updateDraft(projectId: string, taskId: string, draft: WorkbenchGoalDraft) {
+    await readResponse(await post(`${taskPath(projectId, taskId)}/draft`, draft));
+  },
+  async preview(projectId: string, taskId: string) {
+    await readResponse(await post(`${taskPath(projectId, taskId)}/preview`, {}));
+  },
+  async start(projectId: string, taskId: string, input: StartWorkbenchGoal) {
+    await readResponse(await post(`${taskPath(projectId, taskId)}/start`, input));
+  },
   async create(projectId: string, input: typeof SubmitWorkbenchGoal.Type, signal: AbortSignal) {
     const result = await readResponse<unknown>(await post(projectPath(projectId), input, signal));
     if (!isRecord(result) || typeof result.taskId !== "string" || !result.taskId.trim())
@@ -198,6 +221,10 @@ export const rootGoalClient = {
         adjustmentQuestion: result.adjustmentQuestion,
       }),
       ...(result.directAnswer === true && { directAnswer: true }),
+      ...(isDraft(result.draft) && { draft: result.draft }),
+      ...(isStartConfirmation(result.startConfirmation) && {
+        startConfirmation: result.startConfirmation,
+      }),
       ...(Array.isArray(result.conversation) &&
       result.conversation.every(
         (entry: unknown) =>

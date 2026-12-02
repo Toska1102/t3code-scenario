@@ -31,6 +31,8 @@ export interface ActivitySources {
 }
 
 const statusLabels: Readonly<Record<string, string>> = {
+  draft: "草稿",
+  awaiting_start: "待启动",
   queued: "待规划",
   planning: "规划中",
   running: "执行中",

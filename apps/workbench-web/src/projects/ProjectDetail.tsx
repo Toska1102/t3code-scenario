@@ -1,5 +1,6 @@
 import { taskDisplayTitle, taskHint } from "../tasks/taskIdentity";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import { ProjectBreadcrumb, ResourceMessage } from "../product-shell/ProductShell";
 import { useCopy } from "../i18n/LanguageProvider";
@@ -12,6 +13,7 @@ import { RootGoalComposer } from "./RootGoalComposer";
 import { ProjectChat } from "./ProjectChat";
 import { TaskDestinationSection } from "./TaskDestinationSection";
 import { rootStatus } from "./RootGoalContent";
+import { rootGoalClient } from "./rootGoalClient";
 import { projectTaskRoute, useProjectTasks } from "./useProjectTasks";
 
 import { TaskExecutionSetup } from "./TaskExecutionSetup";
@@ -76,6 +78,24 @@ export function ProjectDetail({
   const { resource, retry } = useResource(load, refresh);
   const activity = useProjectTasks(projectId, mounts.loadProjectActivity);
   const [reviewsOnly, setReviewsOnly] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState("");
+  async function createDraft() {
+    setCreating(true);
+    setCreateError("");
+    try {
+      const taskId = await rootGoalClient.createDraft(projectId, SecureRandom.uuidV4Unsafe());
+      window.location.hash = routeHref({ page: "goal-task", projectId, taskId });
+    } catch (cause) {
+      setCreateError(
+        cause instanceof Error
+          ? cause.message
+          : t("无法创建任务草稿，请重试。", "Could not create the task draft. Try again."),
+      );
+    } finally {
+      setCreating(false);
+    }
+  }
   const taskSection = useRef<HTMLElement>(null);
   const taskToFocus = useRef<HTMLAnchorElement>(null);
   const pendingList = useRef<HTMLUListElement>(null);
@@ -165,6 +185,14 @@ export function ProjectDetail({
             >
               <div className="product-title-row">
                 <h2>{t("项目任务", "Project tasks")}</h2>
+                <button
+                  type="button"
+                  className="product-button"
+                  disabled={creating || !resource.value.project.teamId}
+                  onClick={() => void createDraft()}
+                >
+                  {t("新建任务", "New task")}
+                </button>
                 {activity.resource.status === "ready" &&
                   (pending.length === 1 ? (
                     <a
@@ -193,6 +221,7 @@ export function ProjectDetail({
                     </button>
                   ))}
               </div>
+              {createError && <p role="alert">{createError}</p>}
               <ResourceMessage resource={activity.resource} retry={activity.retry} />
               {activity.resource.status === "ready" && reviewsOnly && (
                 <ul
@@ -254,13 +283,23 @@ export function ProjectDetail({
                               ? t("项目目标", "Project goal")
                               : t("手动派发", "Manual dispatch")}
                             {" · "}
-                            {task.plan
-                              ? t(
-                                  "已锁定执行计划 · {count} 步",
-                                  "Execution plan locked · {count} steps",
-                                  { count: task.plan.stepCount },
-                                )
-                              : t("待规划", "Waiting for planning")}
+                            {task.status === "draft" || task.status === "awaiting_start"
+                              ? task.plan
+                                ? t(
+                                    "拆分预览待确认 · {count} 步",
+                                    "Split preview awaiting confirmation · {count} steps",
+                                    {
+                                      count: task.plan.stepCount,
+                                    },
+                                  )
+                                : t("草稿", "Draft")
+                              : task.plan
+                                ? t(
+                                    "已锁定执行计划 · {count} 步",
+                                    "Execution plan locked · {count} steps",
+                                    { count: task.plan.stepCount },
+                                  )
+                                : t("待规划", "Waiting for planning")}
                           </span>
                           <DeleteButton
                             kind="task"

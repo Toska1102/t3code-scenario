@@ -126,6 +126,9 @@ export type TaskDetailStepStatus =
   | "waiting-review"
   | "cancelled";
 export const TaskDetailStatus = Schema.Literals([
+  "draft",
+  "awaiting-start",
+  "scheduled",
   "planning",
   "awaiting-input",
   "cancelled",

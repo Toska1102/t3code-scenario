@@ -58,6 +58,19 @@ export const SubmitWorkbenchGoal = Schema.Struct({
   materialIds,
   reviewRequirements,
 });
+const draftText = Schema.String.check(Schema.isMaxLength(20_000));
+export const WorkbenchGoalDraft = Schema.Struct({
+  goal: draftText,
+  audience: Schema.optional(draftText),
+  materialScope: Schema.optional(draftText),
+  deliverable: Schema.optional(draftText),
+  acceptance: Schema.optional(draftText),
+});
+export type WorkbenchGoalDraft = typeof WorkbenchGoalDraft.Type;
+export const CreateWorkbenchGoalDraft = Schema.Struct({ ...WorkbenchGoalDraft.fields, requestId });
+export const StartWorkbenchGoal = Schema.Struct({ requestId, planVersionId: Schema.String });
+export type StartWorkbenchGoal = typeof StartWorkbenchGoal.Type;
+const startConfirmation = Schema.Struct({ ...StartWorkbenchGoal.fields, actorId: Schema.String });
 export const SendWorkbenchGoalMessage = Schema.Struct({ text, requestId, materialIds });
 export const SendWorkbenchDirectGoalMessage = Schema.Struct({
   ...SendWorkbenchGoalMessage.fields,
@@ -287,7 +300,11 @@ export const WorkbenchGoalSnapshot = Schema.Struct({
   materialIds,
   reviewRequirements,
   canEditReviewRequirements: Schema.optional(Schema.Boolean),
+  draft: Schema.optional(WorkbenchGoalDraft),
+  startConfirmation: Schema.optional(startConfirmation),
   status: Schema.Literals([
+    "draft",
+    "awaiting_start",
     "queued",
     "planning",
     "running",

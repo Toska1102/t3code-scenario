@@ -30,6 +30,8 @@ const labels: ReadonlyMap<string, readonly [string, string]> = new Map([
 
 const statuses: ReadonlyMap<string, readonly [string, string]> = new Map([
   ["pending", ["等待派发", "Waiting for dispatch"]],
+  ["draft", ["草稿", "Draft"]],
+  ["awaiting_start", ["待确认启动", "Awaiting start confirmation"]],
   ["queued", ["排队中", "Queued"]],
   ["planning", ["根节点规划中", "Root agent is planning"]],
   ["dispatching", ["派发中", "Dispatching…"]],
