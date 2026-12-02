@@ -3,6 +3,9 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
   ProjectRoleChatError,
+  RoleChatNotFound,
+  RoleChatOrganizationChanged,
+  RoleChatStorageFailed,
   type RoleChatReceipt,
   type RoleChatStore,
   type RoleQuestion,
@@ -39,6 +42,10 @@ export function openProjectRoleChatStore(
   const readQuestion = database.prepare(
     "SELECT question FROM workbench_project_role_chat WHERE message_id = ?",
   );
+  // Headless requests cannot resume, so persist the claim before invoking the provider.
+  const markStarted = database.prepare(
+    "UPDATE workbench_project_role_chat SET question = json_set(question, '$.started', 1) WHERE message_id = ?",
+  );
   const history = database.prepare(`
     WITH recent AS (
       SELECT rowid, snapshot FROM workbench_project_chat_messages
@@ -69,8 +76,7 @@ export function openProjectRoleChatStore(
       catch: (cause) =>
         isRoleChatError(cause)
           ? cause
-          : new ProjectRoleChatError({
-              code: "storage_failed",
+          : new RoleChatStorageFailed({
               message: "Could not save or read project chat.",
               cause,
             }),
@@ -97,8 +103,7 @@ export function openProjectRoleChatStore(
         if (previous) return previous;
         const context = currentContext(projectId);
         if (context?.teamId !== entry.teamId || context.revision !== entry.revision) {
-          throw new ProjectRoleChatError({
-            code: "organization_changed",
+          throw new RoleChatOrganizationChanged({
             message: "The project organization changed. Select the role again.",
           });
         }
@@ -107,8 +112,7 @@ export function openProjectRoleChatStore(
           task &&
           isWorkbenchHidden(database, task.taskKind === "manual" ? "manual" : "goal", task.taskId)
         ) {
-          throw new ProjectRoleChatError({
-            code: "not_found",
+          throw new RoleChatNotFound({
             message: "The task was not found in this project.",
           });
         }
@@ -124,11 +128,13 @@ export function openProjectRoleChatStore(
         return saved;
       }),
     pending: io(() => (pending.all() as { message_id: string }[]).map((row) => row.message_id)),
-    question: (id) =>
-      io(() => {
+    claimQuestion: (id) =>
+      transaction(() => {
         const row = readQuestion.get(id) as { question: string | null } | undefined;
         if (!row?.question) return undefined;
-        const question = JSON.parse(row.question) as RoleQuestion;
+        const { started, ...question } = JSON.parse(row.question) as RoleQuestion & { started?: 1 };
+        if (started) return { question, interrupted: true };
+        markStarted.run(id);
         const { projectId, taskId, taskKind, roleId } = question.message;
         const preceding = history.all(
           projectId,
@@ -137,7 +143,7 @@ export function openProjectRoleChatStore(
           taskKind ?? null,
           roleId,
         ) as unknown as NonNullable<RoleQuestion["history"]>;
-        return { ...question, history: preceding };
+        return { question: { ...question, history: preceding }, interrupted: false };
       }),
     finish: (id, message) =>
       transaction(() => {

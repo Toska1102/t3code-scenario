@@ -9,21 +9,42 @@ import type {
   RoleChatMessage,
 } from "../domain/ProjectRoleChat.ts";
 
-export class ProjectRoleChatError extends Schema.TaggedError<ProjectRoleChatError>()(
-  "ProjectRoleChatError",
-  {
-    code: Schema.Literals([
-      "not_found",
-      "not_executable",
-      "request_conflict",
-      "organization_changed",
-      "answer_failed",
-      "storage_failed",
-    ]),
-    message: Schema.String,
-    cause: Schema.optional(Schema.Unknown),
-  },
+const errorFields = { message: Schema.String, cause: Schema.optional(Schema.Unknown) };
+
+export class RoleChatNotFound extends Schema.TaggedError<RoleChatNotFound>()(
+  "RoleChatNotFound",
+  errorFields,
 ) {}
+export class RoleChatUnavailable extends Schema.TaggedError<RoleChatUnavailable>()(
+  "RoleChatUnavailable",
+  errorFields,
+) {}
+export class RoleChatRequestConflict extends Schema.TaggedError<RoleChatRequestConflict>()(
+  "RoleChatRequestConflict",
+  errorFields,
+) {}
+export class RoleChatOrganizationChanged extends Schema.TaggedError<RoleChatOrganizationChanged>()(
+  "RoleChatOrganizationChanged",
+  errorFields,
+) {}
+export class RoleChatAnswerFailed extends Schema.TaggedError<RoleChatAnswerFailed>()(
+  "RoleChatAnswerFailed",
+  errorFields,
+) {}
+export class RoleChatStorageFailed extends Schema.TaggedError<RoleChatStorageFailed>()(
+  "RoleChatStorageFailed",
+  errorFields,
+) {}
+
+export const ProjectRoleChatError = Schema.Union([
+  RoleChatNotFound,
+  RoleChatUnavailable,
+  RoleChatRequestConflict,
+  RoleChatOrganizationChanged,
+  RoleChatAnswerFailed,
+  RoleChatStorageFailed,
+]);
+export type ProjectRoleChatError = typeof ProjectRoleChatError.Type;
 
 type Result<A> = Effect.Effect<A, ProjectRoleChatError>;
 
@@ -55,7 +76,13 @@ export interface RoleChatStore {
     feedback?: ProjectRoleFeedback;
   }) => Result<RoleChatReceipt>;
   readonly pending: Result<readonly string[]>;
-  readonly question: (messageId: string) => Result<RoleQuestion | undefined>;
+  readonly claimQuestion: (messageId: string) => Result<
+    | {
+        question: RoleQuestion;
+        interrupted: boolean;
+      }
+    | undefined
+  >;
   readonly finish: (messageId: string, message: RoleChatMessage) => Result<void>;
   readonly feedback: (projectId: string) => Result<readonly ProjectRoleFeedback[]>;
 }
@@ -91,13 +118,12 @@ export function createProjectRoleChat(ports: {
     return yield* Effect.forEach(
       candidates,
       (role) =>
-        ports.bind(role).pipe(
-          Effect.as([{ id: role.id, name: role.name }]),
-          Effect.catchIf(
-            (error) => error.code === "not_executable",
-            () => Effect.succeed([]),
+        ports
+          .bind(role)
+          .pipe(
+            Effect.as([{ id: role.id, name: role.name }]),
+            Effect.catchTags({ RoleChatUnavailable: () => Effect.succeed([]) }),
           ),
-        ),
       { concurrency: 4 },
     ).pipe(Effect.map((groups) => groups.flat()));
   });
@@ -115,8 +141,7 @@ export function createProjectRoleChat(ports: {
       (node) => node.id === input.roleId && isAiRole(node),
     );
     if (!context || !role)
-      return yield* new ProjectRoleChatError({
-        code: "not_executable",
+      return yield* new RoleChatUnavailable({
         message:
           input.kind === "feedback"
             ? "Select an AI role in this project."
@@ -167,9 +192,18 @@ export function createProjectRoleChat(ports: {
   });
 
   const answer = Effect.fn("ProjectRoleChat.answer")(function* (id: string) {
-    const question = yield* store.question(id);
-    if (!question) return;
-    const result = yield* Effect.result(ports.reply(question));
+    const claimed = yield* store.claimQuestion(id);
+    if (!claimed) return;
+    const { question, interrupted } = claimed;
+    const result = yield* Effect.result(
+      interrupted
+        ? Effect.fail(
+            new RoleChatAnswerFailed({
+              message: "The answer was interrupted. Send the question again to retry.",
+            }),
+          )
+        : ports.reply(question),
+    );
     yield* store.finish(id, {
       ...question.message,
       id: `${id}/answer`,
@@ -198,8 +232,7 @@ const checkReceipt = Effect.fn("ProjectRoleChat.checkReceipt")(function* (
     saved.input.task?.taskId !== input.task?.taskId ||
     saved.input.task?.taskKind !== input.task?.taskKind
   )
-    return yield* new ProjectRoleChatError({
-      code: "request_conflict",
+    return yield* new RoleChatRequestConflict({
       message: "This request ID already belongs to another chat message.",
     });
   return { messageId: saved.messageId };

@@ -20,6 +20,9 @@ import * as TextGenerationOperations from "@t3tools/provider-core/server/textGen
 import { isPiThinkingLevel } from "./modelCapabilities.ts";
 import { runPiVersionCommand } from "./status.ts";
 
+type ProjectAnswerRunner =
+  TextGenerationOperations.Runner<TextGenerationOperations.ProjectAnswerOperation>;
+
 const PI_TIMEOUT_MS = 180_000;
 
 const isTextGenerationError = Schema.is(TextGenerationError);
@@ -40,7 +43,7 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
 
-  const runPiJson: TextGenerationOperations.Runner = Effect.fn("PiTextGeneration.runPiJson")(
+  const runPiJson: ProjectAnswerRunner = Effect.fn("PiTextGeneration.runPiJson")(
     function* (request) {
       const { operation, cwd, prompt, modelSelection } = request;
       const thinking = getModelSelectionStringOptionValue(modelSelection, "thinking");
@@ -191,8 +194,11 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
     },
   );
 
-  return TextGenerationOperations.fromRunner(
-    "PiTextGeneration",
-    TextGenerationOperations.withoutInvestigation("Pi", runPiJson),
-  );
+  return {
+    ...TextGenerationOperations.fromRunner(
+      "PiTextGeneration",
+      TextGenerationOperations.withoutInvestigation("Pi", runPiJson),
+    ),
+    answerProjectQuestion: TextGenerationOperations.projectAnswerFromRunner(runPiJson),
+  };
 });

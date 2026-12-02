@@ -80,6 +80,40 @@ const makeFakePi = (
     return { spawner, received };
   });
 
+it.effect("answers a project question with no tools or interactive extensions", () =>
+  Effect.gen(function* () {
+    const pi = yield* makeFakePi(JSON.stringify({ answer: "The source was verified." }));
+    const launches: Array<ReadonlyArray<string>> = [];
+    const spawner = ChildProcessSpawner.make((command) => {
+      if (ChildProcess.isStandardCommand(command)) launches.push(command.args.map(String));
+      return pi.spawner.spawn(command);
+    });
+    const provider = yield* makePiTextGeneration(
+      { enabled: true, binaryPath: "pi", launchArgs: "", homePath: "", customModels: [] },
+      {},
+    ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+    const answer = yield* provider.answerProjectQuestion({
+      cwd: process.cwd(),
+      prompt: "What did you find?",
+      modelSelection: createModelSelection(ProviderInstanceId.make("pi"), "demo/demo-model"),
+    });
+    assert.equal(answer, "The source was verified.");
+    assert.deepEqual(
+      launches.map((args) =>
+        args.filter((arg) => ["--no-tools", "--no-extensions", "--no-session"].includes(arg)),
+      ),
+      [["--no-session", "--no-extensions", "--no-tools"]],
+    );
+    assert.deepInclude(
+      pi.received.find((request) => request["type"] === "set_model"),
+      {
+        provider: "demo",
+        modelId: "demo-model",
+      },
+    );
+  }),
+);
+
 it.effect("runs Pi offline, since the process is stopped as soon as it answers", () =>
   Effect.gen(function* () {
     const pi = yield* makeFakePi(JSON.stringify({ subject: "Update README", body: "" }));

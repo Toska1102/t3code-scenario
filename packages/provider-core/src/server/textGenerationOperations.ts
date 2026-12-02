@@ -21,10 +21,13 @@ import {
 
 export const TranscriptionPostProcessingOutput = Schema.Struct({ transcription: Schema.String });
 
-export type Operation = keyof ProviderTextGeneration | "generateWorkflowDraft";
+export type Operation =
+  | Exclude<keyof ProviderTextGeneration, "answerProjectQuestion">
+  | "generateWorkflowDraft";
+export type ProjectAnswerOperation = Operation | "answerProjectQuestion";
 
-export interface Request<S extends Schema.Top> {
-  readonly operation: Operation;
+export interface Request<S extends Schema.Top, O extends string = Operation> {
+  readonly operation: O;
   readonly cwd: string;
   readonly prompt: string;
   readonly outputSchema: S;
@@ -48,9 +51,20 @@ export const investigationUnsupported = (operation: Operation, provider: string)
     detail: `${provider} cannot investigate a checkout read-only. Choose another review guide model, or source control writer model when none is set.`,
   });
 
-export type Runner = <S extends Schema.Top>(
-  request: Request<S>,
+export type Runner<O extends string = Operation> = <S extends Schema.Top>(
+  request: Request<S, O>,
 ) => Effect.Effect<S["Type"], TextGenerationError, S["DecodingServices"]>;
+
+const projectAnswer = Schema.Struct({ answer: Schema.Trim.check(Schema.isNonEmpty()) });
+
+export const projectAnswerFromRunner = (
+  run: Runner<ProjectAnswerOperation>,
+): NonNullable<ProviderTextGeneration["answerProjectQuestion"]> =>
+  Effect.fn("ProviderTextGeneration.answerProjectQuestion")((input) =>
+    run({ ...input, operation: "answerProjectQuestion", outputSchema: projectAnswer }).pipe(
+      Effect.map(({ answer }) => answer),
+    ),
+  );
 
 export const withoutInvestigation =
   (provider: string, run: Runner): Runner =>
@@ -60,7 +74,7 @@ export const withoutInvestigation =
       : run(request);
 
 export const decodeJsonReply = <S extends Schema.Top>(
-  request: Pick<Request<S>, "operation" | "outputSchema">,
+  request: Pick<Request<S, string>, "operation" | "outputSchema">,
   provider: string,
   text: string,
 ) => {
