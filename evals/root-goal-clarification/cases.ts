@@ -25,6 +25,7 @@ const leaf = (input: string) =>
     planningReplies: [],
     clarifications: [],
     materialIds: [],
+    retryReplies: [],
     upstream: [],
   })
     .map(({ text }) => text)
