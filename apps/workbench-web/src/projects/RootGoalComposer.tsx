@@ -23,6 +23,7 @@ import {
 } from "../files/materialsDraftController";
 import { productClient, type Project } from "./productClient";
 import { routeHref } from "./productRoutes";
+import { ForeignDraftPrompt } from "./ProjectChat";
 import { rootGoalClient } from "./rootGoalClient";
 import { manualRootClient } from "./manualRootClient";
 import { useResource } from "./useResource";
@@ -718,6 +719,11 @@ function ScopedRootComposer({
             "Choose a team in Project settings before submitting a goal.",
           )}
         </p>
+      )}
+      {!manual && (
+        <ForeignDraftPrompt
+          onMove={(text) => update({ ...currentDraft.current, text })}
+        />
       )}
       <label className="product-composer-label">
         <span>{taskId ? messageLabel : t("目标", "Goal")}</span>

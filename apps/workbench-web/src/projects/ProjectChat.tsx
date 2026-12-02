@@ -147,6 +147,70 @@ export function usePinStepScope() {
   return useContext(ProjectRouterContext)?.pinStep;
 }
 
+/**
+ * Finds an unsent draft stored under a different scope (spec §102): the draft
+ * keeps its original scope, and the composer offers to move it to this page.
+ */
+export function findForeignDraft(ownKey: string): string | null {
+  for (let index = 0; index < sessionStorage.length; index++) {
+    const key = sessionStorage.key(index);
+    if (!key || key === ownKey) continue;
+    if (!(key.startsWith("workbench:root-draft:") || key.startsWith("workbench:router-draft:")))
+      continue;
+    try {
+      const value: unknown = JSON.parse(sessionStorage.getItem(key) ?? "null");
+      const text =
+        typeof value === "string"
+          ? value
+          : value && typeof value === "object" && "text" in value && typeof value.text === "string"
+            ? value.text
+            : "";
+      if (text.trim()) return text;
+    } catch {}
+  }
+  return null;
+}
+
+function clearForeignDraft(text: string) {
+  try {
+    for (let index = sessionStorage.length - 1; index >= 0; index--) {
+      const key = sessionStorage.key(index);
+      if (!key || !(key.startsWith("workbench:root-draft:") || key.startsWith("workbench:router-draft:")))
+        continue;
+      const value: unknown = JSON.parse(sessionStorage.getItem(key) ?? "null");
+      const stored =
+        typeof value === "string"
+          ? value
+          : value && typeof value === "object" && "text" in value && typeof value.text === "string"
+            ? value.text
+            : "";
+      if (stored === text) sessionStorage.removeItem(key);
+    }
+  } catch {}
+}
+
+export function ForeignDraftPrompt({ onMove }: { onMove: (text: string) => void }) {
+  const t = useCopy();
+  const [foreign, setForeign] = useState<string | null>(() => findForeignDraft(""));
+  if (foreign === null) return null;
+  return (
+    <p className="product-muted">
+      {t("有一条来自其他范围的未发送草稿。", "An unsent draft from another scope is waiting.")}{" "}
+      <button
+        type="button"
+        className="product-button"
+        onClick={() => {
+          onMove(foreign);
+          clearForeignDraft(foreign);
+          setForeign(null);
+        }}
+      >
+        {t("移到当前页面", "Move to this page")}
+      </button>
+    </p>
+  );
+}
+
 function readStoredDraft(key: string): string {
   try {
     const value: unknown = JSON.parse(sessionStorage.getItem(key) ?? "null");
@@ -230,6 +294,7 @@ function RouterOrdinaryComposer({
       aria-label={label}
       onSubmit={submit}
     >
+      <ForeignDraftPrompt onMove={(text) => setText(text)} />
       {resource.status === "failed" && <ResourceMessage resource={resource} retry={retry} />}
       {root && (
         <p className="product-muted">
