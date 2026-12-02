@@ -126,7 +126,7 @@ export const makeRoleMemoryWorker = Effect.fn("WorkbenchRoleMemory.make")(functi
       const instance = yield* providers.getInstance(instanceId);
       const generate = instance?.textGeneration.generateRoleMemory;
       if (!generate)
-        return yield* failure("The bound provider cannot extract role memory without tools.");
+        return yield* failure("The bound provider does not support role memory extraction.");
       const text = yield* io(() => learningSource(job));
       const prompt = learningPrompt(instructions, text, entries);
       if (prompt === null)

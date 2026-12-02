@@ -275,22 +275,27 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
     ),
   );
 
-  it.effect("fails the project question when Codex cannot verify its MCP configuration", () =>
-    withFakeCodexEnv(
-      { output: JSON.stringify({ answer: "This invocation should be refused." }), mcpServers: 1 },
-      (provider) =>
-        Effect.gen(function* () {
-          const error = yield* Effect.flip(
-            provider.answerProjectQuestion({
+  it.effect.each(["answerProjectQuestion", "generateRoleMemory"] as const)(
+    "fails %s when Codex cannot verify its MCP configuration",
+    (operation) =>
+      withFakeCodexEnv(
+        { output: "An exec invocation should be refused.", mcpServers: 1 },
+        (provider) =>
+          Effect.gen(function* () {
+            const input = {
               cwd: process.cwd(),
               prompt: "What did you find?",
               modelSelection: DEFAULT_TEST_MODEL_SELECTION,
-            }),
-          );
-          expect(error.operation).toBe("answerProjectQuestion");
-          expect(error.detail).toContain("MCP");
-        }),
-    ),
+            };
+            const error = yield* Effect.flip(
+              operation === "answerProjectQuestion"
+                ? provider.answerProjectQuestion(input)
+                : provider.generateRoleMemory({ ...input, outputSchema: Schema.Struct({}) }),
+            );
+            expect(error.operation).toBe(operation);
+            expect(error.detail).toContain("MCP");
+          }),
+      ),
   );
   it.effect.each(["exec", "mcp list"] as const)(
     "kills a stalled %s CLI when its request is interrupted",
