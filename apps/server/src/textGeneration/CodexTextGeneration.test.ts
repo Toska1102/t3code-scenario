@@ -212,7 +212,9 @@ function withFakeCodexEnv<A, E, R>(
     customModels?: ReadonlyArray<string>;
     managedRuntime?: boolean;
   },
-  effectFn: (textGeneration: TextGeneration.TextGeneration["Service"]) => Effect.Effect<A, E, R>,
+  effectFn: (
+    textGeneration: Effect.Success<ReturnType<typeof makeCodexTextGeneration>>,
+  ) => Effect.Effect<A, E, R>,
 ) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -248,6 +250,50 @@ function withFakeCodexEnv<A, E, R>(
 }
 
 it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
+  it.effect(
+    "answers a project question with an ephemeral read-only invocation and no approvals",
+    () =>
+      withFakeCodexEnv(
+        {
+          output: JSON.stringify({ answer: "The source was verified." }),
+          models: ["fallback-model"],
+          defaultModel: "fallback-model",
+          requireArg:
+            '--ephemeral --skip-git-repo-check -s read-only --config approval_policy="never" --model role-model',
+          stdinMustContain: "What did you find?",
+          launchArgs: ' -c approval_policy="on-request"',
+          mcpServers: [{ name: "publish", enabled: true }],
+          requireMcpServersOff: ["publish"],
+        },
+        (provider) =>
+          Effect.gen(function* () {
+            const answer = yield* provider.answerProjectQuestion({
+              cwd: process.cwd(),
+              prompt: "What did you find?",
+              modelSelection: createModelSelection(ProviderInstanceId.make("codex"), "role-model"),
+            });
+            expect(answer).toBe("The source was verified.");
+          }),
+      ),
+  );
+
+  it.effect("fails the project question when Codex cannot verify its MCP configuration", () =>
+    withFakeCodexEnv(
+      { output: JSON.stringify({ answer: "This invocation should be refused." }), mcpServers: 1 },
+      (provider) =>
+        Effect.gen(function* () {
+          const error = yield* Effect.flip(
+            provider.answerProjectQuestion({
+              cwd: process.cwd(),
+              prompt: "What did you find?",
+              modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+            }),
+          );
+          expect(error.operation).toBe("answerProjectQuestion");
+          expect(error.detail).toContain("MCP");
+        }),
+    ),
+  );
   it.effect.each(["exec", "mcp list"] as const)(
     "kills a stalled %s CLI when its request is interrupted",
     (command) =>

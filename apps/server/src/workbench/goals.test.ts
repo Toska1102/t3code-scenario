@@ -1,3 +1,4 @@
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as RoleChatRoutes from "./roleChatRoutes.ts";
 import * as RoleChat from "./WorkbenchRoleChat.ts";
 import * as DispatchStore from "./WorkbenchDispatchStore.ts";
@@ -15,6 +16,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
+  TextGenerationError,
   WorkbenchGoalSnapshot,
   WorkbenchProjectChat,
   type TaskDetailHistoryPage,
@@ -41,6 +43,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
+import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
 import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
 import * as Stream from "effect/Stream";
@@ -134,7 +137,13 @@ const fixtures = (review: boolean, roleChat: boolean) =>
                 prompt: "Independent role instructions",
               }),
             },
-            ...(roleChat ? [{ ...role("offline", ["root"]), models: ["unavailable-model"] }] : []),
+            ...(roleChat
+              ? [
+                  { ...role("offline", ["root"]), models: ["unavailable-model"] },
+                  { ...role("limited-tools", ["root"]), tools: [] },
+                  { ...role("limited-tokens", ["root"]), tokenLimit: 4000 },
+                ]
+              : []),
             {
               ...role("human", ["root"]),
               assignee: { kind: "person", personId: goalReviewerId },
@@ -218,8 +227,9 @@ const withServer = <Value>(
     roleChat?: boolean;
     historicalManualTask?: boolean;
     beforeRoleResult?: Effect.Effect<void>;
+    workflowQuestions?: string[];
     failRoleAnswer?: boolean;
-    roleStarts?: Map<string, { model: string | undefined; prompt: string }>;
+    roleStarts?: { model: string; prompt: string }[];
     failFollowup?: boolean;
     failLeaf?: boolean;
     beforeLeafResult?: (starts: number) => Effect.Effect<void, WorkflowAgentError>;
@@ -253,9 +263,7 @@ const withServer = <Value>(
       start: (input) =>
         Effect.sync(() => {
           calls.push(input.origin.step);
-          if (input.origin.step === "role-question") {
-            options.roleStarts?.set(input.key, { model: input.model?.model, prompt: input.prompt });
-          }
+          if (input.origin.step === "role-question") options.workflowQuestions?.push(input.key);
           if (input.origin.step === "adjustment") adjustmentPrompts.set(input.key, input.prompt);
           requests.set(
             input.key,
@@ -269,17 +277,6 @@ const withServer = <Value>(
           return { threadId: input.thread ?? `thread-${input.origin.step}`, turnId: input.key };
         }),
       result: Effect.fnUntraced(function* (turn) {
-        if (requests.get(turn.turnId) === "role-question") {
-          if (options.beforeRoleResult)
-            return yield* options.beforeRoleResult.pipe(Effect.andThen(Effect.never));
-          if (options.failRoleAnswer)
-            return yield* Effect.fail(new WorkflowAgentError({ reason: "Provider disconnected" }));
-          return {
-            ending: "completed" as const,
-            detail: "",
-            reply: "I verified the sources.",
-          };
-        }
         if (requests.get(turn.turnId) === "leaf" && options.beforeLeafResult)
           yield* options.beforeLeafResult(calls.filter((stage) => stage === "leaf").length);
         if (requests.get(turn.turnId) === "adjustment") {
@@ -376,6 +373,35 @@ const withServer = <Value>(
         ],
       } as never,
     ]),
+  });
+  const questionProvider = Layer.mock(ProviderInstanceRegistry)({
+    getInstance: (instanceId) =>
+      instanceId !== "instance-1"
+        ? Effect.undefined
+        : Effect.gen(function* () {
+            const registry = yield* ProviderRegistry;
+            const [snapshot] = yield* registry.getProviders;
+            return {
+              snapshot: { getSnapshot: Effect.succeed(snapshot!) } as ProviderInstance["snapshot"],
+              textGeneration: {
+                answerProjectQuestion: ({ modelSelection, prompt }) =>
+                  Effect.gen(function* () {
+                    calls.push("role-question");
+                    options.roleStarts?.push({ model: modelSelection.model, prompt });
+                    if (options.beforeRoleResult) {
+                      yield* options.beforeRoleResult;
+                      return yield* Effect.never;
+                    }
+                    if (options.failRoleAnswer)
+                      return yield* new TextGenerationError({
+                        operation: "answerProjectQuestion",
+                        detail: "Provider disconnected",
+                      });
+                    return "I verified the sources.";
+                  }),
+              } satisfies Pick<ProviderInstance["textGeneration"], "answerProjectQuestion">,
+            } as ProviderInstance;
+          }).pipe(Effect.provide(providers)),
   });
   const goalProjects = Layer.effect(
     GoalProject,
@@ -544,7 +570,7 @@ const withServer = <Value>(
             Layer.provide(goalProjects),
             Layer.provide(GoalStore.layerPersistence),
             Layer.provide(GoalStore.layerDatabase),
-            Layer.provide(agents),
+            Layer.provide(questionProvider),
             Layer.provide(providers),
             Layer.provide(
               Layer.unwrap(
@@ -699,11 +725,25 @@ async function readProjectChat(handler: (request: Request) => Promise<Response>,
 }
 
 it.effect("routes project chat questions to the selected executable AI role", () => {
-  const roleStarts = new Map<string, { model: string | undefined; prompt: string }>();
+  const workflowQuestions: string[] = [];
+  const roleStarts: { model: string; prompt: string }[] = [];
   return withServer(
     (handler, calls, _idle, _store, _before, _token, roleChat) =>
       Effect.gen(function* () {
         const admin = yield* Effect.promise(() => signIn(handler));
+        const unavailable = yield* roleChat()
+          .submit("project-1", "admin", {
+            kind: "question",
+            requestId: "check-unavailable-tag",
+            roleId: "limited-tokens",
+            text: "What did you find?",
+          })
+          .pipe(
+            Effect.as(false),
+            Effect.catchTags({ RoleChatUnavailable: () => Effect.succeed(true) }),
+            Effect.orDie,
+          );
+        expect(unavailable).toBe(true);
         yield* Effect.promise(async () => {
           const roles = await send(handler, "GET", `${chatPath}/roles`, admin);
           expect(roles.status).toBe(200);
@@ -718,7 +758,7 @@ it.effect("routes project chat questions to the selected executable AI role", ()
             roleId: "independent",
             text: "What did you find?",
           };
-          for (const roleId of ["human", "offline"]) {
+          for (const roleId of ["human", "offline", "limited-tools", "limited-tokens"]) {
             const rejected = await send(handler, "POST", chatPath, admin, { ...input, roleId });
             expect(rejected.status).toBe(422);
             if (roleId === "offline")
@@ -759,7 +799,8 @@ it.effect("routes project chat questions to the selected executable AI role", ()
           },
         ]);
         expect(calls).toEqual(["role-question"]);
-        expect([...roleStarts.values()]).toEqual([
+        expect(workflowQuestions).toEqual([]);
+        expect(roleStarts).toEqual([
           {
             model: "role-answer-model",
             prompt: expect.stringContaining("Independent role instructions"),
@@ -774,21 +815,18 @@ it.effect("routes project chat questions to the selected executable AI role", ()
           }),
         );
         expect(followup.status).toBe(202);
-        const { messageId } = (yield* Effect.promise(() => followup.json())) as {
-          messageId: string;
-        };
         yield* roleChat().awaitIdle;
-        const prompt = roleStarts.get(messageId)?.prompt;
+        const prompt = roleStarts.at(-1)?.prompt;
         expect(prompt).toContain("What did you find?");
         expect(prompt).toContain("I verified the sources.");
         expect(prompt?.match(/Which ones\?/g)).toHaveLength(1);
       }),
-    { roleChat: true, roleStarts },
+    { roleChat: true, roleStarts, workflowQuestions },
   );
 });
 
 it.effect("answers about a historical manual task using its persisted attempts", () => {
-  const roleStarts = new Map<string, { model: string | undefined; prompt: string }>();
+  const roleStarts: { model: string; prompt: string }[] = [];
   return withServer(
     (handler, _calls, _idle, _store, _before, _token, roleChat) =>
       Effect.gen(function* () {
@@ -806,9 +844,9 @@ it.effect("answers about a historical manual task using its persisted attempts",
           return (await response.json()) as { messageId: string };
         });
         yield* roleChat().awaitIdle;
-        expect(roleStarts.get(messageId)?.prompt).toContain("Historical research");
-        expect(roleStarts.get(messageId)?.prompt).toContain("step/draft/attempt/2");
-        expect(roleStarts.get(messageId)?.prompt).toContain("Verified the archived source");
+        expect(roleStarts[0]?.prompt).toContain("Historical research");
+        expect(roleStarts[0]?.prompt).toContain("step/draft/attempt/2");
+        expect(roleStarts[0]?.prompt).toContain("Verified the archived source");
         const messages = yield* Effect.promise(() => readProjectChat(handler, admin));
         expect(messages).toMatchObject([
           { id: messageId, kind: "role_question", ...task },
@@ -844,14 +882,14 @@ it.effect("shows a role answer failure in project chat", () =>
   ),
 );
 
-it.effect("recovers a pending role question and durable task feedback across a restart", () =>
+it.effect("settles an interrupted role question and preserves feedback", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const directory = yield* fs.makeTempDirectoryScoped({ prefix: "workbench-role-chat-" });
       const dbPath = `${directory}/state.sqlite`;
       const waiting = yield* Deferred.make<void>();
-      const roleStarts = new Map<string, { model: string | undefined; prompt: string }>();
+      const roleStarts: { model: string; prompt: string }[] = [];
       const question = {
         kind: "question",
         requestId: "pending-question",
@@ -918,6 +956,7 @@ it.effect("recovers a pending role question and durable task feedback across a r
               },
             ]);
             expect(calls.filter((stage) => stage === "role-question")).toEqual(["role-question"]);
+            expect(roleStarts[0]?.prompt).toContain("Research source quality");
             return {
               taskId: task.taskId,
               feedback,
@@ -941,17 +980,40 @@ it.effect("recovers a pending role question and durable task feedback across a r
               const repeated = await send(handler, "POST", chatPath, admin, feedback);
               expect(repeated.status).toBe(202);
               expect(await repeated.json()).toEqual({ messageId: record.id });
+              const replay = await send(handler, "POST", chatPath, admin, {
+                ...question,
+                task: { taskId },
+              });
+              expect(replay.status).toBe(202);
+              expect(await replay.json()).toEqual({ messageId: questionId });
               return readProjectChat(handler, admin);
             });
             expect(messages.filter((message) => "roleId" in message)).toMatchObject([
               { id: record.id, kind: "role_feedback", text: feedback.text, taskId },
               { id: questionId, kind: "role_question", text: question.text, taskId },
-              { questionId, kind: "role_reply", text: "I verified the sources.", taskId },
+              {
+                questionId,
+                kind: "role_failed",
+                text: expect.stringContaining("interrupted"),
+                taskId,
+              },
             ]);
             expect(yield* roleChat().feedback("project-1").pipe(Effect.orDie)).toEqual([record]);
+            expect(calls).toEqual([]);
+            const retry = yield* Effect.promise(() =>
+              send(handler, "POST", chatPath, admin, {
+                ...question,
+                requestId: "retry-question",
+              }),
+            );
+            expect(retry.status).toBe(202);
+            yield* roleChat().awaitIdle;
+            const afterRetry = yield* Effect.promise(() => readProjectChat(handler, admin));
+            expect(afterRetry.at(-1)).toMatchObject({
+              kind: "role_reply",
+              text: "I verified the sources.",
+            });
             expect(calls).toEqual(["role-question"]);
-            expect([...roleStarts.keys()]).toEqual([questionId]);
-            expect(roleStarts.get(questionId)?.prompt).toContain("Research source quality");
           }),
         { dbPath, reopen: true, roleChat: true, roleStarts },
       );

@@ -160,7 +160,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     );
 
   const encodeJsonForOperation = (
-    operation: TextGenerationOperations.Operation,
+    operation: TextGenerationOperations.ProjectAnswerOperation,
     value: unknown,
     detail: string,
   ): Effect.Effect<string, TextGenerationError> =>
@@ -213,11 +213,10 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     modelSelection,
     investigate,
     attachments,
-  }: TextGenerationOperations.Request<S>): Effect.fn.Return<
-    S["Type"],
-    TextGenerationError,
-    S["DecodingServices"] | Scope.Scope
-  > {
+  }: TextGenerationOperations.Request<
+    S,
+    TextGenerationOperations.ProjectAnswerOperation
+  >): Effect.fn.Return<S["Type"], TextGenerationError, S["DecodingServices"] | Scope.Scope> {
     const workingDirectory =
       operation === "generateThreadTitle"
         ? yield* fileSystem
@@ -330,6 +329,11 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
       const streamJson = withImages && imageStdin !== undefined;
       const stdin = streamJson ? imageStdin : prompt;
       const managedMcpConfig = yield* hasClaudeManagedMcpConfig();
+      if (managedMcpConfig && operation === "answerProjectQuestion")
+        return yield* new TextGenerationError({
+          operation,
+          detail: "Managed Claude MCP servers cannot be disabled for project questions.",
+        });
       const spawnCommand = yield* resolveSpawnCommand(
         claudeSettings.binaryPath || "claude",
         [
@@ -354,7 +358,9 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
                 CLAUDE_INVESTIGATION_DENIED,
               ]
             : ["--tools", ""]),
-          ...(investigate ? ["--setting-sources", ""] : []),
+          ...(investigate || operation === "answerProjectQuestion"
+            ? ["--setting-sources", ""]
+            : []),
           "--disable-slash-commands",
           ...(noSessionPersistence ? [NO_SESSION_PERSISTENCE] : []),
           // managed-mcp.json already isolates servers and makes Claude reject this flag.
@@ -489,9 +495,11 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     );
   });
 
-  return TextGenerationOperations.fromRunner(
-    "ClaudeTextGeneration",
-    <S extends Schema.Top>(request: TextGenerationOperations.Request<S>) =>
-      Effect.scoped(runClaudeJson(request)),
-  );
+  const run: TextGenerationOperations.Runner<TextGenerationOperations.ProjectAnswerOperation> = (
+    request,
+  ) => Effect.scoped(runClaudeJson(request));
+  return {
+    ...TextGenerationOperations.fromRunner("ClaudeTextGeneration", run),
+    answerProjectQuestion: TextGenerationOperations.projectAnswerFromRunner(run),
+  };
 });

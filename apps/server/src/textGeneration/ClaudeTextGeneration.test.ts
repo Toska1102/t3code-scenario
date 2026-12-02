@@ -18,7 +18,6 @@ import {
   SYNTHETIC_CLAUDE_MODEL_CATALOG,
   SYNTHETIC_CLAUDE_STANDARD_MODEL,
 } from "../provider/ClaudeModelCatalog.testFixtures.ts";
-import * as TextGeneration from "./TextGeneration.ts";
 import { sanitizeThreadTitle } from "@t3tools/provider-core/server/textGenerationUtils";
 import { makeClaudeTextGeneration } from "./ClaudeTextGeneration.ts";
 import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
@@ -72,7 +71,9 @@ function withFakeClaudeEnv<A, E, R>(
     settingsLog?: string;
     claudeConfig?: Partial<ClaudeSettings>;
   },
-  effectFn: (textGeneration: TextGeneration.TextGeneration["Service"]) => Effect.Effect<A, E, R>,
+  effectFn: (
+    textGeneration: Effect.Success<ReturnType<typeof makeClaudeTextGeneration>>,
+  ) => Effect.Effect<A, E, R>,
 ) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -131,6 +132,54 @@ const reviewGuideInput = {
 };
 
 it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
+  it.effect("answers a project question with tools and permission prompts disabled", () =>
+    withFakeClaudeEnv(
+      {
+        output: JSON.stringify({
+          type: "result",
+          subtype: "success",
+          structured_output: { answer: "The source was verified." },
+        }),
+        argsMustContain: "--setting-sources  --disable-slash-commands",
+        expectedTools: "",
+        stdinMustContain: "What did you find?",
+      },
+      (provider) =>
+        Effect.gen(function* () {
+          const answer = yield* provider.answerProjectQuestion({
+            cwd: process.cwd(),
+            prompt: "What did you find?",
+            modelSelection: reviewGuideInput.modelSelection,
+          });
+          expect(answer).toBe("The source was verified.");
+        }),
+    ),
+  );
+  it.effect("refuses a project question when Claude cannot disable managed MCP servers", () =>
+    withFakeClaudeEnv(
+      { output: JSON.stringify({ structured_output: { answer: "Unused" } }) },
+      (provider) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const error = yield* provider
+            .answerProjectQuestion({
+              cwd: process.cwd(),
+              prompt: "What did you find?",
+              modelSelection: reviewGuideInput.modelSelection,
+            })
+            .pipe(
+              Effect.provideService(FileSystem.FileSystem, {
+                ...fs,
+                exists: (path) =>
+                  path.endsWith("managed-mcp.json") ? Effect.succeed(true) : fs.exists(path),
+              }),
+              Effect.flip,
+            );
+          expect(error.detail).toContain("Managed Claude MCP servers cannot be disabled");
+        }),
+    ),
+  );
+
   it.effect("reads a relative settings path for a review guide from the project folder", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

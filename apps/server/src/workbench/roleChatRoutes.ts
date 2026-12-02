@@ -12,16 +12,18 @@ import { decodeWorkbenchBody } from "./workbenchRequest.ts";
 
 const json = (body: unknown, status = 200) =>
   HttpServerResponse.jsonUnsafe(body, { status, headers: { "cache-control": "no-store" } });
-const statusByCode = {
-  not_found: 404,
-  not_executable: 422,
-  request_conflict: 409,
-  organization_changed: 409,
-  answer_failed: 422,
-  storage_failed: 500,
-} satisfies Record<ProjectRoleChatError["code"], number>;
-const respond = ({ code, message }: ProjectRoleChatError) =>
-  Effect.succeed(json({ error: { code, message } }, statusByCode[code]));
+const responseByTag = {
+  RoleChatNotFound: ["not_found", 404],
+  RoleChatUnavailable: ["not_executable", 422],
+  RoleChatRequestConflict: ["request_conflict", 409],
+  RoleChatOrganizationChanged: ["organization_changed", 409],
+  RoleChatAnswerFailed: ["answer_failed", 422],
+  RoleChatStorageFailed: ["storage_failed", 500],
+} satisfies Record<ProjectRoleChatError["_tag"], [string, number]>;
+const respond = ({ _tag, message }: ProjectRoleChatError) => {
+  const [code, status] = responseByTag[_tag];
+  return Effect.succeed(json({ error: { code, message } }, status));
+};
 
 const roles = Effect.gen(function* () {
   const { projectId } = yield* HttpRouter.params;
@@ -33,7 +35,7 @@ const roles = Effect.gen(function* () {
       kind === "feedback" ? "feedback" : "question",
     ),
   );
-}).pipe(Effect.catchTags({ ProjectRoleChatError: respond }));
+}).pipe(Effect.catch(respond));
 
 const submit = Effect.gen(function* () {
   const { projectId } = yield* HttpRouter.params;
@@ -45,7 +47,7 @@ const submit = Effect.gen(function* () {
       400,
     );
   return json(yield* (yield* WorkbenchRoleChat).submit(projectId!, subject, input.success), 202);
-}).pipe(Effect.catchTags({ ProjectRoleChatError: respond }));
+}).pipe(Effect.catch(respond));
 
 const path = "/api/workbench/projects/:projectId/chat";
 export const layer = Layer.unwrap(
