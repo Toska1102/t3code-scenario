@@ -13,7 +13,6 @@ export class ProjectActivityRepository extends Context.Service<
   {
     readonly read: (
       projectId: string,
-      actor: string,
     ) => Effect.Effect<ActivitySources, ProjectActivityRepositoryError>;
   }
 >()("@t3tools/workbench-core/projects/application/ProjectActivityRepository") {}

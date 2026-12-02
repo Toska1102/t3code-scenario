@@ -124,7 +124,7 @@ export function createProductClient(transport: typeof fetch = workbenchFetch) {
         { signal: signal ?? null },
       ),
     organization: (teamId: string, signal?: AbortSignal) =>
-      request<StoredOrganization>(`/teams/${encodeURIComponent(teamId)}/organization`, {
+      request<OrganizationRead>(`/teams/${encodeURIComponent(teamId)}/organization`, {
         signal: signal ?? null,
       }),
     organizationImpact: (teamId: string, signal?: AbortSignal) =>
@@ -147,4 +147,4 @@ export function createProductClient(transport: typeof fetch = workbenchFetch) {
 
 export const productClient = createProductClient();
 import type { SaveOrganizationPayload } from "../../features/teams/organization";
-import type { StoredOrganization } from "../../../../packages/workbench-core/src/teams/organization/SaveOrganization";
+import type { OrganizationRead } from "@t3tools/contracts/workbenchOrganization";

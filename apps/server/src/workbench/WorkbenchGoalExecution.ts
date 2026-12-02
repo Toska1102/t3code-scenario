@@ -69,6 +69,7 @@ import { WorkbenchFiles, type WorkbenchFilesError } from "./files/WorkbenchFiles
 import { agentTrailAvailability } from "./agentTrailAvailability.ts";
 import { attemptEvidence } from "./attemptEvidence.ts";
 import { isSqliteBusy } from "./workbenchSqlite.ts";
+import * as LocalWorkbenchUser from "./LocalWorkbenchUser.ts";
 import {
   goalLeafSections,
   goalAnswerPrompt,
@@ -311,9 +312,11 @@ const evidenceCoverage = ({
 
 const make = Effect.gen(function* () {
   const { database } = yield* GoalDatabase;
+  const localReviewerId = yield* LocalWorkbenchUser.LocalWorkbenchUser;
   const store = yield* Effect.try({ try: () => openGoalStore(database), catch: storageFailure });
   const review = createGoalReviews(
     createWorkbenchReviewSqliteStore(database, { busyTimeoutMs: 0, joinTransaction: true }),
+    localReviewerId,
   );
   const workspaces = yield* GoalProject;
   const agents = yield* WorkflowAgents;
@@ -785,13 +788,24 @@ const make = Effect.gen(function* () {
           store.verifyPlan(state);
           const nodes = state.executionContext?.organization.nodes;
           if (!nodes) throw invalid("The organization pinned for delivery is missing.");
-          const policy = goalReviewGates(state.steps, nodes, state.reviewRequirements);
+          const policy = goalReviewGates(
+            state.steps,
+            nodes,
+            state.reviewRequirements,
+            localReviewerId,
+          );
           if (typeof policy === "string") throw invalid(policy);
           const reviewed = review.get(taskId);
           if (
             !state.steps.length ||
             state.steps.some(
-              (item) => !goalOutputCurrent(item, reviewed, policy.gates.get(item.id) ?? []),
+              (item) =>
+                !goalOutputCurrent(
+                  item,
+                  reviewed,
+                  policy.gates.get(item.id) ?? [],
+                  localReviewerId,
+                ),
             ) ||
             checkedVersion !== outputVersion(state) ||
             (state.pendingResult?.outputVersion !== undefined &&
@@ -1057,10 +1071,11 @@ const make = Effect.gen(function* () {
               item.planningInput = true;
             }
         });
-      const requirementIssue = reviewRequirementsIssue(requirements, {
-        teamId: context.teamId,
-        nodes: context.organization.nodes,
-      });
+      const requirementIssue = reviewRequirementsIssue(
+        requirements,
+        { teamId: context.teamId, nodes: context.organization.nodes },
+        localReviewerId,
+      );
       if (requirementIssue) {
         yield* clarifyPlan(requirementIssue);
         return;
@@ -1168,7 +1183,12 @@ const make = Effect.gen(function* () {
       if (planIssue) return yield* rejectPlan(planIssue);
       const layers = layersOf(plan.steps);
       if (typeof layers === "string") return yield* rejectPlan(layers);
-      const policy = goalReviewGates(plan.steps, context.organization.nodes, requirements);
+      const policy = goalReviewGates(
+        plan.steps,
+        context.organization.nodes,
+        requirements,
+        localReviewerId,
+      );
       if (typeof policy === "string") {
         yield* recordInvalidPlan;
         yield* clarifyPlan(policy);
@@ -1253,7 +1273,12 @@ const make = Effect.gen(function* () {
     const layers = layersOf(steps);
     if (typeof layers === "string") return yield* invalid(layers);
 
-    const policy = goalReviewGates(task.steps, context.organization.nodes, task.reviewRequirements);
+    const policy = goalReviewGates(
+      task.steps,
+      context.organization.nodes,
+      task.reviewRequirements,
+      localReviewerId,
+    );
     if (typeof policy === "string") return yield* invalid(policy);
     yield* change(taskId, (state) => {
       review.ensure(taskId, [
@@ -1334,7 +1359,12 @@ const make = Effect.gen(function* () {
                     latest.steps.some(
                       (step) =>
                         item.dependsOn.includes(step.id) &&
-                        !goalOutputCurrent(step, latestReviews, policy.gates.get(step.id) ?? []),
+                        !goalOutputCurrent(
+                          step,
+                          latestReviews,
+                          policy.gates.get(step.id) ?? [],
+                          localReviewerId,
+                        ),
                     )
                   ) {
                     return yield* invalidEvidence();
@@ -1437,7 +1467,7 @@ const make = Effect.gen(function* () {
     let reviewed: ReturnType<typeof review.get>;
     task = yield* change(taskId, (state) => {
       reviewed = review.get(taskId);
-      if (!reviewed || !hasReadyGoalStep(state.steps, reviewed, policy.gates)) {
+      if (!reviewed || !hasReadyGoalStep(state.steps, reviewed, policy.gates, localReviewerId)) {
         state.reviewVersion = reviewed?.version ?? 0;
       }
     });
@@ -1470,7 +1500,10 @@ const make = Effect.gen(function* () {
           .join("\n"),
       );
     if (
-      task.steps.some((item) => !goalOutputCurrent(item, reviewed, policy.gates.get(item.id) ?? []))
+      task.steps.some(
+        (item) =>
+          !goalOutputCurrent(item, reviewed, policy.gates.get(item.id) ?? [], localReviewerId),
+      )
     ) {
       yield* change(taskId, (state) => {
         state.status = "waiting_review";

@@ -8,6 +8,9 @@ export interface WorkbenchReviewStep {
   readonly assignedReviewerOnly?: boolean;
 }
 
+export const reviewerForSeat = (assignedReviewerId: string, localReviewerId?: string) =>
+  localReviewerId ?? assignedReviewerId;
+
 export interface WorkbenchReviewTask {
   readonly taskId: string;
   readonly steps: readonly WorkbenchReviewStep[];
@@ -113,6 +116,8 @@ export interface WorkbenchReviewRecord {
   status: "open" | "invalidated" | WorkbenchReviewDecision;
   outputAttempts?: Record<string, number>;
   assignedReviewerId: string;
+  /** Present on open review reads when the effective assignee differs from the pinned one. */
+  effectiveReviewerId?: string;
   /** The admin who actually acted; a deputy never gains ownership (D03). */
   decidedByActorId?: string;
   decidedAt?: string;

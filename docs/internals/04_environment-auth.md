@@ -55,12 +55,17 @@ labels stays with the issuing session. A fresh pairing or a switch between deskt
 browser credentials can require checking the project’s workflow and task lists for the outcome.
 Tab storage must still be available for the browser to recover the original input and request ID.
 
-Workbench review assignments, personal pending counts, and decision attribution use the same
-principal boundary. Explicit subjects remain stable across sessions; shared issuance labels use
-an opaque, environment-local reviewer ID scoped to the actual session, never its label or client
-metadata. Raw session IDs must not become reviewer IDs in the directory or audit records. A new
-pairing is a new reviewer; existing ambiguous shared-label assignments and decisions cannot be
-retroactively attributed to an operator. Other Workbench ownership still uses the session subject.
+Workbench review assignments, personal pending counts, and decision attribution in multi-user T3
+use the same principal boundary. Explicit subjects remain stable across sessions; shared issuance
+labels use an opaque, environment-local reviewer ID scoped to the actual session, never its label or
+client metadata. A new pairing is a new reviewer in T3. Ambiguous shared-label assignments and
+decisions carry no retroactive operator attribution. Raw session IDs stay out of the reviewer
+directory and audit records.
+
+Standalone Workbench resolves authenticated review sessions to one reviewer tied to the persisted
+environment identity. That reviewer owns human review seats, including open gates from older
+pairings. Each decision records the acting reviewer separately from the pinned assignment. Prior
+signatures remain as recorded. Other Workbench ownership still uses the session subject.
 
 Draft creation receipts written before subject scoping have no creator to verify. A matching
 legacy key returns a conflict and the existing draft remains in the project’s workflow list.

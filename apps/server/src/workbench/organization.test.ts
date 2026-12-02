@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentHttpApi } from "@t3tools/contracts";
+import type { OrganizationRead } from "@t3tools/contracts/workbenchOrganization";
 import { expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
@@ -26,6 +27,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as LocalWorkbenchUser from "./LocalWorkbenchUser.ts";
 import * as Organization from "./organization.ts";
 import { openSqliteWorkflowStore } from "../../../../packages/workbench-adapters/src/sqlite/workflowStore.ts";
 import type { WorkflowDraft } from "../../../../packages/workbench-contracts/src/workflow/types.ts";
@@ -97,6 +99,7 @@ const withServer = <Value>(
     handler: (request: Request) => Promise<Response>,
     databasePath: () => string,
   ) => Promise<Value>,
+  localReviewerId?: string,
 ) => {
   let dbPath = "";
   const capturePath = Layer.effectDiscard(
@@ -106,7 +109,12 @@ const withServer = <Value>(
   ).pipe(Layer.provide(config), Layer.provide(NodeServices.layer));
   return Effect.acquireUseRelease(
     Effect.sync(() =>
-      HttpRouter.toWebHandler(Layer.merge(routes, capturePath), { disableLogger: true }),
+      HttpRouter.toWebHandler(
+        Layer.merge(routes, capturePath).pipe(
+          Layer.provide(Layer.succeed(LocalWorkbenchUser.LocalWorkbenchUser, localReviewerId)),
+        ),
+        { disableLogger: true },
+      ),
     ),
     ({ handler }) => Effect.promise(() => test(handler, () => dbPath)),
     ({ dispose }) => Effect.promise(dispose),
@@ -528,6 +536,57 @@ it.effect("saves a role prompt on the latest organization and reports same-field
     });
     expect(await (await send(handler, "GET", path, admin)).json()).toEqual(expected);
   }),
+);
+
+it.effect("keeps saved assignments when the standalone editor saves an unrelated team edit", () =>
+  withServer(async (handler) => {
+    const cookie = await signIn(handler);
+    const read = async () => {
+      const response = await send(handler, "GET", path, cookie);
+      expect(response.status).toBe(200);
+      return (await response.json()) as OrganizationRead;
+    };
+    const initial = await read();
+    const root = {
+      ...initial.organization.nodes[0]!,
+      assignee: { kind: "person" as const, personId: "saved-lead" },
+      reviewRules: [{ id: "quality", taskType: "*", reviewerNodeId: "editor", required: true }],
+    };
+    const organization = {
+      ...initial.organization,
+      nodes: [
+        root,
+        {
+          ...root,
+          id: "editor",
+          name: "Editor",
+          parentIds: [root.id],
+          assignee: { kind: "person" as const, personId: "saved-editor" },
+          reviewRules: [],
+        },
+      ],
+    };
+    const publish = async (body: unknown) => {
+      const response = await send(handler, "PUT", path, cookie, body);
+      expect(response.status, await response.text()).toBe(200);
+    };
+    await publish({ expectedRevision: initial.revision, team: initial.team, organization });
+    const editor = await read();
+    const team = { ...editor.team, description: "Updated team description" };
+    await publish({ expectedRevision: editor.revision, team, organization: editor.organization });
+    expect(editor).toEqual({
+      revision: 1,
+      team: initial.team,
+      organization,
+      defaultReviewerId: "local-reviewer",
+    });
+    expect(await read()).toEqual({
+      revision: 2,
+      team,
+      organization,
+      defaultReviewerId: "local-reviewer",
+    });
+  }, "local-reviewer"),
 );
 
 it.effect("rejects malformed and invalid drafts without publishing a revision", () =>

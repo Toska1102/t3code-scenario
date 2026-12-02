@@ -141,12 +141,22 @@ describe("task review view", () => {
     await expect.element(screen.getByText("已退回")).toBeVisible();
   });
 
-  it("submits an approval from the waiting state", async () => {
+  it("lets the effective reviewer approve a gate pinned to another reviewer", async () => {
     const decisions: string[] = [];
+    const snapshot = waitingSnapshot();
     await using screen = await render(
       <TaskReviewView
-        snapshot={waitingSnapshot()}
-        currentUserId="user-hr"
+        snapshot={{
+          ...snapshot,
+          steps: snapshot.steps.map((step) =>
+            step.reviewerId ? { ...step, assignedReviewerOnly: true } : step,
+          ),
+          reviews: snapshot.reviews.map((review) => ({
+            ...review,
+            effectiveReviewerId: "local-reviewer",
+          })),
+        }}
+        currentUserId="local-reviewer"
         onDecide={async (input) => {
           decisions.push(input.decision);
         }}

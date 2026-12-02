@@ -30,18 +30,19 @@ export function hasReadyGoalStep(
   steps: readonly GoalAttempt[],
   reviewed: WorkbenchTaskReviewState,
   gates: GoalReviewGates,
+  localReviewerId?: string,
 ): boolean {
   return steps.some((step) => {
     const attempt = reviewed.stepRuns[step.id]?.attempt;
     return (
       attempt !== undefined &&
       (attempt > step.attempt || (attempt === step.attempt && step.status === "pending")) &&
-      goalDependenciesCurrent(step.dependsOn, steps, reviewed, gates)
+      goalDependenciesCurrent(step.dependsOn, steps, reviewed, gates, localReviewerId)
     );
   });
 }
 
-export function createGoalReviews(store: WorkbenchReviewStore) {
+export function createGoalReviews(store: WorkbenchReviewStore, localReviewerId?: string) {
   const reviews = createWorkbenchReviewService({ store });
   return {
     get: reviews.getTask,
@@ -81,7 +82,7 @@ export function createGoalReviews(store: WorkbenchReviewStore) {
           (target.status === "succeeded" ||
             target.status === "waiting_input" ||
             target.status === "failed")) ||
-        !goalDependenciesCurrent(target.dependsOn, goal.steps, reviewed, gates)
+        !goalDependenciesCurrent(target.dependsOn, goal.steps, reviewed, gates, localReviewerId)
       )
         return;
       if (target.attempt < attempt) {

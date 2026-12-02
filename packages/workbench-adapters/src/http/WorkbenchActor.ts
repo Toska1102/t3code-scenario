@@ -6,5 +6,9 @@ import * as Context from "effect/Context";
  */
 export class WorkbenchActor extends Context.Service<
   WorkbenchActor,
-  { readonly subject: string; readonly reviewerId?: string }
+  {
+    readonly subject: string;
+    readonly reviewerId?: string;
+    readonly localReviewerId?: string | undefined;
+  }
 >()("@t3tools/workbench-adapters/http/WorkbenchActor") {}

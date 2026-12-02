@@ -55,6 +55,7 @@ import * as ProcessRunner from "./processRunner.ts";
 import * as VcsProcess from "./vcs/VcsProcess.ts";
 import * as AuthHttp from "./auth/http.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
+import * as LocalWorkbenchUser from "./workbench/LocalWorkbenchUser.ts";
 import * as ServerHttp from "./http.ts";
 import { guardHttpResponseWriteErrors } from "./httpResponseErrorGuard.ts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Attach response guards before Effect wraps the Node server.
@@ -250,6 +251,7 @@ export const runWorkbench = Effect.fn("Workbench.run")(function* (checkInstall: 
       Layer.provide(FeatureFlags.layer),
       Layer.provide(Layer.succeed(ProviderSessionManager.ProviderMcpEnabled, false)),
       Layer.provide(ProcessRunner.layer),
+      Layer.provide(LocalWorkbenchUser.layer),
     ),
   ).pipe(
     Effect.tapError((error) =>

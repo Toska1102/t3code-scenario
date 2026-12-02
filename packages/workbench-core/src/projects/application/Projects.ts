@@ -89,6 +89,7 @@ export class Projects extends Context.Service<
     readonly loadActivity: (
       projectId: string,
       actor: string,
+      localReviewerId?: string,
     ) => Effect.Effect<
       ProjectActivity,
       | ProjectActivityRepository.ProjectActivityRepositoryError
@@ -153,10 +154,10 @@ const make = Effect.gen(function* () {
     findById: Effect.fn("Projects.findById")(function* (id) {
       return yield* repository.findById(id);
     }),
-    loadActivity: Effect.fn("Projects.loadActivity")(function* (projectId, actor) {
+    loadActivity: Effect.fn("Projects.loadActivity")(function* (projectId, actor, localReviewerId) {
       if (!(yield* repository.findById(projectId)))
         return yield* new ProjectNotFoundError({ id: projectId });
-      return buildProjectActivity(yield* activity.read(projectId, actor));
+      return buildProjectActivity(yield* activity.read(projectId), actor, localReviewerId);
     }),
     create,
     update: Effect.fn("Projects.update")(function* (id, input) {
