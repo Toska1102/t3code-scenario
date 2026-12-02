@@ -56,6 +56,7 @@ type GoalChatState = {
         readonly role: "user" | "assistant";
         readonly actorId: string;
         readonly text: string;
+        readonly step?: { readonly id: string; readonly attempt: number } | undefined;
       }[]
     | undefined;
 };
@@ -114,7 +115,7 @@ export function goalChatMessages(
         ...(message.role === "assistant" && kind !== "workbench" && actorName && { actorName }),
         text: message.text,
         ...(kind === "delivery" && { resultId: message.id }),
-        ...(step && { step: { id: step.id, attempt: step.attempt } }),
+        ...(message.step ? { step: message.step } : step && { step }),
       } as const;
     });
   const blocker = includeBlocker && goalBlockerNotice(previous, current);

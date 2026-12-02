@@ -748,3 +748,84 @@ it("keeps assigned reviews actionable on a failed goal and preserves review hist
     )
     .toBeVisible();
 });
+
+it("keeps a step-scoped draft and request anchor across page and sidebar switches", async () => {
+  window.history.replaceState(
+    {},
+    "",
+    "/#/projects/project-a/goals/root-task?section=step&step=research&attempt=1",
+  );
+  const writes: { path: string; body: Record<string, unknown> }[] = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (init?.method === "POST" && path.endsWith("/messages")) {
+      const body = JSON.parse(String(init.body));
+      writes.push({ path, body });
+      return new Response(null, { status: 204 });
+    }
+    if (path.endsWith("/goals/root-task"))
+      return Response.json({
+        taskId: "root-task",
+        goal: "研究招聘方案",
+        status: "running",
+        message: null,
+        result: null,
+        steps: [
+          {
+            stepId: "research",
+            title: "招聘调研",
+            executor: "招聘研究岗",
+            status: "succeeded",
+            dependsOn: [],
+            attempt: 1,
+          },
+        ],
+      });
+    if (path === "/api/workbench/projects/project-a/chat") {
+      const after = new URL(path).searchParams.get("after");
+      return Response.json({ version: 1, messages: [], ...(after ? {} : { after: 0 }) });
+    }
+    if (path === "/api/workbench/projects/project-a/chat?after=0")
+      return Response.json({ version: 1, messages: [] });
+    if (path === "/api/workbench/projects/project-a/activity")
+      return Response.json({ tasks: [], workflows: [] });
+    if (path === "/api/workbench/projects/project-a") return Response.json(project);
+    if (path === "/api/workbench/projects") return Response.json({ projects: [project] });
+    if (path === "/api/workbench/summary")
+      return Response.json({ teams: 1, projects: 1, tasks: 0 });
+    if (path === "/api/workbench/teams")
+      return Response.json({ teams: [{ id: "team-a", name: "研究团队" }] });
+    throw new Error(`Unexpected request ${path}`);
+  });
+  await using screen = await render(<ProductApp />);
+  const composer = screen.getByRole("textbox", { name: "发给根节点" });
+  await expect.element(composer).toBeVisible();
+  await userEvent.type(composer, "针对调研的问题");
+  // Leaving the page and returning must keep the draft and its scope anchor.
+  window.location.hash = "#/projects/project-a";
+  await expect.element(screen.getByRole("heading", { name: "研究项目" })).toBeVisible();
+  window.location.hash = "#/projects/project-a/goals/root-task";
+  await expect.element(screen.getByRole("textbox", { name: "发给根节点" })).toHaveValue(
+    "针对调研的问题",
+  );
+  window.location.hash =
+    "#/projects/project-a/goals/root-task?section=step&step=research&attempt=1";
+  await userEvent.click(screen.getByRole("button", { name: "research · #1" }));
+  // Narrow-screen sidebar toggle must not lose the draft either.
+  const conversationToggle = screen.getByRole("button", { name: /[收展].*右栏/ });
+  await userEvent.click(conversationToggle);
+  await userEvent.click(conversationToggle);
+  await expect.element(screen.getByRole("textbox", { name: "发给根节点" })).toHaveValue(
+    "针对调研的问题",
+  );
+  await userEvent.click(screen.getByRole("button", { name: "发送给根节点" }));
+  expect(writes).toHaveLength(1);
+  expect(writes[0]!.body).toMatchObject({
+    text: "针对调研的问题",
+    focus: { stepId: "research", attempt: 1 },
+  });
+  const repeat = writes[0]!.body.requestId;
+  expect(typeof repeat).toBe("string");
+  window.history.replaceState({}, "", "/");
+  sessionStorage.clear();
+});

@@ -134,6 +134,7 @@ export interface GoalState extends Omit<Mutable<WorkbenchGoalSnapshot>, "steps">
     materialIds?: readonly string[];
     allowMaterials?: boolean;
     reviewRequirements?: WorkbenchGoalReviewRequirements;
+    focus?: { readonly stepId: string; readonly attempt: number } | undefined;
   }>;
 }
 

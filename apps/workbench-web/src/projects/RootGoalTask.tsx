@@ -8,7 +8,11 @@ import { ProductModal } from "../product-shell/ProductModal";
 import { createWorkbenchFilesClient } from "../files/filesClient";
 import { productClient, type Project } from "./productClient";
 import { RootGoalComposer } from "./RootGoalComposer";
-import { ProjectChat, useRefreshProjectChat } from "./ProjectChat";
+import {
+  ProjectChat,
+  usePinnedStepScope,
+  useRefreshProjectChat,
+} from "./ProjectChat";
 import { RootGoalAdjustment } from "./RootGoalAdjustment";
 import { RootGoalReview, useTaskReview } from "./RootGoalReview";
 import { RootGoalStepDetails } from "./RootGoalStepDetails";
@@ -279,6 +283,13 @@ export function RootGoalTask({
     status: taskListStatus(task),
   }));
   if (detail && !tasks.some((task) => task.taskId === taskId)) tasks.unshift(detail);
+  const pinnedStep = usePinnedStepScope();
+  const composerStep =
+    pinnedStep?.taskId === taskId
+      ? { stepId: pinnedStep.stepId, attempt: pinnedStep.attempt }
+      : destination?.section === "step"
+        ? { stepId: destination.stepId, attempt: destination.attempt }
+        : undefined;
   const taskRoute = { page: "goal-task" as const, projectId: project.id, taskId };
   const resultId = destination?.section === "results" ? destination.resultId : undefined;
   const currentResult = snapshot?.result;
@@ -400,6 +411,16 @@ export function RootGoalTask({
         projectChat={
           <ProjectChat
             {...(snapshot && { task: { taskId } })}
+            {...(destination?.section === "step" && {
+              stepScopes: [
+                {
+                  taskId,
+                  stepId: destination.stepId,
+                  attempt: destination.attempt,
+                  label: `${destination.stepId} · #${destination.attempt}`,
+                },
+              ],
+            })}
             {...(detail && { taskTitle: detail.title })}
             taskActions={
               snapshot &&
@@ -482,6 +503,7 @@ export function RootGoalTask({
                   <RootGoalComposer
                     project={project}
                     taskId={taskId}
+                    {...(composerStep && { step: composerStep })}
                     onSent={() => {
                       refresh();
                       refreshChat();

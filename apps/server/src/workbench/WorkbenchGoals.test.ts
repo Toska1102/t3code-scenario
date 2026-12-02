@@ -1567,7 +1567,9 @@ it.effect("keeps an independent review actionable while a failed leaf awaits ret
     let fail = true;
     const agents = scriptedAgents((input) =>
       Effect.succeed(
-        input.origin.step === "plan"
+        input.origin.step === "adjustment"
+          ? { decision: "confirm", message: "Retry" }
+          : input.origin.step === "plan"
           ? {
               message: "Draft report",
               needsInput: false,
@@ -1632,7 +1634,16 @@ it.effect("keeps an independent review actionable while a failed leaf awaits ret
           },
         });
         fail = false;
-        yield* goals.message("project-1", taskId, "admin", { text: "Retry", requestId: "retry" });
+        const failed = yield* goals.get("project-1", taskId);
+        yield* goals.adjust("project-1", taskId, "admin", {
+          requestId: "retry",
+          action: "redo",
+          stepId: "draft",
+          attempt: 1,
+          nodeId: "draft",
+          planVersionId: failed.execution!.workflowVersionId!,
+          text: "Retry",
+        }, { allowMaterials: false });
         yield* goals.awaitIdle(taskId);
         const [entry] = reviews.listOpenReviews();
         expect(entry, JSON.stringify(yield* goals.get("project-1", taskId))).toMatchObject({
@@ -2356,6 +2367,8 @@ it.effect(
       let failDraft = true;
       const agents = scriptedAgents((input) =>
         Effect.gen(function* () {
+          if (input.origin.step === "adjustment")
+            return { decision: "confirm", message: "Retry the failed branch." };
           if (input.origin.step === "plan")
             return {
               message: "Parallel research and draft",
@@ -2397,9 +2410,19 @@ it.effect(
           db.prepare(
             "UPDATE workbench_projects SET team_id = NULL, work_directory = NULL WHERE id = ?",
           ).run("project-1");
+          yield* goals.adjust("project-1", taskId, "admin", {
+            requestId: "retry",
+            action: "redo",
+            stepId: "draft",
+            attempt: 1,
+            nodeId: "draft",
+            planVersionId: failed.execution!.workflowVersionId!,
+            text: "Retry the failed branch",
+          }, { allowMaterials: false });
+          yield* goals.awaitIdle(taskId);
           yield* goals.message("project-1", taskId, "admin", {
             text: "Retry the failed branch",
-            requestId: "retry",
+            requestId: "followup",
           });
           yield* goals.awaitIdle(taskId);
           const completed = yield* goals.get("project-1", taskId);
@@ -2978,6 +3001,8 @@ it.effect.each([false, true])(
       let researchAttempts = 0;
       const agents = scriptedAgents((input) =>
         Effect.sync(() => {
+          if (input.origin.step === "adjustment")
+            return { decision: "confirm", message: "Retry the correction" };
           if (input.origin.step === "research") {
             if (++researchAttempts === 2 && failRework) return null;
             return {
@@ -3096,10 +3121,16 @@ it.effect.each([false, true])(
           yield* goals.awaitIdle(taskId);
           if (failRework) {
             expect(yield* goals.get("project-1", taskId)).toMatchObject({ status: "failed" });
-            yield* goals.message("project-1", taskId, "admin", {
-              text: "Retry the correction",
+            const failed = yield* goals.get("project-1", taskId);
+            yield* goals.adjust("project-1", taskId, "admin", {
               requestId: "retry-rework",
-            });
+              action: "redo",
+              stepId: "research",
+              attempt: 2,
+              nodeId: "research",
+              planVersionId: failed.execution!.workflowVersionId!,
+              text: "Retry the correction",
+            }, { allowMaterials: false });
             yield* goals.awaitIdle(taskId);
           }
           expect(yield* goals.get("project-1", taskId)).toMatchObject({
@@ -3120,13 +3151,14 @@ it.effect.each([false, true])(
           expect(openGoalStore(db).contextReceipts(taskId)).toContainEqual(
             expect.objectContaining({
               stage: "rework",
-              step: { id: "research", attempt: failRework ? 3 : 2 },
+              step: { id: "research", attempt: 2 },
             }),
           );
           expect(rework).toHaveLength(failRework ? 3 : 2);
           for (const replacement of rework.slice(1)) {
-            expect(replacement.prompt).toContain("replace the outdated figures");
-            expect(replacement.prompt).toContain("research reviewed output");
+            const redo = failRework && replacement === rework.at(-1);
+            expect(replacement.prompt).toContain(redo ? "Retry the correction" : "replace the outdated figures");
+            if (!redo) expect(replacement.prompt).toContain("research reviewed output");
             expect(replacement.thread).toBeUndefined();
           }
           expect(agents.calls.filter((item) => item.origin.step === "independent")).toHaveLength(1);
@@ -3800,6 +3832,8 @@ it.effect.each(["recoverable", "missing source", "v2 retry", "failed rebinding"]
         const retryText = "Rebind the research evidence using the authorized source paragraphs.";
         let changeDraft = mode === "failed rebinding";
         const recoveryAgents = scriptedAgents((input) => {
+          if (input.origin.step === "adjustment")
+            return Effect.succeed({ decision: "confirm", message: retryText });
           if (input.origin.step === "clarification-answer")
             return Effect.succeed({
               message: "Resuming H3",
@@ -3847,13 +3881,19 @@ it.effect.each(["recoverable", "missing source", "v2 retry", "failed rebinding"]
           recoveryAgents.service,
           Effect.gen(function* () {
             const goals = yield* WorkbenchGoals;
+            const failed = yield* goals.get("project-1", taskId);
             const retry = {
               requestId: "recover-h3",
+              action: "redo" as const,
+              stepId: "H3",
+              attempt: 1,
+              nodeId: "H3",
+              planVersionId: failed.execution!.workflowVersionId!,
               text: retryText,
             };
-            yield* goals.message("project-1", taskId, "admin", retry);
+            yield* goals.adjust("project-1", taskId, "admin", retry, { allowMaterials: false });
             yield* goals.awaitIdle(taskId);
-            yield* goals.message("project-1", taskId, "admin", retry);
+            yield* goals.adjust("project-1", taskId, "admin", retry, { allowMaterials: false });
             yield* goals.awaitIdle(taskId);
             let task = yield* goals.get("project-1", taskId);
             expect(task.steps.filter(({ id }) => ["startup", ...siblingIds].includes(id))).toEqual(
@@ -3900,10 +3940,11 @@ it.effect.each(["recoverable", "missing source", "v2 retry", "failed rebinding"]
                   message: expect.stringContaining("saved paragraphs unchanged"),
                 });
                 changeDraft = attempt === 2;
-                yield* goals.message("project-1", taskId, "admin", {
+                yield* goals.adjust("project-1", taskId, "admin", {
                   ...retry,
                   requestId: `rebind-original-h3-after-${attempt}`,
-                });
+                  attempt,
+                }, { allowMaterials: false });
                 yield* goals.awaitIdle(taskId);
                 task = yield* goals.get("project-1", taskId);
               }
@@ -3991,6 +4032,8 @@ it.effect.each([
     const sourceText = "Private source. Measured 42 kWh, Site A only.";
     let materialId: string;
     const agents = scriptedAgents((input) => {
+      if (input.origin.step === "adjustment")
+        return Effect.succeed({ decision: "confirm", message: "Retry" });
       if (input.origin.step === "plan") {
         return Effect.succeed({
           message: "Research",
@@ -4120,13 +4163,15 @@ it.effect.each([
               goal.steps[0]!.handoff = originalHandoff;
             });
           }
-          yield* goals.message(
-            "project-1",
-            taskId,
-            "admin",
-            { text: "Retry", requestId: "retry-draft" },
-            { allowMaterials: true },
-          );
+          yield* goals.adjust("project-1", taskId, "admin", {
+            requestId: "retry-draft",
+            action: "redo",
+            stepId: "draft",
+            attempt: 1,
+            nodeId: "draft",
+            planVersionId: snapshot.execution!.workflowVersionId!,
+            text: "Retry",
+          }, { allowMaterials: true });
           yield* goals.awaitIdle(taskId);
           expect(agents.calls.filter((call) => call.origin.step === "draft")).toHaveLength(1);
           const earlier = yield* Effect.gen(function* () {

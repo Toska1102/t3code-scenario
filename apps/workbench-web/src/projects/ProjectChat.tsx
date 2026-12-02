@@ -90,6 +90,61 @@ function useProjectChat(projectId: string, routeKey: string) {
 
 const ProjectChatContext = createContext<ReturnType<typeof useProjectChat> | null>(null);
 
+const stepScopeKey = (taskId: string, stepId: string, attempt: number) =>
+  `step:${taskId}:${stepId}:${attempt}`;
+
+function useProjectRouterState() {
+  const [drafts, setDrafts] = useState<ReadonlyMap<string, string>>(new Map());
+  const [lastKey, setLastKey] = useState<string>();
+  const [pinnedStep, setPinnedStep] = useState<
+    { taskId: string; stepId: string; attempt: number } | undefined
+  >();
+  return {
+    // The composer resumes the most recent unsent draft of the same object when
+    // the page-derived scope has none: drafts keep their original scope (story 7)
+    // without leaking across tasks.
+    draft(...keys: (string | undefined)[]) {
+      const primary = keys.find((key) => key !== undefined);
+      const prefix = primary ? primary.slice(0, -1) : "";
+      const candidates = [
+        ...(lastKey && lastKey.startsWith(prefix) ? [lastKey] : []),
+        ...keys.filter((key) => key !== undefined && key !== lastKey),
+      ];
+      for (const key of candidates) if (drafts.get(key)) return drafts.get(key);
+      return undefined;
+    },
+    setDraft(key: string, text: string) {
+      setLastKey(key);
+      setDrafts((prev) => new Map(prev).set(key, text));
+    },
+    pinnedStep,
+    pinStep(scope: { taskId: string; stepId: string; attempt: number } | undefined) {
+      setPinnedStep(scope);
+    },
+  };
+}
+
+const ProjectRouterContext = createContext<ReturnType<typeof useProjectRouterState> | null>(null);
+
+export function useRouterDraft(key: string, fallbackKeys: readonly string[] = []) {
+  const router = useContext(ProjectRouterContext);
+  return [
+    router?.draft(key, ...fallbackKeys),
+    useCallback(
+      (text: string) => router?.setDraft(key, text),
+      [router, key],
+    ),
+  ] as const;
+}
+
+export function usePinnedStepScope() {
+  return useContext(ProjectRouterContext)?.pinnedStep;
+}
+
+export function usePinStepScope() {
+  return useContext(ProjectRouterContext)?.pinStep;
+}
+
 export function ProjectChatScope({
   projectId,
   routeKey = "",
@@ -100,7 +155,12 @@ export function ProjectChatScope({
   children: ReactNode;
 }) {
   const chat = useProjectChat(projectId, routeKey);
-  return <ProjectChatContext.Provider value={chat}>{children}</ProjectChatContext.Provider>;
+  const router = useProjectRouterState();
+  return (
+    <ProjectChatContext.Provider value={chat}>
+      <ProjectRouterContext.Provider value={router}>{children}</ProjectRouterContext.Provider>
+    </ProjectChatContext.Provider>
+  );
 }
 
 export function ProjectChat({
@@ -108,16 +168,25 @@ export function ProjectChat({
   taskTitle,
   onNewTask,
   taskActions,
+  stepScopes,
   children,
 }: {
   task?: SubmitWorkbenchRoleChat["task"];
   taskTitle?: string;
   onNewTask?: () => void;
   taskActions?: ReactNode;
+  stepScopes?: readonly {
+    taskId: string;
+    stepId: string;
+    attempt: number;
+    label: string;
+  }[];
   children?: ReactNode;
 }) {
   const t = useCopy();
   const [roleComposerOpen, setRoleComposerOpen] = useState(false);
+  const pinnedStep = usePinnedStepScope();
+  const pinStep = usePinStepScope();
   const { projectId, resource, visiblePage, pending, retry, scrollRef, loadOlder, refresh } =
     useContext(ProjectChatContext)!;
   const messages = visiblePage?.messages;
@@ -139,6 +208,26 @@ export function ProjectChat({
           <span>{t("当前任务 · {task}", "Current task · {task}", { task: taskTitle })}</span>
         )}
         {taskActions}
+        {stepScopes?.map((scope) => {
+          const active = pinnedStep?.taskId === scope.taskId && pinnedStep.stepId === scope.stepId;
+          return (
+            <button
+              key={stepScopeKey(scope.taskId, scope.stepId, scope.attempt)}
+              type="button"
+              className="product-button"
+              aria-pressed={active}
+              onClick={() =>
+                pinStep?.(
+                  active
+                    ? undefined
+                    : { taskId: scope.taskId, stepId: scope.stepId, attempt: scope.attempt },
+                )
+              }
+            >
+              {scope.label}
+            </button>
+          );
+        })}
         {onNewTask && (
           <button type="button" className="product-button" onClick={onNewTask}>
             {t("新建任务", "New task")}

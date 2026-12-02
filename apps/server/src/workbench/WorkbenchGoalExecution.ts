@@ -1249,6 +1249,9 @@ const make = Effect.gen(function* () {
           role: "assistant",
           text: response,
           actorId: root.id,
+          ...(message.focus && {
+            step: { id: message.focus.stepId, attempt: message.focus.attempt },
+          }),
         });
       });
     }
@@ -1512,7 +1515,6 @@ const make = Effect.gen(function* () {
         })),
         ...policy.reviewSteps,
       ]);
-      if (messages.length > 0) review.retryFailed(state);
       state.reviewVersion = review.get(taskId)?.version ?? 0;
       state.status = "running";
     });
@@ -2359,6 +2361,8 @@ const make = Effect.gen(function* () {
               JSON.stringify(existing.materialIds ?? []) !==
                 JSON.stringify(input.materialIds ?? []) ||
               !sameGoalReviewRequirements(existing.reviewRequirements, input.reviewRequirements) ||
+              JSON.stringify(existing.focus ?? null) !==
+                JSON.stringify(input.focus ?? null) ||
               (existing.actorId !== undefined && existing.actorId !== actor))
           )
             throw new GoalError({
@@ -2385,6 +2389,7 @@ const make = Effect.gen(function* () {
               handled: false,
               actorId: actor,
               ...(input.reviewRequirements && { reviewRequirements: input.reviewRequirements }),
+              ...(input.focus && { focus: input.focus }),
             });
             const key = followupKey(taskId, input.requestId);
             (state.runIntents ??= {})[key] = { key, taskId, projectId, ownerId: state.actor };
@@ -2395,6 +2400,9 @@ const make = Effect.gen(function* () {
               actorId: actor,
               ...(input.materialIds?.length ? { materialIds: input.materialIds } : {}),
               ...(input.reviewRequirements && { reviewRequirements: input.reviewRequirements }),
+              ...(input.focus && {
+                step: { id: input.focus.stepId, attempt: input.focus.attempt },
+              }),
             });
           }
         });
