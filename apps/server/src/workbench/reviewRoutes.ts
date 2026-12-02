@@ -10,13 +10,13 @@ import { createWorkbenchReviewHttpLayer } from "./workbenchReviewHttp.ts";
 import { WorkbenchGoals } from "./WorkbenchGoals.ts";
 import { WorkbenchRuntimeReviews } from "./WorkbenchRuntimeReviews.ts";
 import { Workflows } from "../workflows/Workflows.ts";
-import { LocalWorkbenchUser } from "./LocalWorkbenchUser.ts";
+import * as LocalWorkbenchUser from "./LocalWorkbenchUser.ts";
 
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
     const { dbPath } = yield* ServerConfig;
     const goals = yield* WorkbenchGoals;
-    const localReviewerId = yield* LocalWorkbenchUser;
+    const localReviewerId = yield* LocalWorkbenchUser.LocalWorkbenchUser;
     const runtimeReviews = yield* Effect.serviceOption(WorkbenchRuntimeReviews);
     const workflows = yield* Effect.serviceOption(Workflows);
     const database = yield* Effect.acquireRelease(

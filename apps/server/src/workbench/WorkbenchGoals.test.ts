@@ -54,7 +54,7 @@ import { ProjectRepository } from "@t3tools/workbench-core";
 import { createWorkbenchReviewSqliteStore } from "../../../../packages/workbench-adapters/src/sqlite/workbenchReviewSqliteStore.ts";
 import { createWorkbenchReviewService } from "../../../../packages/workbench-core/src/tasks/workbenchReviewService.ts";
 import { createWorkbenchReviewApp } from "./workbenchReviewApp.ts";
-import { LocalWorkbenchUser } from "./LocalWorkbenchUser.ts";
+import * as LocalWorkbenchUser from "./LocalWorkbenchUser.ts";
 
 const node = (id: string, parentIds: string[]) => ({
   id,
@@ -517,7 +517,7 @@ it.effect(
               result: { text: "synthesis output" },
             });
           }),
-        ).pipe(Effect.provideService(LocalWorkbenchUser, localReviewerId));
+        ).pipe(Effect.provideService(LocalWorkbenchUser.LocalWorkbenchUser, localReviewerId));
       }),
     ),
 );

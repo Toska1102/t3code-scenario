@@ -23,7 +23,7 @@ import {
 } from "../../../../packages/workbench-core/src/teams/organization/SaveOrganization.ts";
 import { assignLocalReviewers } from "../../../../packages/workbench-core/src/teams/organization/Organization.ts";
 import * as ServerConfig from "../config.ts";
-import { LocalWorkbenchUser } from "./LocalWorkbenchUser.ts";
+import * as LocalWorkbenchUser from "./LocalWorkbenchUser.ts";
 import { isSqliteBusy } from "./workbenchSqlite.ts";
 
 export class OrganizationRequestError extends Schema.TaggedError<OrganizationRequestError>()(
@@ -89,7 +89,7 @@ const notFound = () =>
 const make = Effect.gen(function* () {
   yield* SqlClient.SqlClient;
   const { dbPath } = yield* ServerConfig.ServerConfig;
-  const localReviewerId = yield* LocalWorkbenchUser;
+  const localReviewerId = yield* LocalWorkbenchUser.LocalWorkbenchUser;
   const db = yield* Effect.acquireRelease(
     Effect.sync(() => {
       const database = new NodeSqlite.DatabaseSync(dbPath);

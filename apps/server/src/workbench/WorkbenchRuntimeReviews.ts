@@ -18,7 +18,7 @@ import type * as Workflows from "../workflows/Workflows.ts";
 import { WorkbenchDispatchStore } from "./WorkbenchDispatchStore.ts";
 import type { ExecutionSnapshot, WorkbenchTask } from "./WorkbenchSchema.ts";
 import { sqliteEffect } from "./workbenchSqlite.ts";
-import { LocalWorkbenchUser } from "./LocalWorkbenchUser.ts";
+import * as LocalWorkbenchUser from "./LocalWorkbenchUser.ts";
 
 const reviewsOf = (snapshot: ExecutionSnapshot) =>
   snapshot.reviews ?? (snapshot.review ? [snapshot.review] : []);
@@ -195,7 +195,7 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const { dbPath } = yield* ServerConfig;
     const tasks = yield* WorkbenchDispatchStore;
-    const localReviewerId = yield* LocalWorkbenchUser;
+    const localReviewerId = yield* LocalWorkbenchUser.LocalWorkbenchUser;
     const database = yield* Effect.acquireRelease(
       Effect.sync(() => new NodeSqlite.DatabaseSync(dbPath)),
       (connection) => Effect.sync(() => connection.close()),

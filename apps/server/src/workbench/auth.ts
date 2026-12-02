@@ -13,7 +13,7 @@ import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
 import * as HttpRouter from "effect/http/HttpRouter";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
-import { LocalWorkbenchUser } from "./LocalWorkbenchUser.ts";
+import * as LocalWorkbenchUser from "./LocalWorkbenchUser.ts";
 import {
   failEnvironmentAuthInvalid,
   failEnvironmentInternal,
@@ -59,7 +59,7 @@ const layerAuthenticated = (scopes: ReadonlyArray<AuthEnvironmentScope>) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const auth = yield* EnvironmentAuth.EnvironmentAuth;
-      const localReviewerId = yield* LocalWorkbenchUser;
+      const localReviewerId = yield* LocalWorkbenchUser.LocalWorkbenchUser;
       return HttpRouter.middleware<{
         provides: WorkbenchActor.WorkbenchActor | WorkbenchAdminScopes;
       }>()((httpEffect) =>

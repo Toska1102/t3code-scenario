@@ -70,7 +70,7 @@ import { WorkbenchFiles, type WorkbenchFilesError } from "./files/WorkbenchFiles
 import { agentTrailAvailability } from "./agentTrailAvailability.ts";
 import { attemptEvidence } from "./attemptEvidence.ts";
 import { isSqliteBusy } from "./workbenchSqlite.ts";
-import { LocalWorkbenchUser } from "./LocalWorkbenchUser.ts";
+import * as LocalWorkbenchUser from "./LocalWorkbenchUser.ts";
 import {
   goalLeafSections,
   goalAnswerPrompt,
@@ -313,7 +313,7 @@ const evidenceCoverage = ({
 
 const make = Effect.gen(function* () {
   const { database } = yield* GoalDatabase;
-  const localReviewerId = yield* LocalWorkbenchUser;
+  const localReviewerId = yield* LocalWorkbenchUser.LocalWorkbenchUser;
   const store = yield* Effect.try({ try: () => openGoalStore(database), catch: storageFailure });
   const review = createGoalReviews(
     createWorkbenchReviewSqliteStore(database, { busyTimeoutMs: 0, joinTransaction: true }),
