@@ -4636,6 +4636,7 @@ it.effect("rejects a stale preview card and keeps the draft awaiting start", () 
 it.effect(
   "creates a draft from an explicit chat delegation and never from exploratory chat",
   () => {
+    let draftId = "";
     return withServer(
       (handler, calls, _idle, _store, _before, _token, roleChat) =>
         Effect.gen(function* () {
@@ -4671,7 +4672,8 @@ it.effect(
             kind: "role_reply",
             action: { kind: "draft" },
           });
-          const draftTaskId = draftReply!.taskId!;
+          draftId = draftReply!.taskId!;
+          const draftTaskId = draftId;
           const goal = yield* Effect.promise(async () =>
             decodeGoal(await (await send(handler, "GET", `${path}/${draftTaskId}`, admin)).json()),
           );
@@ -4683,8 +4685,40 @@ it.effect(
               acceptance: "覆盖全部章节",
             },
           });
-          // A draft never starts a worker: only the chat answer ran.
-          expect(calls).toEqual(["role-question", "role-question"]);
+          // A follow-up updates a single persisted constraint through the same draft use
+          // case; still no worker.
+          // The draft route sends the follow-up with an explicit task anchor; the anchor
+          // is the authoritative draft target for the same updateDraft use case.
+          yield* Effect.promise(() =>
+            send(handler, "POST", chatPath, admin, {
+              kind: "question",
+              requestId: "delegate-follow-up",
+              roleId: "root",
+              task: { taskId: draftTaskId },
+              text: "验收标准改成附数据来源。",
+            }),
+          );
+          yield* roleChat().awaitIdle;
+          const updated = yield* Effect.promise(async () =>
+            decodeGoal(await (await send(handler, "GET", `${path}/${draftTaskId}`, admin)).json()),
+          );
+          expect(updated).toMatchObject({
+            status: "draft",
+            draft: {
+              goal: "整理年报要点",
+              deliverable: "管理层要点清单",
+              acceptance: "覆盖全部章节并附数据来源",
+            },
+          });
+          const followUpReply = (yield* Effect.promise(() => readProjectChat(handler, admin))).find(
+            (message) =>
+              message.kind === "role_reply" &&
+              message.taskId === draftTaskId &&
+              "text" in message &&
+              message.text.includes("已更新任务草稿"),
+          );
+          expect(followUpReply).toBeDefined();
+          expect(calls).toEqual(["role-question", "role-question", "role-question"]);
           const replay = yield* Effect.promise(() =>
             send(handler, "POST", chatPath, admin, {
               kind: "question",
@@ -4700,17 +4734,26 @@ it.effect(
       {
         roleChat: true,
         roleAnswer: (prompt) =>
-          prompt.includes("把年报要点整理成一份给管理层的清单")
+          prompt.includes("验收标准改成附数据来源")
             ? {
-                answer: "好的，我来安排。",
+                answer: "好的，已按要求修改。",
                 action: {
                   kind: "draft",
-                  goal: "整理年报要点",
-                  deliverable: "管理层要点清单",
-                  acceptance: "覆盖全部章节",
+                  taskId: draftId,
+                  acceptance: "覆盖全部章节并附数据来源",
                 },
               }
-            : "这确实值得讨论。",
+            : prompt.includes("把年报要点整理成一份给管理层的清单")
+              ? {
+                  answer: "好的，我来安排。",
+                  action: {
+                    kind: "draft",
+                    goal: "整理年报要点",
+                    deliverable: "管理层要点清单",
+                    acceptance: "覆盖全部章节",
+                  },
+                }
+              : "这确实值得讨论。",
       },
     );
   },
@@ -4749,6 +4792,52 @@ it.effect(
     );
   },
 );
+
+it.effect("an anchored router follow-up only edits draft tasks", () => {
+  return withServer(
+    (handler, calls, awaitIdle, _store, _before, _token, roleChat) =>
+      Effect.gen(function* () {
+        const admin = yield* Effect.promise(() => signIn(handler));
+        const created = yield* Effect.promise(() =>
+          send(handler, "POST", path, admin, { goal: "Compare outages", requestId: "settled" }),
+        );
+        const { taskId } = (yield* Effect.promise(() => created.json())) as { taskId: string };
+        yield* awaitIdle(taskId);
+        const before = yield* Effect.promise(async () =>
+          decodeGoal(await (await send(handler, "GET", `${path}/${taskId}`, admin)).json()),
+        );
+        expect(before.status).toBe("completed");
+        expect(before.draft).toBeUndefined();
+        yield* Effect.promise(() =>
+          send(handler, "POST", chatPath, admin, {
+            kind: "question",
+            requestId: "settled-follow-up",
+            roleId: "root",
+            task: { taskId },
+            text: "把验收标准改成附数据来源。",
+          }),
+        );
+        yield* roleChat().awaitIdle;
+        const after = yield* Effect.promise(async () =>
+          decodeGoal(await (await send(handler, "GET", `${path}/${taskId}`, admin)).json()),
+        );
+        expect(after.status).toBe("completed");
+        expect(after.draft).toBeUndefined();
+        expect(after.goal).toBe(before.goal);
+        expect(calls).toEqual(["plan", "leaf", "synthesis", "role-question"]);
+        // The Router answers normally instead of attempting a doomed draft update.
+        const reply = (yield* Effect.promise(() => readProjectChat(handler, admin))).at(-1)!;
+        expect(reply).toMatchObject({ kind: "role_reply", text: "该任务已交付。" });
+      }),
+    {
+      roleChat: true,
+      roleAnswer: () => ({
+        answer: "该任务已交付。",
+        action: { kind: "draft", acceptance: "不该生效" },
+      }),
+    },
+  );
+});
 
 it.effect("records per-task suggestions without touching any goal", () => {
   return withServer(

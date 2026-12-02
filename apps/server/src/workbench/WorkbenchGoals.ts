@@ -128,7 +128,7 @@ const make = Effect.gen(function* () {
           settled = yield* wait;
         }
         let continues = 0;
-        while (settled.status === "waiting" && continues < 8) {
+        while (settled.status === "waiting") {
           const question = (yield* workflows.questions).find(
             (entry) => entry.runId === runId && entry.name.startsWith("goal-control/"),
           );

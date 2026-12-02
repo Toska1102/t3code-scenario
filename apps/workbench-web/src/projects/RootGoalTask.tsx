@@ -470,6 +470,7 @@ export function RootGoalTask({
             task={{ taskId }}
             {...(stepScopes?.length ? { stepScopes } : {})}
             {...(detail && { taskTitle: detail.title })}
+            routerComposer={snapshot?.status === "draft"}
             taskActions={
               snapshot &&
               detail && (

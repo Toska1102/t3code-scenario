@@ -72,6 +72,11 @@ const parsePreviewCard = (
   }
 };
 
+const workbenchDraftActions = [
+  "工作台约定：回复必须是 JSON 对象，包含 answer 字符串，可选 action 对象。",
+  '用户要求修改当前任务草稿的约束时，才加 action：{"kind":"draft","goal":"…","audience":"…","materialScope":"…","deliverable":"…","acceptance":"…"}，只提交用户明确要求修改的字段；工作台会更新同一草稿，确认拆分预览前不会派发任何岗位。',
+  "其他情况不加 action，也不会启动任何执行。",
+].join("\n");
 const workbenchRouterActions = [
   "工作台约定：回复必须是 JSON 对象，包含 answer 字符串，可选 action 对象。",
   '只有当用户明确提出新的正式委托（有明确目标和交付）时，才加 action：{"kind":"draft","goal":"…","deliverable":"…","acceptance":"…"}，工作台会建立任务草稿；确认拆分预览前不会派发任何岗位。',
@@ -206,14 +211,21 @@ const make = Effect.gen(function* () {
     taskContext,
     history,
     router: routerRole,
+    draftAnchor,
   }: RoleQuestion) {
     // Only the organization's configured root role (Router) may propose actions; other roles
     // answer questions even if their output carries an action payload.
-    const router = message.taskId === undefined && routerRole === true;
+    let draftTarget: string | undefined;
+    if (draftAnchor) {
+      const anchored = yield* goalsService.get(message.projectId, draftAnchor).pipe(Effect.option);
+      if (anchored._tag === "Some" && anchored.value.status === "draft") draftTarget = draftAnchor;
+    }
+    const router =
+      (message.taskId === undefined && routerRole === true) || draftTarget !== undefined;
     const instructions = [
       rolePrompt,
       `Answer the user's project chat question as ${message.roleName}. Reply in the user's language. Only answer the question. Do not start work, change plans or files, or record decisions.`,
-      ...(router ? [workbenchRouterActions] : []),
+      ...(router ? [draftTarget ? workbenchDraftActions : workbenchRouterActions] : []),
       taskContext,
     ]
       .filter(Boolean)
@@ -259,25 +271,78 @@ const make = Effect.gen(function* () {
       ),
     );
     if (!router) return { text: outcome.answer };
-    return yield* applyRouterAction(message, outcome);
+    return yield* applyRouterAction(message, outcome, draftTarget);
   });
 
   const applyRouterAction = Effect.fn("WorkbenchRoleChat.routerAction")(function* (
     message: RoleChatMessage,
     outcome: { answer: string; action?: unknown },
+    forcedTaskId?: string,
   ) {
-    const action = outcome.action;
+    const action = forcedTaskId
+      ? // A draft-anchored reply may only update its anchored draft.
+        outcome.action &&
+        typeof outcome.action === "object" &&
+        (outcome.action as { kind?: unknown }).kind === "draft"
+        ? { ...(outcome.action as object), taskId: forcedTaskId }
+        : undefined
+      : outcome.action;
     if (!action || typeof action !== "object") return { text: outcome.answer };
     const kind = (action as { kind?: unknown }).kind;
-    if (kind === "draft" && typeof (action as { goal?: unknown }).goal === "string") {
+    if (kind === "draft") {
       const draft = action as {
-        goal: string;
+        taskId?: unknown;
+        goal?: unknown;
         audience?: unknown;
         materialScope?: unknown;
         deliverable?: unknown;
         acceptance?: unknown;
       };
-      const field = (value: unknown) => (typeof value === "string" ? value : undefined);
+      const field = (value: unknown) =>
+        typeof value === "string" && value.trim() ? value : undefined;
+      const followUpTaskId =
+        typeof draft.taskId === "string" && draft.taskId.trim() ? draft.taskId : undefined;
+      if (followUpTaskId) {
+        // A follow-up updates the existing draft in place: overlay only the constraints the
+        // user changed onto the persisted draft and reuse the same updateDraft use case.
+        const current = yield* goalsService
+          .get(message.projectId, followUpTaskId)
+          .pipe(Effect.result);
+        if (current._tag === "Failure" || !current.success.draft)
+          return {
+            text: `${outcome.answer}\n\n任务草稿未能更新：${
+              current._tag === "Failure" ? current.failure.message : "该任务不是草稿。"
+            }`,
+            taskId: followUpTaskId,
+          };
+        const existing = current.success.draft;
+        const updated = yield* goalsService
+          .updateDraft(
+            message.projectId,
+            followUpTaskId,
+            {
+              goal: field(draft.goal) ?? existing.goal,
+              audience: field(draft.audience) ?? existing.audience,
+              materialScope: field(draft.materialScope) ?? existing.materialScope,
+              deliverable: field(draft.deliverable) ?? existing.deliverable,
+              acceptance: field(draft.acceptance) ?? existing.acceptance,
+              materialIds: existing.materialIds,
+            },
+            { allowMaterials: false },
+          )
+          .pipe(Effect.result);
+        if (updated._tag === "Failure")
+          return {
+            text: `${outcome.answer}\n\n任务草稿未能更新：${updated.failure.message}`,
+            taskId: followUpTaskId,
+          };
+        return {
+          text: `${outcome.answer}\n\n已更新任务草稿。继续讨论可继续修改；确认拆分预览前不会派发任何岗位。`,
+          taskId: followUpTaskId,
+          action: { kind: "draft" } satisfies RoleChatReplyAction,
+        };
+      }
+      if (typeof draft.goal !== "string") return { text: outcome.answer };
       const created = yield* goalsService
         .createDraft(
           message.projectId,
@@ -432,7 +497,9 @@ const make = Effect.gen(function* () {
     const role = context?.organization.nodes.find(
       (node) => node.id === input.roleId && node.type === "role" && node.assignee?.kind === "agent",
     );
-    if (!context || !role) return yield* chat.submit(projectId, actorId, input);
+    // Only the current root role (Router) may confirm a card; other roles stay ask/answer.
+    if (!context || !role || context.organization.rootNodeId !== role.id)
+      return yield* chat.submit(projectId, actorId, input);
     const id = chatMessageId(projectId, input.requestId);
     const previous = yield* chat.receipt(projectId, input.requestId);
     if (previous) {
@@ -440,12 +507,14 @@ const make = Effect.gen(function* () {
         previous.actorId !== actorId ||
         previous.input.kind !== input.kind ||
         previous.input.roleId !== input.roleId ||
-        previous.input.text !== input.text
+        previous.input.text !== input.text ||
+        previous.input.replyTo !== input.replyTo
       )
         return yield* new RoleChatRequestConflict({
           message: "This request ID already belongs to another chat message.",
         });
-      return previous;
+      // Fall through: the same start command and reply recording are both idempotent,
+      // so a crash before the reply was written finishes on this replay.
     }
     const message: RoleChatMessage = {
       id,

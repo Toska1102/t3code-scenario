@@ -410,10 +410,13 @@ function storeStoredDraft(key: string, text: string) {
 function RouterOrdinaryComposer({
   projectId,
   teamId,
+  task,
   onSent,
 }: {
   projectId: string;
   teamId: string | null;
+  /** Explicit object anchor (e.g. the draft route) — the server treats it as the target. */
+  task?: SubmitWorkbenchRoleChat["task"];
   onSent: () => void;
 }) {
   const t = useCopy();
@@ -437,6 +440,7 @@ function RouterOrdinaryComposer({
         requestId: pending,
         roleId: root.id,
         text: text.trim(),
+        ...(task && { task }),
       });
       setText("");
       storeStoredDraft(storageKey, "");
@@ -537,10 +541,13 @@ export function ProjectChat({
   onNewTaskOpen,
   taskActions,
   stepScopes,
+  routerComposer,
   children,
 }: {
   project?: Project;
   task?: SubmitWorkbenchRoleChat["task"];
+  /** Render the root Router composer alongside the task (draft editing on the goal route). */
+  routerComposer?: boolean;
   taskTitle?: string;
   onNewTask?: () => void;
   onNewTaskOpen?: boolean;
@@ -818,8 +825,13 @@ export function ProjectChat({
         />
       )}
       {projectScope ? null : children}
-      {project && (projectScope || !task) && (
-        <RouterOrdinaryComposer projectId={project.id} teamId={project.teamId} onSent={refresh} />
+      {project && (projectScope || !task || routerComposer) && (
+        <RouterOrdinaryComposer
+          projectId={project.id}
+          teamId={project.teamId}
+          {...(task && { task })}
+          onSent={refresh}
+        />
       )}
     </div>
   );

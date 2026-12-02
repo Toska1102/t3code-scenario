@@ -1064,6 +1064,7 @@ it("confirms a preview card, applies one suggestion item and links the chat draf
   const previewCardId = JSON.stringify(["root-task", "conversation", "preview/v2"]);
   const chatWrites: Record<string, unknown>[] = [];
   const adjustmentWrites: { path: string; body: unknown }[] = [];
+  const goalMessageWrites: string[] = [];
   const chat = {
     version: 1 as const,
     after: 4,
@@ -1130,9 +1131,39 @@ it("confirms a preview card, applies one suggestion item and links the chat draf
     const path = String(input);
     if (init?.method === "POST") {
       if (path.endsWith("/chat")) {
-        chatWrites.push(JSON.parse(String(init.body)));
+        const input = JSON.parse(String(init.body)) as { text?: string };
+        chatWrites.push(input);
+        // The follow-up answer updates the draft constraint in place (server-side).
+        if (input.text === "验收标准改成附数据来源。") {
+          chat.messages.push(
+            {
+              id: "follow-up-question",
+              projectId: project.id,
+              actorId: "admin",
+              roleId: "root",
+              roleName: "root",
+              createdAt: "2025-12-01T12:01:00.000Z",
+              kind: "role_question",
+              text: input.text!,
+            },
+            {
+              id: "follow-up-reply",
+              projectId: project.id,
+              actorId: "root",
+              roleId: "root",
+              roleName: "root",
+              createdAt: "2025-12-01T12:01:01.000Z",
+              kind: "role_reply",
+              questionId: "follow-up-question",
+              text: "已更新任务草稿：验收标准改为附数据来源。确认拆分预览前不会派发任何岗位。",
+              taskId: "root-task",
+              action: { kind: "draft" },
+            },
+          );
+        }
         return Response.json({ messageId: "m1" }, { status: 202 });
       }
+      if (path.endsWith("/messages")) goalMessageWrites.push(path);
       adjustmentWrites.push({ path, body: JSON.parse(String(init.body)) });
       return Response.json({ taskId: "root-task" }, { status: 202 });
     }
@@ -1162,7 +1193,12 @@ it("confirms a preview card, applies one suggestion item and links the chat draf
         taskId: "root-task",
         projectId: project.id,
         goal: "整理年报要点",
-        status: "awaiting_start",
+        status: "draft",
+        draft: {
+          goal: "整理年报要点",
+          deliverable: "管理层要点清单",
+          acceptance: "覆盖全部章节",
+        },
         message: "",
         result: null,
         steps: [
@@ -1185,6 +1221,12 @@ it("confirms a preview card, applies one suggestion item and links the chat draf
     if (path === "/api/workbench/projects/project-a/chat") return Response.json(chat);
     if (path === "/api/workbench/projects/project-a/chat?after=0")
       return Response.json({ version: 1, messages: [] });
+    if (path === "/api/workbench/projects/project-a/chat?after=4")
+      return Response.json({
+        version: 1,
+        after: 6,
+        messages: chat.messages.filter(({ id }) => id.startsWith("follow-up-")),
+      });
     if (path === "/api/workbench/projects/project-a/activity")
       return Response.json({ tasks: [], workflows: [] });
     if (path === "/api/workbench/projects/project-a") return Response.json(project);
@@ -1237,6 +1279,167 @@ it("confirms a preview card, applies one suggestion item and links the chat draf
     text: "改用公开年报",
   });
   expect(chatWrites).toHaveLength(1);
+  // No worker was started: the only goal writes are the single suggestion adjustment.
+  expect(adjustmentWrites).toHaveLength(1);
+  window.history.replaceState({}, "", "/");
+  sessionStorage.clear();
+});
+
+it("edits a draft constraint from the draft route through the anchored router queue", async () => {
+  window.history.replaceState({}, "", "/#/projects/project-a/goals/root-task");
+  const chatWrites: Record<string, unknown>[] = [];
+  const goalMessageWrites: string[] = [];
+  const workerWrites: string[] = [];
+  const chat = {
+    version: 1 as const,
+    after: 2,
+    messages: [
+      {
+        id: "draft-question",
+        projectId: project.id,
+        actorId: "admin",
+        roleId: "root",
+        roleName: "root",
+        createdAt: "2025-12-01T12:00:00.000Z",
+        kind: "role_question",
+        text: "把年报要点整理成清单。",
+      },
+      {
+        id: "draft-reply",
+        projectId: project.id,
+        actorId: "root",
+        roleId: "root",
+        roleName: "root",
+        createdAt: "2025-12-01T12:00:01.000Z",
+        kind: "role_reply",
+        questionId: "draft-question",
+        text: "已建立任务草稿。",
+        taskId: "root-task",
+        action: { kind: "draft" },
+      },
+    ],
+  };
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (init?.method === "POST") {
+      if (path.endsWith("/chat")) {
+        const input = JSON.parse(String(init.body)) as { text?: string };
+        chatWrites.push(input);
+        if (input.text === "验收标准改成附数据来源。") {
+          chat.messages.push(
+            {
+              id: "follow-up-question",
+              projectId: project.id,
+              actorId: "admin",
+              roleId: "root",
+              roleName: "root",
+              createdAt: "2025-12-01T12:01:00.000Z",
+              kind: "role_question",
+              text: input.text!,
+            },
+            {
+              id: "follow-up-reply",
+              projectId: project.id,
+              actorId: "root",
+              roleId: "root",
+              roleName: "root",
+              createdAt: "2025-12-01T12:01:01.000Z",
+              kind: "role_reply",
+              questionId: "follow-up-question",
+              text: "已更新任务草稿：验收标准改为附数据来源。确认拆分预览前不会派发任何岗位。",
+              taskId: "root-task",
+              action: { kind: "draft" },
+            },
+          );
+        }
+        return Response.json({ messageId: "m1" }, { status: 202 });
+      }
+      if (path.endsWith("/messages")) goalMessageWrites.push(path);
+      workerWrites.push(path);
+      return Response.json({ taskId: "root-task" }, { status: 202 });
+    }
+    if (path === "/api/workbench/teams/team-a/organization")
+      return Response.json({
+        organization: {
+          rootNodeId: "root",
+          nodes: [
+            {
+              id: "root",
+              name: "root",
+              type: "role",
+              parentIds: [],
+              responsibility: "",
+              assignee: { kind: "agent", instanceId: "instance-1" },
+              prompt: "",
+              tools: null,
+              tokenLimit: null,
+              models: ["model-1"],
+              reviewRules: [],
+            },
+          ],
+        },
+      });
+    if (path.endsWith("/goals/root-task") && init?.method !== "POST")
+      return Response.json({
+        taskId: "root-task",
+        projectId: project.id,
+        goal: "整理年报要点",
+        status: "draft",
+        message: "",
+        result: null,
+        steps: [],
+        draft: {
+          goal: "整理年报要点",
+          deliverable: "管理层要点清单",
+          acceptance: "覆盖全部章节",
+        },
+        conversation: [{ id: "goal", role: "user", actorId: "admin", text: "整理年报要点" }],
+      });
+    if (path === "/api/workbench/projects/project-a/chat") return Response.json(chat);
+    if (path === "/api/workbench/projects/project-a/chat?after=0")
+      return Response.json({ version: 1, messages: [] });
+    if (path === "/api/workbench/projects/project-a/chat?after=2")
+      return Response.json({
+        version: 1,
+        after: 4,
+        messages: chat.messages.filter(({ id }) => id.startsWith("follow-up-")),
+      });
+    if (path === "/api/workbench/projects/project-a/activity")
+      return Response.json({ tasks: [], workflows: [] });
+    if (path === "/api/workbench/tasks/root-task/review")
+      return Response.json({ version: 1, rules: [] });
+    if (path === "/api/workbench/projects/project-a") return Response.json(project);
+    if (path === "/api/workbench/projects") return Response.json({ projects: [project] });
+    if (path === "/api/workbench/summary")
+      return Response.json({ teams: 1, projects: 1, tasks: 0 });
+    if (path === "/api/workbench/teams")
+      return Response.json({ teams: [{ id: "team-a", name: "研究团队" }] });
+    throw new Error(`Unexpected request ${path}`);
+  });
+  await using screen = await render(<ProductApp />);
+  // The draft route's composer anchors the draft explicitly (no plain draft_unplanned send).
+  const composer = screen.getByRole("textbox", { name: /发给/ });
+  await expect.element(composer).toBeVisible();
+  await userEvent.fill(composer, "验收标准改成附数据来源。");
+  await userEvent.click(screen.getByRole("button", { name: /发送给/ }));
+  await expect.poll(() => chatWrites).toHaveLength(1);
+  expect(chatWrites[0]).toMatchObject({
+    kind: "question",
+    roleId: "root",
+    task: { taskId: "root-task" },
+    text: "验收标准改成附数据来源。",
+  });
+  // Persisted provenance: the follow-up reply keeps the draft link and the change.
+  await expect.element(screen.getByText("验收标准改为附数据来源", { exact: false })).toBeVisible();
+  const followUpLink = screen
+    .getByRole("listitem")
+    .filter({ hasText: "已更新任务草稿" })
+    .getByRole("link", { name: "查看任务" })
+    .element() as HTMLAnchorElement;
+  expect(followUpLink.hash).toBe("#/projects/project-a/goals/root-task");
+  // No worker: no goal-message sends and no worker endpoints.
+  expect(goalMessageWrites).toEqual([]);
+  expect(workerWrites).toEqual([]);
   window.history.replaceState({}, "", "/");
   sessionStorage.clear();
 });

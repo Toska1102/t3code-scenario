@@ -69,6 +69,8 @@ export interface RoleQuestion {
   readonly history?: readonly { kind: string; name: string; text: string }[];
   /** True only for the project's configured root role: only Router answers may carry actions. */
   readonly router?: boolean;
+  /** Set for a root question anchored to a goal task; the layer decides whether it is a draft. */
+  readonly draftAnchor?: string;
 }
 
 export interface RoleChatReceipt {
@@ -229,6 +231,12 @@ export function createProjectRoleChat(ports: {
               ...(input.kind === "question" &&
                 !input.task &&
                 context.organization.rootNodeId === role.id && { router: true }),
+              ...(input.kind === "question" &&
+                input.task &&
+                !input.task.taskKind &&
+                context.organization.rootNodeId === role.id && {
+                  draftAnchor: input.task.taskId,
+                }),
               ...(task?.summary && { taskContext: task.summary }),
             },
           }),
@@ -296,7 +304,8 @@ const checkReceipt = Effect.fn("ProjectRoleChat.checkReceipt")(function* (
     saved.input.roleId !== input.roleId ||
     saved.input.text !== input.text ||
     saved.input.task?.taskId !== input.task?.taskId ||
-    saved.input.task?.taskKind !== input.task?.taskKind
+    saved.input.task?.taskKind !== input.task?.taskKind ||
+    saved.input.replyTo !== input.replyTo
   )
     return yield* new RoleChatRequestConflict({
       message: "This request ID already belongs to another chat message.",
