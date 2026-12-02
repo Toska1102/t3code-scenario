@@ -146,11 +146,13 @@ export class GoalExecution extends Context.Service<
       projectId: string,
       actor: string,
       input: typeof CreateWorkbenchGoalDraft.Type,
+      access?: { readonly allowMaterials: boolean },
     ) => Effect.Effect<{ taskId: string }, GoalError>;
     readonly updateDraft: (
       projectId: string,
       taskId: string,
       draft: WorkbenchGoalDraft,
+      access?: { readonly allowMaterials: boolean },
     ) => Effect.Effect<{ taskId: string }, GoalError>;
     readonly preview: (projectId: string, taskId: string) => Effect.Effect<boolean, GoalError>;
     readonly start: (
@@ -273,6 +275,8 @@ const authorizeMessageMaterials = (
       message: "The goal was not found for this actor.",
     });
 };
+const sameMaterialIds = (a: readonly string[] = [], b: readonly string[] = []) =>
+  a.length === b.length && a.every((id) => b.includes(id));
 const isMaterialAccessFailure = (error: GoalError) =>
   error.code === "scope_required" || error.code === "not_found";
 const rejectMessage = (state: GoalState, requestId: string) => {
@@ -1395,6 +1399,7 @@ const make = Effect.gen(function* () {
         goal: task.goal,
         reviews: requirements.rules,
         feedback: task.round ? task.message : "",
+        ...(task.draft && task.materialIds?.length && { materialIds: task.materialIds }),
         answers: task.messages
           .filter((item) => !recordedMessageIds.has(`rejected/${item.requestId}`))
           .map((item) => item.text),
@@ -1478,6 +1483,19 @@ const make = Effect.gen(function* () {
           current.project !== context.project
         )
           throw invalid("项目或团队配置在规划期间已变更，请在根节点会话中重试。");
+        if (
+          state.draft &&
+          (state.goal !== task.goal || !sameMaterialIds(state.materialIds, task.materialIds))
+        ) {
+          // The draft changed while this preview was planned. Keep the edit and
+          // discard the result: a preview is adopted only for its exact inputs.
+          resetPreview(state);
+          state.status = "draft";
+          state.message = "草稿在预览生成期间被更新。请基于最新草稿重新生成拆分预览。";
+          for (const item of state.messages)
+            if (incoming.some((entry) => entry.requestId === item.requestId)) item.handled = true;
+          return;
+        }
         state.executionContext = context;
         state.reviewRequirements = requirements;
         state.steps = plan.steps.map((item) => ({
@@ -2160,33 +2178,69 @@ const make = Effect.gen(function* () {
       yield* capture(task);
       return { taskId: task.taskId };
     }),
-    createDraft: Effect.fn("GoalExecution.createDraft")(function* (projectId, actor, input) {
-      if (!input.requestId.trim()) return yield* invalid("A nonblank requestId is required.");
-      const { requestId, ...draft } = input;
-      const task = yield* io(() =>
-        store.create(projectId, actor, { requestId, goal: goalDraftText(draft) }, () => {}, draft),
-      );
-      return { taskId: task.taskId };
-    }),
-    updateDraft: Effect.fn("GoalExecution.updateDraft")(function* (projectId, taskId, draft) {
-      yield* scopedTask(projectId, taskId);
-      yield* change(taskId, (state) => {
-        const current = draftOf(state);
-        if (goalDraftText(current) === goalDraftText(draft)) return;
-        if (state.status === "queued" || state.status === "planning")
-          throw new GoalError({
-            status: 409,
-            code: "draft_planning",
-            message: "The preview is being planned. Edit the draft after planning finishes.",
-          });
-        state.draft = draft;
-        state.goal = goalDraftText(draft);
-        resetPreview(state);
-        state.status = "draft";
-        state.message = "草稿已更新。请重新生成拆分预览。";
-      });
-      return { taskId };
-    }),
+    createDraft: Effect.fn("GoalExecution.createDraft")(
+      function* (projectId, actor, input, access) {
+        if (!input.requestId.trim()) return yield* invalid("A nonblank requestId is required.");
+        const { requestId, ...draft } = input;
+        const materialIds = [...new Set(draft.materialIds ?? [])];
+        yield* io(() => authorizeMaterials(materialIds, access?.allowMaterials === true));
+        yield* reserve(projectId, goalTaskId(projectId, requestId), actor, materialIds);
+        const task = yield* io(() =>
+          store.create(
+            projectId,
+            actor,
+            {
+              requestId,
+              goal: goalDraftText(draft),
+              ...(materialIds.length ? { materialIds } : {}),
+            },
+            (state) => authorizeMaterials(state.materialIds ?? [], access?.allowMaterials === true),
+            draft,
+          ),
+        );
+        yield* capture(task);
+        return { taskId: task.taskId };
+      },
+    ),
+    updateDraft: Effect.fn("GoalExecution.updateDraft")(
+      function* (projectId, taskId, draft, access) {
+        const task = yield* scopedTask(projectId, taskId);
+        const current = draftOf(task);
+        const previousMaterials = task.materialIds ?? [];
+        const materialIds = [...new Set(draft.materialIds ?? [])];
+        yield* io(() =>
+          authorizeMaterials(
+            [...previousMaterials, ...materialIds],
+            access?.allowMaterials === true,
+          ),
+        );
+        if (
+          goalDraftText(current) === goalDraftText(draft) &&
+          sameMaterialIds(previousMaterials, materialIds)
+        )
+          return { taskId };
+        const added = materialIds.filter((id) => !previousMaterials.includes(id));
+        yield* reserve(projectId, taskId, task.actor, added);
+        const saved = yield* change(taskId, (state) => {
+          draftOf(state);
+          state.draft = draft;
+          state.goal = goalDraftText(draft);
+          if (materialIds.length) state.materialIds = materialIds;
+          else delete state.materialIds;
+          if (state.status === "queued" || state.status === "planning") {
+            // The in-flight preview belongs to the old draft inputs; its save path
+            // refuses to adopt it. Keep the edit so the user can re-preview.
+            state.message = "草稿已更新。本次预览结果不再适用，完成后请重新生成拆分预览。";
+            return;
+          }
+          resetPreview(state);
+          state.status = "draft";
+          state.message = "草稿已更新。请重新生成拆分预览。";
+        });
+        if (added.length) yield* capture(saved);
+        return { taskId };
+      },
+    ),
     preview: Effect.fn("GoalExecution.preview")(function* (projectId, taskId) {
       yield* scopedTask(projectId, taskId);
       const saved = yield* change(taskId, (state) => {
@@ -2205,11 +2259,14 @@ const make = Effect.gen(function* () {
         if (!draft.goal.trim()) throw invalid("Describe the goal before generating a preview.");
         resetPreview(state);
         const key = `workbench-goal/${taskId}`;
+        // A preview parks a planning run: it plans but cannot dispatch a leaf
+        // until a confirmed start intent replaces it below.
         (state.runIntents ??= {})[key] ??= {
           key,
           taskId,
           projectId: state.projectId,
           ownerId: state.actor,
+          purpose: "planning",
         };
         state.status = "queued";
         state.message = "正在生成拆分预览。";
@@ -2260,7 +2317,15 @@ const make = Effect.gen(function* () {
       const saved = yield* change(taskId, (state) => {
         if (confirmed(state)) return;
         refuse(state);
+        // The persisted start intent: this confirmation plus the queued status
+        // wake the runner; saved in one transaction so nothing dispatches early.
         state.startConfirmation = { ...input, actorId: actor };
+        const intent = state.runIntents?.[`workbench-goal/${taskId}`];
+        if (intent)
+          state.runIntents = {
+            ...state.runIntents,
+            [`workbench-goal/${taskId}`]: { ...intent, purpose: "start" },
+          };
         state.status = "queued";
         state.message = "已确认启动，等待调度。";
         recordGoalMessage(state, {
@@ -2641,9 +2706,12 @@ const make = Effect.gen(function* () {
         task.status === "completed" && pending
           ? followupKey(taskId, pending.requestId, pending.followupAttempt)
           : (task.adjustmentRunKey ?? `workbench-goal/${taskId}`);
+      // purpose labels the stored intent (planning vs start); the parked
+      // workflow keeps only these routing fields, so equality ignores purpose.
       const payload = { taskId, projectId: task.projectId, ownerId: task.actor, key };
       const intent = task.runIntents?.[key];
-      if (!intent || !Schema.toEquivalence(WorkbenchGoalRunPayload)(intent, payload))
+      const { purpose: _purpose, ...routing } = intent ?? {};
+      if (!intent || !Schema.toEquivalence(WorkbenchGoalRunPayload)(routing, payload))
         return yield* invalid(
           "The original durable goal start intent is unavailable or does not match.",
         );
@@ -2659,9 +2727,10 @@ const make = Effect.gen(function* () {
       const task = yield* io(() => store.get(payload.taskId));
       if (task.status === "cancelled") return yield* cancelled();
       const intent = task.runIntents?.[payload.key];
+      const { purpose: _purpose, ...routing } = intent ?? {};
       if (
         !intent ||
-        !Schema.toEquivalence(WorkbenchGoalRunPayload)(intent, payload) ||
+        !Schema.toEquivalence(WorkbenchGoalRunPayload)(routing, payload) ||
         task.execution?.executorName !== GOAL_EXECUTOR_NAME ||
         task.execution.executorVersion !== GOAL_EXECUTOR_VERSION ||
         (runId !== undefined &&

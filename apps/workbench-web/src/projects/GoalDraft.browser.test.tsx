@@ -40,13 +40,21 @@ it("creates a draft from the project, previews its split, and starts it only on 
     </ProjectChatScope>,
   );
   const draft = screen.getByRole("region", { name: "任务草稿" });
+  const materialBytes = new TextEncoder().encode("预算底稿内容");
+  await userEvent.upload(
+    draft.getByLabelText("目标附件", { exact: true }),
+    new File([materialBytes], "预算.txt", { type: "text/plain" }),
+  );
+  await expect.element(draft.getByText("已附上", { exact: true })).toBeVisible();
   await userEvent.fill(draft.getByRole("textbox", { name: "目标", exact: true }), "核实预算");
   await userEvent.fill(draft.getByRole("textbox", { name: "交付物" }), "一页摘要");
   await userEvent.click(draft.getByRole("button", { name: "生成拆分预览" }));
   const preview = draft.getByRole("list", { name: "拆分预览" });
   await expect.element(preview.getByText("Evidence", { exact: true })).toBeVisible();
   await expect.element(preview.getByText("leaf", { exact: true })).toBeVisible();
-  expect((await fixture.readAgentBytes()).map(({ stage }) => stage)).toEqual(["plan"]);
+  const planning = await fixture.readAgentBytes();
+  expect(planning.map(({ stage }) => stage)).toEqual(["plan"]);
+  expect(planning[0]!.bytes).toEqual([new TextDecoder().decode(materialBytes)]);
 
   await userEvent.click(draft.getByRole("button", { name: "确认启动" }));
   await expect.element(screen.getByRole("link", { name: "预览结果" })).toBeVisible();

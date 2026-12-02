@@ -1,13 +1,19 @@
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import type { WorkbenchGoalDraft } from "@t3tools/contracts";
 
 import { useCopy } from "../i18n/LanguageProvider";
+import { createWorkbenchFilesClient } from "../files/filesClient";
+import { MaterialsPanel } from "../files/MaterialsPanel";
+import {
+  createMaterialsDraftController,
+  type MaterialsDraftUploadItem,
+} from "../files/materialsDraftController";
 import { RootGoalContent } from "./RootGoalContent";
 import { rootGoalClient, type RootGoalSnapshot } from "./rootGoalClient";
 
 const optionalFields = ["audience", "materialScope", "deliverable", "acceptance"] as const;
-type DraftFields = Record<keyof WorkbenchGoalDraft, string>;
+type DraftFields = Pick<WorkbenchGoalDraft, "goal" | (typeof optionalFields)[number]>;
 
 const fieldsOf = (draft: WorkbenchGoalDraft): DraftFields => ({
   goal: draft.goal,
@@ -17,15 +23,16 @@ const fieldsOf = (draft: WorkbenchGoalDraft): DraftFields => ({
   acceptance: draft.acceptance ?? "",
 });
 
-function draftInput(fields: DraftFields): WorkbenchGoalDraft {
+function draftInput(fields: DraftFields, materialIds: readonly string[]): WorkbenchGoalDraft {
   return {
     goal: fields.goal.trim(),
     ...Object.fromEntries(
       optionalFields.flatMap((field) => {
-        const value = fields[field].trim();
-        return value ? [[field, value]] : [];
+        const value = (fields[field] ?? "").trim();
+        return value ? [[field, value] as const] : [];
       }),
     ),
+    ...(materialIds.length ? { materialIds: [...materialIds] } : {}),
   };
 }
 
@@ -42,15 +49,36 @@ export function GoalDraftPanel({
   const [fields, setFields] = useState(() => fieldsOf(snapshot.draft));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [materialsController] = useState(createMaterialsDraftController);
+  const materialsState = useSyncExternalStore(
+    materialsController.subscribe,
+    materialsController.getState,
+  );
+  const [filesClient] = useState(() => createWorkbenchFilesClient(projectId));
+  const [selected, setSelected] = useState<readonly string[]>(snapshot.draft.materialIds ?? []);
   const labels = {
     goal: t("目标", "Goal"),
     audience: t("读者", "Audience"),
     materialScope: t("资料范围", "Material scope"),
     deliverable: t("交付物", "Deliverable"),
     acceptance: t("验收条件", "Acceptance criteria"),
-  };
-  const input = draftInput(fields);
-  const dirty = JSON.stringify(input) !== JSON.stringify(draftInput(fieldsOf(snapshot.draft)));
+  } as const;
+  const savedInput = draftInput(fieldsOf(snapshot.draft), snapshot.draft.materialIds ?? []);
+  const input = () =>
+    draftInput(fields, [
+      ...new Set([
+        ...selected,
+        ...materialsState.items
+          .filter((item) => item.materialId !== undefined && item.status === "uploaded")
+          .map((item) => item.materialId!),
+      ]),
+    ]);
+  const unsettledMaterials = materialsState.items.some((item) => item.status !== "uploaded");
+  const sameIds = (a: readonly string[], b: readonly string[]) =>
+    a.length === b.length && a.every((id) => b.includes(id));
+  const dirty =
+    JSON.stringify(input()) !== JSON.stringify(savedInput) ||
+    !sameIds(selected, snapshot.draft.materialIds ?? []);
   const planning = snapshot.status === "queued" || snapshot.status === "planning";
   const planVersionId =
     snapshot.status === "awaiting_start" ? snapshot.execution?.workflowVersionId : undefined;
@@ -60,6 +88,8 @@ export function GoalDraftPanel({
     setError("");
     try {
       await action();
+      for (const item of materialsState.items)
+        if (item.status === "uploaded") materialsController.remove(item.localId);
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : t("操作失败，请重试。", "Action failed. Retry."),
@@ -69,7 +99,22 @@ export function GoalDraftPanel({
       onChanged();
     }
   }
-  const save = () => rootGoalClient.updateDraft(projectId, snapshot.taskId, input);
+  const save = () => rootGoalClient.updateDraft(projectId, snapshot.taskId, input());
+  async function upload(item: MaterialsDraftUploadItem) {
+    const { previousMaterialId, ...uploadItem } = item;
+    const receipt = await filesClient.upload({
+      ...uploadItem,
+      ...(previousMaterialId ? { previousMaterialId } : {}),
+    });
+    setSelected((current) => [
+      ...current.filter((id) => id !== item.previousMaterialId),
+      receipt.materialId,
+    ]);
+    return receipt;
+  }
+  const removeMaterial = (materialId: string) => {
+    setSelected((current) => current.filter((id) => id !== materialId));
+  };
   return (
     <section className="goal-draft product-card" aria-label={t("任务草稿", "Task draft")}>
       <h2>{t("任务草稿", "Task draft")}</h2>
@@ -90,8 +135,33 @@ export function GoalDraftPanel({
           />
         </label>
       ))}
+      <MaterialsPanel
+        controller={materialsController}
+        label={t("目标附件", "Goal attachments")}
+        emptyText={t("可上传文件作为任务材料。", "Upload files as task materials.")}
+        onUpload={upload}
+        onRemoveUploaded={removeMaterial}
+        disabled={busy || planning}
+      />
+      {selected
+        .filter((id) => !materialsState.items.some((item) => item.materialId === id))
+        .map((id) => (
+          <div key={id} className="product-title-row">
+            <span>{id}</span>
+            <span>{t("已附上", "Attached")}</span>
+            <button
+              type="button"
+              className="product-button"
+              aria-label={t("移除附件", "Remove attachment")}
+              disabled={busy || planning}
+              onClick={() => removeMaterial(id)}
+            >
+              {t("移除", "Remove")}
+            </button>
+          </div>
+        ))}
       <div className="goal-result-actions">
-        {dirty && (
+        {dirty && !unsettledMaterials && (
           <button
             type="button"
             className="product-button"
@@ -104,7 +174,7 @@ export function GoalDraftPanel({
         <button
           type="button"
           className="product-button"
-          disabled={busy || planning || !input.goal}
+          disabled={busy || planning || unsettledMaterials || !input().goal}
           onClick={() =>
             void act(async () => {
               if (dirty) await save();

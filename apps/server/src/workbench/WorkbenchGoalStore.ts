@@ -302,6 +302,7 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
   }
   function planSnapshot(state: GoalState, context: GoalContext | undefined) {
     const { goal, reviewRequirements } = state;
+    const materials = state.draft && state.materialIds?.length ? state.materialIds : undefined;
     const steps: WorkbenchGoalPlan["steps"] = state.steps.map(
       ({ id, nodeId, input, dependsOn, expectedOutput, taskType, reviewRuleIds, reviewRules }) => ({
         id,
@@ -314,7 +315,13 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
         ...(reviewRules !== undefined && { reviewRules }),
       }),
     );
-    return JSON.stringify({ goal, context, steps, reviewRequirements });
+    return JSON.stringify({
+      goal,
+      context,
+      steps,
+      reviewRequirements,
+      ...(materials && { materials }),
+    });
   }
   function leafActivity(
     taskId: string,
@@ -416,16 +423,18 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
         .prepare("SELECT snapshot FROM workbench_goal_versions WHERE version_id = ?")
         .get(versionId) as { snapshot: string } | undefined;
       if (!row || versionId !== `goal-plan/${goalKey(row.snapshot)}`) return undefined;
-      const { context, steps, reviewRequirements } = JSON.parse(row.snapshot) as {
+      const { context, steps, reviewRequirements, materials } = JSON.parse(row.snapshot) as {
         context: GoalContext;
         steps: WorkbenchGoalPlan["steps"];
         reviewRequirements?: WorkbenchGoalReviewRequirements;
+        materials?: readonly string[];
       };
       return {
         versionId,
         organizationRevision: context.revision,
         steps,
         ...(reviewRequirements && { reviewRequirements }),
+        ...(materials && { materialIds: materials }),
       };
     },
     verifyPlan(state: GoalState) {

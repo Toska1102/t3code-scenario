@@ -79,12 +79,14 @@ const createDraft = Effect.gen(function* () {
   const { subject } = yield* WorkbenchActor.WorkbenchActor;
   const { projectId } = yield* HttpRouter.params;
   const input = yield* body(CreateWorkbenchGoalDraft);
-  return json(yield* (yield* WorkbenchGoals).createDraft(projectId!, subject, input));
+  const access = yield* authorizeMaterials(input.materialIds);
+  return json(yield* (yield* WorkbenchGoals).createDraft(projectId!, subject, input, access));
 }).pipe(Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }));
 const updateDraft = Effect.gen(function* () {
   const { projectId, taskId } = yield* HttpRouter.params;
   const input = yield* body(WorkbenchGoalDraft);
-  return json(yield* (yield* WorkbenchGoals).updateDraft(projectId!, taskId!, input));
+  const access = yield* authorizeMaterials(input.materialIds);
+  return json(yield* (yield* WorkbenchGoals).updateDraft(projectId!, taskId!, input, access));
 }).pipe(Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }));
 const preview = Effect.gen(function* () {
   const { projectId, taskId } = yield* HttpRouter.params;

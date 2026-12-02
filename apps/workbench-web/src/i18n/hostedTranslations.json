@@ -797,7 +797,9 @@
     "Split preview": "Aufteilungsvorschau",
     "Split preview awaiting confirmation · {count} steps": "Aufteilungsvorschau wartet auf Bestätigung · {count} Schritte",
     "Task draft": "Aufgabenentwurf",
-    "Until you confirm, only discussion and planning happen. No role is dispatched.": "Bis zu Ihrer Bestätigung wird nur besprochen und geplant. Keine Rolle wird beauftragt."
+    "Until you confirm, only discussion and planning happen. No role is dispatched.": "Bis zu Ihrer Bestätigung wird nur besprochen und geplant. Keine Rolle wird beauftragt.",
+    "可上传文件作为任务材料。": "Dateien als Aufgabenmaterialien hochladen.",
+    "移除附件": "Anhang entfernen"
   },
   "es": {
     "Cancel editing": "Cancelar edición",
@@ -1597,7 +1599,9 @@
     "Split preview": "Vista previa del desglose",
     "Split preview awaiting confirmation · {count} steps": "Vista previa del desglose pendiente de confirmar · {count} pasos",
     "Task draft": "Borrador de tarea",
-    "Until you confirm, only discussion and planning happen. No role is dispatched.": "Hasta que confirmes, solo hay conversación y planificación. No se asigna ningún rol."
+    "Until you confirm, only discussion and planning happen. No role is dispatched.": "Hasta que confirmes, solo hay conversación y planificación. No se asigna ningún rol.",
+    "可上传文件作为任务材料。": "Sube archivos como materiales de la tarea.",
+    "移除附件": "Quitar adjunto"
   },
   "fr": {
     "Cancel editing": "Annuler la modification",
@@ -2397,7 +2401,9 @@
     "Split preview": "Aperçu du découpage",
     "Split preview awaiting confirmation · {count} steps": "Aperçu du découpage en attente de confirmation · {count} étapes",
     "Task draft": "Brouillon de tâche",
-    "Until you confirm, only discussion and planning happen. No role is dispatched.": "Tant que vous ne confirmez pas, seules la discussion et la planification ont lieu. Aucun rôle n’est mobilisé."
+    "Until you confirm, only discussion and planning happen. No role is dispatched.": "Tant que vous ne confirmez pas, seules la discussion et la planification ont lieu. Aucun rôle n’est mobilisé.",
+    "可上传文件作为任务材料。": "Importez des fichiers comme documents de la tâche.",
+    "移除附件": "Retirer la pièce jointe"
   },
   "ja": {
     "Cancel editing": "編集をキャンセル",
@@ -3197,7 +3203,9 @@
     "Split preview": "分担プレビュー",
     "Split preview awaiting confirmation · {count} steps": "分担プレビューの確認待ち · {count} ステップ",
     "Task draft": "タスクの下書き",
-    "Until you confirm, only discussion and planning happen. No role is dispatched.": "確認するまでは議論と計画のみ行い、どの役割にも作業を割り当てません。"
+    "Until you confirm, only discussion and planning happen. No role is dispatched.": "確認するまでは議論と計画のみ行い、どの役割にも作業を割り当てません。",
+    "可上传文件作为任务材料。": "ファイルをタスクの資料としてアップロードできます。",
+    "移除附件": "添付ファイルを削除"
   },
   "ko": {
     "Cancel editing": "편집 취소",
@@ -3997,7 +4005,9 @@
     "Split preview": "분할 미리보기",
     "Split preview awaiting confirmation · {count} steps": "분할 미리보기 확인 대기 · {count}단계",
     "Task draft": "작업 초안",
-    "Until you confirm, only discussion and planning happen. No role is dispatched.": "확인하기 전에는 논의와 계획만 진행하며 어떤 역할에도 작업을 배정하지 않습니다."
+    "Until you confirm, only discussion and planning happen. No role is dispatched.": "확인하기 전에는 논의와 계획만 진행하며 어떤 역할에도 작업을 배정하지 않습니다.",
+    "可上传文件作为任务材料。": "파일을 작업 자료로 업로드하세요.",
+    "移除附件": "첨부 파일 제거"
   },
   "pt-BR": {
     "Cancel editing": "Cancelar edição",
@@ -4797,7 +4807,9 @@
     "Split preview": "Prévia da divisão",
     "Split preview awaiting confirmation · {count} steps": "Prévia da divisão aguardando confirmação · {count} etapas",
     "Task draft": "Rascunho da tarefa",
-    "Until you confirm, only discussion and planning happen. No role is dispatched.": "Até você confirmar, só há conversa e planejamento. Nenhuma função é acionada."
+    "Until you confirm, only discussion and planning happen. No role is dispatched.": "Até você confirmar, só há conversa e planejamento. Nenhuma função é acionada.",
+    "可上传文件作为任务材料。": "Envie arquivos como materiais da tarefa.",
+    "移除附件": "Remover anexo"
   },
   "ru": {
     "Cancel editing": "Отменить редактирование",
@@ -5597,7 +5609,9 @@
     "Split preview": "Предпросмотр разбивки",
     "Split preview awaiting confirmation · {count} steps": "Предпросмотр разбивки ждёт подтверждения · шагов: {count}",
     "Task draft": "Черновик задачи",
-    "Until you confirm, only discussion and planning happen. No role is dispatched.": "До вашего подтверждения идут только обсуждение и планирование. Ни одна роль не получает задания."
+    "Until you confirm, only discussion and planning happen. No role is dispatched.": "До вашего подтверждения идут только обсуждение и планирование. Ни одна роль не получает задания.",
+    "可上传文件作为任务材料。": "Прикрепите файлы как материалы задачи.",
+    "移除附件": "Убрать вложение"
   },
   "sv": {
     "Cancel editing": "Avbryt redigering",
@@ -6397,6 +6411,8 @@
     "Split preview": "Förhandsvisning av uppdelningen",
     "Split preview awaiting confirmation · {count} steps": "Förhandsvisning väntar på bekräftelse · {count} steg",
     "Task draft": "Uppgiftsutkast",
-    "Until you confirm, only discussion and planning happen. No role is dispatched.": "Tills du bekräftar sker bara diskussion och planering. Ingen roll får uppdrag."
+    "Until you confirm, only discussion and planning happen. No role is dispatched.": "Tills du bekräftar sker bara diskussion och planering. Ingen roll får uppdrag.",
+    "可上传文件作为任务材料。": "Ladda upp filer som uppgiftsmaterial.",
+    "移除附件": "Ta bort bilaga"
   }
 }

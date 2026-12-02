@@ -38,6 +38,7 @@ export const WorkbenchGoalRunPayload = Schema.Struct({
   projectId: Schema.String,
   ownerId: Schema.String,
   key: Schema.String,
+  purpose: Schema.optional(Schema.Literals(["planning", "start"])),
 });
 
 export const WorkbenchGoalMaterialIds = Schema.Array(
@@ -65,6 +66,7 @@ export const WorkbenchGoalDraft = Schema.Struct({
   materialScope: Schema.optional(draftText),
   deliverable: Schema.optional(draftText),
   acceptance: Schema.optional(draftText),
+  materialIds,
 });
 export type WorkbenchGoalDraft = typeof WorkbenchGoalDraft.Type;
 export const CreateWorkbenchGoalDraft = Schema.Struct({ ...WorkbenchGoalDraft.fields, requestId });
@@ -124,6 +126,7 @@ export const WorkbenchPinnedGoalPlan = Schema.Struct({
   organizationRevision: Schema.Number,
   reviewRequirements,
   steps: WorkbenchGoalPlan.fields.steps,
+  materialIds: Schema.optional(WorkbenchGoalMaterialIds),
 });
 export type WorkbenchPinnedGoalPlan = typeof WorkbenchPinnedGoalPlan.Type;
 

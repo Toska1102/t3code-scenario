@@ -8,6 +8,7 @@ export function assemblePlanningContext(input: {
   readonly reviews: readonly { readonly ownerNodeId: string; readonly ruleId: string }[];
   readonly feedback: string;
   readonly answers: readonly string[];
+  readonly materialIds?: readonly string[];
   readonly organizationRevision: number;
   readonly planningRound: number;
   readonly limit: number;
@@ -43,6 +44,14 @@ export function assemblePlanningContext(input: {
     },
     { source: "root_instructions", text: `Root instructions: ${root.prompt}` },
     { source: "goal", text: `Original goal: ${input.goal}` },
+    ...(input.materialIds?.length
+      ? [
+          {
+            source: "planning_materials",
+            text: `Attached material IDs: ${JSON.stringify(input.materialIds)}`,
+          },
+        ]
+      : []),
     { source: "role_directory", text: `Organization: ${JSON.stringify(organization)}` },
     { source: "required_reviews", text: `Required goal reviews: ${JSON.stringify(input.reviews)}` },
     { source: "planning_feedback", text: `Previous planning feedback: ${input.feedback}` },
