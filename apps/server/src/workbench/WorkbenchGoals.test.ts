@@ -46,6 +46,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as T3AgentDeltaFile from "./t3AgentDeltaFile.ts";
 import { GoalProject } from "./goalProjectLocation.ts";
+import { ProjectOperationError } from "../project/ProjectService.ts";
 import { followupKey, openGoalStore, GoalDatabase, type GoalState } from "./WorkbenchGoalStore.ts";
 import * as Files from "./files/WorkbenchFiles.ts";
 import * as WorkflowStore from "../workflows/WorkflowStore.ts";
@@ -1467,7 +1468,10 @@ it.effect("keeps an independent review actionable while a failed leaf awaits ret
           store: createWorkbenchReviewSqliteStore(db),
         });
         const [independent] = reviews.listOpenReviews();
-        const reviewApp = createWorkbenchReviewApp({ service: reviews });
+        const reviewApp = createWorkbenchReviewApp({
+          service: reviews,
+          runtime: () => Effect.succeed({ kind: "goal" }),
+        });
         const owner = { authenticatedUserId: "owner" };
         expect(independent).toMatchObject({ attempt: 1 });
         expect(yield* goals.get("project-1", taskId)).toMatchObject({
@@ -1482,14 +1486,23 @@ it.effect("keeps an independent review actionable while a failed leaf awaits ret
             },
           },
         });
-        expect(reviewApp.handleTaskSnapshot({ ...owner, taskId, canOperate: true })).toMatchObject({
+        expect(
+          yield* reviewApp.handleTaskSnapshot({ ...owner, taskId, canOperate: true }),
+        ).toMatchObject({
           body: { actionableReviewCount: 1 },
         });
         expect(
-          reviewApp.handleTaskSnapshot({ authenticatedUserId: "deputy", taskId, canOperate: true }),
+          yield* reviewApp.handleTaskSnapshot({
+            authenticatedUserId: "deputy",
+            taskId,
+            canOperate: true,
+          }),
         ).toMatchObject({ body: { actionableReviewCount: 0 } });
         expect(
-          reviewApp.handleDecide({ ...owner, body: { ...independent, decision: "approve" } }),
+          yield* reviewApp.handleDecide({
+            ...owner,
+            body: { ...independent, decision: "approve" },
+          }),
         ).toMatchObject({ status: 200 });
         yield* goals.wakePending;
         yield* goals.awaitIdle(taskId);
@@ -2910,9 +2923,12 @@ it.effect.each([false, true])(
             store: createWorkbenchReviewSqliteStore(db),
           });
           const entry = reviews.listOpenReviews({ reviewerId: "review-owner" })[0]!;
-          const reviewApp = createWorkbenchReviewApp({ service: reviews });
+          const reviewApp = createWorkbenchReviewApp({
+            service: reviews,
+            runtime: () => Effect.succeed({ kind: "goal" }),
+          });
           expect(
-            reviewApp.handleDecide({
+            yield* reviewApp.handleDecide({
               authenticatedUserId: "deputy",
               body: { ...entry, decision: "approve", actorId: "review-owner" },
             }),
@@ -3456,6 +3472,7 @@ it.effect.each([
   "revoked material",
   "invented excerpt",
   "pre-provider failure",
+  "workspace failure before provider",
 ] as const)("rechecks approvals and evidence on formal-result persistence retry (%s)", (mode) =>
   Effect.gen(function* () {
     const db = database();
@@ -3481,6 +3498,9 @@ it.effect.each([
       }),
     );
     const preProviderFailure = mode === "pre-provider failure";
+    const workspaceFailure = mode === "workspace failure before provider";
+    const retriesFailedAttempt = preProviderFailure || workspaceFailure;
+    let workspaceUnavailable = false;
     const usesMaterial =
       preProviderFailure ||
       mode === "tampered material" ||
@@ -3495,7 +3515,7 @@ it.effect.each([
           needsInput: false,
           steps: [
             plannedStep("research"),
-            ...(preProviderFailure ? [plannedStep("draft", ["research"])] : []),
+            ...(retriesFailedAttempt ? [plannedStep("draft", ["research"])] : []),
           ],
         });
       }
@@ -3598,20 +3618,26 @@ it.effect.each([
           });
         }
         reviews.decideReview({ ...entry!, decision: "approve" }, { actorId: "review-owner" });
+        workspaceUnavailable = workspaceFailure;
         yield* goals.wakePending;
         yield* goals.awaitIdle(taskId);
-        if (originalHandoff) {
+        if (retriesFailedAttempt) {
           const snapshot = yield* goals.get("project-1", taskId);
           const failed = snapshot.steps.find((step) => step.id === "draft");
           expect(failed, snapshot.message).toMatchObject({
             attempt: 1,
             status: "failed",
-            message: expect.stringContaining("Required evidence"),
+            message: expect.stringContaining(
+              workspaceFailure ? "无法打开项目工作目录" : "Required evidence",
+            ),
           });
           expect(agents.calls.some((call) => call.origin.step === "draft")).toBe(false);
-          goalStore.mutate(taskId, (goal) => {
-            goal.steps[0]!.handoff = originalHandoff;
-          });
+          workspaceUnavailable = false;
+          if (originalHandoff) {
+            goalStore.mutate(taskId, (goal) => {
+              goal.steps[0]!.handoff = originalHandoff;
+            });
+          }
           yield* goals.message(
             "project-1",
             taskId,
@@ -3666,6 +3692,15 @@ it.effect.each([
         expect(agents.calls.filter((item) => item.origin.step === "synthesis")).toHaveLength(1);
         expect(agents.calls.filter((item) => item.origin.step === "research")).toHaveLength(1);
       }).pipe(Effect.provide(NodeServices.layer)),
+      () =>
+        workspaceUnavailable
+          ? Effect.fail(
+              new ProjectOperationError({
+                operation: "normalize-workspace",
+                cause: "Workspace missing",
+              }),
+            )
+          : Effect.succeed(ProjectId.make("t3-project-1")),
     ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
   }),
 );

@@ -71,7 +71,30 @@ export interface DecideReviewInput {
 export interface DecideReviewActor {
   /** Always derived from authentication by the transport layer, never from a payload. */
   actorId: string;
-  resumable?: boolean;
+}
+
+function decisionReceipt(
+  state: WorkbenchTaskReviewState,
+  input: DecideReviewInput,
+  actor: DecideReviewActor,
+) {
+  if (!input.requestId) return undefined;
+  const receipt = state.reviews.find((review) => review.requestId === input.requestId);
+  if (!receipt) return undefined;
+  if (
+    receipt.stepId !== input.stepId ||
+    receipt.attempt !== input.attempt ||
+    receipt.status !== (input.decision === "approve" ? "approved" : "returned") ||
+    receipt.decidedByActorId !== actor.actorId ||
+    (input.decision === "return" &&
+      (receipt.reason !== input.reason || receipt.returnToStepId !== input.returnToStepId))
+  ) {
+    throw new WorkbenchReviewError(
+      "idempotency_conflict",
+      "Request ID already belongs to another decision",
+    );
+  }
+  return receipt;
 }
 
 export function createWorkbenchReviewService(options: CreateWorkbenchReviewServiceOptions) {
@@ -220,6 +243,10 @@ export function createWorkbenchReviewService(options: CreateWorkbenchReviewServi
       return requireTask(query.taskId).reviews.filter((record) => record.stepId === query.stepId);
     },
 
+    replayDecision(input: DecideReviewInput, actor: DecideReviewActor) {
+      return decisionReceipt(requireTask(input.taskId), input, actor);
+    },
+
     /**
      * Compare-and-set transactional review decision tied to task, step and attempt:
      * it commits only while the record for that exact key is still open, so stale or
@@ -229,28 +256,10 @@ export function createWorkbenchReviewService(options: CreateWorkbenchReviewServi
       requireTask(input.taskId);
       let decided: WorkbenchReviewRecord | undefined;
       mutateTask(input.taskId, (state, emit) => {
-        const receipt = input.requestId
-          ? state.reviews.find((review) => review.requestId === input.requestId)
-          : undefined;
+        const receipt = decisionReceipt(state, input, actor);
         if (receipt) {
-          if (
-            receipt.stepId !== input.stepId ||
-            receipt.attempt !== input.attempt ||
-            receipt.status !== (input.decision === "approve" ? "approved" : "returned") ||
-            receipt.decidedByActorId !== actor.actorId ||
-            (input.decision === "return" &&
-              (receipt.reason !== input.reason || receipt.returnToStepId !== input.returnToStepId))
-          ) {
-            throw new WorkbenchReviewError(
-              "idempotency_conflict",
-              "Request ID already belongs to another decision",
-            );
-          }
           decided = receipt;
           return state;
-        }
-        if (actor.resumable === false) {
-          throw new WorkbenchReviewError("review_read_only", "This task can no longer resume.");
         }
         const step = findStep(state.task, input.stepId);
         if (!step) throw new WorkbenchReviewError("unknown_step", `Unknown step: ${input.stepId}`);

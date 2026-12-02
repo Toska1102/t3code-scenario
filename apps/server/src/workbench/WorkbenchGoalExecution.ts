@@ -1292,7 +1292,8 @@ const make = Effect.gen(function* () {
               (candidate) => candidate.id === item.nodeId,
             )!;
             const { attempt } = item;
-            const leafKey = `leaf/${item.id}/${attempt}/${item.clarifications?.length ?? 0}`;
+            const round = item.clarifications?.length ?? 0;
+            const leafKey = `leaf/${item.id}/${attempt}/${round}`;
             const readReviewed = io(() => review.get(taskId));
             const leafSections = goalLeafSections({
               role,
@@ -1311,20 +1312,10 @@ const make = Effect.gen(function* () {
               step: { id: item.id, attempt },
               coverage: dependencies.map((step) => outputCoverage(step)),
             };
-            let preProviderFailure: GoalActivity["preProviderFailure"];
             const outcome = yield* Effect.result(
               Effect.gen(function* () {
                 const reviewed = yield* readReviewed;
-                yield* evidence.verify(current, reviewed, dependencies).pipe(
-                  Effect.tapError((error) =>
-                    Effect.map(DateTime.now, (time) => {
-                      preProviderFailure = {
-                        message: error.message,
-                        time: DateTime.formatIso(time),
-                      };
-                    }),
-                  ),
-                );
+                yield* evidence.verify(current, reviewed, dependencies);
                 let result = yield* call(
                   leafKey,
                   item.id,
@@ -1424,6 +1415,8 @@ const make = Effect.gen(function* () {
               }),
             );
             if ((yield* run.store.run(run.runId))?.status === "cancelled") return;
+            const failureTime =
+              outcome._tag === "Failure" ? DateTime.formatIso(yield* DateTime.now) : undefined;
             yield* change(taskId, (state) => {
               review.settleStep(
                 state,
@@ -1433,13 +1426,15 @@ const make = Effect.gen(function* () {
               );
               const settled = state.steps.find((step) => step.id === item.id);
               if (
-                preProviderFailure &&
+                outcome._tag === "Failure" &&
+                failureTime &&
                 settled?.attempt === attempt &&
-                settled.status === "failed"
+                settled.status === "failed" &&
+                !store.leafActivity(taskId, item.id, attempt, round)?.activity.turn
               ) {
                 store.saveActivity(taskId, `${leafKey}/pre-provider`, {
                   attempt: 1,
-                  preProviderFailure,
+                  preProviderFailure: { message: outcome.failure.message, time: failureTime },
                 });
               }
               if (

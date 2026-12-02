@@ -12,7 +12,6 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
-import type { WorkbenchReviewService } from "../../../../packages/workbench-core/src/tasks/workbenchReviewService.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import {
   failEnvironmentAuthInvalid,
@@ -20,7 +19,11 @@ import {
   failEnvironmentScopeRequired,
 } from "../auth/http.ts";
 import * as ServerHttp from "../http.ts";
-import { createWorkbenchReviewApp, type WorkbenchReviewAppResponse } from "./workbenchReviewApp.ts";
+import type {
+  WorkbenchReviewApp,
+  WorkbenchReviewAppResponse,
+  WorkbenchReviewOperationFailed,
+} from "./workbenchReviewApp.ts";
 import { isSqliteBusy } from "./workbenchSqlite.ts";
 
 const authenticateAdmin = Effect.gen(function* () {
@@ -50,11 +53,8 @@ const authenticateAdmin = Effect.gen(function* () {
 });
 
 const respond = Effect.fn("WorkbenchReviewHttp.respond")(
-  (action: () => WorkbenchReviewAppResponse<unknown>) =>
-    Effect.try({
-      try: action,
-      catch: (cause) => ({ _tag: "ReviewOperationFailed" as const, cause }),
-    }).pipe(
+  (action: Effect.Effect<WorkbenchReviewAppResponse<unknown>, WorkbenchReviewOperationFailed>) =>
+    action.pipe(
       Effect.retry({
         while: (error) => isSqliteBusy(error.cause),
         schedule: Schedule.spaced("25 millis"),
@@ -85,18 +85,16 @@ const withAdmin = <Requirements>(
   );
 
 export function createWorkbenchReviewHttpLayer(deps: {
-  service: WorkbenchReviewService;
+  app: WorkbenchReviewApp;
   onDecision?: Effect.Effect<void>;
-  canResumeTask?: (taskId: string) => Effect.Effect<boolean>;
 }) {
-  const app = createWorkbenchReviewApp(deps);
-  const canResumeTask = deps.canResumeTask ?? (() => Effect.succeed(true));
+  const { app } = deps;
   return HttpRouter.addAll(
     [
       HttpRouter.route(
         "GET",
         "/reviews",
-        withAdmin((actor) => respond(() => app.handleQueue(actor))),
+        withAdmin((actor) => respond(app.handleQueue(actor))),
       ),
       HttpRouter.route(
         "GET",
@@ -104,13 +102,8 @@ export function createWorkbenchReviewHttpLayer(deps: {
         withAdmin(({ authenticatedUserId, canOperate }) =>
           Effect.gen(function* () {
             const { taskId } = yield* HttpRouter.params;
-            const canDecide = canOperate && (yield* canResumeTask(taskId!));
-            return yield* respond(() =>
-              app.handleTaskSnapshot({
-                authenticatedUserId,
-                taskId: taskId!,
-                canOperate: canDecide,
-              }),
+            return yield* respond(
+              app.handleTaskSnapshot({ authenticatedUserId, taskId: taskId!, canOperate }),
             );
           }),
         ),
@@ -135,22 +128,12 @@ export function createWorkbenchReviewHttpLayer(deps: {
                       { status: 400 },
                     ),
                   ),
-                onSuccess: (body) => {
-                  const taskId =
-                    typeof body === "object" && body !== null && "taskId" in body
-                      ? body.taskId
-                      : undefined;
-                  const permitted =
-                    typeof taskId === "string" ? canResumeTask(taskId) : Effect.succeed(true);
-                  return permitted.pipe(
-                    Effect.flatMap((resumable) =>
-                      respond(() => app.handleDecide({ authenticatedUserId, body, resumable })),
-                    ),
+                onSuccess: (body) =>
+                  respond(app.handleDecide({ authenticatedUserId, body })).pipe(
                     Effect.tap((response) =>
                       response.status === 200 ? (deps.onDecision ?? Effect.void) : Effect.void,
                     ),
-                  );
-                },
+                  ),
               }),
             );
           }),

@@ -24,6 +24,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import { createWorkbenchReviewApp } from "./workbenchReviewApp.ts";
 import { createWorkbenchReviewHttpLayer } from "./workbenchReviewHttp.ts";
 
 const credential = "workbench-review-http-test-token";
@@ -89,7 +90,16 @@ it.effect(
           Layer.provide(AuthHttp.layer),
           Layer.provide(AuthHttp.layerAuthenticatedAuth),
         ),
-        createWorkbenchReviewHttpLayer({ service, canResumeTask: () => Effect.succeed(resumable) }),
+        createWorkbenchReviewHttpLayer({
+          app: createWorkbenchReviewApp({
+            service,
+            runtime: () =>
+              Effect.succeed({
+                kind: "manual",
+                run: { status: resumable ? "waiting" : "failed", retired: false },
+              }),
+          }),
+        }),
       ).pipe(
         Layer.provideMerge(layerAuth),
         Layer.provide(layerConfig),
