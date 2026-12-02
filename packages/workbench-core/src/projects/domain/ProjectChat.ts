@@ -81,7 +81,11 @@ export function legacyDeliveryResultId(taskId: string, chatId: string) {
   return undefined;
 }
 
-export function goalChatMessages(previous: GoalChatState | undefined, current: GoalChatState) {
+export function goalChatMessages(
+  previous: GoalChatState | undefined,
+  current: GoalChatState,
+  includeBlocker = true,
+) {
   const actorName = rootActor(current)?.name;
   const messages = (current.conversation ?? [])
     .slice(previous?.conversation?.length ?? 0)
@@ -113,7 +117,7 @@ export function goalChatMessages(previous: GoalChatState | undefined, current: G
         ...(step && { step: { id: step.id, attempt: step.attempt } }),
       } as const;
     });
-  const blocker = goalBlockerNotice(previous, current);
+  const blocker = includeBlocker && goalBlockerNotice(previous, current);
   return blocker ? [...messages, goalChatNotice(current, blocker)] : messages;
 }
 

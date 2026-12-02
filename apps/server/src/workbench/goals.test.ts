@@ -254,7 +254,7 @@ const withServer = <Value>(
     failDeliveryNotice?: boolean;
     failBlockerNotice?: boolean;
     agentRequests?: Map<string, string>;
-    beforeProactiveResult?: Effect.Effect<void>;
+    beforeProactiveResult?: Effect.Effect<string>;
     beforeAdjustmentResult?: Effect.Effect<void>;
     adjustmentOutput?: (prompt: string) => Schema.Json;
     synthesisOutput?: (starts: number) => string;
@@ -317,7 +317,14 @@ const withServer = <Value>(
         }
         return yield* requests.get(turn.turnId) === "proactive-blocker" &&
         options.beforeProactiveResult
-          ? options.beforeProactiveResult.pipe(Effect.andThen(Effect.never))
+          ? options.beforeProactiveResult.pipe(
+              Effect.map((output) => ({
+                ending: "completed" as const,
+                detail: "",
+                reply: "",
+                output,
+              })),
+            )
           : (options.failFollowup && requests.get(turn.turnId) === "message") ||
               (options.failDeliveryNotice && requests.get(turn.turnId) === "proactive-delivery") ||
               (options.failBlockerNotice && requests.get(turn.turnId) === "proactive-blocker")
@@ -2845,7 +2852,99 @@ it.effect.each(["callable", "provider failed", "workspace missing"] as const)(
     ),
 );
 
-it.effect("keeps the root blocker and task anchor after reopening the project chat", () =>
+it.effect("persists a goal blocker before the root provider replies", () =>
+  Effect.gen(function* () {
+    const inFlight = yield* Deferred.make<void>();
+    const reply = yield* Deferred.make<void>();
+    yield* withServer(
+      (handler, calls, awaitIdle, persisted) =>
+        Effect.gen(function* () {
+          const admin = yield* Effect.promise(() => signIn(handler));
+          const created = yield* Effect.promise(() =>
+            send(handler, "POST", path, admin, {
+              goal: "Investigate the outage",
+              requestId: "blocked-before-root-reply",
+            }),
+          );
+          expect(created.status).toBe(200);
+          const { taskId } = (yield* Effect.promise(() => created.json())) as { taskId: string };
+          yield* Deferred.await(inFlight);
+          const response = yield* Effect.promise(() =>
+            send(handler, "GET", `${path}/${taskId}`, admin),
+          );
+          expect(response.status).toBe(200);
+          const task = decodeGoal(yield* Effect.promise(() => response.json()));
+          expect(task).toMatchObject({ status: "failed", steps: [], result: null });
+          expect(task.message).toContain("no executable work");
+          expect(persisted().get(taskId)).toMatchObject({
+            status: "failed",
+            message: task.message,
+          });
+          const page = decodeChat(
+            yield* Effect.promise(async () => (await send(handler, "GET", chatPath, admin)).json()),
+          );
+          expect(page.messages.some(({ kind }) => kind === "blocked")).toBe(false);
+
+          yield* Deferred.succeed(reply, undefined);
+          yield* awaitIdle(taskId);
+          const incremental = decodeChat(
+            yield* Effect.promise(async () =>
+              (await send(handler, "GET", `${chatPath}?after=${page.after}`, admin)).json(),
+            ),
+          );
+          const blockers = [
+            expect.objectContaining({
+              taskId,
+              kind: "blocked",
+              actorId: "root",
+              text: "The current work is blocked.",
+            }),
+          ];
+          expect(incremental.messages).toEqual(blockers);
+          expect(
+            (yield* Effect.promise(() => readProjectChat(handler, admin))).filter(
+              ({ kind }) => kind === "blocked",
+            ),
+          ).toEqual(blockers);
+          expect(calls).toEqual(["plan", "proactive"]);
+
+          const retry = yield* Effect.promise(() =>
+            send(handler, "POST", `${path}/${taskId}/messages`, admin, {
+              requestId: "retry-blocked-plan",
+              text: "Retry with incident logs",
+            }),
+          );
+          expect(retry.status).toBe(200);
+          yield* awaitIdle(taskId);
+          const completed = yield* Effect.promise(async () =>
+            decodeGoal(await (await send(handler, "GET", `${path}/${taskId}`, admin)).json()),
+          );
+          expect(completed).toMatchObject({
+            status: "completed",
+            result: { text: "Formal team report" },
+          });
+          expect(
+            (yield* Effect.promise(() => readProjectChat(handler, admin))).filter(
+              ({ kind }) => kind === "blocked",
+            ),
+          ).toEqual(incremental.messages);
+          expect(calls).toEqual(["plan", "proactive", "plan", "leaf", "synthesis"]);
+        }),
+      {
+        beforeProactiveResult: Deferred.succeed(inFlight, undefined).pipe(
+          Effect.andThen(Deferred.await(reply)),
+          Effect.as("The current work is blocked."),
+        ),
+        goalOutput: (stage, prompt) => {
+          if (stage === "plan" && !prompt.includes("Retry with incident logs"))
+            return { message: "Delegate", needsInput: false, steps: [] };
+        },
+      },
+    );
+  }),
+);
+
+const keepBlockerAfterRestart = (scope: "leaf" | "goal") =>
   Effect.scoped(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -2863,7 +2962,9 @@ it.effect("keeps the root blocker and task anchor after reopening the project ch
               send(handler, "POST", path, admin, submission),
             );
             expect(response.status).toBe(200);
-            const { taskId } = (yield* Effect.promise(() => response.json())) as { taskId: string };
+            const { taskId } = (yield* Effect.promise(() => response.json())) as {
+              taskId: string;
+            };
             yield* Deferred.await(inFlight);
             const page = decodeChat(
               yield* Effect.promise(async () =>
@@ -2875,9 +2976,16 @@ it.effect("keeps the root blocker and task anchor after reopening the project ch
           }),
         {
           dbPath,
-          failLeaf: true,
+          failLeaf: scope === "leaf",
+          ...(scope === "goal" && {
+            goalOutput: (stage) => {
+              if (stage === "plan") return { message: "Delegate", needsInput: false, steps: [] };
+            },
+          }),
           agentRequests,
-          beforeProactiveResult: Deferred.succeed(inFlight, undefined).pipe(Effect.asVoid),
+          beforeProactiveResult: Deferred.succeed(inFlight, undefined).pipe(
+            Effect.andThen(Effect.never),
+          ),
         },
       );
       yield* withServer(
@@ -2888,17 +2996,23 @@ it.effect("keeps the root blocker and task anchor after reopening the project ch
               send(handler, "POST", path, admin, submission),
             );
             expect(duplicate.status).toBe(200);
-            expect(yield* Effect.promise(() => duplicate.json())).toEqual({ taskId: saved.taskId });
+            expect(yield* Effect.promise(() => duplicate.json())).toEqual({
+              taskId: saved.taskId,
+            });
             yield* awaitIdle(saved.taskId);
             const resumed = yield* Effect.promise(() => readProjectChat(handler, admin));
             const blocker = expect.objectContaining({
               taskId: saved.taskId,
               kind: "blocked",
               actorId: "root",
-              text: "The research branch is blocked. Reconnect its provider to retry.",
-              step: { id: "leaf", attempt: 1 },
+              text:
+                scope === "leaf"
+                  ? "The research branch is blocked. Reconnect its provider to retry."
+                  : "The current work is blocked.",
+              ...(scope === "leaf" && { step: { id: "leaf", attempt: 1 } }),
             });
             expect(resumed).toEqual([...saved.page.messages, blocker]);
+            if (scope === "goal") expect(resumed.at(-1)?.step).toBeUndefined();
             const incremental = decodeChat(
               yield* Effect.promise(async () =>
                 (await send(handler, "GET", `${chatPath}?after=${saved.page.after}`, admin)).json(),
@@ -2945,10 +3059,21 @@ it.effect("keeps the root blocker and task anchor after reopening the project ch
             ).toBe(404);
             expect(yield* Effect.promise(() => readProjectChat(handler, admin))).toEqual(history);
           }),
-        { dbPath, reopen: true, agentRequests },
+        {
+          dbPath,
+          reopen: true,
+          agentRequests,
+          ...(scope === "goal" && {
+            beforeProactiveResult: Effect.succeed("The current work is blocked."),
+          }),
+        },
       );
     }).pipe(Effect.provide(NodeServices.layer)),
-  ),
+  );
+
+it.effect.each(["leaf", "goal"] as const)(
+  "keeps the %s blocker and task anchor after reopening the project chat",
+  keepBlockerAfterRestart,
 );
 
 it.effect("confirms a queued redo after a running leaf fails and redrives it after restart", () =>
@@ -3585,7 +3710,7 @@ it.effect(
           yield* awaitIdle(taskId);
           const { original, plan, decide } = yield* Effect.promise(async () => {
             const original = await read();
-            expect(original.status).toBe("waiting_review");
+            expect(original.status, original.message).toBe("waiting_review");
             const planResponse = await send(handler, "GET", planPath, admin);
             expect(planResponse.status).toBe(200);
             const plan = await planResponse.json();
