@@ -9,6 +9,7 @@ import { createWorkbenchFilesClient } from "../files/filesClient";
 import { productClient, type Project } from "./productClient";
 import { RootGoalComposer } from "./RootGoalComposer";
 import { ProjectChat, useRefreshProjectChat } from "./ProjectChat";
+import { RootGoalAdjustment } from "./RootGoalAdjustment";
 import { RootGoalReview, useTaskReview } from "./RootGoalReview";
 import { RootGoalStepDetails } from "./RootGoalStepDetails";
 import { hasSavedResult, isRootSuccess, rootStatus, RootGoalContent } from "./RootGoalContent";
@@ -91,11 +92,13 @@ function PinnedGoalPlan({
   projectId,
   taskId,
   versionId,
+  revised,
   onClose,
 }: {
   projectId: string;
   taskId: string;
   versionId: string;
+  revised: boolean;
   onClose: () => void;
 }) {
   const t = useCopy();
@@ -107,7 +110,11 @@ function PinnedGoalPlan({
   return (
     <ProductModal
       className="original-plan-modal"
-      title={t("原始执行计划（只读）", "Original execution plan (read-only)")}
+      title={
+        revised
+          ? t("当前执行计划", "Current execution plan")
+          : t("原始执行计划（只读）", "Original execution plan (read-only)")
+      }
       onClose={onClose}
     >
       <p className="break-all">{versionId}</p>
@@ -159,12 +166,14 @@ export function RootGoalTask({
   const [revision, setRevision] = useState(0);
   const [settledRevision, setSettledRevision] = useState(-1);
   const [openedResult, setOpenedResult] = useState<{ value: unknown }>();
-  const [planOpen, setPlanOpen] = useState(false);
+  const [planOpen, setPlanOpen] = useState<"original" | "current" | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [retryingSave, setRetryingSave] = useState(false);
   const [saveError, setSaveError] = useState<string>();
   const saving = useRef(false);
   const versionId = snapshot?.execution?.workflowVersionId;
+  const originalPlanVersionId = snapshot?.originalPlanVersionId ?? versionId;
+  const selectedPlanVersionId = planOpen === "original" ? originalPlanVersionId : versionId;
   function refresh() {
     setRevision((value) => value + 1);
   }
@@ -205,7 +214,8 @@ export function RootGoalTask({
           value.status === "cancelled" ||
           (isRootSuccess(value.status) &&
             (value.directAnswer || hasSavedResult(value.result)) &&
-            !value.replyPending);
+            !value.replyPending &&
+            !value.adjustmentPending);
       } catch (cause) {
         if (!controller.signal.aborted)
           setError(cause instanceof Error ? cause.message : "无法读取任务，请重试。");
@@ -301,8 +311,21 @@ export function RootGoalTask({
         taskListNotice={<ResourceMessage resource={activity.resource} retry={activity.retry} />}
         goalHeader={
           <>
-            {versionId && (
-              <button type="button" className="product-button" onClick={() => setPlanOpen(true)}>
+            {snapshot?.originalPlanVersionId && versionId && (
+              <button
+                type="button"
+                className="product-button"
+                onClick={() => setPlanOpen("current")}
+              >
+                {t("查看当前计划", "View current plan")}
+              </button>
+            )}
+            {originalPlanVersionId && (
+              <button
+                type="button"
+                className="product-button"
+                onClick={() => setPlanOpen("original")}
+              >
                 {t("查看原始计划", "View original plan")}
               </button>
             )}
@@ -361,6 +384,21 @@ export function RootGoalTask({
           <ProjectChat
             {...(snapshot && { task: { taskId } })}
             {...(detail && { taskTitle: detail.title })}
+            taskActions={
+              snapshot &&
+              detail && (
+                <RootGoalAdjustment
+                  key={taskId}
+                  projectId={project.id}
+                  snapshot={snapshot}
+                  detail={detail}
+                  onSent={() => {
+                    refresh();
+                    refreshChat();
+                  }}
+                />
+              )
+            }
             onNewTask={() => {
               window.location.hash = routeHref({
                 page: "project",
@@ -503,13 +541,14 @@ export function RootGoalTask({
         reviewHref={routeHref({ ...taskRoute, destination: { section: "review" } })}
         resultsHref={routeHref({ ...taskRoute, destination: { section: "results" } })}
       />
-      {planOpen && versionId && (
+      {planOpen && selectedPlanVersionId && (
         <PinnedGoalPlan
-          key={versionId}
+          key={selectedPlanVersionId}
           projectId={project.id}
           taskId={taskId}
-          versionId={versionId}
-          onClose={() => setPlanOpen(false)}
+          versionId={selectedPlanVersionId}
+          revised={planOpen === "current"}
+          onClose={() => setPlanOpen(null)}
         />
       )}
       {openedResult && (

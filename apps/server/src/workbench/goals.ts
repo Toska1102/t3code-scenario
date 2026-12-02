@@ -4,6 +4,7 @@ import {
   AuthFilesystemWriteScope,
   AuthOrchestrationReadScope,
   AuthOrchestrationOperateScope,
+  RequestWorkbenchGoalAdjustment,
   SendWorkbenchDirectGoalMessage,
   SubmitWorkbenchGoal,
   WorkbenchGoalEvidenceRequest,
@@ -74,7 +75,9 @@ const submit = Effect.gen(function* () {
 const read = Effect.fn("WorkbenchGoalsHttp.read")(
   function* (kind: "goal" | "plan") {
     const request = yield* HttpServerRequest.HttpServerRequest;
-    if (new URL(request.url, "http://localhost").search)
+    const query = new URL(request.url, "http://localhost").searchParams;
+    const versionId = query.get("versionId");
+    if (query.size > 0 && (kind !== "plan" || query.size !== 1 || !versionId))
       return yield* new GoalError({
         status: 400,
         code: "invalid_request",
@@ -84,7 +87,7 @@ const read = Effect.fn("WorkbenchGoalsHttp.read")(
     const goals = yield* WorkbenchGoals;
     return json(
       kind === "plan"
-        ? yield* goals.pinnedPlan(projectId!, taskId!)
+        ? yield* goals.pinnedPlan(projectId!, taskId!, versionId ?? undefined)
         : yield* goals.get(projectId!, taskId!),
     );
   },
@@ -101,6 +104,17 @@ const message = Effect.gen(function* () {
     ...(input.materialIds ?? []),
   ]);
   return json(yield* goals.message(projectId!, taskId!, subject, input, access));
+}).pipe(Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }));
+
+const adjust = Effect.gen(function* () {
+  const { subject } = yield* WorkbenchActor.WorkbenchActor;
+  const { projectId, taskId } = yield* HttpRouter.params;
+  const input = yield* body(RequestWorkbenchGoalAdjustment);
+  const access = yield* authorizeMaterials(undefined);
+  return json(
+    yield* (yield* WorkbenchGoals).adjust(projectId!, taskId!, subject, input, access),
+    202,
+  );
 }).pipe(Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }));
 
 const readEvidence = Effect.gen(function* () {
@@ -127,6 +141,11 @@ export const layer = Layer.mergeAll(
   HttpRouter.addAll([
     HttpRouter.route("POST", "/api/workbench/projects/:projectId/goals", submit),
     HttpRouter.route("POST", "/api/workbench/projects/:projectId/goals/:taskId/messages", message),
+    HttpRouter.route(
+      "POST",
+      "/api/workbench/projects/:projectId/goals/:taskId/adjustments",
+      adjust,
+    ),
     HttpRouter.route(
       "POST",
       "/api/workbench/projects/:projectId/goals/:taskId/result/retry",

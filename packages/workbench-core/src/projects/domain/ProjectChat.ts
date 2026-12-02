@@ -1,3 +1,34 @@
+import type { GoalAdjustment } from "../../tasks/domain/GoalAdjustment.ts";
+
+export function adjustmentChatMessage(
+  anchor: { projectId: string; taskId: string },
+  adjustment: GoalAdjustment,
+  actor: { id: string; name?: string },
+) {
+  const { request, scope, outcome } = adjustment;
+  return {
+    projectId: anchor.projectId,
+    taskId: anchor.taskId,
+    id: JSON.stringify([
+      anchor.taskId,
+      "adjustment",
+      request.requestId,
+      outcome?.kind ?? "request",
+    ]),
+    kind: outcome ? (`adjustment_${outcome.kind}` as const) : ("adjustment_request" as const),
+    actorId: actor.id,
+    ...(actor.name && { actorName: actor.name }),
+    text: outcome?.message ?? request.text,
+    step: { id: request.stepId, attempt: request.attempt },
+    adjustment: {
+      ...scope,
+      ...(outcome?.resultingPlanVersionId && {
+        resultingPlanVersionId: outcome.resultingPlanVersionId,
+      }),
+    },
+  };
+}
+
 type GoalChatState = {
   readonly taskId: string;
   readonly projectId: string;

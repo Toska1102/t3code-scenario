@@ -46,6 +46,7 @@ export function createGoalReviews(store: WorkbenchReviewStore, localReviewerId?:
   const reviews = createWorkbenchReviewService({ store });
   return {
     get: reviews.getTask,
+    redo: reviews.redo,
     ensure(taskId: string, steps: readonly WorkbenchReviewStep[]) {
       if (!reviews.getTask(taskId)) reviews.createTask({ taskId, steps });
     },

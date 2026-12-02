@@ -17,6 +17,7 @@ import {
   WorkbenchGoalLeafSubmission,
   WorkbenchGoalExecutionAnswers,
   WorkbenchGoalRunPayload,
+  RequestWorkbenchGoalAdjustment,
   GOAL_EXECUTOR_NAME,
   GOAL_EXECUTOR_VERSION,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
@@ -43,6 +44,14 @@ import {
   type OrgNode,
 } from "../../../../packages/workbench-core/src/teams/organization/Organization.ts";
 import { hasReadyGoalStep } from "../../../../packages/workbench-core/src/tasks/application/GoalReviews.ts";
+import {
+  createGoalAdjustments,
+  GoalAdjustmentRejection,
+} from "../../../../packages/workbench-core/src/tasks/application/GoalAdjustments.ts";
+import {
+  adjustmentConversation,
+  currentAdjustmentStep,
+} from "../../../../packages/workbench-core/src/tasks/domain/GoalAdjustment.ts";
 import { layersOf } from "../../../../packages/workbench-core/src/tasks/domain/ExecutionLayers.ts";
 import {
   gateId,
@@ -126,6 +135,7 @@ export class GoalExecution extends Context.Service<
     readonly pinnedPlan: (
       projectId: string,
       taskId: string,
+      versionId?: string,
     ) => Effect.Effect<WorkbenchPinnedGoalPlan, GoalError>;
     readonly message: (
       projectId: string,
@@ -134,6 +144,13 @@ export class GoalExecution extends Context.Service<
       input: typeof SendWorkbenchDirectGoalMessage.Type,
       access?: { readonly allowMaterials: boolean },
     ) => Effect.Effect<{ taskId: string }, GoalError>;
+    readonly adjust: (
+      projectId: string,
+      taskId: string,
+      actor: string,
+      input: RequestWorkbenchGoalAdjustment,
+      access: { readonly allowMaterials: boolean },
+    ) => Effect.Effect<{ taskId: string; requestId: string }, GoalError>;
     readonly readEvidence: (
       projectId: string,
       taskId: string,
@@ -239,6 +256,18 @@ const goalActivityKey = (key: string, node: OrgNode, prompt: string) =>
 const jsonText = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodePlanReply = Schema.decodeUnknownEffect(Schema.fromJsonString(WorkbenchGoalPlan));
 const readText = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200_000));
+const adjustmentDecision = Schema.Struct({
+  decision: Schema.Literals(["confirm", "clarify"]),
+  message: RequestWorkbenchGoalAdjustment.fields.text,
+  replacement: Schema.optional(
+    Schema.Struct({
+      input: WorkbenchGoalPlan.fields.steps.value.fields.input,
+      expectedOutput: WorkbenchGoalPlan.fields.steps.value.fields.expectedOutput,
+    }),
+  ),
+});
+const sameAdjustmentRequest = Schema.toEquivalence(RequestWorkbenchGoalAdjustment);
+const isAdjustmentRejection = Schema.is(GoalAdjustmentRejection);
 const outputVersion = (task: GoalState) =>
   goalKey(
     task.steps.map((item) => [
@@ -317,6 +346,35 @@ const make = Effect.gen(function* () {
         times: 200,
       }),
     );
+  const adjustments = createGoalAdjustments({
+    mutate: (taskId, action) =>
+      io(() => {
+        try {
+          return store.mutate(taskId, action);
+        } catch (cause) {
+          if (!isAdjustmentRejection(cause)) throw cause;
+          throw new GoalError({
+            status: cause.code === "not_executable" ? 422 : 409,
+            code: cause.code,
+            message: cause.message,
+          });
+        }
+      }),
+    requireOpen,
+    authorizeMaterials: (state, actor, allowMaterials) =>
+      authorizeMessageMaterials(state, actor, [], allowMaterials),
+    followupKey,
+    sameRequest: sameAdjustmentRequest,
+    readReview: review.get,
+    recordAdjustment: store.recordAdjustment,
+    redo: review.redo,
+  });
+  const failPendingAdjustment = (state: GoalState, reason: string) => {
+    const command = state.messages.find((entry) => !entry.handled && entry.adjustment);
+    if (!command?.adjustment) return;
+    command.handled = true;
+    adjustments.fail(state, command.adjustment, reason);
+  };
   const change = (taskId: string, action: (state: GoalState) => void) =>
     io(() =>
       store.mutate(taskId, (state) => {
@@ -823,6 +881,7 @@ const make = Effect.gen(function* () {
       task.messages.some(
         (entry) =>
           !entry.handled &&
+          !entry.adjustment &&
           (!entry.allowMaterials ||
             workbenchFileOwnerId(entry.actorId ?? "") !== workbenchFileOwnerId(task.actor)),
       )
@@ -832,6 +891,7 @@ const make = Effect.gen(function* () {
         for (const entry of state.messages)
           if (
             !entry.handled &&
+            !entry.adjustment &&
             (!entry.allowMaterials ||
               workbenchFileOwnerId(entry.actorId ?? "") !== workbenchFileOwnerId(state.actor))
           )
@@ -850,9 +910,48 @@ const make = Effect.gen(function* () {
     );
     if (!root)
       return yield* invalid("The project has no root role. Save the organization and retry here.");
+    const pendingAdjustment = task.messages.find(
+      (item) =>
+        !item.handled &&
+        item.adjustment &&
+        (task.status !== "completed" ||
+          key === followupKey(taskId, item.requestId, item.followupAttempt)),
+    );
+    if (pendingAdjustment?.adjustment) {
+      const { request, scope } = pendingAdjustment.adjustment;
+      const completed = task.status === "completed";
+      const { state, confirmed } = yield* adjustments.execute(
+        task,
+        pendingAdjustment.adjustment,
+        key,
+        root,
+        ({ input, expectedOutput, dependsOn }, conversation) => {
+          const prompt = budgetContext(adjustmentDecision, [
+            {
+              source: "task",
+              text: `Confirm the requested ${request.action} as the root role before Workbench can change the task. Ask for clarification if the intent needs more detail. Do not say the work has been executed. For replan confirmation, provide a replacement input and expected output for the selected step. Its role, dependencies, and review requirements stay pinned. For redo, omit replacement.\nRoot instructions: ${root.prompt}\nOriginal goal: ${task.goal}\nTarget: ${jsonText({ id: request.stepId, attempt: request.attempt, input, expectedOutput, dependsOn })}\nScope: ${jsonText(scope)}\nAdjustment conversation: ${jsonText(conversation)}`,
+            },
+          ]);
+          return call(
+            `adjustment/${request.requestId}`,
+            "adjustment",
+            root,
+            prompt.text,
+            adjustmentDecision,
+            true,
+            [pendingAdjustment],
+            { context: prompt, ...(completed && { followupRunKey: key }) },
+          );
+        },
+        (state) => store.pinPlan(state, context),
+      );
+      if (!confirmed) return;
+      task = state;
+    }
     const messages = task.messages.filter(
       (item) =>
         !item.handled &&
+        !item.adjustment &&
         (task.status !== "completed" ||
           key === followupKey(taskId, item.requestId, item.followupAttempt)),
     );
@@ -1278,6 +1377,22 @@ const make = Effect.gen(function* () {
               recovery,
               materialIds: current.materialIds ?? [],
             });
+            const adjustment = current.messages.findLast(
+              (entry) =>
+                entry.adjustment?.outcome?.kind === "confirmed" &&
+                entry.adjustment.request.stepId === item.id &&
+                entry.adjustment.request.attempt + 1 === attempt,
+            )?.adjustment;
+            if (adjustment) {
+              const conversation = adjustmentConversation(
+                adjustment,
+                (id) => current.messages.find((entry) => entry.requestId === id)?.adjustment,
+              );
+              leafSections.push({
+                source: "adjustment",
+                text: `Confirmed adjustment: ${jsonText(conversation)}\nRoot decision: ${adjustment.outcome!.message}`,
+              });
+            }
             const leaf = budgetContext(WorkbenchGoalLeafSubmission, leafSections);
             const evidenceContext = {
               stage: rework ? ("rework" as const) : ("execution" as const),
@@ -1718,6 +1833,8 @@ const make = Effect.gen(function* () {
           const message = pendingFollowup(state, key);
           if (message) {
             message.handled = true;
+            if (message.adjustment)
+              adjustments.fail(state, message.adjustment, cancelled().message);
             state.message = cancelled().message;
           }
           return;
@@ -1726,6 +1843,7 @@ const make = Effect.gen(function* () {
         state.status = "cancelled";
         state.message = cancelled().message;
         delete state.retryDelivery;
+        failPendingAdjustment(state, state.message);
         for (const message of state.messages) message.handled = true;
         for (const step of state.steps) {
           if (step.status !== "succeeded" && step.status !== "failed") step.status = "cancelled";
@@ -1824,6 +1942,15 @@ const make = Effect.gen(function* () {
         execution,
       } = task;
       const reviewState = yield* io(() => review.get(taskId));
+      const latestAdjustment = task.messages.findLast((entry) => entry.adjustment)?.adjustment;
+      const firstReplan = task.messages.find(
+        (entry) => entry.adjustment?.outcome?.resultingPlanVersionId,
+      )?.adjustment;
+      const question =
+        latestAdjustment?.outcome?.kind === "clarification" &&
+        currentAdjustmentStep(latestAdjustment.request, task, reviewState)
+          ? { request: latestAdjustment.request, message: latestAdjustment.outcome.message }
+          : undefined;
       const recordedGates = reviewState?.task.steps.filter((step) => step.reviewerId) ?? [];
       const openGates = currentOpenReviewSteps(reviewState);
       const currentSteps = steps.map((step) => {
@@ -1993,12 +2120,17 @@ const make = Effect.gen(function* () {
         ...(reviewRequirements?.rules.length ? { reviewRequirements } : {}),
         ...(canEditReviewRequirements(task) && { canEditReviewRequirements: true }),
         ...(conversation && { conversation }),
-        ...(task.messages.some((entry) => !entry.handled) && { replyPending: true }),
+        ...(task.messages.some((entry) => !entry.handled && !entry.adjustment) && {
+          replyPending: true,
+        }),
+        ...(latestAdjustment && !latestAdjustment.outcome && { adjustmentPending: true }),
+        ...(firstReplan && { originalPlanVersionId: firstReplan.request.planVersionId }),
+        ...(question && { adjustmentQuestion: question }),
       };
     }),
-    pinnedPlan: Effect.fn("WorkbenchGoals.pinnedPlan")(function* (projectId, taskId) {
+    pinnedPlan: Effect.fn("WorkbenchGoals.pinnedPlan")(function* (projectId, taskId, versionId) {
       const task = yield* scopedTask(projectId, taskId);
-      const plan = yield* io(() => store.pinnedPlan(task));
+      const plan = yield* io(() => store.pinnedPlan(task, versionId));
       if (!plan)
         return yield* new GoalError({
           status: 404,
@@ -2044,7 +2176,8 @@ const make = Effect.gen(function* () {
           const existing = state.messages.find((item) => item.requestId === input.requestId);
           if (
             existing &&
-            (existing.text !== input.text ||
+            (existing.adjustment !== undefined ||
+              existing.text !== input.text ||
               JSON.stringify(existing.materialIds ?? []) !==
                 JSON.stringify(input.materialIds ?? []) ||
               !sameGoalReviewRequirements(existing.reviewRequirements, input.reviewRequirements) ||
@@ -2091,6 +2224,11 @@ const make = Effect.gen(function* () {
         return { taskId };
       },
     ),
+    adjust: Effect.fn("GoalExecution.adjust")(function* (projectId, taskId, actor, input, access) {
+      yield* scopedTask(projectId, taskId);
+      yield* adjustments.submit(taskId, actor, input, access.allowMaterials);
+      return { taskId, requestId: input.requestId };
+    }),
     retryDelivery: Effect.fn("WorkbenchGoals.retryDelivery")(function* (projectId, taskId) {
       yield* scopedTask(projectId, taskId);
       yield* change(taskId, (state) => {
@@ -2143,7 +2281,7 @@ const make = Effect.gen(function* () {
       const key =
         task.status === "completed" && pending
           ? followupKey(taskId, pending.requestId, pending.followupAttempt)
-          : `workbench-goal/${taskId}`;
+          : (task.adjustmentRunKey ?? `workbench-goal/${taskId}`);
       const payload = { taskId, projectId: task.projectId, ownerId: task.actor, key };
       const intent = task.runIntents?.[key];
       if (!intent || !Schema.toEquivalence(WorkbenchGoalRunPayload)(intent, payload))
@@ -2185,6 +2323,7 @@ const make = Effect.gen(function* () {
     cancel: cancelGoal,
     fail: Effect.fn("GoalExecution.fail")((taskId: string, message: string) =>
       change(taskId, (state) => {
+        failPendingAdjustment(state, message);
         state.status =
           state.status === "completed"
             ? "completed"
@@ -2213,6 +2352,7 @@ const make = Effect.gen(function* () {
             const needsPlan = yield* io(() => !review.get(taskId));
             yield* change(taskId, (state) => {
               if (state.status === "completed" && !pendingFollowup(state, key)) return;
+              failPendingAdjustment(state, error.message);
               state.status =
                 state.status === "completed"
                   ? "completed"

@@ -310,6 +310,118 @@ it("asks a selected role and files task feedback from project chat", async () =>
   ]);
 });
 
+it("sends a scoped plan change from project chat and resumes a root clarification after reload", async () => {
+  window.history.replaceState({}, "", "/#/projects/project-a/goals/adjust-task");
+  const writes: unknown[] = [];
+  const request = {
+    requestId: "pending-adjustment",
+    action: "replan",
+    stepId: "research",
+    attempt: 2,
+    nodeId: "research-role",
+    planVersionId: "goal-plan/current",
+    text: "增加区域数据",
+  };
+  let question: { request: typeof request; message: string } | undefined;
+  const revisedVersionId = "goal-plan/revised";
+  let revised = false;
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (init?.method === "POST") {
+      expect(path).toBe("/api/workbench/projects/project-a/goals/adjust-task/adjustments");
+      const body = JSON.parse(String(init.body));
+      writes.push(body);
+      revised = Boolean(body.clarifies);
+      question = revised ? undefined : { request: body, message: "请问是哪个区域？" };
+      return Response.json({ taskId: "adjust-task", requestId: body.requestId }, { status: 202 });
+    }
+    if (path.includes("/goals/adjust-task/plan?")) {
+      const versionId = new URL(path, window.location.origin).searchParams.get("versionId");
+      expect([request.planVersionId, revisedVersionId]).toContain(versionId);
+      return Response.json({
+        versionId,
+        organizationRevision: 1,
+        steps: [
+          {
+            id: "research",
+            nodeId: "research-role",
+            input: versionId === revisedVersionId ? "调研亚洲招聘数据" : "调研招聘数据",
+            dependsOn: [],
+            expectedOutput: "报告",
+            taskType: "research",
+          },
+        ],
+      });
+    }
+    if (path.endsWith("/goals/adjust-task"))
+      return Response.json({
+        taskId: "adjust-task",
+        goal: "招聘调研任务",
+        status: "completed",
+        message: "已交付",
+        result: { id: "result", text: "原交付" },
+        execution: {
+          executorName: "workbench-root-goal",
+          executorVersion: 1,
+          workflowVersionId: revised ? revisedVersionId : request.planVersionId,
+        },
+        ...(revised && { originalPlanVersionId: request.planVersionId }),
+        steps: [
+          {
+            id: "research",
+            title: "招聘调研步骤",
+            nodeId: "research-role",
+            attempt: revised ? 3 : 2,
+            status: "succeeded",
+          },
+        ],
+        adjustmentQuestion: question,
+      });
+    if (path.startsWith("/api/workbench/projects/project-a/chat"))
+      return Response.json({ version: 1, messages: [] });
+    if (path === "/api/workbench/projects/project-a/activity")
+      return Response.json({ tasks: [], workflows: [] });
+    if (path === "/api/workbench/projects/project-a") return Response.json(project);
+    if (path === "/api/workbench/projects") return Response.json({ projects: [project] });
+    throw new Error(`Unexpected request ${path}`);
+  });
+  {
+    await using screen = await render(<ProductApp />);
+    const chat = screen.getByRole("region", { name: "项目群聊", exact: true });
+    await expect.element(chat.getByRole("button", { name: "@ AI 岗位" })).toBeVisible();
+    await userEvent.click(chat.getByRole("button", { name: "调整任务", exact: true }));
+    const dialog = screen.getByRole("dialog", { name: "调整任务" });
+    await expect.element(dialog.getByText("招聘调研任务", { exact: true })).toBeVisible();
+    await expect.element(dialog.getByText("goal-plan/current", { exact: false })).toBeVisible();
+    await userEvent.selectOptions(dialog.getByRole("combobox", { name: "调整方式" }), "replan");
+    await userEvent.fill(dialog.getByRole("textbox", { name: "调整意图" }), request.text);
+    await userEvent.click(dialog.getByRole("button", { name: "提交根岗位确认" }));
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(writes).toEqual([{ ...request, requestId: expect.any(String) }]);
+  }
+  await using reloaded = await render(<ProductApp />);
+  const chat = reloaded.getByRole("region", { name: "项目群聊", exact: true });
+  await userEvent.click(chat.getByRole("button", { name: "补充调整说明" }));
+  const dialog = reloaded.getByRole("dialog", { name: "调整任务" });
+  await expect.element(dialog.getByText("请问是哪个区域？", { exact: true })).toBeVisible();
+  await userEvent.fill(dialog.getByRole("textbox", { name: "调整意图" }), "亚洲地区");
+  await userEvent.click(dialog.getByRole("button", { name: "提交根岗位确认" }));
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(writes[1]).toEqual({
+    ...request,
+    requestId: expect.any(String),
+    clarifies: (writes[0] as typeof request).requestId,
+    text: "亚洲地区",
+  });
+  await userEvent.click(reloaded.getByRole("button", { name: "查看当前计划" }));
+  const currentPlan = reloaded.getByRole("dialog", { name: "当前执行计划" });
+  await expect.element(currentPlan.getByText("调研亚洲招聘数据", { exact: true })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await userEvent.click(reloaded.getByRole("button", { name: "查看原始计划" }));
+  const originalPlan = reloaded.getByRole("dialog", { name: "原始执行计划（只读）" });
+  await expect.element(originalPlan.getByText("调研招聘数据", { exact: true })).toBeVisible();
+});
+
 it("recovers a task read and retries a failed root message without changing its request or exposing leaf chat", async () => {
   window.history.replaceState({}, "", "/#/projects/project-a/goals/recover-task");
   let reads = 0;

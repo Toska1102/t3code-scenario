@@ -1,9 +1,12 @@
-import { goalChatMessages, goalChatNotice } from "../domain/ProjectChat.ts";
+import { adjustmentChatMessage, goalChatMessages, goalChatNotice } from "../domain/ProjectChat.ts";
 import type { RoleChatMessage } from "../domain/ProjectRoleChat.ts";
 
 export type ProjectChatCursor = { before: number } | { after: number } | undefined;
 
-type PendingMessage = ReturnType<typeof goalChatMessages>[number] & {
+type PendingMessage = (
+  | ReturnType<typeof goalChatMessages>[number]
+  | ReturnType<typeof adjustmentChatMessage>
+) & {
   readonly taskKind?: "manual";
 };
 
@@ -31,6 +34,9 @@ export function createProjectChat(store: ProjectChatStore) {
     },
     recordGoalNotice(...notice: Parameters<typeof goalChatNotice>) {
       store.append(goalChatNotice(...notice));
+    },
+    recordAdjustment(...adjustment: Parameters<typeof adjustmentChatMessage>) {
+      store.append(adjustmentChatMessage(...adjustment));
     },
     recordManualReview(
       projectId: string,

@@ -32,6 +32,7 @@ export class WorkbenchGoals extends Context.Service<
     readonly pinnedPlan: (
       projectId: string,
       taskId: string,
+      versionId?: string,
     ) => Effect.Effect<WorkbenchPinnedGoalPlan, GoalError>;
     readonly message: (
       projectId: string,
@@ -40,6 +41,7 @@ export class WorkbenchGoals extends Context.Service<
       input: typeof SendWorkbenchDirectGoalMessage.Type,
       access?: { readonly allowMaterials: boolean },
     ) => Effect.Effect<{ taskId: string }, GoalError>;
+    readonly adjust: GoalExecution["Service"]["adjust"];
     readonly readEvidence: (
       projectId: string,
       taskId: string,
@@ -227,6 +229,11 @@ const make = Effect.gen(function* () {
         return task;
       },
     ),
+    adjust: Effect.fn("WorkbenchGoals.adjust")(function* (...args) {
+      const receipt = yield* execution.adjust(...args);
+      yield* wake(receipt.taskId);
+      return receipt;
+    }),
     retryDelivery: Effect.fn("WorkbenchGoals.retryDelivery")(function* (projectId, taskId) {
       yield* execution.retryDelivery(projectId, taskId);
       yield* wake(taskId);

@@ -15,6 +15,7 @@ import { GoalMarkdown } from "./GoalMarkdown";
 import { RoleChatComposer } from "./RoleChatComposer";
 import { productClient } from "./productClient";
 import { routeHref } from "./productRoutes";
+import { adjustmentActionLabel } from "./RootGoalAdjustment";
 import { useResource } from "./useResource";
 
 function useProjectChat(projectId: string, routeKey: string) {
@@ -106,11 +107,13 @@ export function ProjectChat({
   task,
   taskTitle,
   onNewTask,
+  taskActions,
   children,
 }: {
   task?: SubmitWorkbenchRoleChat["task"];
   taskTitle?: string;
   onNewTask?: () => void;
+  taskActions?: ReactNode;
   children?: ReactNode;
 }) {
   const t = useCopy();
@@ -135,6 +138,7 @@ export function ProjectChat({
         {taskTitle && (
           <span>{t("当前任务 · {task}", "Current task · {task}", { task: taskTitle })}</span>
         )}
+        {taskActions}
         {onNewTask && (
           <button type="button" className="product-button" onClick={onNewTask}>
             {t("新建任务", "New task")}
@@ -187,6 +191,7 @@ export function ProjectChat({
                   : undefined;
               const user =
                 message.kind === "user" ||
+                message.kind === "adjustment_request" ||
                 message.kind === "role_question" ||
                 message.kind === "role_feedback";
               const speaker =
@@ -194,7 +199,7 @@ export function ProjectChat({
                   ? user
                     ? `@${message.roleName}`
                     : message.roleName
-                  : message.kind === "user"
+                  : user
                     ? t("用户", "User")
                     : message.actorId === "workbench"
                       ? t("工作台", "Workbench")
@@ -209,6 +214,42 @@ export function ProjectChat({
                   {message.kind === "role_feedback" && <p>{t("已保存反馈", "Feedback saved")}</p>}
                   {message.kind === "review" && <p>{t("已请求评审", "Review requested")}</p>}
                   {message.kind === "blocked" && <p>{t("任务受阻", "Task blocked")}</p>}
+                  {"adjustment" in message && message.adjustment && (
+                    <>
+                      <p>{adjustmentActionLabel(t, message.adjustment.action)}</p>
+                      {message.kind === "adjustment_confirmed" && (
+                        <p>{t("根岗位已确认", "Confirmed by root role")}</p>
+                      )}
+                      {message.kind === "adjustment_clarification" && (
+                        <p>{t("根岗位请求补充说明", "Root role requested clarification")}</p>
+                      )}
+                      {message.kind === "adjustment_failed" && (
+                        <p>{t("任务调整未执行", "Adjustment did not run")}</p>
+                      )}
+                      <p className="product-muted break-all">
+                        {t(
+                          "目标岗位 {role} · 计划版本 {version}",
+                          "Target role {role} · Plan revision {version}",
+                          {
+                            role: message.adjustment.nodeId,
+                            version: message.adjustment.planVersionId,
+                          },
+                        )}
+                      </p>
+                      <p className="product-muted break-all">
+                        {t("影响范围 {scope}", "Affected steps and reviews {scope}", {
+                          scope: message.adjustment.affectedStepIds.join(", "),
+                        })}
+                      </p>
+                    </>
+                  )}
+                  {"adjustment" in message && message.adjustment?.resultingPlanVersionId && (
+                    <p className="product-muted break-all">
+                      {t("新计划版本 {version}", "New plan revision {version}", {
+                        version: message.adjustment.resultingPlanVersionId,
+                      })}
+                    </p>
+                  )}
                   <GoalMarkdown text={message.text} />
                   {message.taskId && (
                     <a

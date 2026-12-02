@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { WorkbenchGoalAdjustmentScope } from "./workbenchGoals.ts";
 
 export const ROLE_CHAT_ORIGIN = "t3-workbench/role-chat";
 
@@ -60,7 +61,12 @@ export const WorkbenchProjectChat = Schema.Struct({
           "blocked",
           "review",
           "delivery",
+          "adjustment_request",
+          "adjustment_confirmed",
+          "adjustment_clarification",
+          "adjustment_failed",
         ]),
+        adjustment: Schema.optional(WorkbenchGoalAdjustmentScope),
       }),
       Schema.Struct({ ...roleMessage, kind: Schema.Literals(["role_question", "role_feedback"]) }),
       Schema.Struct({

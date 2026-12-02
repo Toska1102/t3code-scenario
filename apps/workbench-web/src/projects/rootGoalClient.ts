@@ -4,6 +4,8 @@ import {
   WorkbenchGoalExecution,
   WorkbenchGoalReviewRequirements,
   WorkbenchPinnedGoalPlan,
+  WorkbenchGoalSnapshot,
+  type RequestWorkbenchGoalAdjustment,
   type SendWorkbenchDirectGoalMessage,
   type SubmitWorkbenchGoal,
   type WorkbenchGoalEvidenceRead,
@@ -18,6 +20,7 @@ import type { ChatMessage } from "../workbench/task-detail/conversations";
 
 const isExecution = Schema.is(WorkbenchGoalExecution);
 const isReviewRequirements = Schema.is(WorkbenchGoalReviewRequirements);
+const isAdjustmentQuestion = Schema.is(WorkbenchGoalSnapshot.fields.adjustmentQuestion);
 
 const decodePlan = Schema.decodeUnknownSync(WorkbenchPinnedGoalPlan);
 
@@ -36,6 +39,9 @@ export interface RootGoalSnapshot {
   reviewRequirements?: WorkbenchGoalReviewRequirements;
   canEditReviewRequirements?: boolean;
   replyPending?: boolean;
+  adjustmentPending?: boolean;
+  originalPlanVersionId?: string;
+  adjustmentQuestion?: typeof WorkbenchGoalSnapshot.Type.adjustmentQuestion;
   directAnswer?: true;
   conversation?: readonly WorkbenchGoalMessage[];
 }
@@ -74,12 +80,16 @@ export const rootGoalClient = {
       await post(`${taskPath(projectId, taskId)}/evidence/read`, { reference }, signal),
     );
   },
+  async adjust(projectId: string, taskId: string, input: RequestWorkbenchGoalAdjustment) {
+    await readResponse(await post(`${taskPath(projectId, taskId)}/adjustments`, input));
+  },
   async retryDelivery(projectId: string, taskId: string) {
     await readResponse(await post(`${taskPath(projectId, taskId)}/result/retry`, {}));
   },
   async pinnedPlan(projectId: string, taskId: string, versionId: string, signal: AbortSignal) {
+    const query = new URLSearchParams({ versionId });
     const value = await readResponse<unknown>(
-      await workbenchFetch(`${taskPath(projectId, taskId)}/plan`, {
+      await workbenchFetch(`${taskPath(projectId, taskId)}/plan?${query}`, {
         credentials: "include",
         cache: "no-store",
         signal,
@@ -177,6 +187,13 @@ export const rootGoalClient = {
         reviewRequirements: result.reviewRequirements,
       }),
       ...(result.replyPending === true && { replyPending: true }),
+      ...(result.adjustmentPending === true && { adjustmentPending: true }),
+      ...(typeof result.originalPlanVersionId === "string" && {
+        originalPlanVersionId: result.originalPlanVersionId,
+      }),
+      ...(isAdjustmentQuestion(result.adjustmentQuestion) && {
+        adjustmentQuestion: result.adjustmentQuestion,
+      }),
       ...(result.directAnswer === true && { directAnswer: true }),
       ...(Array.isArray(result.conversation) &&
       result.conversation.every(
