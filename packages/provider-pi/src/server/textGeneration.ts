@@ -201,5 +201,6 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
     ),
     supportsToolFreeProjectQuestions: true,
     answerProjectQuestion: TextGenerationOperations.projectAnswerFromRunner(runPiJson),
+    generateRoleMemory: TextGenerationOperations.roleMemoryFromRunner(runPiJson),
   };
 });

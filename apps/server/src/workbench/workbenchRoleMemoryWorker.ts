@@ -1,10 +1,17 @@
-import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS, ROLE_MEMORY_ORIGIN } from "@t3tools/contracts";
+import {
+  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+  ProviderInstanceId,
+  type WorkbenchGoalHandoff,
+} from "@t3tools/contracts";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { openOrganizationRepository } from "../../../../packages/workbench-adapters/src/sqlite/organizationRepository.ts";
 import { openRoleMemoryLearningStore } from "../../../../packages/workbench-adapters/src/sqlite/roleMemoryLearningStore.ts";
+import type { ProjectRoleChatError } from "../../../../packages/workbench-core/src/projects/application/ProjectRoleChat.ts";
 import { assembleContext } from "../../../../packages/workbench-core/src/tasks/application/ContextBudget.ts";
 import { outputRanges } from "../../../../packages/workbench-core/src/tasks/application/DeliveryContext.ts";
 import {
@@ -13,16 +20,16 @@ import {
 } from "../../../../packages/workbench-core/src/teams/application/RoleMemory.ts";
 import {
   createRoleMemoryLearning,
-  RoleMemoryExtractionUnusable,
   RoleMemoryLearningError,
   RoleMemoryOutput,
+  type RoleMemoryLearningJob,
 } from "../../../../packages/workbench-core/src/teams/application/RoleMemoryLearning.ts";
+import type { OrgNode } from "../../../../packages/workbench-core/src/teams/organization/Organization.ts";
 import { outputInstructions } from "../orchestration-v2/runOutput.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import { jsonSchemaOf } from "../workflows/workflow.ts";
-import * as WorkflowAgents from "../workflows/WorkflowAgents.ts";
-import * as GoalProject from "./goalProjectLocation.ts";
+import type { AgentModel } from "../workflows/WorkflowAgents.ts";
 import * as GoalStore from "./WorkbenchGoalStore.ts";
-import type { makeRoleBinding } from "./workbenchRoleBinding.ts";
 import { isSqliteBusy } from "./workbenchSqlite.ts";
 
 const failure = (cause: unknown) => new RoleMemoryLearningError({ cause });
@@ -32,11 +39,28 @@ const busyRetry = {
   times: 200,
 };
 
-const turnJson = Schema.fromJsonString(WorkflowAgents.AgentTurn);
-const encodeTurn = Schema.encodeSync(turnJson);
-const decodeTurn = Schema.decodeUnknownSync(turnJson);
-const outputSchema = jsonSchemaOf(RoleMemoryOutput, true);
-const reservedChars = `\n\n${outputInstructions(outputSchema)}`.length;
+const extractionJson = Schema.fromJsonString(Schema.Struct({ output: RoleMemoryOutput }));
+const encodeExtraction = Schema.encodeSync(extractionJson);
+const decodeExtraction = Schema.decodeUnknownOption(extractionJson);
+const format = `\n\n${outputInstructions(jsonSchemaOf(RoleMemoryOutput, true), "reply")}`;
+
+function learningSource(job: RoleMemoryLearningJob) {
+  if (job.source.kind === "feedback") return job.text;
+  const { taskType, attempt, reviewFeedback, outcome } = JSON.parse(job.text) as {
+    taskType?: string;
+    attempt: number;
+    reviewFeedback?: readonly { attempt?: number; reason?: string }[];
+    outcome?: string | Pick<WorkbenchGoalHandoff, "conclusions" | "unresolved">;
+  };
+  const summary = typeof outcome === "object" ? outcome : undefined;
+  return JSON.stringify({
+    taskType,
+    attempt,
+    reviewFeedback: reviewFeedback?.map(({ attempt, reason }) => ({ attempt, reason })),
+    conclusions: summary?.conclusions,
+    unresolved: summary?.unresolved,
+  });
+}
 
 function learningPrompt(
   instructions: string,
@@ -49,7 +73,7 @@ function learningPrompt(
       sections: [{ source: "role_memory_learning", text }],
       omitted: [],
       limit: PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
-      reservedChars,
+      reservedChars: format.length,
       expand: (text) => projectComposerContextForProvider({ text, records: [] }),
     }).budget.remainingChars;
   let prompt = source(text);
@@ -66,19 +90,19 @@ function learningPrompt(
     const extended = `${prompt}\nExisting role memory entry: ${JSON.stringify(entry)}`;
     if (remaining(extended) >= 0) prompt = extended;
   }
-  return prompt;
+  return prompt + format;
 }
 
 export const makeRoleMemoryWorker = Effect.fn("WorkbenchRoleMemory.make")(function* ({
   bind,
   context,
 }: {
-  bind: Effect.Success<typeof makeRoleBinding>["resolveWorkflow"];
+  bind: (role: OrgNode) => Effect.Effect<AgentModel, ProjectRoleChatError>;
   context: (projectId: string) => GoalStore.GoalContext | undefined;
 }) {
   const { database } = yield* GoalStore.GoalDatabase;
-  const agents = yield* WorkflowAgents.WorkflowAgents;
-  const workspaces = yield* GoalProject.GoalProject;
+  const providers = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+  const fs = yield* FileSystem.FileSystem;
   const store = openRoleMemoryLearningStore(database);
   const repository = openOrganizationRepository(database, "workbench");
   const io = <A>(read: () => A) =>
@@ -91,45 +115,33 @@ export const makeRoleMemoryWorker = Effect.fn("WorkbenchRoleMemory.make")(functi
       storage(() => loadLearningBase(repository, { teamId, nodeId }, source.id)),
     pin: ({ source }, revision) => io(() => store.pin(source.id, revision)),
     extract: Effect.fn("WorkbenchRoleMemory.extract")(function* (job, instructions, entries) {
-      const { source, nodeId, attempt } = job;
-      const launch = Effect.gen(function* () {
-        const current = yield* io(() => context(source.projectId));
-        const role = current?.organization.nodes.find(({ id }) => id === nodeId);
-        if (!role || current?.teamId !== job.teamId) return;
-        const model = yield* bind(role).pipe(Effect.mapError(failure));
-        const project = yield* workspaces
-          .resolve(source.projectId, current.project, "Role memory")
-          .pipe(Effect.mapError(failure));
-        const prompt = learningPrompt(`${instructions}\nRole: ${role.name}`, job.text, entries);
-        if (prompt === null)
-          return yield* failure("The recorded source exceeds the provider input limit.");
-        return yield* agents
-          .start({
-            key: `${source.id}/memory/${attempt}`,
-            origin: { runId: source.id, workflow: ROLE_MEMORY_ORIGIN, step: "role-memory" },
-            title: `Role memory: ${job.roleName}`,
-            prompt,
-            model,
-            outputSchema,
-            project,
-            thread: undefined,
-            environment: undefined,
-            launch: { runtimeMode: "approval-required" },
-          })
-          .pipe(
-            Effect.mapError(failure),
-            Effect.tap((turn) => io(() => store.pinTurn(source.id, encodeTurn(turn)))),
-          );
-      });
-      const saved = yield* io(() => {
-        const turn = store.readTurn(source.id);
-        return turn ? decodeTurn(turn) : undefined;
-      });
-      const turn = saved ?? (yield* launch);
-      if (!turn) return { operation: { kind: "skip" } };
-      const result = yield* agents.result(turn).pipe(Effect.mapError(failure));
-      if (result.ending !== "completed") return yield* new RoleMemoryExtractionUnusable({});
-      return result.output;
+      const { source, nodeId } = job;
+      const saved = yield* io(() => decodeExtraction(store.readExtraction(source.id)));
+      if (Option.isSome(saved)) return saved.value.output;
+      const current = yield* io(() => context(source.projectId));
+      const role = current?.organization.nodes.find(({ id }) => id === nodeId);
+      if (!role || current?.teamId !== job.teamId) return { operation: { kind: "skip" } } as const;
+      const model = yield* bind(role).pipe(Effect.mapError(failure));
+      const instanceId = ProviderInstanceId.make(model.instanceId);
+      const instance = yield* providers.getInstance(instanceId);
+      const generate = instance?.textGeneration.generateRoleMemory;
+      if (!generate)
+        return yield* failure("The bound provider cannot extract role memory without tools.");
+      const text = yield* io(() => learningSource(job));
+      const prompt = learningPrompt(instructions, text, entries);
+      if (prompt === null)
+        return yield* failure("The recorded source exceeds the provider input limit.");
+      const output = yield* Effect.gen(function* () {
+        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "workbench-memory-" });
+        return yield* generate({
+          cwd,
+          prompt,
+          modelSelection: { instanceId, model: model.model },
+          outputSchema: RoleMemoryOutput,
+        });
+      }).pipe(Effect.scoped, Effect.mapError(failure));
+      yield* io(() => store.pinExtraction(source.id, encodeExtraction({ output })));
+      return output;
     }),
     apply: ({ source, teamId, nodeId, taskType }, revision, operation) =>
       storage(() =>

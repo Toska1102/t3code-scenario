@@ -1,4 +1,5 @@
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import { ProjectOperationError } from "../project/ProjectService.ts";
 import * as RoleChatRoutes from "./roleChatRoutes.ts";
 import * as OrganizationRoutes from "./organization.ts";
 import * as Organization from "./OrganizationService.ts";
@@ -238,7 +239,7 @@ const withServer = <Value>(
     historicalManualTask?: boolean;
     memoryOutput?: (prompt: string) => Schema.Json;
     onMemoryResult?: (prompt: string) => Effect.Effect<void>;
-    stoppedMemoryTurnId?: string;
+    memoryStarts?: { cwd: string; model: string }[];
     taskPrompts?: { stage: string; prompt: string }[];
     goalOutput?: (stage: string, prompt: string) => Schema.Json | undefined;
     beforeRoleResult?: Effect.Effect<void>;
@@ -250,6 +251,7 @@ const withServer = <Value>(
     beforeLeafResult?: (starts: number) => Effect.Effect<void, WorkflowAgentError>;
     failIndependent?: boolean;
     failDeliveryNotice?: boolean;
+    failBlockerNotice?: boolean;
     agentRequests?: Map<string, string>;
     beforeProactiveResult?: Effect.Effect<void>;
     beforeAdjustmentResult?: Effect.Effect<void>;
@@ -271,7 +273,6 @@ const withServer = <Value>(
   let persisted: ReturnType<typeof GoalStore.openGoalStore>;
   let reviewerToken: string;
   const requests = options.agentRequests ?? new Map<string, string>();
-  const memoryPrompts = new Map<string, string>();
   const goalOutputs = new Map<string, Schema.Json | undefined>();
   let beforeActivityRead: (() => void) | undefined;
   const adjustmentPrompts = new Map<string, string>();
@@ -280,8 +281,7 @@ const withServer = <Value>(
     WorkflowAgents.of({
       start: (input) =>
         Effect.sync(() => {
-          if (input.origin.step === "role-memory") memoryPrompts.set(input.key, input.prompt);
-          else calls.push(input.origin.step);
+          calls.push(input.origin.step);
           if (input.origin.step === "role-question") options.workflowQuestions?.push(input.key);
           if (input.origin.step === "adjustment") adjustmentPrompts.set(input.key, input.prompt);
           if (options.goalOutput)
@@ -299,22 +299,6 @@ const withServer = <Value>(
           return { threadId: input.thread ?? `thread-${input.origin.step}`, turnId: input.key };
         }),
       result: Effect.fnUntraced(function* (turn) {
-        if (turn.turnId === options.stoppedMemoryTurnId)
-          return { ending: "stopped" as const, detail: "cancelled", reply: "" };
-        const memoryPrompt = memoryPrompts.get(turn.turnId);
-        if (memoryPrompt !== undefined) {
-          yield* options.onMemoryResult?.(memoryPrompt) ?? Effect.void;
-          return {
-            ending: "completed" as const,
-            detail: "",
-            reply: "",
-            output: {
-              operation: options.memoryOutput
-                ? options.memoryOutput(memoryPrompt)
-                : { kind: "skip" },
-            },
-          };
-        }
         if (requests.get(turn.turnId) === "leaf" && options.beforeLeafResult)
           yield* options.beforeLeafResult(calls.filter((stage) => stage === "leaf").length);
         if (requests.get(turn.turnId) === "adjustment") {
@@ -334,7 +318,8 @@ const withServer = <Value>(
         options.beforeProactiveResult
           ? options.beforeProactiveResult.pipe(Effect.andThen(Effect.never))
           : (options.failFollowup && requests.get(turn.turnId) === "message") ||
-              (options.failDeliveryNotice && requests.get(turn.turnId) === "proactive-delivery")
+              (options.failDeliveryNotice && requests.get(turn.turnId) === "proactive-delivery") ||
+              (options.failBlockerNotice && requests.get(turn.turnId) === "proactive-blocker")
             ? Effect.fail(new WorkflowAgentError({ reason: "Root provider unavailable" }))
             : (options.failLeaf && requests.get(turn.turnId) === "leaf") ||
                 (options.failIndependent && requests.get(turn.turnId) === "independent")
@@ -426,6 +411,25 @@ const withServer = <Value>(
               snapshot: { getSnapshot: Effect.succeed(snapshot!) } as ProviderInstance["snapshot"],
               textGeneration: {
                 supportsToolFreeProjectQuestions: true,
+                generateRoleMemory: ({ cwd, modelSelection, prompt, outputSchema }) =>
+                  Effect.gen(function* () {
+                    options.memoryStarts?.push({ cwd, model: modelSelection.model });
+                    yield* options.onMemoryResult?.(prompt) ?? Effect.void;
+                    return yield* Schema.decodeEffect(outputSchema)({
+                      operation: options.memoryOutput
+                        ? options.memoryOutput(prompt)
+                        : { kind: "skip" },
+                    }).pipe(
+                      Effect.mapError(
+                        (cause) =>
+                          new TextGenerationError({
+                            operation: "generateRoleMemory",
+                            detail: "Invalid role memory output",
+                            cause,
+                          }),
+                      ),
+                    );
+                  }),
                 answerProjectQuestion: ({ modelSelection, prompt }) =>
                   Effect.gen(function* () {
                     calls.push("role-question");
@@ -443,7 +447,7 @@ const withServer = <Value>(
                   }),
               } satisfies Pick<
                 ProviderInstance["textGeneration"],
-                "answerProjectQuestion" | "supportsToolFreeProjectQuestions"
+                "answerProjectQuestion" | "supportsToolFreeProjectQuestions" | "generateRoleMemory"
               >,
             } as ProviderInstance;
           }).pipe(Effect.provide(providers)),
@@ -1173,7 +1177,53 @@ it.effect("retries recorded feedback once and honors withdrawal and manual saves
   );
 });
 
-it.effect("retries feedback on the same receipt after restart stops extraction", () =>
+it.effect("uses the tool-free binding for feedback and honors configured role limits", () => {
+  const memoryStarts: { cwd: string; model: string }[] = [];
+  return withServer(
+    (handler, _calls, awaitGoal, _store, _before, _token, roleChat) =>
+      Effect.gen(function* () {
+        const admin = yield* Effect.promise(() => signIn(handler));
+        const taskId = yield* Effect.promise(async () => {
+          const response = await send(handler, "POST", path, admin, {
+            requestId: "memory-limits-goal",
+            goal: "Compare sources",
+          });
+          expect(response.status).toBe(200);
+          return ((await response.json()) as { taskId: string }).taskId;
+        });
+        yield* awaitGoal(taskId);
+        yield* roleChat().awaitIdle;
+        memoryStarts.length = 0;
+        const limited = yield* Effect.promise(async () => {
+          const submit = (roleId: string) =>
+            send(handler, "POST", chatPath, admin, {
+              kind: "feedback",
+              requestId: `memory-feedback-${roleId}`,
+              roleId,
+              task: { taskId },
+              text: "Compare primary sources before summarizing.",
+            });
+          expect((await submit("independent")).status).toBe(202);
+          const response = await submit("limited-tokens");
+          expect(response.status).toBe(202);
+          return (await response.json()) as { messageId: string };
+        });
+        yield* roleChat().awaitIdle;
+        expect(memoryStarts.map(({ model }) => model)).toEqual(["role-answer-model"]);
+        const chat = yield* Effect.promise(() => readProjectChat(handler, admin));
+        expect(chat).toContainEqual(
+          expect.objectContaining({
+            id: `${limited.messageId}/memory-failed`,
+            actorId: "workbench",
+            taskId,
+          }),
+        );
+      }),
+    { roleChat: true, memoryStarts },
+  );
+});
+
+it.effect("resumes interrupted extraction and reuses its saved result after a write failure", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -1226,6 +1276,32 @@ it.effect("retries feedback on the same receipt after restart stops extraction",
               expect(await readProjectChat(handler, admin)).toContainEqual(
                 expect.objectContaining({ id: `${receipt.messageId}/memory-failed` }),
               );
+              expect(
+                await (await send(handler, "GET", roleMemoryPath("team-1", "leaf"), admin)).json(),
+              ).toEqual({ current: null });
+            });
+          }),
+        {
+          dbPath,
+          reopen: true,
+          roleChat: true,
+          prepareDatabase(database) {
+            database.exec(`CREATE TEMP TRIGGER reject_memory_write BEFORE INSERT ON workbench_role_memory_revisions
+              BEGIN SELECT RAISE(ABORT, 'test memory write failure'); END;`);
+          },
+          memoryOutput: (prompt) =>
+            prompt.includes(feedbackText)
+              ? { kind: "add", content: "Compare primary sources before summarizing." }
+              : { kind: "skip" },
+        },
+      );
+      const memoryStarts: { cwd: string; model: string }[] = [];
+      yield* withServer(
+        (handler, _calls, _idle, _store, _before, _token, roleChat) =>
+          Effect.gen(function* () {
+            const admin = yield* Effect.promise(() => signIn(handler));
+            yield* roleChat().awaitIdle;
+            yield* Effect.promise(async () => {
               const response = await send(handler, "POST", chatPath, admin, feedback);
               expect(response.status).toBe(202);
               expect(await response.json()).toEqual(receipt);
@@ -1248,17 +1324,9 @@ it.effect("retries feedback on the same receipt after restart stops extraction",
               ).toEqual([expect.objectContaining({ id: receipt.messageId, text: feedbackText })]);
             });
           }),
-        {
-          dbPath,
-          reopen: true,
-          roleChat: true,
-          stoppedMemoryTurnId: `${receipt.messageId}/memory/1`,
-          memoryOutput: (prompt) =>
-            prompt.includes(feedbackText)
-              ? { kind: "add", content: "Compare primary sources before summarizing." }
-              : { kind: "skip" },
-        },
+        { dbPath, reopen: true, roleChat: true, memoryStarts },
       );
+      expect(memoryStarts).toEqual([]);
     }),
   ).pipe(Effect.provide(NodeServices.layer)),
 );
@@ -1266,6 +1334,8 @@ it.effect("retries feedback on the same receipt after restart stops extraction",
 it.effect("learns from the recorded task retrospective while preserving the original attempt", () =>
   Effect.gen(function* () {
     const extracted = yield* Deferred.make<void>();
+    const taskPrompts: { stage: string; prompt: string }[] = [];
+    const memoryStarts: { cwd: string; model: string }[] = [];
     yield* withServer(
       (handler, _calls, awaitGoal, _store, _before, _token, roleChat) =>
         Effect.gen(function* () {
@@ -1281,6 +1351,10 @@ it.effect("learns from the recorded task retrospective while preserving the orig
           yield* awaitGoal(taskId);
           yield* Deferred.await(extracted);
           yield* roleChat().awaitIdle;
+          expect(taskPrompts.map(({ stage }) => stage)).not.toContain("role-memory");
+          expect(memoryStarts).toEqual([
+            { cwd: expect.stringContaining("workbench-memory-"), model: "model-1" },
+          ]);
           yield* Effect.promise(async () => {
             const memory = await send(handler, "GET", roleMemoryPath("team-1", "leaf"), admin);
             expect(memory.status).toBe(200);
@@ -1305,8 +1379,29 @@ it.effect("learns from the recorded task retrospective while preserving the orig
         }),
       {
         roleChat: true,
+        taskPrompts,
+        memoryStarts,
+        goalOutput: (stage) =>
+          stage === "leaf"
+            ? {
+                needsInput: false,
+                text: "Internal leaf evidence",
+                handoff: {
+                  conclusions: ["Each finding links to its original source."],
+                  measurements: ["Project-specific figures"],
+                  unresolved: [],
+                  evidence: [
+                    { kind: "own-output", stance: "supports", quote: "Internal leaf evidence" },
+                  ],
+                },
+              }
+            : undefined,
         memoryOutput: (prompt) => {
-          expect(prompt).toContain("Internal leaf evidence");
+          expect(prompt).toContain("Each finding links to its original source.");
+          expect(prompt).not.toContain("Internal leaf evidence");
+          expect(prompt).not.toContain("Project-specific figures");
+          expect(prompt).not.toContain("Prepare a project-specific source review");
+          expect(prompt).not.toContain("t3_submit_output");
           return { kind: "add", content: "Identify the evidence that supports each finding." };
         },
         onMemoryResult: () => Deferred.succeed(extracted, undefined).pipe(Effect.asVoid),
@@ -2114,6 +2209,16 @@ it.effect.each([
               });
             });
             expect(calls).toEqual(queued ? ["plan"] : []);
+            if (!queued) {
+              const chat = yield* Effect.promise(() => readProjectChat(handler, admin));
+              expect(chat.filter(({ kind }) => kind === "blocked")).toEqual([
+                expect.objectContaining({
+                  actorId: "workbench",
+                  taskId,
+                  text: expect.stringContaining("unavailable"),
+                }),
+              ]);
+            }
           }),
         {
           resolve: () =>
@@ -2455,6 +2560,57 @@ it.effect(
           expect((yield* Effect.promise(read)).conversation).toEqual(after.conversation);
         }),
       { question: true, failFollowup: true },
+    ),
+);
+
+it.effect.each(["callable", "provider failed", "workspace missing"] as const)(
+  "reports a goal blocker before any leaf starts (%s)",
+  (rootState) =>
+    withServer(
+      (handler, calls, awaitIdle) =>
+        Effect.gen(function* () {
+          const admin = yield* Effect.promise(() => signIn(handler));
+          const submission = { goal: "Investigate the outage", requestId: "rejected-plan" };
+          const taskId = yield* Effect.promise(async () => {
+            const response = await send(handler, "POST", path, admin, submission);
+            expect(response.status).toBe(200);
+            return ((await response.json()) as { taskId: string }).taskId;
+          });
+          yield* awaitIdle(taskId);
+          yield* Effect.promise(async () => {
+            const response = await send(handler, "GET", `${path}/${taskId}`, admin);
+            const task = decodeGoal(await response.json());
+            expect(task).toMatchObject({ status: "failed", steps: [], result: null });
+            expect((await send(handler, "GET", `${path}/${taskId}/plan`, admin)).status).toBe(404);
+            expect((await send(handler, "POST", path, admin, submission)).status).toBe(200);
+            expect(
+              (await readProjectChat(handler, admin)).filter(({ kind }) => kind === "blocked"),
+            ).toEqual([
+              expect.objectContaining({
+                taskId,
+                actorId: rootState === "callable" ? "root" : "workbench",
+                text: rootState === "callable" ? "The current work is blocked." : task.message,
+              }),
+            ]);
+          });
+          expect(calls).toEqual(rootState === "workspace missing" ? [] : ["plan", "proactive"]);
+        }),
+      {
+        failBlockerNotice: rootState === "provider failed",
+        ...(rootState === "workspace missing" && {
+          resolve: () =>
+            Effect.fail(
+              new ProjectOperationError({
+                operation: "normalize-workspace",
+                cause: new Error("test workspace missing"),
+              }),
+            ),
+        }),
+        goalOutput: (stage) => {
+          if (stage === "plan") return { message: "Delegate", needsInput: false, steps: [] };
+          if (stage === "proactive") return "The current work is blocked.";
+        },
+      },
     ),
 );
 
@@ -3314,16 +3470,16 @@ it.effect(
           const source = prompt.split("Recorded source:\n")[1]!.split("\n")[0]!;
           expect(JSON.parse(JSON.parse(source))).toMatchObject({
             attempt: 2,
-            outcome: "Internal leaf evidence",
             reviewFeedback: [{ attempt: 1, reason: "Verify sources" }],
           });
+          expect(prompt).not.toContain("Internal leaf evidence");
         }),
       {
         review: true,
         roleChat: true,
         taskPrompts,
         onMemoryResult: (prompt) =>
-          prompt.includes("Internal leaf evidence")
+          prompt.includes("Verify sources")
             ? Deferred.succeed(retrospective, prompt).pipe(Effect.asVoid)
             : Effect.void,
       },

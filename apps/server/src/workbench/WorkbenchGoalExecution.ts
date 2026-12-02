@@ -40,6 +40,7 @@ import {
 } from "../../../../packages/workbench-core/src/tasks/application/DeliveryContext.ts";
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import { goalBlockerNotice } from "../../../../packages/workbench-core/src/projects/domain/ProjectChat.ts";
 import { selectRoleMemory } from "../../../../packages/workbench-core/src/teams/application/RoleMemory.ts";
 import type { RoleMemorySourceEvent } from "../../../../packages/workbench-core/src/teams/application/RoleMemoryLearning.ts";
 import {
@@ -899,11 +900,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const execute = Effect.fn("WorkbenchGoals.execute")(function* (
-    { taskId, key }: typeof WorkbenchGoalRunPayload.Type,
-    cycle: number,
-  ) {
-    const run = yield* RunContext;
+  const goalTurns = (taskId: string, cycle: number, run: Effect.Success<typeof RunContext>) => {
     const call = Effect.fnUntraced(function* <Value, Encoded>(
       key: string,
       stage: string,
@@ -977,6 +974,41 @@ const make = Effect.gen(function* () {
       if (result.outcome === "failed") return yield* invalid(result.reason);
       return result.value;
     });
+    const composeNotice = Effect.fnUntraced(function* (
+      task: GoalState,
+      root: OrgNode,
+      notice: Parameters<typeof store.recordGoalNotice>[1],
+      details?: unknown,
+    ) {
+      if (yield* io(() => store.hasGoalNotice(task, notice))) return;
+      const context = budgetContext(readText, [
+        {
+          source: "instructions",
+          text:
+            notice.kind === "review"
+              ? "Tell the user that this exact output was submitted for formal review. Briefly explain what the review covers. Do not claim approval or delivery."
+              : "step" in notice
+                ? "Tell the user that this exact attempt is blocked and what they can do next. Do not claim success."
+                : notice.eventId[1] === "pending_delivery"
+                  ? "Tell the user that the formal result could not be saved. Ask them to retry saving the staged result. Do not claim delivery."
+                  : "Tell the user that the goal is blocked. Explain the recorded blocker and what the user can do next if the blocker specifies a recovery action. Do not claim the goal was completed.",
+        },
+        { source: "root_instructions", text: root.prompt },
+        { source: "goal", text: task.goal },
+        { source: "event", text: jsonText({ ...notice, taskId, details }) },
+      ]);
+      const event = "step" in notice ? [notice.step.id, notice.step.attempt] : notice.eventId;
+      return yield* call(
+        `proactive/${notice.kind}/${goalKey(event)}`,
+        "proactive",
+        root,
+        context.text,
+        readText,
+        true,
+        [],
+        { context },
+      ).pipe(Effect.catch(() => Effect.undefined));
+    });
     const publish = Effect.fnUntraced(function* (
       task: GoalState,
       root: OrgNode | undefined,
@@ -984,34 +1016,7 @@ const make = Effect.gen(function* () {
       details?: unknown,
     ) {
       if (yield* io(() => store.hasGoalNotice(task, notice))) return;
-      let reply: string | undefined;
-      if (root) {
-        const context = budgetContext(readText, [
-          {
-            source: "instructions",
-            text:
-              notice.kind === "review"
-                ? "Tell the user that this exact output was submitted for formal review. Briefly explain what the review covers. Do not claim approval or delivery."
-                : "eventId" in notice
-                  ? "Tell the user that the formal result could not be saved. Ask them to retry saving the staged result. Do not claim delivery."
-                  : "Tell the user that this exact attempt is blocked and what they can do next. Do not claim success.",
-          },
-          { source: "root_instructions", text: root.prompt },
-          { source: "goal", text: task.goal },
-          { source: "event", text: jsonText({ ...notice, taskId, details }) },
-        ]);
-        const event = "step" in notice ? [notice.step.id, notice.step.attempt] : notice.eventId;
-        reply = yield* call(
-          `proactive/${notice.kind}/${goalKey(event)}`,
-          "proactive",
-          root,
-          context.text,
-          readText,
-          true,
-          [],
-          { context },
-        ).pipe(Effect.catch(() => Effect.undefined));
-      }
+      const reply = root && (yield* composeNotice(task, root, notice, details));
       if ((yield* run.store.run(run.runId))?.status === "cancelled") return;
       yield* change(taskId, (state) => {
         store.recordGoalNotice(
@@ -1020,6 +1025,14 @@ const make = Effect.gen(function* () {
         );
       });
     });
+    return { call, composeNotice, publish };
+  };
+
+  const execute = Effect.fn("WorkbenchGoals.execute")(function* (
+    { taskId, key }: typeof WorkbenchGoalRunPayload.Type,
+    { call, publish }: ReturnType<typeof goalTurns>,
+  ) {
+    const run = yield* RunContext;
     const saveDelivery = Effect.fnUntraced(function* () {
       const pending = yield* saveResult(taskId);
       const eventId = pending?.pendingResult?.blockerEvent;
@@ -2477,13 +2490,37 @@ const make = Effect.gen(function* () {
           (state.runIds ??= {})[key] = run.runId;
         });
       }
-      yield* execute(payload, cycle).pipe(
+      const turns = goalTurns(taskId, cycle, run);
+      yield* execute(payload, turns).pipe(
         Effect.catch((error) =>
           Effect.gen(function* () {
             if ((yield* run.store.run(run.runId))?.status === "cancelled") return;
+            const task = yield* io(() => store.get(taskId));
+            const blocker =
+              !task.pendingResult &&
+              task.status !== "completed" &&
+              goalBlockerNotice(task, { ...task, status: "failed", message: error.message });
+            const organization =
+              blocker && error.code !== "workspace_unavailable"
+                ? (
+                    task.executionContext ??
+                    (yield* io(() => store.context(task.projectId)).pipe(
+                      Effect.catch(() => Effect.undefined),
+                    ))
+                  )?.organization
+                : undefined;
+            const root = organization?.nodes.find((node) => node.id === organization.rootNodeId);
+            const reply =
+              blocker && root ? yield* turns.composeNotice(task, root, blocker) : undefined;
+            if ((yield* run.store.run(run.runId))?.status === "cancelled") return;
             const needsPlan = yield* io(() => !review.get(taskId));
             yield* change(taskId, (state) => {
-              if (state.status === "completed" && !pendingFollowup(state, key)) return;
+              if (
+                state.status === "cancelled" ||
+                (state.status === "completed" && !pendingFollowup(state, key))
+              )
+                return;
+              const previous = { ...state };
               state.status =
                 state.status === "completed"
                   ? "completed"
@@ -2491,6 +2528,16 @@ const make = Effect.gen(function* () {
                     ? "pending_delivery"
                     : "failed";
               state.message = error.message;
+              const notice = goalBlockerNotice(previous, state);
+              if (
+                notice &&
+                blocker &&
+                reply !== undefined &&
+                goalKey(notice.eventId) === goalKey(blocker.eventId)
+              ) {
+                // The status projection uses this same notice ID when no root reply was written.
+                store.recordGoalNotice(state, { ...notice, text: reply, actor: root });
+              }
               if (needsPlan && state.status !== "completed" && !state.pendingResult) {
                 state.planSaved = false;
                 delete state.executionContext;

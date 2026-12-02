@@ -7,6 +7,7 @@ import type {
   TextGenerationError,
 } from "@t3tools/contracts";
 import type * as Effect from "effect/Effect";
+import type * as Schema from "effect/Schema";
 
 import type { TextGenerationPolicy } from "./textGenerationPolicy.ts";
 import type { ChangeProducer, ThreadTitleForkSource } from "./textGenerationPrompts.ts";
@@ -127,6 +128,13 @@ export interface ProviderTextGeneration {
     prompt: string;
     modelSelection: ModelSelection;
   }) => Effect.Effect<string, TextGenerationError>;
+  /** Structured background generation with no tools or interactive session. */
+  readonly generateRoleMemory?: <S extends Schema.Top>(input: {
+    cwd: string;
+    prompt: string;
+    modelSelection: ModelSelection;
+    outputSchema: S;
+  }) => Effect.Effect<S["Type"], TextGenerationError, S["DecodingServices"]>;
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
   ) => Effect.Effect<TranscriptionPostProcessingResult, TextGenerationError>;

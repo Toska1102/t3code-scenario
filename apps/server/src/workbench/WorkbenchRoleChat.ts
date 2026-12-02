@@ -72,7 +72,7 @@ const make = Effect.gen(function* () {
   const manual = yield* WorkbenchDispatchStore.WorkbenchDispatchStore;
   const workflows = yield* WorkflowStore.WorkflowStore;
   const settings = yield* ServerSettings.ServerSettingsService;
-  const { resolve, resolveWorkflow } = yield* makeRoleBinding;
+  const { resolve } = yield* makeRoleBinding;
   const { store: goals } = yield* WorkbenchGoalStore.GoalPersistence;
   const context = (projectId: string) => {
     try {
@@ -270,7 +270,7 @@ const make = Effect.gen(function* () {
         ),
       { onlyIfMissing: true },
     );
-  const learning = yield* makeRoleMemoryWorker({ bind: resolveWorkflow, context });
+  const learning = yield* makeRoleMemoryWorker({ bind: bindQuestion, context });
   const runMemory = (id: string) =>
     FiberMap.run(
       active,

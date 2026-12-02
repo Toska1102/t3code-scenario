@@ -113,22 +113,23 @@ export function goalChatMessages(previous: GoalChatState | undefined, current: G
         ...(step && { step: { id: step.id, attempt: step.attempt } }),
       } as const;
     });
+  const blocker = goalBlockerNotice(previous, current);
+  return blocker ? [...messages, goalChatNotice(current, blocker)] : messages;
+}
+
+export function goalBlockerNotice(previous: GoalChatState | undefined, current: GoalChatState) {
   if (
     previous &&
     current.status !== previous.status &&
     current.status === "failed" &&
     !current.steps.some((step) => step.status === "failed")
   ) {
-    return [
-      ...messages,
-      goalChatNotice(current, {
-        kind: "blocked",
-        text: current.message,
-        eventId: [current.round, current.status, current.messages.length],
-      }),
-    ];
+    return {
+      kind: "blocked",
+      text: current.message,
+      eventId: [current.round, current.status, current.messages.length],
+    } as const;
   }
-  return messages;
 }
 
 type GoalChatNotice =
