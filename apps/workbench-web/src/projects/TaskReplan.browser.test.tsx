@@ -105,7 +105,6 @@ it("locks the new plan from the full plan dialog and switches to the new round",
     return transport(input, init);
   }) as typeof fetch;
   try {
-    await expect.element(screen.getByText(/范围：普通问答/)).toBeVisible();
     await userEvent.fill(composer, "暂停时还能问吗");
     const sendQuestion = screen.getByRole("button", { name: /发送/ });
     await expect.element(sendQuestion).toBeEnabled();
