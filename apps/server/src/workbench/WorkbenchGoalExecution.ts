@@ -3397,8 +3397,9 @@ const make = Effect.gen(function* () {
           delete state.materialIds;
           delete state.planMaterials;
         }
+        const { runId: _retiredRunId, ...retiringExecution } = state.execution!;
         state.execution = {
-          ...state.execution!,
+          ...retiringExecution,
           workflowVersionId: locked.confirmation.planVersionId,
         };
         state.planSaved = true;
@@ -3687,7 +3688,7 @@ const make = Effect.gen(function* () {
         (state.runIds ??= {})[key] = runId;
         // A replan preview planning run is not the active execution round: keep
         // the old round's identity for the #31 stop/restore boundary.
-        if (state.execution && !key.includes("/replan-plan/"))
+        if (state.execution && state.runIntents?.[key]?.purpose !== "planning")
           state.execution = { ...state.execution, runId };
       }).pipe(Effect.asVoid),
     ),
@@ -3725,7 +3726,7 @@ const make = Effect.gen(function* () {
       const planningRun =
         current.taskReplan?.confirmation === undefined &&
         current.taskReplan?.preview?.status === "planning" &&
-        key.includes("/replan-plan/");
+        current.runIntents?.[key]?.purpose === "planning";
       const confirmedRoundRun = current.taskReplan?.confirmation?.roundKey === key;
       // The replan paused this round; a late turn result belongs to its old
       // attempt only and must not advance the current process. The replan's own

@@ -134,8 +134,7 @@ export function TaskMessageComposer({
   // While a trigger or its menu is open, Enter picks a row and never sends the raw word.
   const candidateOpen = candidates.length > 0 || pendingStepId !== null || trigger !== null;
   const attachmentsPresent = materials.length > 0;
-  const attachmentsUnsupported =
-    attachmentsPresent && mode !== "message" && mode !== "task";
+  const attachmentsUnsupported = attachmentsPresent && mode !== "message" && mode !== "task";
   const promotedMaterialIds = draft.promotedMaterialIds ?? [];
   const promotedMaterials = materials.filter((item) =>
     promotedMaterialIds.includes(item.materialId),
@@ -578,8 +577,7 @@ export function TaskMessageComposer({
               <input
                 type="checkbox"
                 checked={
-                  item.materialId !== undefined &&
-                  promotedMaterialIds.includes(item.materialId)
+                  item.materialId !== undefined && promotedMaterialIds.includes(item.materialId)
                 }
                 disabled={item.status !== "uploaded" || item.materialId === undefined}
                 aria-label={t("纳入新版资料 {file}", "Include {file} in new version", {

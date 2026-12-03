@@ -12,6 +12,37 @@ it("locks the new plan from the full plan dialog and switches to the new round",
   await page.viewport(1440, 900);
   // The controlled provider parks the leaf so the task stays replannable.
   await using fixture = await rootGoalUploadBrowser(false, true);
+  const harnessFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (
+      init?.method !== "POST" &&
+      new URL(url, window.location.href).pathname.endsWith("/organization")
+    )
+      return Response.json({
+        revision: 1,
+        team: { name: "Team", description: "" },
+        organization: {
+          rootNodeId: "root",
+          nodes: [
+            {
+              id: "root",
+              name: "root",
+              type: "role",
+              responsibility: "root",
+              assignee: { kind: "agent", instanceId: "instance-1" },
+              parentIds: [],
+              reviewRules: [],
+              prompt: "",
+              tools: null,
+              tokenLimit: null,
+              models: ["model-1"],
+            },
+          ],
+        },
+      });
+    return harnessFetch(input, init);
+  }) as typeof fetch;
   window.history.replaceState({}, "", "/");
   let taskId: string;
   {
@@ -61,10 +92,34 @@ it("locks the new plan from the full plan dialog and switches to the new round",
   await userEvent.fill(composer, "只做研究");
   await userEvent.click(screen.getByRole("button", { name: /发送/ }));
 
-  // The replanned version opens as the same full-plan dialog, from the central state.
   const viewReplan = screen.getByRole("button", { name: "查看完整计划" });
   await expect.element(viewReplan).toBeVisible();
   await expect.element(screen.getByText("新版完整计划待确认", { exact: true })).toBeVisible();
+
+  // While paused, ordinary Q&A takes the accepted role-chat path, not the task queue.
+  const posts: string[] = [];
+  const transport = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (init?.method === "POST") posts.push(new URL(url, window.location.href).pathname);
+    return transport(input, init);
+  }) as typeof fetch;
+  try {
+    await expect.element(screen.getByText(/范围：普通问答/)).toBeVisible();
+    await userEvent.fill(composer, "暂停时还能问吗");
+    const sendQuestion = screen.getByRole("button", { name: /发送/ });
+    await expect.element(sendQuestion).toBeEnabled();
+    await userEvent.click(sendQuestion);
+    await expect.poll(() => posts.length, { timeout: 10_000 }).toBeGreaterThan(0);
+    await expect
+      .poll(() => posts.some((path) => path.endsWith(`/${fixture.project.id}/chat`)))
+      .toBe(true);
+    expect(posts.some((path) => path.endsWith(`/${taskId}/messages`))).toBe(false);
+  } finally {
+    globalThis.fetch = transport;
+  }
+
+  // The replanned version opens as the same full-plan dialog, from the central state.
   await userEvent.click(viewReplan);
   const replanDialog = screen.getByRole("dialog", { name: /完整计划/ });
   await expect.element(replanDialog.getByText(/计划版本/)).toBeVisible();
