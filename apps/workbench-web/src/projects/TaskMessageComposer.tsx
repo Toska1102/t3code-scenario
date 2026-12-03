@@ -72,6 +72,8 @@ export function TaskMessageComposer({
   const [error, setError] = useState<string | LocalizedError>();
   const [sent, setSent] = useState(false);
   const request = useRef<string | undefined>(undefined);
+  // The exact classified request while its receipt is unconfirmed, replayed verbatim.
+  const pendingMessage = useRef<TaskMessageRequest | undefined>(undefined);
   const mounted = useRef(true);
   const inFlight = useRef<AbortController | undefined>(undefined);
   useEffect(() => {
@@ -175,6 +177,8 @@ export function TaskMessageComposer({
   }
 
   function update(next: typeof draft) {
+    // The request is frozen while it is outstanding, so nothing can change under it.
+    if (busy) return;
     setHighlight(-1);
     setDismissed(null);
     // A new keystroke or scope is a new request; the old request id no longer applies.
@@ -182,6 +186,7 @@ export function TaskMessageComposer({
     setSent(false);
     setError(undefined);
     request.current = undefined;
+    pendingMessage.current = undefined;
   }
 
   function choose(index: number) {
@@ -247,26 +252,30 @@ export function TaskMessageComposer({
     const requestId = request.current ?? pending ?? SecureRandom.uuidV4Unsafe();
     request.current = requestId;
     stored({ ...draft, pending: requestId });
-    const message: TaskMessageRequest = {
-      requestId,
-      text,
-      recipient:
-        reading.recipient.kind === "role"
-          ? { kind: "role", roleId: reading.recipient.roleId }
-          : { kind: "root" },
-      mode,
-      step:
-        reading.step === null
-          ? null
-          : {
-              stepId: reading.step.stepId,
-              attempt: reading.step.attempt,
-              action: reading.step.action,
-            },
-      materialIds: mode === "message" ? materials.map((item) => item.materialId) : [],
-      ...(step !== undefined && reading.step === null && { focus: step }),
-      retry: replay,
-    };
+    const message: TaskMessageRequest =
+      replay && pendingMessage.current !== undefined
+        ? { ...pendingMessage.current, retry: true }
+        : {
+            requestId,
+            text,
+            recipient:
+              reading.recipient.kind === "role"
+                ? { kind: "role", roleId: reading.recipient.roleId }
+                : { kind: "root" },
+            mode,
+            step:
+              reading.step === null
+                ? null
+                : {
+                    stepId: reading.step.stepId,
+                    attempt: reading.step.attempt,
+                    action: reading.step.action,
+                  },
+            materialIds: mode === "message" ? materials.map((item) => item.materialId) : [],
+            ...(step !== undefined && reading.step === null && { focus: step }),
+            retry: replay,
+          };
+    pendingMessage.current = message;
     const controller = new AbortController();
     inFlight.current = controller;
     setBusy(true);
@@ -276,6 +285,7 @@ export function TaskMessageComposer({
       if (!mounted.current) return;
       for (const item of materialsState.items) materialsController.remove(item.localId);
       request.current = undefined;
+      pendingMessage.current = undefined;
       stored({ text: "", roleId: null, step: null, taskScope: false, intent: "question" });
       setSent(true);
       onSent?.();
@@ -286,6 +296,7 @@ export function TaskMessageComposer({
         // next send is a fresh request and the user can reselect a step.
         stored({ ...draft, step: null, pending: undefined });
         request.current = undefined;
+        pendingMessage.current = undefined;
       }
       setError(
         LocalizedError.is(cause)
@@ -373,13 +384,16 @@ export function TaskMessageComposer({
         void send();
       }}
     >
-      <ForeignDraftPrompt ownKey={storageKey} onMove={(text) => update({ ...draft, text })} />
+      {!busy && (
+        <ForeignDraftPrompt ownKey={storageKey} onMove={(text) => update({ ...draft, text })} />
+      )}
       <div className="task-message-marks">
         <span className="task-message-mark" data-mark="recipient">
           {t("收件", "To")}：{recipientName}
           {draft.roleId !== null && (
             <button
               type="button"
+              disabled={busy}
               aria-label={t("移除收件岗位", "Remove recipient")}
               onClick={() => update({ ...draft, roleId: null })}
             >
@@ -392,6 +406,7 @@ export function TaskMessageComposer({
           {draft.step !== null && (
             <button
               type="button"
+              disabled={busy}
               aria-label={t("移除步骤范围", "Remove step scope")}
               onClick={() => update({ ...draft, step: null })}
             >
@@ -401,6 +416,7 @@ export function TaskMessageComposer({
           {draft.taskScope && (
             <button
               type="button"
+              disabled={busy}
               aria-label={t("移除任务范围", "Remove task scope")}
               onClick={() => update({ ...draft, taskScope: false })}
             >
@@ -413,6 +429,7 @@ export function TaskMessageComposer({
             {t("消息类型", "Message type")}
             <select
               value={draft.intent}
+              disabled={busy}
               onChange={(event) => update({ ...draft, intent: event.target.value as RoleIntent })}
             >
               <option value="question">{t("普通问答", "Question")}</option>

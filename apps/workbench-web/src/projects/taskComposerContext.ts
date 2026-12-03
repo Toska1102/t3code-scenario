@@ -1,15 +1,10 @@
+import type { OrganizationRead } from "@t3tools/contracts/workbenchOrganization";
+
 import { goalStepStatus } from "./taskDetailProjection";
 import type { ComposerContext, ComposerStep } from "./taskComposer.logic";
 
-interface Organization {
-  readonly rootNodeId: string;
-  readonly nodes: readonly {
-    readonly id: string;
-    readonly name: string;
-    readonly type?: string;
-    readonly assignee: { readonly kind: string } | null;
-  }[];
-}
+/** The exact organization shape the team endpoint decodes, including the required node type. */
+type Organization = OrganizationRead["organization"];
 
 // Reuse the task projection's step ladder; the composer only splits out blocking.
 const composerStatus = (status: unknown): ComposerStep["status"] | "cancelled" => {

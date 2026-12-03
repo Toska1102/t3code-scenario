@@ -22,14 +22,21 @@ function setup(
     failSends?: number;
     rejectNext?: Error;
     supportsTaskChange?: boolean;
+    firstSendGate?: Promise<void>;
   } = {},
 ) {
   const sent: TaskMessageRequest[] = [];
   let remainingFailures = options.failSends ?? 0;
   let rejection = options.rejectNext;
+  let gate = options.firstSendGate;
   const port: TaskMessagePort = {
     supportsTaskChange: options.supportsTaskChange ?? false,
     send: vi.fn(async (request: TaskMessageRequest) => {
+      if (gate !== undefined) {
+        const current = gate;
+        gate = undefined;
+        await current;
+      }
       if (rejection !== undefined) {
         const next = rejection;
         rejection = undefined;
@@ -448,6 +455,41 @@ describe("task message composer", () => {
     expect(sendButton(screen.container).disabled).toBe(true);
     await act(() => sendButton(screen.container).click());
     expect(port.send).not.toHaveBeenCalled();
+  });
+
+  it("freezes scope while a send is outstanding and replays the exact request", async () => {
+    sessionStorage.clear();
+    const gate = Promise.withResolvers<void>();
+    const { element, port, sent } = setup({ failSends: 1, firstSendGate: gate.promise });
+    await using screen = await renderDom(element("task-1"));
+    await type(screen.container, "@");
+    await press(screen.container, "Enter");
+    await type(screen.container, "这项是谁负责的");
+    await act(() => sendButton(screen.container).click());
+
+    // The request is in flight: its marks, mode and files are frozen.
+    const removeRecipient = screen.container.querySelector<HTMLButtonElement>(
+      'button[aria-label="移除收件岗位"]',
+    )!;
+    expect(removeRecipient.disabled).toBe(true);
+    await act(() => removeRecipient.click());
+    expect(screen.container.textContent).toContain("研究员");
+    expect(screen.container.querySelector<HTMLSelectElement>("select")!.disabled).toBe(true);
+
+    gate.resolve();
+    await act(async () => {});
+    expect(alertOf(screen.container)?.textContent).toContain("回执丢失");
+
+    // The retry replays the same request id, text and role.
+    await act(() => sendButton(screen.container).click());
+    await act(async () => {});
+    expect(port.send).toHaveBeenCalledTimes(2);
+    expect(sent[0]).toMatchObject({
+      mode: "question",
+      recipient: { kind: "role", roleId: "research" },
+      text: "这项是谁负责的",
+    });
+    expect(sent[0]!.requestId).toBe(vi.mocked(port.send).mock.calls[0]![0].requestId);
   });
 
   it("keeps the text, recipient and request id when a send fails, then retries the same request", async () => {
