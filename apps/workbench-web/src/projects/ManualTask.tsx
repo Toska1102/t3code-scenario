@@ -81,7 +81,6 @@ export function ManualTask({
         taskId={taskId}
         destination={destination}
         openAgents={openAgents}
-        navigate={navigate}
         projectActivity={activity}
       />
     );
@@ -131,7 +130,6 @@ export function ManualTask({
         taskListNotice={<ResourceMessage resource={activity.resource} retry={activity.retry} />}
         onBackToProject={onClose}
         onOpenAgentConnections={openAgents}
-        onOpenProjectSettings={() => navigate({ page: "settings", projectId: project.id })}
         projectChat={
           <ProjectChat
             task={{ taskId, taskKind: "manual" }}

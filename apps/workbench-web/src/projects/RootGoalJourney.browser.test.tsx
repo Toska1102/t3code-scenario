@@ -1034,6 +1034,12 @@ it("sends project-level ordinary chat through the root role queue without creati
   await using screen = await render(<ProductApp />);
   const composer = screen.getByRole("textbox", { name: "发给root" });
   await expect.element(composer).toBeVisible();
+  // No task rails on the project page, so no rail collapse control is offered there.
+  expect(
+    Array.from(screen.container.querySelectorAll(".goal-thread-header button")).some((button) =>
+      button.textContent?.includes("收起右栏"),
+    ),
+  ).toBe(false);
   await userEvent.fill(composer, "项目整体进度如何？");
   await userEvent.click(screen.getByRole("button", { name: "发送给root" }));
   await expect.element(composer).toHaveValue("");
@@ -1158,6 +1164,12 @@ it("answers project chat as ordinary Q&A and points delegation at New task", asy
   await using screen = await render(<ProductApp />);
   const composer = screen.getByRole("textbox", { name: "发给root" });
   await expect.element(composer).toBeVisible();
+  // No task rails on the project page, so no rail collapse control is offered there.
+  expect(
+    Array.from(screen.container.querySelectorAll(".goal-thread-header button")).some((button) =>
+      button.textContent?.includes("收起右栏"),
+    ),
+  ).toBe(false);
   await userEvent.fill(composer, "项目整体进度如何？");
   await userEvent.click(screen.getByRole("button", { name: "发送给root" }));
   await expect.poll(() => chatWrites).toHaveLength(1);

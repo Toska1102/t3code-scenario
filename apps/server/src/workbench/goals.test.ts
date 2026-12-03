@@ -4852,49 +4852,6 @@ it.effect("an anchored router follow-up only edits draft tasks", () => {
   );
 });
 
-it.effect("turns plain-language project delegation into New task guidance without mutating", () => {
-  return withServer(
-    (handler, calls, _idle, _store, _before, _token, roleChat) =>
-      Effect.gen(function* () {
-        const admin = yield* Effect.promise(() => signIn(handler));
-        const response = yield* Effect.promise(() =>
-          send(handler, "POST", chatPath, admin, {
-            kind: "question",
-            requestId: "project-delegation-intent",
-            roleId: "root",
-            text: "把年报要点整理成一份给管理层的清单。",
-          }),
-        );
-        expect(response.status).toBe(202);
-        yield* roleChat().awaitIdle;
-        const messages = yield* Effect.promise(() => readProjectChat(handler, admin));
-        expect(messages.map(({ kind }) => kind)).toEqual(["role_question", "role_reply"]);
-        const reply = messages.at(-1)!;
-        // The user is pointed at New task; no task is created and no work starts.
-        expect(reply).toMatchObject({ action: { kind: "new_task" } });
-        expect(reply.taskId).toBeUndefined();
-        expect(calls).toEqual(["role-question"]);
-        // The project task list stays empty: the delegation created nothing.
-        const activity = yield* Effect.promise(
-          async () =>
-            (await (
-              await send(handler, "GET", "/api/workbench/projects/project-1/activity", admin)
-            ).json()) as {
-              tasks: unknown[];
-            },
-        );
-        expect(activity.tasks).toEqual([]);
-      }),
-    {
-      roleChat: true,
-      roleAnswer: () => ({
-        answer: "这需要一项新任务，请点「新建任务」建立草稿。",
-        action: { kind: "draft", goal: "整理年报要点", deliverable: "管理层要点清单" },
-      }),
-    },
-  );
-});
-
 it.effect("records per-task suggestions without touching any goal", () => {
   return withServer(
     (handler, calls, _idle, _store, _before, _token, roleChat) =>

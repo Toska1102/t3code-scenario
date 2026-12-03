@@ -22,6 +22,7 @@ import { stepAttemptEvidence } from "./attemptEvidence";
 import { ConversationPanel } from "./ConversationPanel";
 import { StepGraph } from "./StepGraph";
 import { cn } from "./cn";
+import { TaskRailProvider } from "./taskRail";
 import "./taskDetail.css";
 
 export interface TaskDetailPageProps {
@@ -432,13 +433,12 @@ export function TaskDetailPage({
       >
         <aside
           id={navigationId}
-          data-collapsed={navigationCollapsed || undefined}
           className={cn(
             "task-sidebar hidden shrink-0 flex-col border-r border-border bg-surface lg:flex",
             navigationCollapsed ? "task-rail-collapsed" : "w-[361px]",
           )}
         >
-          {navigationCollapsed ? (
+          {navigationCollapsed && (
             <button
               type="button"
               className="task-rail-toggle task-rail-reopen"
@@ -449,92 +449,92 @@ export function TaskDetailPage({
             >
               <span aria-hidden="true">▸</span>
             </button>
-          ) : (
-            <>
-              <section className="border-b border-border p-5">
-                <div className="task-rail-heading">
-                  <h2 className="text-sm font-semibold">{t("团队管理", "Team management")}</h2>
-                  <button
-                    type="button"
-                    className="task-rail-toggle"
-                    aria-expanded
-                    aria-controls={navigationId}
-                    onClick={() => {
-                      setNavigationCollapsed(true);
-                      if (compact()) setConversationCollapsed(true);
-                    }}
-                  >
-                    <span aria-hidden="true">◂</span>
-                    <span className="task-rail-toggle-label">
-                      {t("收起左栏", "Collapse left sidebar")}
-                    </span>
-                  </button>
-                </div>
-                <dl className="mt-4 space-y-2 text-sm">
-                  <div className="flex gap-6">
-                    <dt className="text-muted-foreground">{t("团队名称", "Team name")}</dt>
-                    <dd>{team.name}</dd>
-                  </div>
-                  <div className="flex gap-6">
-                    <dt className="shrink-0 text-muted-foreground">
-                      {t("团队描述", "Team description")}
-                    </dt>
-                    <dd className="min-w-0">{team.description}</dd>
-                  </div>
-                  {team.establishedAt && (
-                    <div className="flex gap-6">
-                      <dt className="text-muted-foreground">{t("建立时间", "Established")}</dt>
-                      <dd>{team.establishedAt}</dd>
-                    </div>
-                  )}
-                  {team.nodeCount !== undefined && (
-                    <div className="flex gap-6">
-                      <dt className="text-muted-foreground">
-                        {t("{count} 个节点", "{count} nodes", { count: team.nodeCount })}
-                      </dt>
-                    </div>
-                  )}
-                </dl>
-              </section>
-              <section className="flex min-h-0 flex-1 flex-col p-5">
-                <h2 className="text-sm font-semibold">{t("项目任务", "Project tasks")}</h2>
-                {taskListNotice}
-                <ul className="m-0 mt-3 list-none space-y-2 overflow-auto p-0">
-                  {tasks.map((summary) => {
-                    const task = runtimes.get(summary.taskId)?.snapshot ?? summary;
-                    const selected = task.taskId === selectedTaskId;
-                    const status = selected ? (snapshot?.status ?? task.status) : task.status;
-                    return (
-                      <li key={task.taskId}>
-                        <button
-                          type="button"
-                          {...taskHint(task.taskId)}
-                          data-task-id={task.taskId}
-                          aria-current={selected ? "true" : undefined}
-                          onClick={() => selectTask(task.taskId)}
-                          className={cn(
-                            "flex w-full items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left",
-                            selected
-                              ? "border-accent/70 bg-[var(--product-accent-surface)]"
-                              : "border-border bg-inset hover:bg-hover",
-                          )}
-                        >
-                          <span className="min-w-0">
-                            <span className="block text-sm font-medium">
-                              {taskDisplayTitle(task.title, task.taskId, t("任务", "Task"))}
-                            </span>
-                          </span>
-                          <span className={cn("task-status-badge", TASK_BADGE_STYLE[status])}>
-                            {statusLabels[status]}
-                          </span>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </section>
-            </>
           )}
+          {/* Hidden rather than unmounted: an open step, scroll offset and draft survive. */}
+          <div className="task-sidebar-body" hidden={navigationCollapsed}>
+            <section className="border-b border-border p-5">
+              <div className="task-rail-heading">
+                <h2 className="text-sm font-semibold">{t("团队管理", "Team management")}</h2>
+                <button
+                  type="button"
+                  className="task-rail-toggle"
+                  aria-expanded
+                  aria-controls={navigationId}
+                  onClick={() => {
+                    setNavigationCollapsed(true);
+                    if (compact()) setConversationCollapsed(true);
+                  }}
+                >
+                  <span aria-hidden="true">◂</span>
+                  <span className="task-rail-toggle-label">
+                    {t("收起左栏", "Collapse left sidebar")}
+                  </span>
+                </button>
+              </div>
+              <dl className="mt-4 space-y-2 text-sm">
+                <div className="flex gap-6">
+                  <dt className="text-muted-foreground">{t("团队名称", "Team name")}</dt>
+                  <dd>{team.name}</dd>
+                </div>
+                <div className="flex gap-6">
+                  <dt className="shrink-0 text-muted-foreground">
+                    {t("团队描述", "Team description")}
+                  </dt>
+                  <dd className="min-w-0">{team.description}</dd>
+                </div>
+                {team.establishedAt && (
+                  <div className="flex gap-6">
+                    <dt className="text-muted-foreground">{t("建立时间", "Established")}</dt>
+                    <dd>{team.establishedAt}</dd>
+                  </div>
+                )}
+                {team.nodeCount !== undefined && (
+                  <div className="flex gap-6">
+                    <dt className="text-muted-foreground">
+                      {t("{count} 个节点", "{count} nodes", { count: team.nodeCount })}
+                    </dt>
+                  </div>
+                )}
+              </dl>
+            </section>
+            <section className="flex min-h-0 flex-1 flex-col p-5">
+              <h2 className="text-sm font-semibold">{t("项目任务", "Project tasks")}</h2>
+              {taskListNotice}
+              <ul className="m-0 mt-3 list-none space-y-2 overflow-auto p-0">
+                {tasks.map((summary) => {
+                  const task = runtimes.get(summary.taskId)?.snapshot ?? summary;
+                  const selected = task.taskId === selectedTaskId;
+                  const status = selected ? (snapshot?.status ?? task.status) : task.status;
+                  return (
+                    <li key={task.taskId}>
+                      <button
+                        type="button"
+                        {...taskHint(task.taskId)}
+                        data-task-id={task.taskId}
+                        aria-current={selected ? "true" : undefined}
+                        onClick={() => selectTask(task.taskId)}
+                        className={cn(
+                          "flex w-full items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left",
+                          selected
+                            ? "border-accent/70 bg-[var(--product-accent-surface)]"
+                            : "border-border bg-inset hover:bg-hover",
+                        )}
+                      >
+                        <span className="min-w-0">
+                          <span className="block text-sm font-medium">
+                            {taskDisplayTitle(task.title, task.taskId, t("任务", "Task"))}
+                          </span>
+                        </span>
+                        <span className={cn("task-status-badge", TASK_BADGE_STYLE[status])}>
+                          {statusLabels[status]}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          </div>
         </aside>
         <main className="task-main min-h-0 min-w-0 flex-1 overflow-y-auto">
           {!renderGoalStepDetails && (
@@ -557,11 +557,6 @@ export function TaskDetailPage({
                 </select>
               </label>
               {taskListNotice && <div className="lg:hidden">{taskListNotice}</div>}
-              {!renderGoalStepDetails && !showNavigation && (
-                <button type="button" className="task-project-settings" onClick={onBackToProject}>
-                  {t("返回项目", "Back to project")}
-                </button>
-              )}
             </>
           )}
           {resultsSlot && <div className="task-results-sticky">{resultsSlot}</div>}
@@ -900,12 +895,11 @@ export function TaskDetailPage({
         {projectChat && (
           <aside
             id={conversationId}
-            data-collapsed={conversationCollapsed || undefined}
             className={cn("task-followup", conversationCollapsed && "task-rail-collapsed")}
             role="region"
             aria-label={t("项目群聊", "Project chat")}
           >
-            {conversationCollapsed ? (
+            {conversationCollapsed && (
               <button
                 type="button"
                 className="task-rail-toggle task-rail-reopen"
@@ -916,26 +910,18 @@ export function TaskDetailPage({
               >
                 <span aria-hidden="true">◂</span>
               </button>
-            ) : (
-              <div className="task-followup-body">
-                <button
-                  type="button"
-                  className="task-rail-toggle task-followup-toggle"
-                  aria-expanded
-                  aria-controls={conversationId}
-                  onClick={() => {
-                    setConversationCollapsed(true);
-                    if (compact()) setNavigationCollapsed(true);
-                  }}
-                >
-                  <span aria-hidden="true">▸</span>
-                  <span className="task-rail-toggle-label">
-                    {t("收起右栏", "Collapse right sidebar")}
-                  </span>
-                </button>
+            )}
+            {/* Hidden rather than unmounted: unsent input, pinned step and scroll survive. */}
+            <TaskRailProvider
+              collapseRightRail={() => {
+                setConversationCollapsed(true);
+                if (compact()) setNavigationCollapsed(true);
+              }}
+            >
+              <div className="task-followup-body" hidden={conversationCollapsed}>
                 {projectChat}
               </div>
-            )}
+            </TaskRailProvider>
           </aside>
         )}
       </div>

@@ -631,10 +631,24 @@
 .task-followup[hidden] {
   display: none;
 }
-.task-detail-side-layout > .task-sidebar.task-rail-collapsed {
+/* A collapsed rail is a 40px strip on either the goal-task or the manual-task page. */
+.task-sidebar.task-rail-collapsed {
   width: 40px;
   padding: 8px 0;
   align-items: center;
+}
+.task-sidebar-body,
+.task-followup-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  width: 100%;
+  min-height: 0;
+  flex: 1;
+}
+.task-sidebar-body[hidden],
+.task-followup-body[hidden] {
+  display: none;
 }
 .task-rail-reopen {
   width: 100%;
@@ -645,25 +659,9 @@
   background: transparent;
   color: var(--product-muted);
 }
-.task-rail-reopen .task-rail-toggle-label,
-.task-followup .task-rail-reopen .task-rail-toggle-label {
-  /* A collapsed rail is a 40px strip; the glyph carries the label for assistive tech. */
-  display: none;
-}
 .task-followup.task-rail-collapsed {
   width: 40px;
   align-items: flex-start;
-}
-.task-followup-body {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  width: 100%;
-  min-height: 0;
-}
-.task-followup-toggle {
-  align-self: flex-end;
-  margin: 8px 12px 0;
 }
 .task-followup {
   min-width: 0;
@@ -685,8 +683,15 @@
     z-index: 5;
     box-shadow: -8px 0 24px var(--product-shadow);
   }
-  .task-detail-side-layout > .task-sidebar {
+  /* Both task pages show the left rail as an overlay here, so the same-side
+     toggle stays reachable instead of opening an invisible panel. */
+  .task-sidebar {
+    display: flex;
+    position: absolute;
+    inset-block: 0;
     inset-inline: 0 auto;
+    width: min(400px, 90vw);
+    z-index: 5;
     box-shadow: 8px 0 24px var(--product-shadow);
   }
 }

@@ -14,6 +14,7 @@ import {
 import { useCopy } from "../i18n/LanguageProvider";
 import { ResourceMessage } from "../product-shell/ProductShell";
 import "../workbench/task-detail/taskDetail.css";
+import { TaskRailCollapseButton } from "../workbench/task-detail/taskRail";
 import { GoalMarkdown } from "./GoalMarkdown";
 import { RoleChatComposer } from "./RoleChatComposer";
 import { productClient, type Project } from "./productClient";
@@ -609,6 +610,7 @@ export function ProjectChat({
   return (
     <div className="goal-thread">
       <div className="goal-thread-header">
+        <TaskRailCollapseButton />
         <h2>{t("项目群聊", "Project chat")}</h2>
         {taskTitle && (
           <span>{t("当前任务 · {task}", "Current task · {task}", { task: taskTitle })}</span>

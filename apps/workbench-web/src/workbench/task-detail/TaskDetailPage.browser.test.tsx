@@ -7,6 +7,7 @@ import { render } from "../../test-support/render";
 import { buildDemoProject } from "./fixtures";
 import { createDemoPorts, type DemoTestPorts } from "./demoAdapter";
 import { TaskDetailPage, type TaskDetailPageProps } from "./TaskDetailPage";
+import { TaskRailCollapseButton } from "./taskRail";
 
 /**
  * The page is a controlled surface: the owner of the task rail decides which
@@ -541,6 +542,7 @@ describe("TaskDetailPage (04.01)", () => {
         projectChat={
           <div className="goal-thread">
             <div className="goal-thread-header">
+              <TaskRailCollapseButton />
               <h2>项目群聊</h2>
             </div>
             <textarea aria-label="发给root" defaultValue="" />
@@ -566,6 +568,14 @@ describe("TaskDetailPage (04.01)", () => {
       ),
     ).toBe(false);
     const user = userEvent.setup();
+    // Right-rail collapse sits beside the 项目群聊 title, matching the left rail.
+    const collapseRight = screen.getByRole("button", { name: "收起右栏" });
+    expect(
+      screen.container.querySelector(".goal-thread-header")?.contains(collapseRight.element()),
+    ).toBe(true);
+    expect(collapseRight.element().textContent).toContain("收起右栏");
+    await user.type(screen.getByRole("textbox", { name: "发给root" }), "未发送的输入");
+    const composer = screen.getByRole("textbox", { name: "发给root" }).element();
     await user.click(screen.getByRole("button", { name: "收起左栏" }));
     await expect.element(screen.getByRole("heading", { name: "团队管理" })).not.toBeInTheDocument();
     await expect.element(screen.getByRole("button", { name: "展开左栏" })).toBeVisible();
@@ -581,8 +591,11 @@ describe("TaskDetailPage (04.01)", () => {
     await user.click(screen.getByRole("button", { name: "展开右栏" }));
     await expect.element(screen.getByRole("heading", { name: "项目群聊" })).toBeVisible();
     expect(main().width).toBeCloseTo(expanded, 0);
-    // Reopening restores the panel the collapse hid, on the same side it came from.
-    await expect.element(screen.getByRole("textbox", { name: "发给root" })).toBeVisible();
+    // Collapse hides the rail instead of unmounting it, so unsent input survives
+    // the round trip as the same field (S04).
+    const restored = screen.getByRole("textbox", { name: "发给root" }).element();
+    expect(restored).toBe(composer);
+    expect((restored as HTMLTextAreaElement).value).toBe("未发送的输入");
   });
 
   it("keeps both rail toggles reachable on a narrow screen", async () => {
@@ -603,22 +616,26 @@ describe("TaskDetailPage (04.01)", () => {
           projectChat={
             <div className="goal-thread">
               <div className="goal-thread-header">
+                <TaskRailCollapseButton />
                 <h2>项目群聊</h2>
               </div>
+              <textarea aria-label="发给root" defaultValue="" />
             </div>
           }
         />,
       );
       await expect.element(screen.getByText("已完成 · 4 / 4 步完成")).toBeInTheDocument();
       const user = userEvent.setup();
-      const left = screen.getByRole("button", { name: "展开左栏" });
-      await user.click(left);
+      // Both rails start collapsed as overlays, so the glyph strips are the way in.
+      await expect.element(screen.getByRole("button", { name: "展开左栏" })).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "展开左栏" }));
       await expect.element(screen.getByRole("heading", { name: "团队管理" })).toBeVisible();
       await user.click(screen.getByRole("button", { name: "收起左栏" }));
-      const right = screen.getByRole("button", { name: "展开右栏" });
-      await user.click(right);
+      await expect.element(screen.getByRole("button", { name: "展开左栏" })).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "展开右栏" }));
       await expect.element(screen.getByRole("heading", { name: "项目群聊" })).toBeVisible();
       await user.click(screen.getByRole("button", { name: "收起右栏" }));
+      await expect.element(screen.getByRole("button", { name: "展开右栏" })).toBeVisible();
       expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
     } finally {
       await browserPage.viewport(1440, 900);

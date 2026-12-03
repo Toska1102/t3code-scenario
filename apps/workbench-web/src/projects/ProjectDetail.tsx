@@ -190,7 +190,7 @@ export function ProjectDetail({
               <div className="product-title-row product-project-task-heading">
                 <div className="product-project-task-label">
                   <h2>{t("项目任务", "Project tasks")}</h2>
-                  {activity.resource.status === "ready" && (
+                  {activity.resource.status === "ready" ? (
                     <button
                       type="button"
                       className="product-badge product-project-task-count"
@@ -201,6 +201,10 @@ export function ProjectDetail({
                     >
                       {t("{count} 个任务", "Tasks: {count}", { count: tasks.length })}
                     </button>
+                  ) : (
+                    <span className="product-muted">
+                      {t("任务数量暂不可用", "Task counts are unavailable")}
+                    </span>
                   )}
                 </div>
                 <div className="product-project-task-actions">

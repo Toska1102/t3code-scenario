@@ -102,6 +102,14 @@ it("delivers browser-selected file bytes through real goal HTTP, file storage an
       main.getBoundingClientRect().right - 1,
     );
     const conversation = screen.getByRole("button", { name: /[收展].*右栏/ });
+    // The right-rail collapse control lives in the real 项目群聊 title row, with a label.
+    const chatHeader = screen.container.querySelector(".goal-thread-header")!;
+    expect(chatHeader.contains(conversation.element())).toBe(true);
+    expect(conversation.element().textContent).toContain("收起右栏");
+    const title = screen.getByRole("heading", { name: "项目群聊", exact: true }).element();
+    expect(
+      conversation.element().compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     const navigation = screen.getByRole("button", { name: "收起左栏" });
     await userEvent.click(navigation);
     await expect.element(screen.getByRole("heading", { name: "团队管理" })).not.toBeInTheDocument();
