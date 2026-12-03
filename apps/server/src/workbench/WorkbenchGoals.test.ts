@@ -697,6 +697,150 @@ it.live("stops the live turn that consumed a returned output before replacing it
   ),
 );
 
+it.effect("cancels a superseded attempt whose provider call registers after the return (S48)", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const db = yield* Effect.acquireRelease(
+        Effect.sync(() => database()),
+        (db) => Effect.sync(() => db.close()),
+      );
+      db.prepare("UPDATE workbench_organization_revisions SET snapshot = ?").run(
+        JSON.stringify({
+          organization: {
+            rootNodeId: "root",
+            nodes: [
+              node("root", []),
+              node("producer", ["root"]),
+              {
+                ...node("reviewed", ["root"]),
+                reviewRules: [
+                  { id: "quality", taskType: "*", reviewerNodeId: "reviewer", required: true },
+                ],
+              },
+              {
+                ...node("reviewer", ["root"]),
+                assignee: { kind: "person", personId: "reviewer-1" },
+              },
+              node("middle", ["root"]),
+              node("consumer", ["root"]),
+            ],
+          },
+        }),
+      );
+      const launchReached = Deferred.makeUnsafe<void>();
+      const launchRelease = Deferred.makeUnsafe<void>();
+      const releaseConsumer = Deferred.makeUnsafe<void>();
+      const interrupts: Array<Parameters<WorkflowAgents["Service"]["interrupt"]>[0]> = [];
+      const inputs = new Map<string, Parameters<WorkflowAgents["Service"]["start"]>[0]>();
+      const runIndex = new Map<string, number>();
+      const runs = new Map<string, number>();
+      const events: string[] = [];
+      const agents = WorkflowAgents.of({
+        start: (input) =>
+          Effect.gen(function* () {
+            inputs.set(input.key, input);
+            const index = (runs.get(input.origin.step) ?? 0) + 1;
+            runs.set(input.origin.step, index);
+            runIndex.set(input.key, index);
+            events.push(`start:${input.origin.step}`);
+            if (input.origin.step === "consumer") {
+              yield* Deferred.succeed(launchReached, undefined);
+              yield* Deferred.await(launchRelease);
+            }
+            return { threadId: input.thread ?? `thread-${input.origin.step}`, turnId: input.key };
+          }),
+        result: (turn) =>
+          Effect.gen(function* () {
+            const input = inputs.get(turn.turnId)!;
+            if (input.origin.step === "plan")
+              return {
+                ending: "completed" as const,
+                detail: "",
+                reply: "",
+                output: {
+                  message: "Producer, review, middle and consume",
+                  needsInput: false,
+                  steps: [
+                    plannedStep("producer"),
+                    plannedStep("reviewed", ["producer"]),
+                    plannedStep("middle", ["producer"]),
+                    plannedStep("consumer", ["middle"]),
+                  ],
+                },
+              };
+            if (input.origin.step === "consumer") yield* Deferred.await(releaseConsumer);
+            return {
+              ending: "completed" as const,
+              detail: "",
+              reply: "",
+              output: {
+                needsInput: false,
+                text: `${input.origin.step} output #${runIndex.get(turn.turnId) ?? 1}`,
+              },
+            };
+          }),
+        interrupt: (target) =>
+          Effect.gen(function* () {
+            interrupts.push(target);
+            events.push(`interrupt:${target.threadId}`);
+            yield* Deferred.succeed(releaseConsumer, undefined);
+            return "stopped" as const;
+          }),
+      });
+      yield* withGoals(
+        db,
+        agents,
+        Effect.gen(function* () {
+          const goals = yield* WorkbenchGoals;
+          const reviews = makeReviewOperations(
+            createWorkbenchReviewService({ store: createWorkbenchReviewSqliteStore(db) }),
+            {
+              stopAfterReturn: (taskId, superseded) =>
+                goals.stopAfterReturn(taskId, superseded).pipe(Effect.ignore),
+            },
+          );
+          const { taskId } = yield* goals.submit("project-1", "admin", {
+            goal: "Reviewed goal with a consumer launch in flight",
+            requestId: "stop-while-starting",
+            reviewRequirements: {
+              teamId: "team-1",
+              rules: [{ ownerNodeId: "reviewed", ruleId: "quality" }],
+            },
+          });
+          // The consumer's launch is in flight: the turn is not registered yet.
+          yield* Deferred.await(launchReached);
+          const [gate] = yield* reviews.listOpenReviews("reviewer-1");
+          if (!gate) return yield* Effect.die("The review gate never opened.");
+
+          yield* reviews.decideReview(
+            {
+              taskId,
+              stepId: gate.stepId,
+              attempt: gate.attempt,
+              decision: "return",
+              reason: "The producer output needs rework",
+              returnToStepId: "producer",
+              requestId: "stop-while-starting-decide",
+            },
+            { actorId: "reviewer-1" },
+          );
+          // Nothing to interrupt yet: the stop has to be queued against the attempt.
+          expect(interrupts).toHaveLength(0);
+
+          yield* Deferred.succeed(launchRelease, undefined);
+          yield* goals.awaitIdle(taskId);
+          // The later-arriving launch is cancelled, not left running against the old input.
+          expect(interrupts.map((target) => target.threadId)).toContain("thread-consumer");
+          const interruptedAt = events.indexOf("interrupt:thread-consumer");
+          expect(interruptedAt).toBeGreaterThanOrEqual(0);
+          expect(events.lastIndexOf("start:consumer")).toBeGreaterThan(interruptedAt);
+        }),
+        undefined,
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  ),
+);
+
 const inputIsLeaf = (input: Parameters<WorkflowAgents["Service"]["start"]>[0]) =>
   input.key.includes("/leaf/");
 

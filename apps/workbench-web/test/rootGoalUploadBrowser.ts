@@ -3,8 +3,8 @@ import { commands } from "vite-plus/test/browser";
 
 import "./rootGoalUploadProtocol";
 
-export async function rootGoalUploadBrowser(reviewMeter = false) {
-  const project = await commands.startRootGoalUploadHarness(reviewMeter);
+export async function rootGoalUploadBrowser(reviewMeter = false, reviewable?: boolean) {
+  const project = await commands.startRootGoalUploadHarness(reviewMeter, reviewable);
   const originalFetch = globalThis.fetch;
   const transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const request = new Request(
