@@ -50,7 +50,7 @@ const layerAuth = EnvironmentAuth.layer.pipe(
 );
 
 it.effect(
-  "E13: over authenticated HTTP a return stops the in-flight consumer and keeps the untouched branch",
+  "E13: an authenticated review return requests a stop for the exact attempt that used the superseded result",
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -62,6 +62,10 @@ it.effect(
       const service = createWorkbenchReviewService({
         store: createWorkbenchReviewSqliteStore(database, { busyTimeoutMs: 0 }),
       });
+      const stopRequests: Array<{
+        taskId: string;
+        attempts: readonly { stepId: string; attempt: number }[];
+      }> = [];
       const layer = Layer.mergeAll(
         HttpApiBuilder.layer(AuthTestApi).pipe(
           Layer.provide(AuthHttp.layer),
@@ -69,6 +73,10 @@ it.effect(
         ),
         createWorkbenchReviewHttpLayer(
           makeReviewOperations(service, {
+            stopAfterReturn: (taskId, attempts) =>
+              Effect.sync(() => {
+                stopRequests.push({ taskId, attempts });
+              }),
             manualRuntime: () =>
               Effect.succeed({
                 projectId: "project-e13",
@@ -165,6 +173,10 @@ it.effect(
         requestId: "e13-return",
       });
       expect(replay.status).toBe(200);
+      expect(stopRequests).toHaveLength(1);
+      expect(stopRequests[0]).toMatchObject({ taskId: "task-e13" });
+      expect(stopRequests[0]?.attempts).toContainEqual({ stepId: "consumerInFlight", attempt: 1 });
+      expect(stopRequests[0]?.attempts.some(({ stepId }) => stepId === "sibling")).toBe(false);
 
       const snapshot = yield* send("/api/workbench/tasks/task-e13/review", cookie);
       expect(snapshot.status).toBe(200);

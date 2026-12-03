@@ -4315,7 +4315,7 @@ it.effect("keeps provenance on each exact formal result and reads legacy bare re
 );
 
 it.effect(
-  "E13: a return stops the consumer that read the output and reruns it only after the new output is approved",
+  "E13: an undispatched consumer waits for approval, then reads the replacement output",
   () => {
     const taskPrompts: { stage: string; prompt: string }[] = [];
     return withServer(
