@@ -3833,8 +3833,9 @@ const make = Effect.gen(function* () {
         (state.runIds ??= {})[key] = runId;
         // A replan preview planning run is not the active execution round: keep
         // the old round's identity for the #31 stop/restore boundary.
-        if (state.execution && state.runIntents?.[key]?.purpose !== "planning")
-          state.execution = { ...state.execution, runId };
+        const replanPreview =
+          key !== `workbench-goal/${taskId}` && state.runIntents?.[key]?.purpose === "planning";
+        if (state.execution && !replanPreview) state.execution = { ...state.execution, runId };
       }).pipe(Effect.asVoid),
     ),
     recordReplanStop: Effect.fn("GoalExecution.recordReplanStop")((taskId, runId) =>
