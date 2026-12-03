@@ -1,6 +1,7 @@
 import { workbenchFileOwnerId } from "./files/fileOwner.ts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
@@ -411,9 +412,15 @@ const make = Effect.gen(function* () {
   const { store, review } = yield* GoalPersistence;
   // The live turn of each exact execution attempt, so a return can stop the one it superseded.
   const inFlightTurns = new Map<string, AgentTurn>();
-  // Attempts a return superseded before their provider call registered. In-memory; the attempt
-  // bump persisted in stepRuns is the durable fence a restarted server reads back.
-  const pendingStops = new Set<string>();
+  // Attempts whose provider call is starting or running. A return only queues a stop for one of
+  // these, so a settled attempt never leaves a guard behind.
+  const launching = new Set<string>();
+  // A stop is not done when the turn is interrupted, only when its terminal state is read back.
+  // The deferred resolves on that proof; slotting it by attempt keeps it off a replacement.
+  const pendingStops = new Map<string, Deferred.Deferred<void>>();
+  // The turn behind each guard, so a replacement can retry the terminal read that releases it.
+  const stoppedTurns = new Map<string, AgentTurn>();
+  const stopPrefix = (taskId: string, stepId: string) => `${taskId}\u0000${stepId}\u0000`;
   const inFlightKey = (taskId: string, stepId: string, attempt: number) =>
     `${taskId}\u0000${stepId}\u0000${attempt}`;
   const localReviewerId = yield* LocalWorkbenchUser.LocalWorkbenchUser;
@@ -427,7 +434,55 @@ const make = Effect.gen(function* () {
         turnId: turn.turnId,
         ...(turn.environment === undefined ? {} : { environment: turn.environment }),
       })
-      .pipe(Effect.ignore);
+      .pipe(
+        Effect.tapError((error) =>
+          Effect.logWarning("Could not interrupt a superseded Workbench turn", error),
+        ),
+        Effect.ignore,
+      );
+  // A result read that fails is not proof the turn stopped: retry, then give up as unproven.
+  const readTerminal = (turn: AgentTurn) =>
+    agents.result(turn).pipe(
+      Effect.as(true),
+      Effect.retry({ schedule: Schedule.spaced("50 millis"), times: 40 }),
+      Effect.catchCause(() => Effect.succeed(false)),
+    );
+  const releaseStop = (key: string) => {
+    pendingStops.delete(key);
+    stoppedTurns.delete(key);
+    inFlightTurns.delete(key);
+  };
+  const settleStop = Effect.fn("GoalExecution.settleStop")(function* (
+    key: string,
+    turn: AgentTurn,
+  ) {
+    stoppedTurns.set(key, turn);
+    yield* stopTurn(turn);
+    if (yield* readTerminal(turn)) {
+      const guard = pendingStops.get(key);
+      releaseStop(key);
+      if (guard !== undefined) Deferred.doneUnsafe(guard, Effect.void);
+    }
+  });
+  // A replacement waits for any older attempt of its step to be proven terminal, retrying the
+  // read so a transient failure holds it rather than letting it overlap the old turn.
+  const waitForStepStops = Effect.fn("GoalExecution.waitForStepStops")(function* (
+    taskId: string,
+    stepId: string,
+    exceptKey: string | undefined,
+  ) {
+    for (;;) {
+      const keys = [...pendingStops.keys()].filter(
+        (key) => key !== exceptKey && key.startsWith(stopPrefix(taskId, stepId)),
+      );
+      if (keys.length === 0) return;
+      for (const key of keys) {
+        const turn = stoppedTurns.get(key);
+        if (turn !== undefined) yield* settleStop(key, turn);
+      }
+      yield* Effect.sleep("50 millis");
+    }
+  });
   const files = yield* WorkbenchFiles;
   const evidence = makeGoalEvidence(files);
   const { resolveWorkflow: binding } = yield* makeRoleBinding;
@@ -633,6 +688,12 @@ const make = Effect.gen(function* () {
         run.runId,
         Effect.gen(function* () {
           if ((yield* run.store.run(run.runId))?.status === "cancelled") return yield* cancelled();
+          const stepId = options?.stepId;
+          const attempt = options?.attempt;
+          // Never start a replacement while the attempt it replaces may still be running.
+          if (tracked !== undefined && stepId !== undefined)
+            yield* waitForStepStops(taskId, stepId, tracked);
+          if (tracked !== undefined) launching.add(tracked);
           const turn = yield* start;
           yield* run.store.stepThread(
             run.runId,
@@ -641,14 +702,11 @@ const make = Effect.gen(function* () {
             turn.environment ?? null,
             turn.turnId,
           );
-          if (tracked !== undefined) {
-            const stepId = options!.stepId!;
-            const attempt = options!.attempt!;
+          if (tracked !== undefined && stepId !== undefined && attempt !== undefined) {
             // A return may land while this launch is in flight: the stop was queued, not lost.
             const current = (yield* io(() => review.get(taskId)))?.stepRuns[stepId]?.attempt;
             if (pendingStops.has(tracked) || current !== attempt) {
-              pendingStops.delete(tracked);
-              yield* stopTurn(turn);
+              yield* settleStop(tracked, turn);
             } else {
               inFlightTurns.set(tracked, turn);
             }
@@ -894,7 +952,15 @@ const make = Effect.gen(function* () {
       Effect.tapError(() => failReceipt("agent_result_unavailable")),
       Effect.ensuring(
         Effect.sync(() => {
-          if (tracked !== undefined) inFlightTurns.delete(tracked);
+          if (tracked === undefined) return;
+          const hasTurn = inFlightTurns.has(tracked) || stoppedTurns.has(tracked);
+          launching.delete(tracked);
+          inFlightTurns.delete(tracked);
+          // A launch that never produced a turn cannot be running, so nothing needs fencing.
+          if (hasTurn) return;
+          const guard = pendingStops.get(tracked);
+          pendingStops.delete(tracked);
+          if (guard !== undefined) Deferred.doneUnsafe(guard, Effect.void);
         }),
       ),
     );
@@ -3042,16 +3108,12 @@ const make = Effect.gen(function* () {
         ({ stepId, attempt }) =>
           Effect.gen(function* () {
             const key = inFlightKey(taskId, stepId, attempt);
-            // Queued first, so a launch still in flight is stopped the moment it registers.
-            pendingStops.add(key);
             const turn = inFlightTurns.get(key);
-            if (turn === undefined) return;
-            inFlightTurns.delete(key);
-            pendingStops.delete(key);
-            yield* stopTurn(turn);
-            // Only the provider turn reaching a terminal state releases the replacement; the
-            // interrupt acknowledgement on its own is not proof the old input has stopped.
-            yield* agents.result(turn).pipe(Effect.ignore);
+            // A settled attempt has nothing to stop and must not leave a guard behind.
+            if (turn === undefined && !launching.has(key)) return;
+            // Queued first, so a launch still in flight is stopped the moment it registers.
+            if (!pendingStops.has(key)) pendingStops.set(key, Deferred.makeUnsafe<void>());
+            if (turn !== undefined) yield* settleStop(key, turn);
           }),
         { concurrency: 4, discard: true },
       );

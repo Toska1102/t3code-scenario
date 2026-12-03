@@ -841,6 +841,156 @@ it.effect("cancels a superseded attempt whose provider call registers after the 
   ),
 );
 
+it.live("holds a replacement until the superseded turn's terminal read recovers (S48)", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const db = yield* Effect.acquireRelease(
+        Effect.sync(() => database()),
+        (db) => Effect.sync(() => db.close()),
+      );
+      db.prepare("UPDATE workbench_organization_revisions SET snapshot = ?").run(
+        JSON.stringify({
+          organization: {
+            rootNodeId: "root",
+            nodes: [
+              node("root", []),
+              node("producer", ["root"]),
+              {
+                ...node("reviewed", ["root"]),
+                reviewRules: [
+                  { id: "quality", taskType: "*", reviewerNodeId: "reviewer", required: true },
+                ],
+              },
+              {
+                ...node("reviewer", ["root"]),
+                assignee: { kind: "person", personId: "reviewer-1" },
+              },
+              node("middle", ["root"]),
+              node("consumer", ["root"]),
+            ],
+          },
+        }),
+      );
+      const consumerRunning = Deferred.makeUnsafe<void>();
+      const replacementStarted = Deferred.makeUnsafe<void>();
+      let consumerStarts = 0;
+      const releaseConsumer = Deferred.makeUnsafe<void>();
+      const interrupts: Array<Parameters<WorkflowAgents["Service"]["interrupt"]>[0]> = [];
+      const inputs = new Map<string, Parameters<WorkflowAgents["Service"]["start"]>[0]>();
+      const resultReads = new Map<string, number>();
+      const events: string[] = [];
+      let recovered = false;
+      const agents = WorkflowAgents.of({
+        start: (input) =>
+          Effect.sync(() => {
+            inputs.set(input.key, input);
+            events.push(`start:${input.origin.step}`);
+            if (input.origin.step === "consumer" && ++consumerStarts > 1)
+              Deferred.doneUnsafe(replacementStarted, Effect.void);
+            return { threadId: input.thread ?? `thread-${input.origin.step}`, turnId: input.key };
+          }),
+        result: (turn) =>
+          Effect.gen(function* () {
+            const input = inputs.get(turn.turnId)!;
+            if (input.origin.step === "plan")
+              return {
+                ending: "completed" as const,
+                detail: "",
+                reply: "",
+                output: {
+                  message: "Producer, review, middle and consume",
+                  needsInput: false,
+                  steps: [
+                    plannedStep("producer"),
+                    plannedStep("reviewed", ["producer"]),
+                    plannedStep("middle", ["producer"]),
+                    plannedStep("consumer", ["middle"]),
+                  ],
+                },
+              };
+            if (input.origin.step === "consumer") {
+              const reads = (resultReads.get(turn.turnId) ?? 0) + 1;
+              resultReads.set(turn.turnId, reads);
+              if (reads === 1) yield* Deferred.succeed(consumerRunning, undefined);
+              yield* Deferred.await(releaseConsumer);
+              // The reader the stop opens fails until the test lets it recover.
+              if (reads > 1 && !recovered)
+                return yield* new WorkflowAgentError({
+                  reason: "The turn result is not readable yet.",
+                });
+            }
+            return {
+              ending: "completed" as const,
+              detail: "",
+              reply: "",
+              output: { needsInput: false, text: `${input.origin.step} output` },
+            };
+          }),
+        interrupt: (target) =>
+          Effect.gen(function* () {
+            interrupts.push(target);
+            events.push(`interrupt:${target.threadId}`);
+            yield* Deferred.succeed(releaseConsumer, undefined);
+            return "stopped" as const;
+          }),
+      });
+      yield* withGoals(
+        db,
+        agents,
+        Effect.gen(function* () {
+          const goals = yield* WorkbenchGoals;
+          const reviews = makeReviewOperations(
+            createWorkbenchReviewService({ store: createWorkbenchReviewSqliteStore(db) }),
+            {
+              stopAfterReturn: (taskId, superseded) =>
+                goals.stopAfterReturn(taskId, superseded).pipe(Effect.ignore),
+            },
+          );
+          const { taskId } = yield* goals.submit("project-1", "admin", {
+            goal: "Reviewed goal whose result read fails once",
+            requestId: "terminal-read-recovers",
+            reviewRequirements: {
+              teamId: "team-1",
+              rules: [{ ownerNodeId: "reviewed", ruleId: "quality" }],
+            },
+          });
+          yield* Deferred.await(consumerRunning);
+          const [gate] = yield* reviews.listOpenReviews("reviewer-1");
+          if (!gate) return yield* Effect.die("The review gate never opened.");
+
+          yield* reviews.decideReview(
+            {
+              taskId,
+              stepId: gate.stepId,
+              attempt: gate.attempt,
+              decision: "return",
+              reason: "The producer output needs rework",
+              returnToStepId: "producer",
+              requestId: "terminal-read-decide",
+            },
+            { actorId: "reviewer-1" },
+          );
+          // The result read fails, so the replacement must not start on the acknowledgement.
+          const early = yield* Deferred.await(replacementStarted).pipe(
+            Effect.timeout("750 millis"),
+            Effect.option,
+          );
+          expect(Option.isNone(early)).toBe(true);
+          expect(interrupts.length).toBeGreaterThan(0);
+
+          recovered = true;
+          yield* Deferred.await(replacementStarted).pipe(Effect.timeout("10 seconds"));
+          yield* goals.awaitIdle(taskId);
+          expect(events.lastIndexOf("start:consumer")).toBeGreaterThan(
+            events.indexOf("interrupt:thread-consumer"),
+          );
+        }),
+        undefined,
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  ),
+);
+
 const inputIsLeaf = (input: Parameters<WorkflowAgents["Service"]["start"]>[0]) =>
   input.key.includes("/leaf/");
 
