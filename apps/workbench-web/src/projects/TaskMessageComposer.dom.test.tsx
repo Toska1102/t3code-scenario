@@ -186,6 +186,63 @@ describe("task message composer", () => {
     expect(textarea(screen.container).value).toBe("/没有这个步骤");
   });
 
+  it("closes an open candidate list on Esc and lets typing reopen it", async () => {
+    sessionStorage.clear();
+    const { element, sent } = setup();
+    await using screen = await renderDom(element("task-1"));
+    await type(screen.container, "/审");
+    expect(screen.container.querySelector('[role="listbox"]')).not.toBeNull();
+    await press(screen.container, "Escape");
+    expect(screen.container.querySelector('[role="listbox"]')).toBeNull();
+    // The dismissed trigger does not swallow the next send.
+    await type(screen.container, "按原要求再跑一次");
+    await act(() => sendButton(screen.container).click());
+    expect(sent[0]).toMatchObject({ mode: "message", step: null });
+    // Typing a trigger again reopens the list.
+    await type(screen.container, "/审");
+    expect(screen.container.querySelector('[role="listbox"]')).not.toBeNull();
+  });
+
+  it("dismisses a trigger with no rows on Enter, then sends on the next Enter", async () => {
+    sessionStorage.clear();
+    const { element, sent } = setup();
+    await using screen = await renderDom(element("task-1"));
+    await type(screen.container, "/没有这个步骤");
+    expect(sendButton(screen.container).disabled).toBe(true);
+    await press(screen.container, "Enter");
+    expect(screen.container.querySelector('[role="listbox"]')).toBeNull();
+    expect(sendButton(screen.container).disabled).toBe(false);
+    await press(screen.container, "Enter");
+    await act(async () => {});
+    expect(sent[0]).toMatchObject({ mode: "message", text: "/没有这个步骤" });
+  });
+
+  it("blocks an orphan stored step instead of sending it as ordinary chat", async () => {
+    sessionStorage.clear();
+    sessionStorage.setItem(
+      "workbench:root-draft:task-1",
+      JSON.stringify({
+        text: "重做这一步",
+        roleId: null,
+        step: { stepId: "gone", action: "redo" },
+        taskScope: false,
+        intent: "question",
+      }),
+    );
+    const { element, port } = setup();
+    await using screen = await renderDom(element("task-1"));
+    expect(alertOf(screen.container)?.textContent).toContain("当前执行轮");
+    expect(sendButton(screen.container).disabled).toBe(true);
+    await act(() => sendButton(screen.container).click());
+    expect(port.send).not.toHaveBeenCalled();
+    const removeStep = screen.container.querySelector<HTMLButtonElement>(
+      'button[aria-label="移除步骤范围"]',
+    )!;
+    await act(() => removeStep.click());
+    expect(alertOf(screen.container)).toBeNull();
+    expect(sendButton(screen.container).disabled).toBe(false);
+  });
+
   it("blocks `=` until a real structural sender exists", async () => {
     sessionStorage.clear();
     const { element, port } = setup();

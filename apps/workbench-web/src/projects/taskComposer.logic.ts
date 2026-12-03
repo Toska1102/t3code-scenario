@@ -50,14 +50,11 @@ export function actionsForStep(status: ComposerStep["status"]): readonly Compose
   }
 }
 
-export type Trigger =
-  | { readonly kind: "role" | "step" | "task"; readonly query: string; readonly start: number }
-  | {
-      readonly kind: "action";
-      readonly stepId: string;
-      readonly query: string;
-      readonly start: number;
-    };
+export type Trigger = {
+  readonly kind: "role" | "step" | "task";
+  readonly query: string;
+  readonly start: number;
+};
 
 const triggerKinds = { "@": "role", "/": "step", "=": "task" } as const;
 
@@ -67,7 +64,7 @@ const triggerKinds = { "@": "role", "/": "step", "=": "task" } as const;
  */
 export function detectTrigger(text: string, caret: number): Trigger | null {
   const before = text.slice(0, caret);
-  const word = /(^|\s)([@/=-])([^\s@/=-]*)$/.exec(before);
+  const word = /(^|\s)([@/=])([^\s@/=]*)$/.exec(before);
   if (!word) return null;
   const kind = triggerKinds[word[2] as keyof typeof triggerKinds];
   if (!kind) return null;
@@ -148,6 +145,8 @@ interface TaskDraftReading {
   } | null;
   /** Set while `=` and another recipient are combined: the send waits for a correction. */
   readonly correction: "replan-needs-root" | null;
+  /** A stored step that is no longer in this run: it must be reselected, never sent as chat. */
+  readonly staleStep: boolean;
 }
 
 export function readTaskDraft(draft: TaskDraft, context: ComposerContext): TaskDraftReading {
@@ -157,20 +156,19 @@ export function readTaskDraft(draft: TaskDraft, context: ComposerContext): TaskD
     selected !== undefined
       ? { kind: "role", roleId: selected.id, name: selected.name }
       : { kind: "root", name: root?.name };
-  const step =
+  const found =
     draft.step === null
+      ? undefined
+      : context.steps.find((entry) => entry.id === draft.step!.stepId);
+  const step =
+    found === undefined || draft.step === null
       ? null
-      : (() => {
-          const found = context.steps.find((entry) => entry.id === draft.step!.stepId);
-          return found === undefined
-            ? null
-            : {
-                stepId: found.id,
-                title: found.title,
-                attempt: found.attempt,
-                action: draft.step!.action,
-              };
-        })();
+      : {
+          stepId: found.id,
+          title: found.title,
+          attempt: found.attempt,
+          action: draft.step.action,
+        };
   const correction =
     draft.taskScope && recipient.kind === "role" ? ("replan-needs-root" as const) : null;
   const scope = step !== null
@@ -182,7 +180,13 @@ export function readTaskDraft(draft: TaskDraft, context: ComposerContext): TaskD
           ? ("feedback" as const)
           : ("question" as const)
         : ("message" as const);
-  return { recipient, scope: { kind: scope }, step, correction };
+  return {
+    recipient,
+    scope: { kind: scope },
+    step,
+    correction,
+    staleStep: draft.step !== null && step === null,
+  };
 }
 
 interface ComposerCandidate {
@@ -209,11 +213,6 @@ export function candidatesFor(trigger: Trigger, context: ComposerContext): Compo
         .map((step) => ({ key: step.id, label: step.title }));
     case "task":
       return [{ key: context.task.taskId, label: context.task.title }];
-    case "action":
-      return context.steps
-        .filter((step) => step.id === trigger.stepId)
-        .flatMap((step) => actionsForStep(step.status))
-        .map((action) => ({ key: action, label: action }));
   }
 }
 

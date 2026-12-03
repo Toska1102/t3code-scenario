@@ -50,6 +50,7 @@ describe("task composer reading", () => {
       scope: { kind: "message" },
       step: null,
       correction: null,
+      staleStep: false,
     });
   });
 
@@ -114,6 +115,33 @@ describe("task composer reading", () => {
     ).toMatchObject({ correction: null, scope: { kind: "task" } });
   });
 
+  it("flags a stored step that is no longer in the run", () => {
+    expect(
+      readTaskDraft(
+        {
+          text: "重做",
+          roleId: null,
+          step: { stepId: "gone", action: "redo" },
+          taskScope: false,
+          intent: "question",
+        },
+        context,
+      ),
+    ).toMatchObject({ staleStep: true, step: null, scope: { kind: "message" } });
+    expect(
+      readTaskDraft(
+        {
+          text: "重做",
+          roleId: null,
+          step: { stepId: "review", action: "redo" },
+          taskScope: false,
+          intent: "question",
+        },
+        context,
+      ),
+    ).toMatchObject({ staleStep: false });
+  });
+
   it("still addresses the root role before its name is known", () => {
     expect(
       readTaskDraft(
@@ -134,17 +162,10 @@ describe("task composer candidates", () => {
     expect(candidatesFor({ kind: "step", query: "后续", start: 0 }, context)).toEqual([]);
   });
 
-  it("offers actions that the chosen step actually accepts", () => {
+  it("reports the actions that a chosen step actually accepts", () => {
     expect(actionsForStep("failed")).toEqual(["retry", "redo", "adjust"]);
     expect(actionsForStep("waiting-review")).toEqual(["adjust"]);
     expect(actionsForStep("pending")).toEqual([]);
-    expect(candidatesFor({ kind: "action", stepId: "review", query: "", start: 0 }, context)).toEqual(
-      [
-        { key: "retry", label: "retry" },
-        { key: "redo", label: "redo" },
-        { key: "adjust", label: "adjust" },
-      ],
-    );
   });
 
   it("offers only the current task for =", () => {

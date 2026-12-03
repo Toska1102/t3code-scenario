@@ -1,4 +1,4 @@
-import { goalStepId } from "./taskDetailProjection";
+import { goalStepStatus } from "./taskDetailProjection";
 import type { ComposerContext, ComposerStep } from "./taskComposer.logic";
 
 interface Organization {
@@ -10,21 +10,10 @@ interface Organization {
   }[];
 }
 
-const composerStatus = (status: unknown): ComposerStep["status"] => {
-  switch (status) {
-    case "succeeded":
-      return "done";
-    case "failed":
-      return "failed";
-    case "running":
-      return "running";
-    case "waiting_review":
-      return "waiting-review";
-    case "waiting_input":
-      return "blocked";
-    default:
-      return "pending";
-  }
+// Reuse the task projection's step ladder; the composer only splits out blocking.
+const composerStatus = (status: unknown): ComposerStep["status"] | "cancelled" => {
+  const projected = goalStepStatus(status);
+  return projected === "waiting-input" ? "blocked" : projected;
 };
 
 /**
@@ -50,8 +39,9 @@ export function taskComposerContext(input: {
     const attempt = Number(step.attempt);
     if (!Number.isSafeInteger(attempt) || attempt < 1) return [];
     const status = composerStatus(step.status);
-    if (status === "pending" && step.status === "cancelled") return [];
-    const id = goalStepId(step, index);
+    if (status === "cancelled") return [];
+    // The run snapshot keys steps by `id`; match that first so the offered id is routable.
+    const id = String(step.id ?? step.stepId ?? index);
     return [
       {
         id,

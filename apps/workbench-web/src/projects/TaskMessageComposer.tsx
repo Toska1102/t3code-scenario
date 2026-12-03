@@ -65,6 +65,8 @@ export function TaskMessageComposer({
   const [highlight, setHighlight] = useState(-1);
   const [pendingStepId, setPendingStepId] = useState<string | null>(null);
   const [pendingStepWord, setPendingStepWord] = useState({ start: 0, end: 0 });
+  // An explicitly dismissed trigger stays closed until the text changes again.
+  const [dismissed, setDismissed] = useState<{ kind: string; start: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [sent, setSent] = useState(false);
@@ -95,7 +97,14 @@ export function TaskMessageComposer({
     writeStored(storageKey, next);
   };
   const reading = readTaskDraft(draft, context);
-  const trigger = pendingStepId === null ? detectTrigger(draft.text, caret) : null;
+  const rawTrigger = pendingStepId === null ? detectTrigger(draft.text, caret) : null;
+  const trigger =
+    rawTrigger !== null &&
+    dismissed !== null &&
+    dismissed.kind === rawTrigger.kind &&
+    dismissed.start === rawTrigger.start
+      ? null
+      : rawTrigger;
   const pendingStep =
     pendingStepId === null ? undefined : context.steps.find((entry) => entry.id === pendingStepId);
   const candidates =
@@ -103,26 +112,18 @@ export function TaskMessageComposer({
       ? actionsForStep(pendingStep.status).map((action) => ({ key: action, label: action }))
       : trigger === null
         ? []
-        : candidatesFor(trigger, context).map((candidate) => ({
-            key: candidate.key,
-            label: trigger.kind === "action" ? candidate.key : candidate.label,
-          }));
+        : candidatesFor(trigger, context);
   const materials = uploadedOf(materialsState.items);
   const unsettledMaterials = materialsState.items.some((item) => item.status !== "uploaded");
   const tooManyMaterials = materialsState.items.length > materialsController.limits.maxMaterialsPerScope;
-  const mode: TaskMessageMode =
-    reading.step !== null
-      ? "step"
-      : draft.taskScope
-        ? "task"
-        : reading.recipient.kind === "role"
-          ? draft.intent
-          : "message";
+  // The same resolved scope the marks show, so the routed mode cannot drift from it.
+  const mode: TaskMessageMode = reading.scope.kind;
   // While a trigger or its menu is open, Enter picks a row and never sends the raw word.
   const candidateOpen = candidates.length > 0 || pendingStepId !== null || trigger !== null;
   const attachmentsPresent = materials.length > 0;
   const attachmentsUnsupported = attachmentsPresent && mode !== "message";
   const structuralBlocked = mode === "task" && !port.supportsTaskChange;
+  const staleStep = reading.staleStep;
   const filesBusy = busy || unsettledMaterials || tooManyMaterials;
   const recipientName = reading.recipient.name ?? t("根节点", "Root agent");
   const messageLabel = t("发给{role}", "Message to {role}", { role: recipientName });
@@ -138,6 +139,7 @@ export function TaskMessageComposer({
     draft.text.trim() === "" ||
     reading.correction !== null ||
     structuralBlocked ||
+    staleStep ||
     attachmentsUnsupported ||
     candidateOpen;
 
@@ -148,6 +150,7 @@ export function TaskMessageComposer({
 
   function update(next: typeof draft) {
     setHighlight(-1);
+    setDismissed(null);
     // A new keystroke or scope is a new request; the old request id no longer applies.
     stored({ ...next, pending: undefined });
     setSent(false);
@@ -195,6 +198,9 @@ export function TaskMessageComposer({
   }
 
   const closeLists = () => {
+    // Dismiss the trigger itself, not just the rows, so it stays closed for this text.
+    if (pendingStepId !== null) setDismissed({ kind: "step", start: pendingStepWord.start });
+    else if (trigger !== null) setDismissed({ kind: trigger.kind, start: trigger.start });
     setPendingStepId(null);
     setHighlight(-1);
     setCaret(areaRef.current?.selectionStart ?? 0);
@@ -284,13 +290,20 @@ export function TaskMessageComposer({
     }
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
-      if (trigger !== null || pendingStepId !== null) return;
+      if (pendingStepId !== null) return;
+      // A trigger with no rows closes on Enter; a second Enter then sends the text.
+      if (trigger !== null) {
+        closeLists();
+        return;
+      }
       void send();
     }
   };
 
   const scopeLabel =
-    reading.step !== null
+    staleStep
+      ? t("步骤已失效", "Step no longer in this run")
+      : reading.step !== null
       ? t(
           "步骤 · {step} · 第 {attempt} 次 · {action}",
           "Step · {step} · attempt {attempt} · {action}",
@@ -373,6 +386,14 @@ export function TaskMessageComposer({
           </span>
         )}
       </div>
+      {staleStep && (
+        <p className="product-error" role="alert">
+          {t(
+            "所选步骤已不在当前执行轮。请移除步骤范围，再从当前步骤中重新选择。",
+            "The chosen step is no longer in this run. Remove the step scope and pick a current step.",
+          )}
+        </p>
+      )}
       {reading.correction === "replan-needs-root" && (
         <p className="product-error" role="alert">
           {t(
