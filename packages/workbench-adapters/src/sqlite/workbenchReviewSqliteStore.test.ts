@@ -16,11 +16,12 @@ import { createWorkbenchReviewSqliteStore } from "./workbenchReviewSqliteStore.t
 
 function openService(path: string) {
   const database = new NodeSqlite.DatabaseSync(path);
+  const store = createWorkbenchReviewSqliteStore(database);
   const service = createWorkbenchReviewService({
-    store: createWorkbenchReviewSqliteStore(database),
+    store,
     now: () => "2026-11-27T08:00:00.000Z",
   });
-  return { database, service };
+  return { database, service, store };
 }
 
 function seedReview(service: ReturnType<typeof createWorkbenchReviewService>) {
@@ -419,7 +420,7 @@ NodeTest.test(
 NodeTest.test(
   "consumption provenance is attempt-scoped and a superseded attempt stays readable (S48)",
   () => {
-    const { database, service } = openService(":memory:");
+    const { database, service, store } = openService(":memory:");
     try {
       service.createTask({
         taskId: "task-e13",
@@ -461,13 +462,10 @@ NodeTest.test(
         consumed: [{ stepId: "producer", attempt: 2 }],
       });
       // The superseded attempt was kept as history, not overwritten in place.
-      NodeAssert.deepEqual(
-        service.getConsumptionHistory({ taskId: "task-e13", stepId: "consumer" }),
-        [
-          { attempt: 1, consumed: [{ stepId: "producer", attempt: 1 }] },
-          { attempt: 2, consumed: [{ stepId: "producer", attempt: 2 }] },
-        ],
-      );
+      NodeAssert.deepEqual(store.getConsumptionHistory("task-e13", "consumer"), [
+        { attempt: 1, consumed: [{ stepId: "producer", attempt: 1 }] },
+        { attempt: 2, consumed: [{ stepId: "producer", attempt: 2 }] },
+      ]);
     } finally {
       database.close();
     }

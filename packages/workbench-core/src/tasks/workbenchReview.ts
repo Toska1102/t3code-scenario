@@ -2,6 +2,7 @@ import type {
   WorkbenchReviewRecord,
   WorkbenchReviewStep,
   WorkbenchReviewTask,
+  WorkbenchStepConsumption,
   WorkbenchTaskReviewState,
 } from "../../../contracts/src/workbenchTaskDetail.ts";
 
@@ -9,6 +10,7 @@ export type {
   WorkbenchReviewRecord,
   WorkbenchReviewStep,
   WorkbenchReviewTask,
+  WorkbenchStepConsumption,
   WorkbenchStepRun,
   WorkbenchStepStatus,
   WorkbenchTaskReviewState,
@@ -125,36 +127,21 @@ export function downstreamStepIds(steps: readonly WorkbenchReviewStep[], stepId:
 }
 
 /**
- * One traversal for both sides of a return: `affected` is every step whose output must be
- * redone, `invalidated` is the subset whose approval it also expires (A04). Repairing a step
- * that never completed produces no fake rework history, and independent branches and
- * historical review records stay intact (R10).
+ * Every step whose output must be redone after `returnedStepId` is returned, including the
+ * returned step. Expiring the approvals those steps carried is `applyRework`'s job, since a
+ * step that never completed has no approval to expire.
  */
 export function returnImpact(
   input: ReturnImpactInput,
   returnedStepId: string,
-  approvedStepIds: ReadonlySet<string>,
-): { readonly affected: ReadonlySet<string>; readonly invalidated: ReadonlySet<string> } {
+): ReadonlySet<string> {
   const affected = new Set<string>([returnedStepId]);
   for (const stepId of consumingStepIds(input, returnedStepId)) affected.add(stepId);
-  const invalidated = new Set<string>();
-  for (const stepId of affected) if (approvedStepIds.has(stepId)) invalidated.add(stepId);
-  return { affected, invalidated };
+  return affected;
 }
 
 export interface WorkbenchStepAttempt {
   readonly attempt: number;
-}
-
-/** One upstream output placed into a step attempt's dispatched context. */
-export interface WorkbenchOutputConsumption {
-  readonly stepId: string;
-  readonly attempt: number;
-}
-
-export interface WorkbenchStepConsumption {
-  readonly attempt: number;
-  readonly consumed: readonly WorkbenchOutputConsumption[];
 }
 
 /** Returning work starts an independent attempt; history from earlier attempts is kept. */

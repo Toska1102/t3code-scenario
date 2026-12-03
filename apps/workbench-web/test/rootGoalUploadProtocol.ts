@@ -19,18 +19,11 @@ export interface RootGoalAgentDelivery {
   threadId: string;
 }
 
-/** The context actually dispatched to a step, so a test can prove what it read. */
-export interface RootGoalAgentTurn {
-  stage: string;
-  text: string;
-}
-
 declare module "vite-plus/test/browser" {
   interface BrowserCommands {
-    startRootGoalUploadHarness: (reviewMeter: boolean, downstream?: boolean) => Promise<Project>;
+    startRootGoalUploadHarness: (reviewMeter: boolean) => Promise<Project>;
     requestRootGoalUploadHarness: (request: RootGoalHttpRequest) => Promise<RootGoalHttpResponse>;
     readRootGoalAgentBytes: () => Promise<RootGoalAgentDelivery[]>;
-    readRootGoalAgentTurns: () => Promise<RootGoalAgentTurn[]>;
     stopRootGoalUploadHarness: () => Promise<void>;
   }
 }

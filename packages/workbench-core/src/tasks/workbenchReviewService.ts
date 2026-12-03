@@ -3,12 +3,10 @@ import {
   canDecideReview,
   isCurrentOpenReview,
   buildReviewTask,
-  consumptionBasis,
   isReviewReady,
   reviewerForSeat,
   findStep,
   returnImpact,
-  type ConsumptionBasis,
   type ReturnImpactInput,
   type WorkbenchReviewTask,
   type WorkbenchReviewRecord,
@@ -295,16 +293,6 @@ export function createWorkbenchReviewService(options: CreateWorkbenchReviewServi
       return store.getTask(taskId);
     },
 
-    /** Every recorded read for a step, oldest first, including superseded attempts. */
-    getConsumptionHistory(query: { taskId: string; stepId: string }): WorkbenchStepConsumption[] {
-      return store.getConsumptionHistory(query.taskId, query.stepId);
-    },
-
-    /** Which evidence decided the return impact for a step: a live record, or the graph. */
-    consumptionBasis(taskId: string, stepId: string): ConsumptionBasis {
-      return consumptionBasis(impactOf(requireTask(taskId)), stepId);
-    },
-
     getReviewHistory(query: { taskId: string; stepId: string }): WorkbenchReviewRecord[] {
       return requireTask(query.taskId).reviews.filter((record) => record.stepId === query.stepId);
     },
@@ -369,16 +357,7 @@ export function createWorkbenchReviewService(options: CreateWorkbenchReviewServi
           record.reason = input.reason;
           record.returnToStepId = target.stepId;
           run.status = "returned";
-          const completed = new Set(
-            Object.values(state.stepRuns)
-              .filter((step) => step.status === "succeeded" || step.status === "approved")
-              .map((step) => step.stepId),
-          );
-          applyRework(
-            state,
-            returnImpact(impactOf(state), target.stepId, completed).affected,
-            emit,
-          );
+          applyRework(state, returnImpact(impactOf(state), target.stepId), emit);
           emit({ type: "review.decided", payload: record });
           return state;
         }

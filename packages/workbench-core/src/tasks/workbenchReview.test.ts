@@ -53,28 +53,21 @@ describe("return impact", () => {
     ]);
   });
 
-  it("invalidates dependent approvals but preserves independent branches", () => {
-    const { invalidated } = returnImpact(
+  it("takes in the returned step and everything downstream of it, sparing siblings", () => {
+    const affected = returnImpact(
       { steps: resumeReviewGraph.steps, attempts: { firstScreen: 1, secondReview: 1 } },
       "firstScreen",
-      new Set(["criteria", "firstScreen", "summarize", "secondReview"]),
     );
     // firstScreen itself reruns; criteria and summarize keep their results.
-    expect(invalidated.has("firstScreen")).toBe(true);
-    expect(invalidated.has("secondReview")).toBe(true);
-    expect(invalidated.has("criteria")).toBe(false);
-    expect(invalidated.has("summarize")).toBe(false);
+    expect(affected.has("firstScreen")).toBe(true);
+    expect(affected.has("secondReview")).toBe(true);
+    expect(affected.has("criteria")).toBe(false);
+    expect(affected.has("summarize")).toBe(false);
   });
 
-  it("reports the whole affected set separately from the expired approvals", () => {
-    const { affected, invalidated } = returnImpact(
-      { steps: resumeReviewGraph.steps, attempts: {} },
-      "criteria",
-      new Set(["summarize"]),
-    );
-    // Every consumer must redo its output; only the approved one loses a sign-off.
+  it("includes the returned step in the affected set", () => {
+    const affected = returnImpact({ steps: resumeReviewGraph.steps, attempts: {} }, "criteria");
     expect([...affected].sort()).toEqual(["criteria", "firstScreen", "secondReview", "summarize"]);
-    expect([...invalidated]).toEqual(["summarize"]);
   });
 });
 

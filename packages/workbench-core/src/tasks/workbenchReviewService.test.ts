@@ -542,7 +542,7 @@ describe("consumption provenance is attempt-exact", () => {
   });
 
   it("keeps the previous attempt's consumption readable after a rework bump", () => {
-    const { service } = createChain();
+    const { store, service } = createChain();
     service.completeStep({ taskId: "task-chain", stepId: "producer" });
     service.recordConsumption({
       taskId: "task-chain",
@@ -563,9 +563,7 @@ describe("consumption provenance is attempt-exact", () => {
     );
     // After the rework the consumer is at attempt 2 with no report yet: the old attempt's
     // provenance is history and must still be readable, not overwritten.
-    expect(
-      service.getConsumptionHistory({ taskId: "task-chain", stepId: "consumer" }),
-    ).toContainEqual({
+    expect(store.getConsumptionHistory("task-chain", "consumer")).toContainEqual({
       attempt: 1,
       consumed: [{ stepId: "producer", attempt: 1 }],
     });
@@ -593,10 +591,26 @@ describe("consumption provenance is attempt-exact", () => {
       { actorId: "user-hr" },
     );
     const state = service.getTask("task-chain")!;
-    // Reported: dispatched and read nothing, so it is preserved.
+    // Reported: dispatched and read nothing, and structurally unrelated, so it is preserved.
     expect(state.stepRuns.unrelated).toMatchObject({ attempt: 1, status: "pending" });
-    expect(service.consumptionBasis("task-chain", "unrelated")).toBe("recorded");
-    // Absent: no provenance at all, so the structural edge decides.
-    expect(service.consumptionBasis("task-chain", "consumer")).toBe("absent");
+    // Absent: no provenance at all, so the structural edge decides and it reruns.
+    expect(state.stepRuns.consumer).toMatchObject({ attempt: 2, status: "pending" });
+  });
+
+  it("drops a stale report without writing: no new attempt, no provenance, no version bump", () => {
+    const { service } = createChain();
+    service.completeStep({ taskId: "task-chain", stepId: "producer" });
+    const before = service.getTask("task-chain")!;
+    // consumer is at attempt 1; a report claiming attempt 2 must not attach to anything.
+    service.recordConsumption({
+      taskId: "task-chain",
+      stepId: "consumer",
+      attempt: 2,
+      consumed: [{ stepId: "producer", attempt: 1 }],
+    });
+    const after = service.getTask("task-chain")!;
+    expect(after.version).toBe(before.version);
+    expect(after.consumedOutputs).toBeUndefined();
+    expect(after.stepRuns.consumer).toMatchObject({ attempt: 1, status: "pending" });
   });
 });

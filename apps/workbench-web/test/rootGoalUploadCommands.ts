@@ -2,18 +2,13 @@ import * as NodeURL from "node:url";
 import type { BrowserCommandContext } from "vite-plus/test/node";
 
 import type { Project } from "../src/projects/productClient";
-import type {
-  RootGoalAgentDelivery,
-  RootGoalAgentTurn,
-  RootGoalHttpRequest,
-} from "./rootGoalUploadProtocol";
+import type { RootGoalAgentDelivery, RootGoalHttpRequest } from "./rootGoalUploadProtocol";
 
 interface Harness {
   project: Project;
   cookie: string;
   handler: (request: Request) => Promise<Response>;
   readAgentBytes: () => Promise<RootGoalAgentDelivery[]>;
-  readAgentTurns: () => Promise<RootGoalAgentTurn[]>;
   dispose: () => Promise<void>;
 }
 
@@ -26,11 +21,7 @@ function harnessFor(context: BrowserCommandContext) {
 }
 
 export const rootGoalUploadCommands = {
-  async startRootGoalUploadHarness(
-    context: BrowserCommandContext,
-    reviewMeter: boolean,
-    downstream = false,
-  ) {
+  async startRootGoalUploadHarness(context: BrowserCommandContext, reviewMeter: boolean) {
     if (harnesses.has(context.sessionId)) throw new Error("Root goal harness already started.");
     // Run the server harness in Node so the browser suite does not transform its backend graph.
     const moduleUrl = NodeURL.pathToFileURL(
@@ -39,9 +30,9 @@ export const rootGoalUploadCommands = {
     const {
       createRootGoalUploadHarness,
     }: {
-      createRootGoalUploadHarness: (reviewMeter: boolean, downstream: boolean) => Promise<Harness>;
+      createRootGoalUploadHarness: (reviewMeter: boolean) => Promise<Harness>;
     } = await import(moduleUrl.href);
-    const harness = await createRootGoalUploadHarness(reviewMeter, downstream);
+    const harness = await createRootGoalUploadHarness(reviewMeter);
     harnesses.set(context.sessionId, harness);
     return harness.project;
   },
@@ -66,9 +57,6 @@ export const rootGoalUploadCommands = {
   },
   async readRootGoalAgentBytes(context: BrowserCommandContext) {
     return harnessFor(context).readAgentBytes();
-  },
-  async readRootGoalAgentTurns(context: BrowserCommandContext) {
-    return harnessFor(context).readAgentTurns();
   },
   async stopRootGoalUploadHarness(context: BrowserCommandContext) {
     const harness = harnesses.get(context.sessionId);
