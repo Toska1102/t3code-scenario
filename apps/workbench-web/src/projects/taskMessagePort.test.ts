@@ -114,7 +114,13 @@ describe("task message routing", () => {
     await port.send({
       ...base,
       mode: "step",
-      step: { stepId: "review", attempt: 1, action: "retry" },
+      step: {
+        stepId: "review",
+        attempt: 1,
+        action: "retry",
+        nodeId: "checker",
+        planVersionId: "wf-1@3",
+      },
     });
     expect(adjust).toHaveBeenCalledWith({
       requestId: "req-1",
@@ -132,7 +138,13 @@ describe("task message routing", () => {
     await port.send({
       ...base,
       mode: "step",
-      step: { stepId: "review", attempt: 1, action: "adjust" },
+      step: {
+        stepId: "review",
+        attempt: 1,
+        action: "adjust",
+        nodeId: "checker",
+        planVersionId: "wf-1@3",
+      },
     });
     expect(adjust).toHaveBeenCalledWith(expect.objectContaining({ action: "replan" }));
   });
@@ -164,7 +176,13 @@ describe("task message routing", () => {
       fresh.port.send({
         ...base,
         mode: "step",
-        step: { stepId: "review", attempt: 1, action: "retry" },
+        step: {
+          stepId: "review",
+          attempt: 1,
+          action: "retry",
+          nodeId: "checker",
+          planVersionId: "wf-1@3",
+        },
       }),
     ).rejects.toSatisfy((cause: unknown) => isComposerError(cause, "stale_step"));
     expect(fresh.adjust).not.toHaveBeenCalled();
@@ -173,7 +191,13 @@ describe("task message routing", () => {
     await replay.port.send({
       ...base,
       mode: "step",
-      step: { stepId: "review", attempt: 1, action: "retry" },
+      step: {
+        stepId: "review",
+        attempt: 1,
+        action: "retry",
+        nodeId: "checker",
+        planVersionId: "wf-1@3",
+      },
       retry: true,
     });
     expect(replay.adjust).toHaveBeenCalledWith(expect.objectContaining({ attempt: 1 }));
@@ -182,7 +206,17 @@ describe("task message routing", () => {
   it("reports a moved step as a stale rejection instead of redirecting it", async () => {
     const { port, adjust } = setup();
     await expect(
-      port.send({ ...base, mode: "step", step: { stepId: "draft", attempt: 1, action: "redo" } }),
+      port.send({
+        ...base,
+        mode: "step",
+        step: {
+          stepId: "draft",
+          attempt: 1,
+          action: "redo",
+          nodeId: "writer",
+          planVersionId: "wf-1@3",
+        },
+      }),
     ).rejects.toSatisfy((cause: unknown) => isComposerError(cause, "stale_step"));
     expect(adjust).not.toHaveBeenCalled();
   });

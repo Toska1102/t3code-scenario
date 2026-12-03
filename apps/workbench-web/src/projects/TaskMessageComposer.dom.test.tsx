@@ -10,9 +10,9 @@ const context: ComposerContext = {
   rootRole: { name: "项目总监" },
   roles: [{ id: "research", name: "研究员" }],
   steps: [
-    { id: "draft", title: "写初稿", attempt: 2, status: "done" },
-    { id: "review", title: "初审", attempt: 1, status: "failed" },
-    { id: "later", title: "后续步骤", attempt: 1, status: "pending" },
+    { id: "draft", title: "写初稿", attempt: 2, status: "done", nodeId: "node-draft" },
+    { id: "review", title: "初审", attempt: 1, status: "failed", nodeId: "node-review" },
+    { id: "later", title: "后续步骤", attempt: 1, status: "pending", nodeId: "node-later" },
   ],
   task: { taskId: "task-1", title: "招聘运营 #1" },
 };
@@ -398,11 +398,11 @@ describe("task message composer", () => {
     expect(sent[0]!.mode).toBe("message");
   });
 
-  it("replays the pinned attempt on retry after the step moved, instead of retargeting it", async () => {
+  it("recovers the exact step request across a remount after the step moved", async () => {
     sessionStorage.clear();
     const moved: ComposerContext = {
       ...context,
-      steps: [{ id: "review", title: "初审", attempt: 2, status: "failed" }],
+      steps: [{ id: "review", title: "初审", attempt: 2, status: "failed", nodeId: "node-review" }],
     };
     const key = "workbench:root-draft:task-1";
     sessionStorage.setItem(
@@ -416,9 +416,26 @@ describe("task message composer", () => {
         pending: "req-1",
       }),
     );
+    sessionStorage.setItem(
+      `${key}:pending-request`,
+      JSON.stringify({
+        requestId: "req-1",
+        text: "按原要求再跑一次",
+        recipient: { kind: "root" },
+        mode: "step",
+        step: {
+          stepId: "review",
+          attempt: 1,
+          action: "retry",
+          nodeId: "node-review",
+          planVersionId: "wf-1@3",
+        },
+        materialIds: [],
+        retry: false,
+      }),
+    );
     const { element, port, sent } = setup();
     await using screen = await renderDom(element("task-1", moved));
-    // A submitted request still replays; its pinned attempt is not blocked.
     expect(sendButton(screen.container).disabled).toBe(false);
     await act(() => sendButton(screen.container).click());
     await act(async () => {});
@@ -428,15 +445,54 @@ describe("task message composer", () => {
       requestId: "req-1",
       mode: "step",
       retry: true,
-      step: { stepId: "review", attempt: 1, action: "retry" },
+      step: {
+        stepId: "review",
+        attempt: 1,
+        action: "retry",
+        nodeId: "node-review",
+        planVersionId: "wf-1@3",
+      },
     });
+  });
+
+  it("fails closed on a reloaded step receipt without a saved payload", async () => {
+    sessionStorage.clear();
+    const moved: ComposerContext = {
+      ...context,
+      steps: [{ id: "review", title: "初审", attempt: 2, status: "failed", nodeId: "node-review" }],
+    };
+    const key = "workbench:root-draft:task-1";
+    sessionStorage.setItem(
+      key,
+      JSON.stringify({
+        text: "按原要求再跑一次",
+        roleId: null,
+        step: { stepId: "review", attempt: 1, action: "retry" },
+        taskScope: false,
+        intent: "question",
+        pending: "req-1",
+      }),
+    );
+    const { element, port } = setup();
+    await using screen = await renderDom(element("task-1", moved));
+    expect(alertOf(screen.container)?.textContent).toContain("无法恢复");
+    expect(sendButton(screen.container).disabled).toBe(true);
+    await act(() => sendButton(screen.container).click());
+    expect(port.send).not.toHaveBeenCalled();
+
+    // The explicit reselect clears the dead receipt.
+    const removeStep = screen.container.querySelector<HTMLButtonElement>(
+      'button[aria-label="移除步骤范围"]',
+    )!;
+    await act(() => removeStep.click());
+    expect(sendButton(screen.container).disabled).toBe(false);
   });
 
   it("blocks a fresh draft whose pinned attempt moved, without sending it", async () => {
     sessionStorage.clear();
     const moved: ComposerContext = {
       ...context,
-      steps: [{ id: "review", title: "初审", attempt: 2, status: "failed" }],
+      steps: [{ id: "review", title: "初审", attempt: 2, status: "failed", nodeId: "node-review" }],
     };
     const key = "workbench:root-draft:task-1";
     sessionStorage.setItem(

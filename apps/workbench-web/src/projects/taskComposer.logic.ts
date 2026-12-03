@@ -14,6 +14,8 @@ export interface ComposerStep {
   readonly title: string;
   readonly attempt: number;
   readonly status: "pending" | "running" | "done" | "failed" | "blocked" | "waiting-review";
+  /** The organization node the step runs on; pinned with the attempt for exact replay. */
+  readonly nodeId: string;
 }
 
 export interface ComposerTask {
@@ -28,6 +30,8 @@ export interface ComposerContext {
   readonly roles: readonly ComposerRole[];
   readonly steps: readonly ComposerStep[];
   readonly task: ComposerTask;
+  /** The plan version this run is pinned to, stored with a step request for exact replay. */
+  readonly planVersionId?: string | undefined;
 }
 
 export type ComposerAction = "retry" | "redo" | "adjust";
@@ -153,6 +157,7 @@ interface TaskDraftReading {
     readonly title: string;
     readonly attempt: number;
     readonly action: ComposerAction;
+    readonly nodeId: string;
   } | null;
   /** Set while the send needs a correction before it can be routed. */
   readonly correction: "replan-needs-root" | "step-needs-root" | "role-unavailable" | null;
@@ -186,6 +191,7 @@ export function readTaskDraft(draft: TaskDraft, context: ComposerContext): TaskD
           title: found.title,
           attempt: pinnedAttempt,
           action: draft.step.action,
+          nodeId: found.nodeId,
         };
   const correction =
     recipient.kind === "unresolved"

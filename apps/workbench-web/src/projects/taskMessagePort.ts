@@ -21,6 +21,9 @@ export interface TaskMessageRequest {
     readonly stepId: string;
     readonly attempt: number;
     readonly action: ComposerAction;
+    /** The org node and plan version the user picked, replayed verbatim so neither can drift. */
+    readonly nodeId: string;
+    readonly planVersionId: string;
   } | null;
   /** Files the sender attached to an ordinary message. */
   readonly materialIds: readonly string[];
@@ -163,26 +166,26 @@ export function taskMessagePort(input: {
       }
       if (request.step === null) throw staleStepError();
       if (request.materialIds.length > 0) throw attachmentModeError();
-      const goal = await input.readGoal(signal ?? new AbortController().signal);
-      const step = goal.steps.find((entry) => entry.id === request.step!.stepId);
-      const planVersionId = goal.execution?.workflowVersionId;
-      const nodeId = step?.nodeId;
-      if (
-        step === undefined ||
-        // A replay keeps its pinned attempt so the server receipt can resolve; a fresh
-        // selection whose attempt moved must be refused instead of retargeted.
-        (!request.retry && step.attempt !== request.step.attempt) ||
-        !planVersionId ||
-        typeof nodeId !== "string"
-      )
-        throw staleStepError();
+      // A replay sends the pinned identity so the server can resolve the original receipt; a
+      // fresh selection is validated against the current run and refused if it moved.
+      if (!request.retry) {
+        const goal = await input.readGoal(signal ?? new AbortController().signal);
+        const step = goal.steps.find((entry) => entry.id === request.step!.stepId);
+        if (
+          step === undefined ||
+          step.attempt !== request.step.attempt ||
+          String(step.nodeId ?? "") !== request.step.nodeId ||
+          goal.execution?.workflowVersionId !== request.step.planVersionId
+        )
+          throw staleStepError();
+      }
       await clients.adjust({
         requestId: request.requestId,
         action: adjustmentActions[request.step.action],
         stepId: request.step.stepId,
         attempt: request.step.attempt,
-        nodeId,
-        planVersionId,
+        nodeId: request.step.nodeId,
+        planVersionId: request.step.planVersionId,
         text: request.text,
       });
     },

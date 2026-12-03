@@ -284,6 +284,7 @@ export function RootGoalTask({
     steps: snapshot?.steps ?? [],
     organization,
     rootName: roleName,
+    planVersionId: snapshot?.execution?.workflowVersionId,
   });
   const composerPort = taskMessagePort({
     taskId,

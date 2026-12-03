@@ -13,9 +13,9 @@ const context: ComposerContext = {
   rootRole: { name: "项目总监" },
   roles: [{ id: "research", name: "研究员" }],
   steps: [
-    { id: "draft", title: "写初稿", attempt: 2, status: "done" },
-    { id: "review", title: "初审", attempt: 1, status: "failed" },
-    { id: "later", title: "后续步骤", attempt: 1, status: "pending" },
+    { id: "draft", title: "写初稿", attempt: 2, status: "done", nodeId: "node-draft" },
+    { id: "review", title: "初审", attempt: 1, status: "failed", nodeId: "node-review" },
+    { id: "later", title: "后续步骤", attempt: 1, status: "pending", nodeId: "node-later" },
   ],
   task: { taskId: "task-1", title: "招聘运营 #1" },
 };
@@ -159,7 +159,15 @@ describe("task composer reading", () => {
     ).toMatchObject({ step: { stepId: "review", attempt: 1 }, staleStep: false });
     const moved = {
       ...context,
-      steps: [{ id: "review", title: "初审", attempt: 2, status: "failed" as const }],
+      steps: [
+        {
+          id: "review",
+          title: "初审",
+          attempt: 2,
+          status: "failed" as const,
+          nodeId: "node-review",
+        },
+      ],
     };
     expect(
       readTaskDraft(
@@ -196,7 +204,9 @@ describe("task composer reading", () => {
   it("marks a stored action the step no longer accepts as stale", () => {
     const doneStep = {
       ...context,
-      steps: [{ id: "review", title: "初审", attempt: 1, status: "done" as const }],
+      steps: [
+        { id: "review", title: "初审", attempt: 1, status: "done" as const, nodeId: "node-review" },
+      ],
     };
     expect(
       readTaskDraft(

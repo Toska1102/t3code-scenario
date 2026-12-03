@@ -72,8 +72,11 @@ export function TaskMessageComposer({
   const [error, setError] = useState<string | LocalizedError>();
   const [sent, setSent] = useState(false);
   const request = useRef<string | undefined>(undefined);
-  // The exact classified request while its receipt is unconfirmed, replayed verbatim.
-  const pendingMessage = useRef<TaskMessageRequest | undefined>(undefined);
+  // The exact classified request while its receipt is unconfirmed, replayed verbatim and
+  // restored from the scoped storage, so a reload cannot rebuild it from drifted state.
+  const [pendingMessage, setPendingMessage] = useState<TaskMessageRequest | undefined>(() =>
+    readStoredRequest(storageKey),
+  );
   const mounted = useRef(true);
   const inFlight = useRef<AbortController | undefined>(undefined);
   useEffect(() => {
@@ -132,6 +135,9 @@ export function TaskMessageComposer({
   const structuralBlocked = mode === "task" && !port.supportsTaskChange;
   // A submitted-but-unconfirmed request replays its pinned attempt; a fresh stale step reselects.
   const staleStepBlocked = reading.staleStep && draft.pending === undefined;
+  // A reloaded legacy receipt with a step but no saved payload cannot be replayed exactly.
+  const pendingUnrecoverable =
+    draft.pending !== undefined && draft.step !== null && pendingMessage === undefined;
   const filesBusy = busy || unsettledMaterials || tooManyMaterials;
   // The correction names the control that is actually on screen for this scope.
   const attachmentFix =
@@ -167,6 +173,7 @@ export function TaskMessageComposer({
     reading.correction !== null ||
     structuralBlocked ||
     staleStepBlocked ||
+    pendingUnrecoverable ||
     attachmentsUnsupported ||
     candidateOpen;
 
@@ -186,7 +193,8 @@ export function TaskMessageComposer({
     setSent(false);
     setError(undefined);
     request.current = undefined;
-    pendingMessage.current = undefined;
+    setPendingMessage(undefined);
+    clearStoredRequest(storageKey);
   }
 
   function choose(index: number) {
@@ -253,8 +261,8 @@ export function TaskMessageComposer({
     request.current = requestId;
     stored({ ...draft, pending: requestId });
     const message: TaskMessageRequest =
-      replay && pendingMessage.current !== undefined
-        ? { ...pendingMessage.current, retry: true }
+      replay && pendingMessage !== undefined
+        ? { ...pendingMessage, retry: true }
         : {
             requestId,
             text,
@@ -270,12 +278,15 @@ export function TaskMessageComposer({
                     stepId: reading.step.stepId,
                     attempt: reading.step.attempt,
                     action: reading.step.action,
+                    nodeId: reading.step.nodeId,
+                    planVersionId: context.planVersionId ?? "",
                   },
             materialIds: mode === "message" ? materials.map((item) => item.materialId) : [],
             ...(step !== undefined && reading.step === null && { focus: step }),
             retry: replay,
           };
-    pendingMessage.current = message;
+    setPendingMessage(message);
+    writeStoredRequest(storageKey, message);
     const controller = new AbortController();
     inFlight.current = controller;
     setBusy(true);
@@ -285,7 +296,8 @@ export function TaskMessageComposer({
       if (!mounted.current) return;
       for (const item of materialsState.items) materialsController.remove(item.localId);
       request.current = undefined;
-      pendingMessage.current = undefined;
+      setPendingMessage(undefined);
+      clearStoredRequest(storageKey);
       stored({ text: "", roleId: null, step: null, taskScope: false, intent: "question" });
       setSent(true);
       onSent?.();
@@ -296,7 +308,8 @@ export function TaskMessageComposer({
         // next send is a fresh request and the user can reselect a step.
         stored({ ...draft, step: null, pending: undefined });
         request.current = undefined;
-        pendingMessage.current = undefined;
+        setPendingMessage(undefined);
+        clearStoredRequest(storageKey);
       }
       setError(
         LocalizedError.is(cause)
@@ -447,6 +460,14 @@ export function TaskMessageComposer({
           {t(
             "该岗位已不可用，请移除收件岗位后重试。",
             "This role is no longer available. Remove the recipient and try again.",
+          )}
+        </p>
+      )}
+      {pendingUnrecoverable && (
+        <p className="product-error" role="alert">
+          {t(
+            "上次未确认的步骤请求无法恢复，请移除步骤范围后重新选择。",
+            "The unconfirmed step request cannot be recovered. Remove the step scope and pick again.",
           )}
         </p>
       )}
@@ -640,5 +661,65 @@ function writeStoredAttachments(storageKey: string, attachments: readonly Upload
     else sessionStorage.setItem(attachmentKey(storageKey), JSON.stringify(attachments));
   } catch {
     // A full or blocked storage keeps the selection in memory only.
+  }
+}
+
+const requestKey = (storageKey: string) => `${storageKey}:pending-request`;
+const modes = ["message", "question", "feedback", "step", "task"] as const;
+const actions = ["retry", "redo", "adjust"] as const;
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+/** Restores the exact classified request, or undefined when it cannot be trusted. */
+function readStoredRequest(storageKey: string): TaskMessageRequest | undefined {
+  try {
+    const raw = sessionStorage.getItem(requestKey(storageKey));
+    if (raw === null) return undefined;
+    const value: unknown = JSON.parse(raw);
+    if (
+      !isRecord(value) ||
+      typeof value.requestId !== "string" ||
+      typeof value.text !== "string" ||
+      typeof value.mode !== "string" ||
+      !modes.includes(value.mode as (typeof modes)[number]) ||
+      !isRecord(value.recipient) ||
+      (value.recipient.kind !== "root" && value.recipient.kind !== "role") ||
+      !Array.isArray(value.materialIds) ||
+      !value.materialIds.every((id) => typeof id === "string") ||
+      typeof value.retry !== "boolean"
+    )
+      return undefined;
+    if (value.step !== null) {
+      const step = value.step;
+      if (
+        !isRecord(step) ||
+        typeof step.stepId !== "string" ||
+        typeof step.attempt !== "number" ||
+        typeof step.action !== "string" ||
+        !actions.includes(step.action as (typeof actions)[number]) ||
+        typeof step.nodeId !== "string" ||
+        typeof step.planVersionId !== "string"
+      )
+        return undefined;
+    }
+    return value as unknown as TaskMessageRequest;
+  } catch {
+    return undefined;
+  }
+}
+
+function writeStoredRequest(storageKey: string, request: TaskMessageRequest) {
+  try {
+    sessionStorage.setItem(requestKey(storageKey), JSON.stringify(request));
+  } catch {
+    // A full or blocked storage keeps the request in memory only.
+  }
+}
+
+function clearStoredRequest(storageKey: string) {
+  try {
+    sessionStorage.removeItem(requestKey(storageKey));
+  } catch {
+    // Nothing to clear when storage is unavailable.
   }
 }

@@ -44,15 +44,15 @@ describe("task composer context", () => {
       title: "招聘运营 #1",
       organization: organization as never,
       steps: [
-        { id: "draft", title: "写初稿", attempt: 2, status: "succeeded" },
-        { stepId: "review", name: "初审", attempt: 1, status: "failed" },
+        { id: "draft", title: "写初稿", attempt: 2, status: "succeeded", nodeId: "writer" },
+        { stepId: "review", name: "初审", attempt: 1, status: "failed", nodeId: "checker" },
         { id: "gone", title: "已取消", attempt: 0, status: "cancelled" },
         { id: "unknown", title: "未开始", status: "pending" },
       ],
     });
     expect(context.steps).toEqual([
-      { id: "draft", title: "写初稿", attempt: 2, status: "done" },
-      { id: "review", title: "初审", attempt: 1, status: "failed" },
+      { id: "draft", title: "写初稿", attempt: 2, status: "done", nodeId: "writer" },
+      { id: "review", title: "初审", attempt: 1, status: "failed", nodeId: "checker" },
     ]);
   });
 

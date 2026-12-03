@@ -24,6 +24,8 @@ export function taskComposerContext(input: {
   organization: Organization | undefined;
   /** The root role name the task already reported, used before the team is read. */
   rootName?: string | undefined;
+  /** The plan version of the current run, pinned with a step request for exact replay. */
+  planVersionId?: string | undefined;
 }): ComposerContext {
   const rootName = input.rootName === undefined ? undefined : { name: input.rootName };
   const nodes = input.organization?.nodes ?? [];
@@ -47,6 +49,7 @@ export function taskComposerContext(input: {
         title: String(step.title ?? step.name ?? id),
         attempt,
         status,
+        nodeId: String(step.nodeId ?? ""),
       },
     ];
   });
@@ -55,5 +58,6 @@ export function taskComposerContext(input: {
     rootRole: rootNode ? { name: rootNode.name } : rootName,
     roles,
     steps,
+    planVersionId: input.planVersionId,
   };
 }
