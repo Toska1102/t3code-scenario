@@ -605,7 +605,7 @@
 .product-task-list li:last-child {
   border-bottom: 0;
 }
-.product-project-task-label > .product-pending {
+.product-project-task-actions > .product-pending {
   display: inline-flex;
   align-items: center;
   background: var(--product-surface);

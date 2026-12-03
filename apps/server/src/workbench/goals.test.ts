@@ -4852,7 +4852,7 @@ it.effect("an anchored router follow-up only edits draft tasks", () => {
   );
 });
 
-it.effect("records per-task suggestions without touching any goal", () => {
+it.effect("keeps project chat free of direct-adjustment candidates", () => {
   return withServer(
     (handler, calls, _idle, _store, _before, _token, roleChat) =>
       Effect.gen(function* () {
@@ -4867,23 +4867,11 @@ it.effect("records per-task suggestions without touching any goal", () => {
         );
         yield* roleChat().awaitIdle;
         const messages = yield* Effect.promise(() => readProjectChat(handler, admin));
-        const card = messages.find(
-          (message) => message.kind === "role_reply" && "action" in message && message.action,
-        );
-        expect(card).toMatchObject({
-          action: {
-            kind: "suggestions",
-            items: [
-              {
-                taskId: "task-a",
-                stepId: "research",
-                target: "改用公开年报作为资料来源",
-                source: "本次讨论",
-              },
-              { taskId: "task-b", target: "同样改用公开年报", source: "待核查" },
-            ],
-          },
-        });
+        const reply = messages.at(-1)!;
+        // A project message never carries a per-task adjustment candidate: those
+        // actions belong to the task, so the answer stays plain discussion.
+        expect(reply).toMatchObject({ kind: "role_reply", text: "逐任务列出建议，请逐项确认。" });
+        expect(reply).not.toHaveProperty("action");
         expect(calls).toEqual(["role-question"]);
       }),
     {

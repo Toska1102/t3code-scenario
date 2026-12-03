@@ -231,6 +231,13 @@ it("the normal project route loads durable activity without workflow controls an
     expect(newTask.left).toBeGreaterThan(status.right);
     expect(newTask.right).toBeCloseTo(heading.right, 0);
     expect(count.right).toBeLessThan(status.left);
+    // The pending control stays the pill it was before the toolbar move.
+    const pendingStyle = getComputedStyle(
+      screen.container.querySelector(".product-project-task-heading .product-pending")!,
+    );
+    expect(pendingStyle.borderRadius).toBe("999px");
+    expect(parseFloat(pendingStyle.paddingInlineStart)).toBeGreaterThan(0);
+    expect(pendingStyle.fontSize).toBe("13px");
     const field = getComputedStyle(
       screen.container.querySelector(".product-project-chat textarea")!,
     );

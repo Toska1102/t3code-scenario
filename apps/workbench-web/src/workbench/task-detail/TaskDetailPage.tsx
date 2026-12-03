@@ -65,7 +65,6 @@ export interface TaskDetailPageProps {
   readonly showNavigation?: boolean;
   readonly refreshToken?: number;
   readonly onSnapshot?: (snapshot: import("./domain").TaskDetailSnapshot) => void;
-  readonly onOpenProjectSettings?: () => void;
 }
 
 const TASK_BADGE_STYLE: Record<TaskSummary["status"], string> = {
@@ -111,7 +110,6 @@ export function TaskDetailPage({
   showNavigation = true,
   refreshToken = 0,
   onSnapshot,
-  onOpenProjectSettings,
 }: TaskDetailPageProps) {
   const t = useCopy();
   const compact = () => window.matchMedia?.("(max-width: 1023px)").matches ?? false;
@@ -400,11 +398,6 @@ export function TaskDetailPage({
             <span className="text-muted-foreground">{t("具体任务", "Task")}</span>
           </div>
           <div className="flex items-center gap-3">
-            {onOpenProjectSettings && (
-              <button type="button" onClick={onOpenProjectSettings}>
-                {t("项目设置", "Project settings")}
-              </button>
-            )}
             <button
               type="button"
               onClick={onBackToProject}

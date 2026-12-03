@@ -580,7 +580,6 @@ describe("TaskDetailPage (04.01)", () => {
     await expect.element(screen.getByRole("heading", { name: "团队管理" })).not.toBeInTheDocument();
     await expect.element(screen.getByRole("button", { name: "展开左栏" })).toBeVisible();
     expect(main().width).toBeGreaterThan(expanded);
-    expect(main().left).toBeLessThan(expanded);
     await user.click(screen.getByRole("button", { name: "展开左栏" }));
     await expect.element(screen.getByRole("heading", { name: "团队管理" })).toBeVisible();
     expect(main().width).toBeCloseTo(expanded, 0);

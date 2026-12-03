@@ -81,7 +81,7 @@ const workbenchDraftActions = [
 const workbenchRouterActions = [
   "工作台约定：回复必须是 JSON 对象，包含 answer 字符串，可选 action 对象。",
   '只有当用户明确提出新的正式委托（有明确目标和交付）时，才加 action：{"kind":"draft","goal":"…","deliverable":"…","acceptance":"…"}。这只是一个意图标记：工作台不会建立草稿，只会把用户引导到「新建任务」入口；确认拆分预览前不会派发任何岗位。',
-  '当用户要求调整多个现有任务的步骤时，才加 action：{"kind":"suggestions","items":[{"taskId":"…","stepId":"…","target":"…","source":"…"}]}，逐任务列出目标与待核查来源，来源不明写“待核查”；每项由用户单独确认后才会执行。',
+  "项目群聊不提供项目级反馈或直接调整：要改动某个任务，请说明该任务需要什么，并让用户在该任务内提交。不要输出 suggestions 之类的调整候选。",
   "探索性讨论、进度问答不加 action，也不会启动任何执行。",
 ].join("\n");
 
@@ -345,36 +345,6 @@ const make = Effect.gen(function* () {
         text: `${outcome.answer}\n\n如需开始这项工作，请点「新建任务」建立草稿。`,
         action: { kind: "new_task" } satisfies RoleChatReplyAction,
       };
-    }
-    if (kind === "suggestions" && Array.isArray((action as { items?: unknown }).items)) {
-      const items = (action as { items: unknown[] }).items.flatMap((item) => {
-        if (!item || typeof item !== "object") return [];
-        const entry = item as {
-          taskId?: unknown;
-          stepId?: unknown;
-          target?: unknown;
-          source?: unknown;
-        };
-        if (
-          typeof entry.taskId !== "string" ||
-          typeof entry.target !== "string" ||
-          !entry.target.trim()
-        )
-          return [];
-        return [
-          {
-            taskId: entry.taskId,
-            target: entry.target,
-            ...(typeof entry.stepId === "string" && { stepId: entry.stepId }),
-            ...(typeof entry.source === "string" && { source: entry.source }),
-          },
-        ];
-      });
-      if (items.length)
-        return {
-          text: outcome.answer,
-          action: { kind: "suggestions", items } satisfies RoleChatReplyAction,
-        };
     }
     return { text: outcome.answer };
   });
