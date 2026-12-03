@@ -26,8 +26,15 @@ import {
   readTaskDraft,
   type ComposerAction,
   type ComposerContext,
+  type RoleIntent,
 } from "./taskComposer.logic";
-import type { TaskMessagePort, TaskMessageRequest } from "./taskMessagePort";
+import {
+  isComposerError,
+  type TaskMessageMode,
+  type TaskMessagePort,
+  type TaskMessageRequest,
+  type UploadedAttachment,
+} from "./taskMessagePort";
 
 /**
  * The task's single message box: one text area that asks, gives role feedback,
@@ -63,18 +70,25 @@ export function TaskMessageComposer({
   const [sent, setSent] = useState(false);
   const request = useRef<string | undefined>(undefined);
   const mounted = useRef(true);
+  const inFlight = useRef<AbortController | undefined>(undefined);
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      inFlight.current?.abort();
     };
   }, []);
   const pending = draft.pending;
-  const [materialsController] = useState(createMaterialsDraftController);
+  const [materialsController] = useState(() =>
+    createMaterialsDraftController({ staged: readStoredAttachments(storageKey) }),
+  );
   const materialsState = useSyncExternalStore(
     materialsController.subscribe,
     materialsController.getState,
   );
+  useEffect(() => {
+    writeStoredAttachments(storageKey, uploadedOf(materialsState.items));
+  }, [materialsState.items, storageKey]);
 
   const stored = (next: typeof draft) => {
     setDraft(next);
@@ -93,11 +107,22 @@ export function TaskMessageComposer({
             key: candidate.key,
             label: trigger.kind === "action" ? candidate.key : candidate.label,
           }));
-  const materials = materialsState.items.filter(
-    (item) => item.status === "uploaded" && item.materialId !== undefined,
-  );
+  const materials = uploadedOf(materialsState.items);
   const unsettledMaterials = materialsState.items.some((item) => item.status !== "uploaded");
-  const tooManyMaterials = materialsState.items.length > 20;
+  const tooManyMaterials = materialsState.items.length > materialsController.limits.maxMaterialsPerScope;
+  const mode: TaskMessageMode =
+    reading.step !== null
+      ? "step"
+      : draft.taskScope
+        ? "task"
+        : reading.recipient.kind === "role"
+          ? draft.intent
+          : "message";
+  // While a trigger or its menu is open, Enter picks a row and never sends the raw word.
+  const candidateOpen = candidates.length > 0 || pendingStepId !== null || trigger !== null;
+  const attachmentsPresent = materials.length > 0;
+  const attachmentsUnsupported = attachmentsPresent && mode !== "message";
+  const structuralBlocked = mode === "task" && !port.supportsTaskChange;
   const filesBusy = busy || unsettledMaterials || tooManyMaterials;
   const recipientName = reading.recipient.name ?? t("根节点", "Root agent");
   const messageLabel = t("发给{role}", "Message to {role}", { role: recipientName });
@@ -111,9 +136,12 @@ export function TaskMessageComposer({
     unsettledMaterials ||
     tooManyMaterials ||
     draft.text.trim() === "" ||
-    reading.correction !== null;
+    reading.correction !== null ||
+    structuralBlocked ||
+    attachmentsUnsupported ||
+    candidateOpen;
 
-  async function upload(item: MaterialsDraftUploadItem) {
+  async function upload(item: MaterialsDraftUploadItem): Promise<{ materialId: string }> {
     const uploaded = await port.upload(item.file, item.localId);
     return { materialId: uploaded.materialId };
   }
@@ -179,7 +207,6 @@ export function TaskMessageComposer({
     const requestId = request.current ?? pending ?? SecureRandom.uuidV4Unsafe();
     request.current = requestId;
     stored({ ...draft, pending: requestId });
-    const materialIds = materials.map((item) => item.materialId!);
     const message: TaskMessageRequest = {
       requestId,
       text,
@@ -187,8 +214,7 @@ export function TaskMessageComposer({
         reading.recipient.kind === "role"
           ? { kind: "role", roleId: reading.recipient.roleId }
           : { kind: "root" },
-      mode:
-        reading.step !== null ? "step" : reading.scope.kind === "feedback" ? "feedback" : "message",
+      mode,
       step:
         reading.step === null
           ? null
@@ -197,27 +223,36 @@ export function TaskMessageComposer({
               attempt: reading.step.attempt,
               action: reading.step.action,
             },
-      materialIds,
+      materialIds: mode === "message" ? materials.map((item) => item.materialId) : [],
       ...(step !== undefined && reading.step === null && { focus: step }),
     };
+    const controller = new AbortController();
+    inFlight.current = controller;
     setBusy(true);
     setError(undefined);
     try {
-      await port.send(message);
+      await port.send(message, controller.signal);
       if (!mounted.current) return;
       for (const item of materialsState.items) materialsController.remove(item.localId);
       request.current = undefined;
-      stored({ text: "", roleId: null, step: null, taskScope: false });
+      stored({ text: "", roleId: null, step: null, taskScope: false, intent: "question" });
       setSent(true);
       onSent?.();
     } catch (cause) {
       if (!mounted.current) return;
+      if (isComposerError(cause, "stale_step")) {
+        // The selected attempt is gone: keep the text and clears only the dead scope, so the
+        // next send is a fresh request and the user can reselect a step.
+        stored({ ...draft, step: null, pending: undefined });
+        request.current = undefined;
+      }
       setError(
         cause instanceof Error && cause.message
           ? cause.message
           : t("发送失败，请重试。", "Could not send. Try again."),
       );
     } finally {
+      if (inFlight.current === controller) inFlight.current = undefined;
       setBusy(false);
     }
   }
@@ -249,6 +284,7 @@ export function TaskMessageComposer({
     }
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
+      if (trigger !== null || pendingStepId !== null) return;
       void send();
     }
   };
@@ -268,7 +304,11 @@ export function TaskMessageComposer({
         ? t("当前任务", "This task")
         : reading.scope.kind === "feedback"
           ? t("岗位反馈", "Role feedback")
-          : t("普通问答", "Question");
+          : reading.scope.kind === "question"
+            ? t("岗位问答", "Role question")
+            : t("普通问答", "Question");
+  const activeDescendant =
+    highlight >= 0 && highlight < candidates.length ? `${listboxId}-option-${highlight}` : undefined;
 
   return (
     <form
@@ -279,10 +319,7 @@ export function TaskMessageComposer({
         void send();
       }}
     >
-      <ForeignDraftPrompt
-        ownKey={storageKey}
-        onMove={(text) => update({ ...draft, text })}
-      />
+      <ForeignDraftPrompt ownKey={storageKey} onMove={(text) => update({ ...draft, text })} />
       <div className="task-message-marks">
         <span className="task-message-mark" data-mark="recipient">
           {t("收件", "To")}：{recipientName}
@@ -317,9 +354,24 @@ export function TaskMessageComposer({
             </button>
           )}
         </span>
-        <span className="task-message-hint">
-          {t("@ 选岗位 · / 选步骤 · = 当前任务", "@ role · / step · = this task")}
-        </span>
+        {reading.recipient.kind === "role" ? (
+          <label className="task-message-mode">
+            {t("消息类型", "Message type")}
+            <select
+              value={draft.intent}
+              onChange={(event) =>
+                update({ ...draft, intent: event.target.value as RoleIntent })
+              }
+            >
+              <option value="question">{t("普通问答", "Question")}</option>
+              <option value="feedback">{t("岗位反馈", "Role feedback")}</option>
+            </select>
+          </label>
+        ) : (
+          <span className="task-message-hint">
+            {t("@ 选岗位 · / 选步骤 · = 当前任务", "@ role · / step · = this task")}
+          </span>
+        )}
       </div>
       {reading.correction === "replan-needs-root" && (
         <p className="product-error" role="alert">
@@ -330,12 +382,29 @@ export function TaskMessageComposer({
           )}
         </p>
       )}
+      {structuralBlocked && (
+        <p role="status">
+          {t(
+            "结构性调整由下一版提供，暂时不能发送；“当前任务”范围已保留。",
+            "Structural changes arrive in the next slice; “this task” stays selected and cannot send yet.",
+          )}
+        </p>
+      )}
+      {attachmentsUnsupported && (
+        <p className="product-error" role="alert">
+          {t(
+            "附件只随发给根节点的普通消息发送。请移除收件岗位，或移除附件。",
+            "Attachments only travel with an ordinary message to the root role. Remove the recipient, or remove them.",
+          )}
+        </p>
+      )}
       <div className="task-message-input">
         <textarea
           ref={areaRef}
           value={draft.text}
           aria-label={messageLabel}
           aria-controls={candidates.length > 0 ? listboxId : undefined}
+          aria-activedescendant={activeDescendant}
           aria-expanded={candidates.length > 0}
           rows={1}
           maxLength={100_000}
@@ -370,6 +439,7 @@ export function TaskMessageComposer({
           {candidates.map((candidate, index) => (
             <li
               key={candidate.key}
+              id={`${listboxId}-option-${index}`}
               role="option"
               aria-selected={index === highlight}
               className={index === highlight ? "is-highlighted" : undefined}
@@ -416,6 +486,16 @@ const actionCopy = (action: ComposerAction): readonly [string, string] =>
       ? ["重做", "Redo"]
       : ["调整这一步", "Change this step"];
 
+function uploadedOf(
+  items: readonly { status: string; materialId?: string | undefined; name: string }[],
+): UploadedAttachment[] {
+  return items.flatMap((item) =>
+    item.status === "uploaded" && item.materialId !== undefined
+      ? [{ materialId: item.materialId, name: item.name }]
+      : [],
+  );
+}
+
 function readStored(key: string): string | null {
   try {
     return sessionStorage.getItem(key);
@@ -426,9 +506,49 @@ function readStored(key: string): string | null {
 
 function writeStored(key: string, draft: ReturnType<typeof decodeTaskDraft>) {
   try {
-    if (draft.text.trim() === "") sessionStorage.removeItem(key);
-    else sessionStorage.setItem(key, encodeTaskDraft(draft));
+    const meaningful =
+      draft.text.trim() !== "" ||
+      draft.roleId !== null ||
+      draft.step !== null ||
+      draft.taskScope ||
+      draft.pending !== undefined;
+    if (meaningful) sessionStorage.setItem(key, encodeTaskDraft(draft));
+    else sessionStorage.removeItem(key);
   } catch {
     // A full or blocked storage keeps the draft in memory only.
+  }
+}
+
+const attachmentKey = (storageKey: string) => `${storageKey}:attachments`;
+
+function readStoredAttachments(storageKey: string): UploadedAttachment[] {
+  try {
+    const value: unknown = JSON.parse(sessionStorage.getItem(attachmentKey(storageKey)) ?? "[]");
+    return Array.isArray(value)
+      ? value.flatMap((entry: unknown) =>
+          entry !== null &&
+          typeof entry === "object" &&
+          typeof (entry as Record<string, unknown>).materialId === "string" &&
+          typeof (entry as Record<string, unknown>).name === "string"
+            ? [
+                {
+                  materialId: String((entry as Record<string, unknown>).materialId),
+                  name: String((entry as Record<string, unknown>).name),
+                },
+              ]
+            : [],
+        )
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeStoredAttachments(storageKey: string, attachments: readonly UploadedAttachment[]) {
+  try {
+    if (attachments.length === 0) sessionStorage.removeItem(attachmentKey(storageKey));
+    else sessionStorage.setItem(attachmentKey(storageKey), JSON.stringify(attachments));
+  } catch {
+    // A full or blocked storage keeps the selection in memory only.
   }
 }

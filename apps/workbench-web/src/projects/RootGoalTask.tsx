@@ -264,41 +264,33 @@ export function RootGoalTask({
   const team = teamResource.status === "ready" ? teamResource.value : undefined;
   const reviewRead = useTaskReview(snapshot);
   const detail = snapshot ? (snapshot.detail ?? legacyGoalDetail(snapshot, t)) : undefined;
-  const loadRootRole = useCallback(
-    async (signal: AbortSignal) => {
-      if (!teamId || snapshot?.rootRoleName) return undefined;
-      const { organization } = await productClient.organization(teamId, signal);
-      return organization.nodes.find((node) => node.id === organization.rootNodeId)?.name;
-    },
-    [teamId, snapshot?.rootRoleName],
-  );
-  const { resource: rootRoleResource } = useResource(loadRootRole);
+  // One team read serves both the root role name and the roles offered under `@`.
   const loadOrganization = useCallback(
     async (signal: AbortSignal) =>
       teamId ? (await productClient.organization(teamId, signal)).organization : undefined,
     [teamId],
   );
   const { resource: organizationResource } = useResource(loadOrganization);
+  const organization =
+    organizationResource.status === "ready" ? organizationResource.value : undefined;
   const roleName =
     snapshot?.rootRoleName ??
-    (rootRoleResource.status === "ready" ? rootRoleResource.value : undefined);
+    organization?.nodes.find((node) => node.id === organization.rootNodeId)?.name;
   const conversationLabel = t("任务会话记录", "Task conversation history");
   const composerContext = taskComposerContext({
     taskId,
     title: snapshot?.goal ?? taskId,
     steps: snapshot?.steps ?? [],
-    organization: organizationResource.status === "ready" ? organizationResource.value : undefined,
+    organization,
     rootName: roleName,
   });
   const composerPort = taskMessagePort({
-    projectId: project.id,
     taskId,
     readGoal: (signal) => rootGoalClient.read(project.id, taskId, signal),
     clients: {
       message: (input) =>
         rootGoalClient.message(project.id, taskId, input, new AbortController().signal),
-      submitRoleChat: (input) =>
-        productClient.submitRoleChat(project.id, { kind: "feedback", ...input }),
+      submitRoleChat: (input) => productClient.submitRoleChat(project.id, input),
       adjust: (input) => rootGoalClient.adjust(project.id, taskId, input),
       upload: async (file, localId) => {
         const material = await createWorkbenchFilesClient(project.id, taskId).upload({

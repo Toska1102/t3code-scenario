@@ -12,15 +12,27 @@ const context: ComposerContext = {
   steps: [
     { id: "draft", title: "写初稿", attempt: 2, status: "done" },
     { id: "review", title: "初审", attempt: 1, status: "failed" },
+    { id: "later", title: "后续步骤", attempt: 1, status: "pending" },
   ],
   task: { taskId: "task-1", title: "招聘运营 #1" },
 };
 
-function setup(options: { failSends?: number } = {}) {
+function setup(options: {
+  failSends?: number;
+  rejectNext?: Error;
+  supportsTaskChange?: boolean;
+} = {}) {
   const sent: TaskMessageRequest[] = [];
   let remainingFailures = options.failSends ?? 0;
+  let rejection = options.rejectNext;
   const port: TaskMessagePort = {
+    supportsTaskChange: options.supportsTaskChange ?? false,
     send: vi.fn(async (request: TaskMessageRequest) => {
+      if (rejection !== undefined) {
+        const next = rejection;
+        rejection = undefined;
+        throw next;
+      }
       if (remainingFailures > 0) {
         remainingFailures -= 1;
         throw new Error("回执丢失");
@@ -42,7 +54,9 @@ function setup(options: { failSends?: number } = {}) {
 
 const textarea = (container: HTMLElement) =>
   container.querySelector("textarea") as HTMLTextAreaElement;
-const alertOf = (container: HTMLElement) => container.querySelector('[role="alert"]')!;
+const alertOf = (container: HTMLElement) => container.querySelector('[role="alert"]');
+const sendButton = (container: HTMLElement) =>
+  container.querySelector<HTMLButtonElement>('button[type="submit"]')!;
 
 async function type(container: HTMLElement, value: string, caret = value.length) {
   const area = textarea(container);
@@ -62,13 +76,30 @@ async function press(container: HTMLElement, key: string, init: KeyboardEventIni
   });
 }
 
-const sendButton = (container: HTMLElement) =>
-  container.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+async function selectMode(container: HTMLElement, value: "question" | "feedback") {
+  const select = container.querySelector("select") as HTMLSelectElement;
+  await act(() => {
+    select.value = value;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+
+async function upload(container: HTMLElement, name: string) {
+  const picker = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+  await act(async () => {
+    Object.defineProperty(picker, "files", {
+      configurable: true,
+      value: [new File(["内容"], name, { type: "text/plain" })],
+    });
+    picker.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await act(async () => {});
+}
 
 describe("task message composer", () => {
   it("names the real root role and sends an unaddressed message once", async () => {
-    const { element, port, sent } = setup();
     sessionStorage.clear();
+    const { element, port, sent } = setup();
     await using screen = await renderDom(element("task-1"));
     expect(screen.container.textContent).toContain("项目总监");
     expect(screen.container.textContent).toContain("普通问答");
@@ -86,26 +117,31 @@ describe("task message composer", () => {
     expect(textarea(screen.container).value).toBe("");
   });
 
-  it("sends feedback to the chosen role without changing the task or step", async () => {
-    const { element, sent } = setup();
+  it("asks a chosen role by default and only sends feedback when explicitly chosen", async () => {
     sessionStorage.clear();
+    const { element, sent } = setup();
     await using screen = await renderDom(element("task-1"));
     await type(screen.container, "@");
     await press(screen.container, "Enter");
-    await type(screen.container, "这个岗位的产出需要更细");
-
+    await type(screen.container, "这项是谁负责的");
     await act(() => sendButton(screen.container).click());
     expect(sent[0]).toMatchObject({
-      mode: "feedback",
+      mode: "question",
       recipient: { kind: "role", roleId: "research" },
-      text: "这个岗位的产出需要更细",
       step: null,
     });
+
+    await type(screen.container, "@");
+    await press(screen.container, "Enter");
+    await type(screen.container, "这个岗位的产出需要更细");
+    await selectMode(screen.container, "feedback");
+    await act(() => sendButton(screen.container).click());
+    expect(sent[1]).toMatchObject({ mode: "feedback", step: null });
   });
 
   it("only accepts a candidate on Enter when the input method is not composing", async () => {
-    const { element } = setup();
     sessionStorage.clear();
+    const { element } = setup();
     await using screen = await renderDom(element("task-1"));
     await type(screen.container, "@研");
     await press(screen.container, "Enter", { isComposing: true });
@@ -115,8 +151,8 @@ describe("task message composer", () => {
   });
 
   it("targets the chosen step and its current attempt, keeping other branches untouched", async () => {
-    const { element, sent } = setup();
     sessionStorage.clear();
+    const { element, sent } = setup();
     await using screen = await renderDom(element("task-1"));
     await type(screen.container, "/审");
     await press(screen.container, "Enter");
@@ -132,30 +168,83 @@ describe("task message composer", () => {
     });
   });
 
-  it("asks for the root role when = is combined with another recipient", async () => {
-    const { element, port } = setup();
+  it("never offers a step that accepts no action, and never sends the raw trigger", async () => {
     sessionStorage.clear();
+    const { element, port } = setup();
     await using screen = await renderDom(element("task-1"));
-    await type(screen.container, "@");
+    await type(screen.container, "/后续");
+    expect(screen.container.querySelector('[role="listbox"]')).toBeNull();
+    expect(sendButton(screen.container).disabled).toBe(true);
     await press(screen.container, "Enter");
+    await act(async () => {});
+    expect(port.send).not.toHaveBeenCalled();
+
+    await type(screen.container, "/没有这个步骤");
+    await press(screen.container, "Enter");
+    await act(async () => {});
+    expect(port.send).not.toHaveBeenCalled();
+    expect(textarea(screen.container).value).toBe("/没有这个步骤");
+  });
+
+  it("blocks `=` until a real structural sender exists", async () => {
+    sessionStorage.clear();
+    const { element, port } = setup();
+    await using screen = await renderDom(element("task-1"));
     await type(screen.container, "=");
     await press(screen.container, "Enter");
     await type(screen.container, "把审核拆成两步");
 
-    expect(alertOf(screen.container).textContent).toContain("根节点");
+    expect(screen.container.textContent).toContain("下一版");
     expect(sendButton(screen.container).disabled).toBe(true);
+    await act(() => sendButton(screen.container).click());
     expect(port.send).not.toHaveBeenCalled();
   });
 
-  it("keeps the text, recipient and request id when a send fails, then retries the same request", async () => {
-    const { element, port, sent } = setup({ failSends: 1 });
+  it("routes `=` to a real structural sender when one is supplied", async () => {
     sessionStorage.clear();
+    const { element, sent } = setup({ supportsTaskChange: true });
+    await using screen = await renderDom(element("task-1"));
+    await type(screen.container, "=");
+    await press(screen.container, "Enter");
+    await type(screen.container, "把审核拆成两步");
+    await act(() => sendButton(screen.container).click());
+    expect(sent[0]).toMatchObject({ mode: "task", text: "把审核拆成两步" });
+  });
+
+  it("clears a dead step scope after a stale rejection, keeping the text", async () => {
+    sessionStorage.clear();
+    const rejectNext = Object.assign(new Error("任务步骤已变化，请重新选择当前步骤。"), {
+      code: "stale_step",
+    });
+    const { element, port, sent } = setup({ rejectNext });
+    await using screen = await renderDom(element("task-1"));
+    await type(screen.container, "/审");
+    await press(screen.container, "Enter");
+    await press(screen.container, "Enter");
+    await type(screen.container, "再跑一次");
+    await act(() => sendButton(screen.container).click());
+    await act(async () => {});
+
+    expect(alertOf(screen.container)?.textContent).toContain("重新选择");
+    expect(textarea(screen.container).value).toBe("再跑一次");
+    expect(screen.container.textContent).not.toContain("初审");
+
+    await act(() => sendButton(screen.container).click());
+    await act(async () => {});
+    expect(port.send).toHaveBeenCalledTimes(2);
+    expect(sent[0]!.requestId).not.toBe(vi.mocked(port.send).mock.calls[0]![0].requestId);
+    expect(sent[0]!.mode).toBe("message");
+  });
+
+  it("keeps the text, recipient and request id when a send fails, then retries the same request", async () => {
+    sessionStorage.clear();
+    const { element, port, sent } = setup({ failSends: 1 });
     await using screen = await renderDom(element("task-1"));
     await type(screen.container, "请重试这次提问");
     await act(() => sendButton(screen.container).click());
     await act(async () => {});
 
-    expect(alertOf(screen.container).textContent).toContain("回执丢失");
+    expect(alertOf(screen.container)?.textContent).toContain("回执丢失");
     expect(textarea(screen.container).value).toBe("请重试这次提问");
     await act(() => sendButton(screen.container).click());
     await act(async () => {});
@@ -164,36 +253,35 @@ describe("task message composer", () => {
     expect(sent).toHaveLength(1);
   });
 
-  it("keeps unsent drafts per scope", async () => {
-    const { element } = setup();
+  it("keeps unsent drafts, marks and selected files per scope", async () => {
     sessionStorage.clear();
+    const { element } = setup();
     {
       await using first = await renderDom(element("task-1"));
+      await type(first.container, "@");
+      await press(first.container, "Enter");
       await type(first.container, "任务一的草稿");
+      await upload(first.container, "预算.txt");
     }
     {
       await using second = await renderDom(element("task-2"));
       expect(textarea(second.container).value).toBe("");
+      expect(second.container.textContent).not.toContain("预算.txt");
       await type(second.container, "任务二的草稿");
     }
     await using back = await renderDom(element("task-1"));
     expect(textarea(back.container).value).toBe("任务一的草稿");
+    expect(back.container.textContent).toContain("研究员");
+    expect(back.container.textContent).toContain("预算.txt");
   });
 });
 
 describe("task message attachments", () => {
-  it("sends an uploaded file with this message so the root role can read it", async () => {
-    const { element, sent, port } = setup();
+  it("sends an uploaded file with an ordinary message so the root role can read it", async () => {
     sessionStorage.clear();
+    const { element, sent, port } = setup();
     await using screen = await renderDom(element("task-1"));
-    const picker = screen.container.querySelector<HTMLInputElement>('input[type="file"]')!;
-    await act(async () => {
-      Object.defineProperty(picker, "files", {
-        configurable: true,
-        value: [new File(["报价单"], "报价单.txt", { type: "text/plain" })],
-      });
-      picker.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    await upload(screen.container, "报价单.txt");
     await type(screen.container, "请据此报价");
     await act(() => sendButton(screen.container).click());
     await act(async () => {});
@@ -203,25 +291,30 @@ describe("task message attachments", () => {
     expect(sent[0]!.text).toBe("请据此报价");
   });
 
-  it("keeps the uploaded file across a failed send and its retry", async () => {
-    const { element, sent } = setup({ failSends: 1 });
+  it("keeps a file instead of dropping it when the selected mode cannot carry it", async () => {
     sessionStorage.clear();
+    const { element, port, sent } = setup();
     await using screen = await renderDom(element("task-1"));
-    const picker = screen.container.querySelector<HTMLInputElement>('input[type="file"]')!;
-    await act(async () => {
-      Object.defineProperty(picker, "files", {
-        configurable: true,
-        value: [new File(["附件"], "附件.txt", { type: "text/plain" })],
-      });
-      picker.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    await type(screen.container, "看看附件");
+    await upload(screen.container, "附件.txt");
+    await type(screen.container, "@");
+    await press(screen.container, "Enter");
+    await type(screen.container, "给岗位反馈");
+
+    expect(alertOf(screen.container)?.textContent).toContain("附件只随");
+    expect(sendButton(screen.container).disabled).toBe(true);
     await act(() => sendButton(screen.container).click());
-    await act(async () => {});
+    expect(port.send).not.toHaveBeenCalled();
     expect(screen.container.textContent).toContain("附件.txt");
+
+    // Removing the recipient returns to an ordinary message, which may carry the file.
+    const removeRecipient = screen.container.querySelector<HTMLButtonElement>(
+      'button[aria-label="移除收件岗位"]',
+    )!;
+    await act(() => removeRecipient.click());
+    expect(alertOf(screen.container)).toBeNull();
     await act(() => sendButton(screen.container).click());
     await act(async () => {});
-    expect(sent).toHaveLength(1);
     expect(sent[0]!.materialIds).toEqual(["material-附件.txt"]);
+    expect(sent[0]!.mode).toBe("message");
   });
 });

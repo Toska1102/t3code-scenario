@@ -1,7 +1,13 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { RootGoalSnapshot } from "./rootGoalClient";
-import { taskMessagePort } from "./taskMessagePort";
+import {
+  attachmentModeError,
+  isComposerError,
+  taskMessagePort,
+  type TaskMessageClients,
+  type TaskMessageRequest,
+} from "./taskMessagePort";
 
 const goal = {
   taskId: "task-1",
@@ -13,60 +19,93 @@ const goal = {
   execution: { workflowVersionId: "wf-1@3" },
 } as unknown as RootGoalSnapshot;
 
-function setup(overrides?: { goal?: RootGoalSnapshot }) {
+function setup(overrides?: {
+  goal?: RootGoalSnapshot;
+  changeTask?: TaskMessageClients["changeTask"];
+}) {
   const message = vi.fn(async () => ({}));
   const submitRoleChat = vi.fn(async () => ({}));
   const adjust = vi.fn(async () => ({}));
   const upload = vi.fn(async (file: File) => ({ materialId: "m-1", name: file.name }));
   const port = taskMessagePort({
-    projectId: "project-1",
     taskId: "task-1",
     readGoal: async () => overrides?.goal ?? goal,
-    clients: { message, submitRoleChat, adjust, upload },
+    clients: {
+      message,
+      submitRoleChat,
+      adjust,
+      ...(overrides?.changeTask && { changeTask: overrides.changeTask }),
+      upload,
+    },
   });
   return { port, message, submitRoleChat, adjust };
 }
 
-const base = {
+const base: TaskMessageRequest = {
   requestId: "req-1",
-  text: "按原要求再跑一次",
-  recipient: { kind: "root" as const },
+  text: "看看这个",
+  recipient: { kind: "root" },
+  mode: "message",
+  step: null,
   materialIds: [],
 };
 
 describe("task message routing", () => {
-  it("sends an ordinary message through the task conversation without materials", async () => {
-    const { port, message, adjust } = setup();
-    await port.send({ ...base, mode: "message", step: null });
-    expect(message).toHaveBeenCalledWith({ text: "按原要求再跑一次", requestId: "req-1" });
-    expect(adjust).not.toHaveBeenCalled();
-  });
-
-  it("passes only the files the sender added to the task materials", async () => {
-    const { port, message } = setup();
-    await port.send({ ...base, mode: "message", step: null, materialIds: ["m-1"] });
-    expect(message).toHaveBeenCalledWith({
-      text: "按原要求再跑一次",
-      requestId: "req-1",
+  it("sends an ordinary message with the task's pending focus", async () => {
+    const { port, message, submitRoleChat } = setup();
+    await port.send({
+      ...base,
+      focus: { stepId: "review", attempt: 1 },
       materialIds: ["m-1"],
     });
+    expect(message).toHaveBeenCalledWith({
+      text: "看看这个",
+      requestId: "req-1",
+      materialIds: ["m-1"],
+      focus: { stepId: "review", attempt: 1 },
+    });
+    expect(submitRoleChat).not.toHaveBeenCalled();
   });
 
-  it("sends role feedback along the existing feedback boundary", async () => {
+  it("routes an addressed role question and feedback as separate kinds", async () => {
     const { port, submitRoleChat, message } = setup();
+    await port.send({
+      ...base,
+      mode: "question",
+      recipient: { kind: "role", roleId: "writer" },
+    });
+    expect(submitRoleChat).toHaveBeenLastCalledWith({
+      requestId: "req-1",
+      roleId: "writer",
+      text: "看看这个",
+      kind: "question",
+      task: { taskId: "task-1" },
+    });
     await port.send({
       ...base,
       mode: "feedback",
       recipient: { kind: "role", roleId: "writer" },
-      step: null,
     });
-    expect(submitRoleChat).toHaveBeenCalledWith({
-      requestId: "req-1",
-      roleId: "writer",
-      text: "按原要求再跑一次",
-      task: { taskId: "task-1" },
-    });
+    expect(submitRoleChat).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "feedback" }));
     expect(message).not.toHaveBeenCalled();
+  });
+
+  it("refuses attachments on a non-message mode instead of dropping them", async () => {
+    const { port, submitRoleChat } = setup();
+    await expect(
+      port.send({
+        ...base,
+        mode: "feedback",
+        recipient: { kind: "role", roleId: "writer" },
+        materialIds: ["m-1"],
+      }),
+    ).rejects.toSatisfy((cause: unknown) =>
+      isComposerError(cause, "attachment_mode_unsupported"),
+    );
+    expect(submitRoleChat).not.toHaveBeenCalled();
+    expect((attachmentModeError() as { code?: string }).code).toBe(
+      "attachment_mode_unsupported",
+    );
   });
 
   it("targets exactly the chosen step and attempt, with the pinned node and plan version", async () => {
@@ -83,7 +122,7 @@ describe("task message routing", () => {
       attempt: 1,
       nodeId: "checker",
       planVersionId: "wf-1@3",
-      text: "按原要求再跑一次",
+      text: "看看这个",
     });
   });
 
@@ -97,24 +136,30 @@ describe("task message routing", () => {
     expect(adjust).toHaveBeenCalledWith(expect.objectContaining({ action: "replan" }));
   });
 
-  it("refuses a step whose attempt already moved on instead of redirecting it", async () => {
+  it("reports a moved step as a stale rejection instead of redirecting it", async () => {
     const { port, adjust } = setup();
     await expect(
-      port.send({
-        ...base,
-        mode: "step",
-        step: { stepId: "review", attempt: 1, action: "retry" },
-        recipient: { kind: "root" },
-      }),
-    ).resolves.toBeUndefined();
-    await expect(
-      port.send({
-        ...base,
-        requestId: "req-2",
-        mode: "step",
-        step: { stepId: "draft", attempt: 1, action: "redo" },
-      }),
-    ).rejects.toThrow("任务步骤已变化");
-    expect(adjust).toHaveBeenCalledTimes(1);
+      port.send({ ...base, mode: "step", step: { stepId: "draft", attempt: 1, action: "redo" } }),
+    ).rejects.toSatisfy((cause: unknown) => isComposerError(cause, "stale_step"));
+    expect(adjust).not.toHaveBeenCalled();
+  });
+
+  it("keeps `=` unsupported until a real structural sender is supplied", async () => {
+    const { port, message } = setup();
+    expect(port.supportsTaskChange).toBe(false);
+    await expect(port.send({ ...base, mode: "task" })).rejects.toSatisfy((cause: unknown) =>
+      isComposerError(cause, "task_change_unsupported"),
+    );
+    expect(message).not.toHaveBeenCalled();
+
+    const changeTask = vi.fn(async () => ({}));
+    const withSender = setup({ changeTask });
+    expect(withSender.port.supportsTaskChange).toBe(true);
+    await withSender.port.send({ ...base, mode: "task", materialIds: ["m-2"] });
+    expect(changeTask).toHaveBeenCalledWith({
+      requestId: "req-1",
+      text: "看看这个",
+      materialIds: ["m-2"],
+    });
   });
 });

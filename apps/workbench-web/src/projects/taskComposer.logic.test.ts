@@ -15,6 +15,7 @@ const context: ComposerContext = {
   steps: [
     { id: "draft", title: "写初稿", attempt: 2, status: "done" },
     { id: "review", title: "初审", attempt: 1, status: "failed" },
+    { id: "later", title: "后续步骤", attempt: 1, status: "pending" },
   ],
   task: { taskId: "task-1", title: "招聘运营 #1" },
 };
@@ -39,29 +40,41 @@ describe("task composer triggers", () => {
 
 describe("task composer reading", () => {
   it("shows the real root role and message scope when nothing was mentioned", () => {
-    expect(readTaskDraft({ text: "进度如何", roleId: null, step: null, taskScope: false }, context))
-      .toEqual({
-        recipient: { kind: "root", name: "项目总监" },
-        scope: { kind: "message" },
-        step: null,
-        correction: null,
-      });
+    expect(
+      readTaskDraft(
+        { text: "进度如何", roleId: null, step: null, taskScope: false, intent: "question" },
+        context,
+      ),
+    ).toEqual({
+      recipient: { kind: "root", name: "项目总监" },
+      scope: { kind: "message" },
+      step: null,
+      correction: null,
+    });
   });
 
-  it("moves only the recipient when a role is chosen", () => {
-    expect(
-      readTaskDraft({ text: "这是谁负责", roleId: "research", step: null, taskScope: false }, context),
-    ).toMatchObject({
-      recipient: { kind: "role", roleId: "research", name: "研究员" },
-      scope: { kind: "feedback" },
-      step: null,
-    });
+  it("keeps an addressed role on a question or explicit feedback", () => {
+    const addressed = { roleId: "research", step: null, taskScope: false } as const;
+    expect(readTaskDraft({ ...addressed, text: "这是谁负责", intent: "question" }, context))
+      .toMatchObject({
+        recipient: { kind: "role", roleId: "research", name: "研究员" },
+        scope: { kind: "question" },
+        step: null,
+      });
+    expect(readTaskDraft({ ...addressed, text: "这个岗位要更细", intent: "feedback" }, context))
+      .toMatchObject({ scope: { kind: "feedback" }, step: null });
   });
 
   it("targets exactly the chosen step and its current attempt", () => {
     expect(
       readTaskDraft(
-        { text: "按原要求再跑一次", roleId: null, step: { stepId: "review", action: "retry" }, taskScope: false },
+        {
+          text: "按原要求再跑一次",
+          roleId: null,
+          step: { stepId: "review", action: "retry" },
+          taskScope: false,
+          intent: "question",
+        },
         context,
       ),
     ).toMatchObject({
@@ -74,7 +87,13 @@ describe("task composer reading", () => {
   it("drops a step that is not in the current run instead of guessing", () => {
     expect(
       readTaskDraft(
-        { text: "重做", roleId: null, step: { stepId: "gone", action: "redo" }, taskScope: false },
+        {
+          text: "重做",
+          roleId: null,
+          step: { stepId: "gone", action: "redo" },
+          taskScope: false,
+          intent: "question",
+        },
         context,
       ),
     ).toMatchObject({ scope: { kind: "message" }, step: null });
@@ -82,29 +101,37 @@ describe("task composer reading", () => {
 
   it("requires the root role once the message is task-level", () => {
     expect(
-      readTaskDraft({ text: "改流程", roleId: "research", step: null, taskScope: true }, context),
+      readTaskDraft(
+        { text: "改流程", roleId: "research", step: null, taskScope: true, intent: "question" },
+        context,
+      ),
     ).toMatchObject({ correction: "replan-needs-root", scope: { kind: "task" } });
     expect(
-      readTaskDraft({ text: "改流程", roleId: null, step: null, taskScope: true }, context),
+      readTaskDraft(
+        { text: "改流程", roleId: null, step: null, taskScope: true, intent: "question" },
+        context,
+      ),
     ).toMatchObject({ correction: null, scope: { kind: "task" } });
   });
 
   it("still addresses the root role before its name is known", () => {
     expect(
-      readTaskDraft({ text: "在吗", roleId: null, step: null, taskScope: false }, {
-        ...context,
-        rootRole: undefined,
-      }),
+      readTaskDraft(
+        { text: "在吗", roleId: null, step: null, taskScope: false, intent: "question" },
+        { ...context, rootRole: undefined },
+      ),
     ).toMatchObject({ recipient: { kind: "root", name: undefined } });
   });
 });
 
 describe("task composer candidates", () => {
-  it("offers only the steps of this run, filtered by the query", () => {
+  it("offers only steps of this run that accept an action, filtered by the query", () => {
     expect(candidatesFor({ kind: "step", query: "审", start: 0 }, context)).toEqual([
-      { key: "review", label: "初审", hint: "review" },
+      { key: "review", label: "初审" },
     ]);
     expect(candidatesFor({ kind: "step", query: "已删除的步骤", start: 0 }, context)).toEqual([]);
+    // A pending step accepts nothing, so `/` never offers it and never leaks its name as text.
+    expect(candidatesFor({ kind: "step", query: "后续", start: 0 }, context)).toEqual([]);
   });
 
   it("offers actions that the chosen step actually accepts", () => {

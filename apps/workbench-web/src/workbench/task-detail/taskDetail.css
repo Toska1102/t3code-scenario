@@ -815,9 +815,6 @@
 }
 
 /* The task's single message box: recipient and scope stay visible above the text. */
-.task-message-slot {
-  padding: 9px 0;
-}
 .task-message-composer {
   display: flex;
   flex-direction: column;
@@ -899,31 +896,8 @@
 .task-message-candidates > li.is-highlighted {
   background: var(--product-hover);
 }
-.task-message-attachments {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 12px;
-  font-size: 12.5px;
-  color: var(--product-muted);
-}
-.task-message-attachment {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border: 1px solid var(--product-border);
-  border-radius: 999px;
-  padding: 2px 8px;
-}
-.task-message-attachment label {
+.task-message-mode {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-}
-.task-message-attachment button {
-  border: 0;
-  background: transparent;
-  color: var(--product-muted);
-  cursor: pointer;
-  line-height: 1;
 }

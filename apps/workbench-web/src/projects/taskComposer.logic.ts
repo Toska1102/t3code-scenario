@@ -80,11 +80,15 @@ export interface StepTarget {
   readonly action: ComposerAction;
 }
 
+export type RoleIntent = "question" | "feedback";
+
 export interface TaskDraft {
   readonly text: string;
   readonly roleId: string | null;
   readonly step: StepTarget | null;
   readonly taskScope: boolean;
+  /** Whether a chosen role receives an ordinary question or explicit role feedback. */
+  readonly intent: RoleIntent;
   /** A submitted-but-unconfirmed request: retrying reuses this exact request id. */
   readonly pending?: string | undefined;
 }
@@ -94,6 +98,7 @@ const emptyTaskDraft: TaskDraft = {
   roleId: null,
   step: null,
   taskScope: false,
+  intent: "question",
 };
 
 const isAction = (value: unknown): value is ComposerAction =>
@@ -104,13 +109,14 @@ export function decodeTaskDraft(value: string | null): TaskDraft {
   try {
     const parsed: unknown = JSON.parse(value);
     if (parsed === null || typeof parsed !== "object") return emptyTaskDraft;
-    const { text, roleId, step, taskScope, pending } = parsed as Record<string, unknown>;
+    const { text, roleId, step, taskScope, intent, pending } = parsed as Record<string, unknown>;
     if (typeof text !== "string") return emptyTaskDraft;
     const target = step !== null && typeof step === "object" ? (step as Record<string, unknown>) : null;
     return {
       text,
       roleId: typeof roleId === "string" ? roleId : null,
       taskScope: taskScope === true,
+      intent: intent === "feedback" ? "feedback" : "question",
       step:
         target !== null && typeof target.stepId === "string" && isAction(target.action)
           ? { stepId: target.stepId, action: target.action }
@@ -133,7 +139,7 @@ type ComposerRecipient =
 interface TaskDraftReading {
   /** The root role that actually receives an unaddressed message. */
   readonly recipient: ComposerRecipient;
-  readonly scope: { readonly kind: "message" | "feedback" | "step" | "task" };
+  readonly scope: { readonly kind: "message" | "question" | "feedback" | "step" | "task" };
   readonly step: {
     readonly stepId: string;
     readonly title: string;
@@ -172,7 +178,9 @@ export function readTaskDraft(draft: TaskDraft, context: ComposerContext): TaskD
     : draft.taskScope
       ? ("task" as const)
       : recipient.kind === "role"
-        ? ("feedback" as const)
+        ? draft.intent === "feedback"
+          ? ("feedback" as const)
+          : ("question" as const)
         : ("message" as const);
   return { recipient, scope: { kind: scope }, step, correction };
 }
@@ -180,7 +188,6 @@ export function readTaskDraft(draft: TaskDraft, context: ComposerContext): TaskD
 interface ComposerCandidate {
   readonly key: string;
   readonly label: string;
-  readonly hint?: string;
 }
 
 /** The rows the open candidate list shows, in the order the keyboard walks them. */
@@ -193,13 +200,13 @@ export function candidatesFor(trigger: Trigger, context: ComposerContext): Compo
         label: role.name,
       }));
     case "step":
+      // A step that accepts no action is not offered, so `/` cannot become a stray message.
       return context.steps
-        .filter((step) => matches(step.title) || matches(step.id))
-        .map((step) => ({
-          key: step.id,
-          label: step.title,
-          hint: step.id,
-        }));
+        .filter(
+          (step) =>
+            actionsForStep(step.status).length > 0 && (matches(step.title) || matches(step.id)),
+        )
+        .map((step) => ({ key: step.id, label: step.title }));
     case "task":
       return [{ key: context.task.taskId, label: context.task.title }];
     case "action":
