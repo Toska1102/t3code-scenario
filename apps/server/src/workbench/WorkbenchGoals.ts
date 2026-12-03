@@ -335,8 +335,16 @@ const make = Effect.gen(function* () {
             Effect.logWarning("Could not stop the old goal run", { taskId, error }),
           ),
         );
-      const after = yield* workflows.get(oldRun).pipe(Effect.option);
-      if (Option.isNone(after)) {
+      const after = yield* Effect.result(workflows.get(oldRun));
+      if (after._tag === "Failure") {
+        if (
+          after.failure._tag === "WorkflowRunNotFoundError" &&
+          current.taskReplan.pause === "paused" &&
+          current.taskReplan.pausedRunId === oldRun
+        ) {
+          yield* execution.beginReplannedRound(taskId);
+          return { stopped: true, restored: false };
+        }
         yield* execution.markReplannedRoundFailed(
           taskId,
           "旧执行轮没有可核验的运行记录，无法开始新版。请重试启动新版。",
@@ -344,8 +352,8 @@ const make = Effect.gen(function* () {
         return { stopped: true, restored: false };
       }
       const stopped = taskReplanStopProven({
-        run: after.value.run,
-        steps: after.value.steps,
+        run: after.success.run,
+        steps: after.success.steps,
         endStep: END_STEP,
       });
       if (!stopped) return { stopped: false, restored: false };

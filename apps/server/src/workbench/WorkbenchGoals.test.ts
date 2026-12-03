@@ -6134,111 +6134,120 @@ it.live("fails before allocation and reuses the same round on retry", () => {
       }),
   ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
 });
-it.live("waits for stop proof and never cancels the allocated run on handoff retry", () => {
-  const db = database();
-  const agents = scriptedAgents((input) =>
-    Effect.succeed(
-      input.origin.step === "plan"
-        ? {
-            message: "Research and draft",
-            needsInput: false,
-            steps: [plannedStep("research"), plannedStep("draft", ["research"])],
-          }
-        : input.origin.step === "replan"
-          ? { message: "Research only", needsInput: false, steps: [plannedStep("research")] }
-          : input.origin.step === "draft"
-            ? { needsInput: true, text: "What is the budget?" }
-            : input.origin.step === "research"
-              ? "Verified research"
-              : "Formal conclusion",
-    ),
-  );
-  let oldRunId = "";
-  let failNextNewGet = false;
-  let hideOldOnRetry = false;
-  const roundKeys: string[] = [];
-  const cancelled: string[] = [];
-  return withGoals(
-    db,
-    agents.service,
-    Effect.gen(function* () {
-      const goals = yield* WorkbenchGoals;
-      const { taskId } = yield* goals.submit("project-1", "admin", {
-        goal: "Budget report",
-        requestId: "after-allocation",
-      });
-      yield* goals.awaitIdle(taskId);
-      oldRunId = (yield* goals.get("project-1", taskId)).execution!.runId!;
-      yield* goals.changeTask("project-1", taskId, "admin", {
-        requestId: "after-change",
-        text: "只做研究",
-        materialIds: [],
-      });
-      yield* goals.awaitIdle(taskId);
-      const versionId = (yield* goals.get("project-1", taskId)).taskReplan!.preview!.planVersionId!;
-      failNextNewGet = true;
-      yield* goals.confirmTaskChange("project-1", taskId, "admin", {
-        requestId: "after-confirm",
-        planVersionId: versionId,
-      });
-      yield* goals.awaitIdle(taskId);
-      const failed = yield* goals.get("project-1", taskId);
-      expect(failed.taskReplan).toMatchObject({
-        pause: "paused",
-        confirmation: { launch: "failed", oldRunId },
-      });
-      expect(failed.replanProgress).toBe("failed");
-      const allocated = failed.execution!.runId!;
-      expect(allocated).not.toBe(oldRunId);
-      const roundKey = failed.taskReplan!.confirmation!.roundKey;
-      expect(roundKey).toBeDefined();
-      // The retired old run may legitimately be pruned before the retry; the
-      // allocated round key must not read or cancel it again.
-      hideOldOnRetry = true;
+it.live(
+  "reuses exact stop proof after old-run pruning and retries the same allocated round",
+  () => {
+    const db = database();
+    const agents = scriptedAgents((input) =>
+      Effect.succeed(
+        input.origin.step === "plan"
+          ? {
+              message: "Research and draft",
+              needsInput: false,
+              steps: [plannedStep("research"), plannedStep("draft", ["research"])],
+            }
+          : input.origin.step === "replan"
+            ? { message: "Research only", needsInput: false, steps: [plannedStep("research")] }
+            : input.origin.step === "draft"
+              ? { needsInput: true, text: "What is the budget?" }
+              : input.origin.step === "research"
+                ? "Verified research"
+                : "Formal conclusion",
+      ),
+    );
+    let oldRunId = "";
+    let failNextNewGet = false;
+    let hideOldRun = false;
+    let missingOldReads = 0;
+    const roundKeys: string[] = [];
+    const cancelled: string[] = [];
+    return withGoals(
+      db,
+      agents.service,
+      Effect.gen(function* () {
+        const goals = yield* WorkbenchGoals;
+        const { taskId } = yield* goals.submit("project-1", "admin", {
+          goal: "Budget report",
+          requestId: "after-allocation",
+        });
+        yield* goals.awaitIdle(taskId);
+        oldRunId = (yield* goals.get("project-1", taskId)).execution!.runId!;
+        yield* goals.changeTask("project-1", taskId, "admin", {
+          requestId: "after-change",
+          text: "只做研究",
+          materialIds: [],
+        });
+        yield* goals.awaitIdle(taskId);
+        const paused = yield* goals.get("project-1", taskId);
+        expect(paused.taskReplan).toMatchObject({ pause: "paused", pausedRunId: oldRunId });
+        const versionId = paused.taskReplan!.preview!.planVersionId!;
+        hideOldRun = true;
+        failNextNewGet = true;
+        yield* goals.confirmTaskChange("project-1", taskId, "admin", {
+          requestId: "after-confirm",
+          planVersionId: versionId,
+        });
+        yield* goals.awaitIdle(taskId);
+        const failed = yield* goals.get("project-1", taskId);
+        expect(failed.taskReplan).toMatchObject({
+          pause: "paused",
+          confirmation: { launch: "failed", oldRunId },
+        });
+        expect(failed.replanProgress).toBe("failed");
+        const allocated = failed.execution!.runId!;
+        expect(allocated).not.toBe(oldRunId);
+        const roundKey = failed.taskReplan!.confirmation!.roundKey;
+        expect(roundKey).toBeDefined();
+        expect(missingOldReads).toBeGreaterThan(0);
+        const oldReadsBeforeRetry = missingOldReads;
 
-      yield* goals.confirmTaskChange("project-1", taskId, "admin", {
-        requestId: "after-confirm",
-        planVersionId: versionId,
-      });
-      yield* goals.awaitIdle(taskId);
-      const after = yield* goals.get("project-1", taskId);
-      expect(after.status).not.toBe("cancelled");
-      expect(after.execution!.runId).toBe(allocated);
-      expect(after.rounds).toHaveLength(1);
-      expect(after.rounds![0]!.runId).toBe(oldRunId);
-      expect(roundKeys).toHaveLength(2);
-      expect(roundKeys[0]).toBe(roundKey);
-      expect(roundKeys[1]).toBe(roundKey);
-      expect(cancelled).toContain(oldRunId);
-      expect(cancelled).not.toContain(allocated);
-    }),
-    undefined,
-    providers,
-    [1, 2],
-    (service) =>
-      Workflows.Workflows.of({
-        ...service,
-        start: (name, input, options) => {
-          if (options.idempotencyKey?.includes("/replan-round/"))
-            roundKeys.push(options.idempotencyKey);
-          return service.start(name, input, options);
-        },
-        cancel: (runId, reason) => {
-          cancelled.push(runId);
-          return service.cancel(runId, reason);
-        },
-        get: (runId) => {
-          if (hideOldOnRetry && runId === oldRunId)
-            return Effect.fail(new Workflows.WorkflowRunNotFoundError({ runId }));
-          if (failNextNewGet && runId !== oldRunId) {
-            failNextNewGet = false;
-            return Effect.fail(new Workflows.WorkflowRunNotFoundError({ runId }));
-          }
-          return service.get(runId);
-        },
+        yield* goals.confirmTaskChange("project-1", taskId, "admin", {
+          requestId: "after-confirm",
+          planVersionId: versionId,
+        });
+        yield* goals.awaitIdle(taskId);
+        const after = yield* goals.get("project-1", taskId);
+        expect(after.status).not.toBe("cancelled");
+        expect(after.execution!.runId).toBe(allocated);
+        expect(after.rounds).toHaveLength(1);
+        expect(after.rounds![0]!.runId).toBe(oldRunId);
+        expect(roundKeys).toHaveLength(2);
+        expect(roundKeys[0]).toBe(roundKey);
+        expect(roundKeys[1]).toBe(roundKey);
+        expect(cancelled).toContain(oldRunId);
+        expect(cancelled).not.toContain(allocated);
+        expect(missingOldReads).toBe(oldReadsBeforeRetry);
       }),
-  ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
-});
+      undefined,
+      providers,
+      [1, 2],
+      (service) =>
+        Workflows.Workflows.of({
+          ...service,
+          start: (name, input, options) => {
+            if (options.idempotencyKey?.includes("/replan-round/"))
+              roundKeys.push(options.idempotencyKey);
+            return service.start(name, input, options);
+          },
+          cancel: (runId, reason) => {
+            cancelled.push(runId);
+            return service.cancel(runId, reason);
+          },
+          get: (runId) => {
+            if (hideOldRun && runId === oldRunId) {
+              missingOldReads += 1;
+              return Effect.fail(new Workflows.WorkflowRunNotFoundError({ runId }));
+            }
+            if (failNextNewGet && runId !== oldRunId) {
+              failNextNewGet = false;
+              return Effect.fail(new Workflows.WorkflowRunNotFoundError({ runId }));
+            }
+            return service.get(runId);
+          },
+        }),
+    ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+  },
+);
 it.effect("shows the new round at 0/N before its first step settles", () => {
   const db = database();
   const started = Deferred.makeUnsafe<void>();
