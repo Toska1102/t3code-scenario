@@ -3303,6 +3303,12 @@ const make = Effect.gen(function* () {
               ...materialIds,
             ]),
           ];
+          const previousMaterials = state.taskReplan?.pausedMaterialIds ?? state.materialIds ?? [];
+          const planningInputs = [
+            ...new Set([...previousMaterials, ...promotedMaterialIds, ...planningMaterialIds]),
+          ];
+          if (!isMaterialIds(planningInputs))
+            throw invalid("Attach at most 20 files to a goal conversation.");
           const replan = {
             ...decision.replan,
             ...(!decision.revised &&

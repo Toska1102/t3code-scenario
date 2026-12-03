@@ -6186,6 +6186,15 @@ it.effect(
           yield* awaitIdle(taskId);
           const planned = yield* read();
           const versionId = planned.taskReplan!.preview!.planVersionId!;
+          const overLimit = yield* Effect.promise(() =>
+            send(handler, "POST", `${path}/${taskId}/task-changes`, admin, {
+              requestId: "replan-materials-over-limit",
+              text: "继续修改",
+              planningMaterialIds: Array.from({ length: 18 }, (_, index) => `draft-file-${index}`),
+            }),
+          );
+          expect(overLimit.status).toBe(422);
+          expect((yield* read()).taskReplan?.preview?.planVersionId).toBe(versionId);
           const other = yield* Effect.promise(async () => {
             const paired = await send(handler, "POST", "/api/auth/pairing-token", admin, {
               scopes: ["settings:write", "orchestration:operate"],
