@@ -6613,6 +6613,7 @@ it.live("turns a starting-branch repair failure into a retryable launch failure"
         };
       });
       db.prepare("DELETE FROM workbench_reviews WHERE task_id = ?").run(taskId);
+      db.prepare("DELETE FROM workbench_review_consumptions WHERE task_id = ?").run(taskId);
       db.prepare("DELETE FROM workbench_review_attempts WHERE task_id = ?").run(taskId);
       db.prepare("DELETE FROM workbench_review_tasks WHERE task_id = ?").run(taskId);
       yield* goals.confirmTaskChange("project-1", taskId, "admin", {
