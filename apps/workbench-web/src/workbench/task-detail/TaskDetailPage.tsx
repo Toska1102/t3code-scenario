@@ -481,14 +481,12 @@ export function TaskDetailPage({
                     <dd>{team.establishedAt}</dd>
                   </div>
                 )}
-                {team.nodeCount !== undefined && (
-                  <div className="flex gap-6">
-                    <dt className="text-muted-foreground">
-                      {t("{count} 个节点", "{count} nodes", { count: team.nodeCount })}
-                    </dt>
-                  </div>
-                )}
               </dl>
+              {team.nodeCount !== undefined && (
+                <p className="mt-2 text-sm text-muted-foreground">
+                  {t("{count} 个节点", "{count} nodes", { count: team.nodeCount })}
+                </p>
+              )}
             </section>
             <section className="flex min-h-0 flex-1 flex-col p-5">
               <h2 className="text-sm font-semibold">{t("项目任务", "Project tasks")}</h2>

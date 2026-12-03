@@ -72,6 +72,12 @@ describe("TaskDetailPage (04.01)", () => {
     const { screen } = setupResult;
     await expect.element(screen.getByText("返回项目详情")).toBeInTheDocument();
     await expect.element(screen.getByText("Agent 连接")).toBeInTheDocument();
+    // The team info rail is a definition list: every term still has a description.
+    const terms = Array.from(screen.container.querySelectorAll(".task-sidebar dl dt"));
+    expect(terms.length).toBeGreaterThan(0);
+    for (const term of terms) {
+      expect(term.nextElementSibling?.tagName).toBe("DD");
+    }
     await expect.element(screen.getByTitle("t25", { exact: true }).first()).toBeInTheDocument();
     expect(screen.container.querySelector(".task-sidebar")?.textContent).not.toContain("#025");
     // Step graph nodes
