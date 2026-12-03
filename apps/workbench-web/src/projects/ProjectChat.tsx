@@ -14,12 +14,12 @@ import {
 import { useCopy } from "../i18n/LanguageProvider";
 import { ResourceMessage } from "../product-shell/ProductShell";
 import "../workbench/task-detail/taskDetail.css";
+import { TaskRailCollapseButton } from "../workbench/task-detail/taskRail";
 import { GoalMarkdown } from "./GoalMarkdown";
 import { RoleChatComposer } from "./RoleChatComposer";
 import { productClient, type Project } from "./productClient";
 import { routeHref } from "./productRoutes";
 import { adjustmentActionLabel } from "./RootGoalAdjustment";
-import { rootGoalClient } from "./rootGoalClient";
 import { useResource } from "./useResource";
 
 function useProjectChat(projectId: string, routeKey: string) {
@@ -110,12 +110,6 @@ function useRootRole(projectId: string, teamId: string | null) {
     [teamId],
   );
   return useResource(load, projectId);
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
 }
 
 /**
@@ -219,17 +213,14 @@ function PreviewCardActions({
 }
 
 /**
- * Project-level suggestions list per-task, per-step proposals. Each item is
- * confirmed individually through the task's existing adjustment endpoint; the
- * anchor comes from the task's current read, never from the card text.
+ * Legacy project-level suggestion cards. The router no longer emits them, and
+ * project chat must not offer a direct adjustment: they stay readable as a
+ * record of the original discussion, without a write button.
  */
 function SuggestionCard({
-  projectId,
   messageId,
   items,
-  onSent,
 }: {
-  projectId: string;
   messageId: string;
   items: readonly {
     readonly taskId: string;
@@ -237,80 +228,18 @@ function SuggestionCard({
     readonly target: string;
     readonly source?: string | undefined;
   }[];
-  onSent: () => void;
 }) {
   const t = useCopy();
-  const [busy, setBusy] = useState<number>();
-  const [error, setError] = useState<string>();
-  async function confirmItem(
-    index: number,
-    item: {
-      readonly taskId: string;
-      readonly stepId?: string | undefined;
-      readonly target: string;
-    },
-  ) {
-    if (busy !== undefined || !item.stepId) return;
-    setBusy(index);
-    setError(undefined);
-    try {
-      const goal = await rootGoalClient.read(projectId, item.taskId, new AbortController().signal);
-      const planVersionId = goal.execution?.workflowVersionId;
-      const step = goal.steps.map(asRecord).find((entry) => entry?.id === item.stepId);
-      const attempt = step?.attempt;
-      const nodeId = step?.nodeId;
-      if (!planVersionId || typeof attempt !== "number" || typeof nodeId !== "string")
-        throw new Error(
-          t(
-            "任务步骤或版本已变化，请打开任务后重试。",
-            "The task step or version changed. Open the task and retry.",
-          ),
-        );
-      await rootGoalClient.adjust(projectId, item.taskId, {
-        requestId: `${messageId}/${index}`,
-        action: "redo",
-        stepId: item.stepId,
-        attempt,
-        nodeId,
-        planVersionId,
-        text: item.target,
-      });
-      onSent();
-    } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : t("调整未提交，请重试。", "Could not submit. Try again."),
-      );
-    } finally {
-      setBusy(undefined);
-    }
-  }
   return (
     <ol className="product-muted">
-      {items.map((item, index) => (
+      {items.map((item) => (
         <li key={`${messageId}/${item.taskId}:${item.stepId ?? "task"}`}>
           {t("任务 {task}", "Task {task}", { task: item.taskId })}
           {item.stepId && t(" · 步骤 {step}", " · Step {step}", { step: item.stepId })} ·{" "}
           {item.target}
           {item.source && t("（来源 {source}）", " (Source {source})", { source: item.source })}
-          {item.stepId && (
-            <button
-              type="button"
-              className="product-button"
-              disabled={busy !== undefined}
-              onClick={() => confirmItem(index, item)}
-            >
-              {busy === index ? t("提交中…", "Submitting…") : t("确认修改", "Apply")}
-            </button>
-          )}
         </li>
       ))}
-      {error && (
-        <p className="product-error" role="alert">
-          {error}
-        </p>
-      )}
     </ol>
   );
 }
@@ -585,6 +514,7 @@ export function ProjectChat({
   task,
   taskTitle,
   onNewTask,
+  newTaskDisabled,
   onNewTaskOpen,
   taskActions,
   stepScopes,
@@ -597,6 +527,8 @@ export function ProjectChat({
   routerComposer?: boolean;
   taskTitle?: string;
   onNewTask?: () => void;
+  /** Eligibility and the in-flight latch, shared with the toolbar's New task entry. */
+  newTaskDisabled?: boolean;
   onNewTaskOpen?: boolean;
   taskActions?: ReactNode;
   stepScopes?: readonly {
@@ -628,6 +560,7 @@ export function ProjectChat({
   return (
     <div className="goal-thread">
       <div className="goal-thread-header">
+        <TaskRailCollapseButton />
         <h2>{t("项目群聊", "Project chat")}</h2>
         {taskTitle && (
           <span>{t("当前任务 · {task}", "Current task · {task}", { task: taskTitle })}</span>
@@ -661,6 +594,7 @@ export function ProjectChat({
             type="button"
             className="product-button"
             aria-expanded={onNewTaskOpen}
+            disabled={newTaskDisabled}
             onClick={onNewTask}
           >
             {t("新建任务", "New task")}
@@ -827,16 +761,28 @@ export function ProjectChat({
                     </p>
                   )}
                   <GoalMarkdown text={message.text} />
-                  {project &&
-                    "action" in message &&
+                  {"action" in message && message.action?.kind === "new_task" && onNewTask && (
+                    <footer>
+                      <p className="product-muted">
+                        {t(
+                          "如需开始这项工作，请点「新建任务」建立草稿。",
+                          "To start this work, create a draft with New task.",
+                        )}
+                      </p>
+                      <button
+                        type="button"
+                        className="product-button product-primary"
+                        disabled={newTaskDisabled}
+                        onClick={onNewTask}
+                      >
+                        {t("新建任务", "New task")}
+                      </button>
+                    </footer>
+                  )}
+                  {"action" in message &&
                     message.action?.kind === "suggestions" &&
                     message.action.items && (
-                      <SuggestionCard
-                        projectId={message.projectId}
-                        messageId={message.id}
-                        items={message.action.items}
-                        onSent={refresh}
-                      />
+                      <SuggestionCard messageId={message.id} items={message.action.items} />
                     )}
                   {message.taskId && (
                     <a

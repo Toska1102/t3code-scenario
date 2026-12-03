@@ -1,5 +1,6 @@
 {
   "de": {
+    "To start this work, create a draft with New task.": "Um diese Arbeit zu beginnen, legen Sie mit „Neue Aufgabe“ einen Entwurf an.",
     "Cancel editing": "Bearbeitung abbrechen",
     "Continue editing against the latest revision": "Mit der neuesten Revision weiterbearbeiten",
     "Edit": "Bearbeiten",
@@ -824,6 +825,7 @@
     "{type} (Reviewer: {reviewer})": "{type} (Prüfer: {reviewer})"
   },
   "es": {
+    "To start this work, create a draft with New task.": "Para empezar este trabajo, cree un borrador con «Nueva tarea».",
     "Cancel editing": "Cancelar edición",
     "Continue editing against the latest revision": "Seguir editando con la última revisión",
     "Edit": "Editar",
@@ -1648,6 +1650,7 @@
     "{type} (Reviewer: {reviewer})": "{type} (Revisor: {reviewer})"
   },
   "fr": {
+    "To start this work, create a draft with New task.": "Pour démarrer ce travail, créez un brouillon avec « Nouvelle tâche ».",
     "Cancel editing": "Annuler la modification",
     "Continue editing against the latest revision": "Continuer à partir de la dernière révision",
     "Edit": "Modifier",
@@ -2472,6 +2475,7 @@
     "{type} (Reviewer: {reviewer})": "{type} (Réviseur : {reviewer})"
   },
   "ja": {
+    "To start this work, create a draft with New task.": "この作業を始めるには、「新しいタスク」で下書きを作成してください。",
     "Cancel editing": "編集をキャンセル",
     "Continue editing against the latest revision": "最新のリビジョンをもとに編集を続ける",
     "Edit": "編集",
@@ -3296,6 +3300,7 @@
     "{type} (Reviewer: {reviewer})": "{type}（レビュアー：{reviewer}）"
   },
   "ko": {
+    "To start this work, create a draft with New task.": "이 작업을 시작하려면 '새 작업'에서 초안을 만드세요.",
     "Cancel editing": "편집 취소",
     "Continue editing against the latest revision": "최신 리비전을 바탕으로 편집 계속",
     "Edit": "편집",
@@ -4120,6 +4125,7 @@
     "{type} (Reviewer: {reviewer})": "{type} (검토자: {reviewer})"
   },
   "pt-BR": {
+    "To start this work, create a draft with New task.": "Para começar este trabalho, crie um rascunho com «Nova tarefa».",
     "Cancel editing": "Cancelar edição",
     "Continue editing against the latest revision": "Continuar a edição com a revisão mais recente",
     "Edit": "Editar",
@@ -4944,6 +4950,7 @@
     "{type} (Reviewer: {reviewer})": "{type} (Revisor: {reviewer})"
   },
   "ru": {
+    "To start this work, create a draft with New task.": "Чтобы начать эту работу, создайте черновик через «Новая задача».",
     "Cancel editing": "Отменить редактирование",
     "Continue editing against the latest revision": "Продолжить редактирование на основе последней редакции",
     "Edit": "Редактировать",
@@ -5768,6 +5775,7 @@
     "{type} (Reviewer: {reviewer})": "{type} (Проверяющий: {reviewer})"
   },
   "sv": {
+    "To start this work, create a draft with New task.": "För att påbörja arbetet skapar du ett utkast med ”Ny uppgift”.",
     "Cancel editing": "Avbryt redigering",
     "Continue editing against the latest revision": "Fortsätt redigera utifrån den senaste revisionen",
     "Edit": "Redigera",

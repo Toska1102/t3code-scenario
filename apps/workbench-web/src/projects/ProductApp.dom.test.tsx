@@ -34,8 +34,10 @@ it("returns a project opened from the team overview to the unassigned list and k
   await vi.waitFor(() => expect(byRole("link", "未分配项目")).toBeTruthy());
   await click("link", "未分配项目");
   await vi.waitFor(() => {
-    const taskSection = byRole("region", "项目任务");
-    expect(within(taskSection).getByRole("button", { name: "项目设置" })).toBeTruthy();
+    // Project settings lives on the project page, not inside the task rail.
+    expect(
+      within(byRole("region", "项目任务")).queryByRole("button", { name: "项目设置" }),
+    ).toBeNull();
     expect(screen.container.textContent).not.toContain("任务工作流");
   });
   await click("link", "返回项目列表");

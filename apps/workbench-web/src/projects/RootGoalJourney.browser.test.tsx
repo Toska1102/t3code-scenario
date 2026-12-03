@@ -1034,6 +1034,12 @@ it("sends project-level ordinary chat through the root role queue without creati
   await using screen = await render(<ProductApp />);
   const composer = screen.getByRole("textbox", { name: "发给root" });
   await expect.element(composer).toBeVisible();
+  // No task rails on the project page, so no rail collapse control is offered there.
+  expect(
+    Array.from(screen.container.querySelectorAll(".goal-thread-header button")).some((button) =>
+      button.textContent?.includes("收起右栏"),
+    ),
+  ).toBe(false);
   await userEvent.fill(composer, "项目整体进度如何？");
   await userEvent.click(screen.getByRole("button", { name: "发送给root" }));
   await expect.element(composer).toHaveValue("");
@@ -1052,14 +1058,160 @@ it("sends project-level ordinary chat through the root role queue without creati
   );
   const projectScope = screen.getByRole("link", { name: "项目群聊" });
   expect((projectScope.element() as HTMLAnchorElement).hash).toBe("#/projects/project-a");
-  await userEvent.click(screen.getByRole("button", { name: "新建任务" }));
+  await userEvent.click(
+    screen.getByRole("region", { name: "项目任务" }).getByRole("button", { name: "新建任务" }),
+  );
   await expect.poll(() => window.location.hash).toBe("#/projects/project-a/goals/surprise");
   expect(goalWrites).toEqual(["/api/workbench/projects/project-a/goals/drafts"]);
   window.history.replaceState({}, "", "/");
   sessionStorage.clear();
 });
 
-it("keeps a preview card read-only, applies one suggestion item and links the chat draft", async () => {
+it("answers project chat as ordinary Q&A and points delegation at New task", async () => {
+  window.history.replaceState({}, "", "/#/projects/project-a");
+  const chatWrites: Record<string, unknown>[] = [];
+  const otherWrites: string[] = [];
+  const chat = {
+    version: 1 as const,
+    after: 2,
+    messages: [
+      {
+        id: "delegation-question",
+        projectId: project.id,
+        actorId: "admin",
+        roleId: "root",
+        roleName: "root",
+        createdAt: "2025-12-01T12:00:00.000Z",
+        kind: "role_question",
+        text: "把年报要点整理成一份给管理层的清单。",
+      },
+      {
+        id: "delegation-reply",
+        projectId: project.id,
+        actorId: "root",
+        roleId: "root",
+        roleName: "root",
+        createdAt: "2025-12-01T12:00:01.000Z",
+        kind: "role_reply",
+        questionId: "delegation-question",
+        text: "这需要一项新任务。",
+        action: { kind: "new_task" },
+      },
+    ],
+  };
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (init?.method === "POST") {
+      if (path.endsWith("/chat")) {
+        chatWrites.push(JSON.parse(String(init.body)));
+        return Response.json({ messageId: "m1" }, { status: 202 });
+      }
+      otherWrites.push(path);
+      throw new Error(`Unexpected write: ${path}`);
+    }
+    if (path === "/api/workbench/teams/team-a/organization")
+      return Response.json({
+        organization: {
+          rootNodeId: "root",
+          nodes: [
+            {
+              id: "root",
+              name: "root",
+              type: "role",
+              parentIds: [],
+              responsibility: "",
+              assignee: { kind: "agent", instanceId: "instance-1" },
+              prompt: "",
+              tools: null,
+              tokenLimit: null,
+              models: ["model-1"],
+              reviewRules: [],
+            },
+            {
+              id: "analyst",
+              name: "研究岗",
+              type: "role",
+              parentIds: ["root"],
+              responsibility: "",
+              assignee: { kind: "agent", instanceId: "instance-2" },
+              prompt: "",
+              tools: null,
+              tokenLimit: null,
+              models: ["model-1"],
+              reviewRules: [],
+            },
+          ],
+        },
+      });
+    if (path === "/api/workbench/projects/project-a/chat") return Response.json(chat);
+    if (path === "/api/workbench/projects/project-a/chat?after=0")
+      return Response.json({ version: 1, messages: [] });
+    if (path === "/api/workbench/projects/project-a/chat/roles")
+      return Response.json([
+        { id: "root", name: "root" },
+        { id: "analyst", name: "研究岗" },
+      ]);
+    if (path === "/api/workbench/projects/project-a/activity")
+      return Response.json({ tasks: [], workflows: [] });
+    if (path === "/api/workbench/projects/project-a") return Response.json(project);
+    if (path === "/api/workbench/projects") return Response.json({ projects: [project] });
+    if (path === "/api/workbench/summary")
+      return Response.json({ teams: 1, projects: 1, tasks: 0 });
+    if (path === "/api/workbench/teams")
+      return Response.json({ teams: [{ id: "team-a", name: "研究团队" }] });
+    throw new Error(`Unexpected request ${path}`);
+  });
+  await using screen = await render(<ProductApp />);
+  const composer = screen.getByRole("textbox", { name: "发给root" });
+  await expect.element(composer).toBeVisible();
+  // No task rails on the project page, so no rail collapse control is offered there.
+  expect(
+    Array.from(screen.container.querySelectorAll(".goal-thread-header button")).some((button) =>
+      button.textContent?.includes("收起右栏"),
+    ),
+  ).toBe(false);
+  await userEvent.fill(composer, "项目整体进度如何？");
+  await userEvent.click(screen.getByRole("button", { name: "发送给root" }));
+  await expect.poll(() => chatWrites).toHaveLength(1);
+  // Ordinary project Q&A stays a root question with no task anchor.
+  expect(chatWrites[0]).toMatchObject({
+    kind: "question",
+    roleId: "root",
+    text: "项目整体进度如何？",
+  });
+  expect(chatWrites[0]!.task).toBeUndefined();
+  // The guidance sentence is the UI's own localized copy, not text the server
+  // stored: the recorded reply is only the role's answer.
+  expect(chat.messages[1]!.text).not.toContain("如需开始这项工作");
+  const guidanceText = page
+    .getByRole("listitem")
+    .filter({ hasText: "这需要一项新任务。" })
+    .getByText("如需开始这项工作，请点「新建任务」建立草稿。");
+  await expect.element(guidanceText).toBeVisible();
+  expect(otherWrites).toEqual([]);
+  const guidance = screen
+    .getByRole("listitem")
+    .filter({ hasText: "如需开始这项工作" })
+    .getByRole("button", { name: "新建任务" });
+  await expect.element(guidance).toBeEnabled();
+  // @ still routes a question to the named role through the same project queue.
+  await userEvent.click(screen.getByRole("button", { name: "@ AI 岗位" }));
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "AI 岗位" }), "analyst");
+  await userEvent.fill(screen.getByRole("textbox", { name: "给岗位的问题" }), "谁在核实来源？");
+  await userEvent.click(screen.getByRole("button", { name: "发送问题" }));
+  await expect.poll(() => chatWrites).toHaveLength(2);
+  expect(chatWrites[1]).toMatchObject({
+    kind: "question",
+    roleId: "analyst",
+    text: "谁在核实来源？",
+  });
+  expect(chatWrites[1]!.task).toBeUndefined();
+  expect(otherWrites).toEqual([]);
+  window.history.replaceState({}, "", "/");
+  sessionStorage.clear();
+});
+
+it("keeps the preview and legacy suggestion read-only and links the chat draft", async () => {
   window.history.replaceState({}, "", "/#/projects/project-a");
   const previewCardId = JSON.stringify(["root-task", "conversation", "preview/v2"]);
   const chatWrites: Record<string, unknown>[] = [];
@@ -1262,31 +1414,18 @@ it("keeps a preview card read-only, applies one suggestion item and links the ch
     text: "确认启动",
     replyTo: previewCardId,
   });
-  // Suggestions list per-task targets and sources; only the anchored item is confirmable.
+  // A historical suggestion card stays readable: targets and sources are shown.
   const suggestions = page
     .getByRole("list", { name: "项目群聊记录" })
     .getByRole("list")
     .filter({ hasText: "待核查" });
   await expect.element(suggestions).toBeVisible();
-  // Only the anchored suggestion gets a confirm button.
-  expect(suggestions.getByRole("button", { name: "确认修改" }).elements()).toHaveLength(1);
-  await userEvent.click(screen.getByRole("button", { name: "确认修改" }));
-  await expect.poll(() => adjustmentWrites).toHaveLength(1);
-  expect(adjustmentWrites[0]!.path).toBe(
-    "/api/workbench/projects/project-a/goals/root-task/adjustments",
-  );
-  expect(adjustmentWrites[0]!.body).toMatchObject({
-    requestId: "suggestion-reply/0",
-    action: "redo",
-    stepId: "research",
-    attempt: 2,
-    nodeId: "leaf",
-    planVersionId: "v2",
-    text: "改用公开年报",
-  });
+  await expect.element(suggestions.getByText(/改用公开年报/).first()).toBeVisible();
+  await expect.element(suggestions.getByText(/待核查/).first()).toBeVisible();
+  // But project chat offers no write affordance: direct adjustment belongs to the task.
+  expect(suggestions.getByRole("button", { name: "确认修改" }).elements()).toHaveLength(0);
+  expect(adjustmentWrites).toEqual([]);
   expect(chatWrites).toHaveLength(1);
-  // No worker was started: the only goal writes are the single suggestion adjustment.
-  expect(adjustmentWrites).toHaveLength(1);
   window.history.replaceState({}, "", "/");
   sessionStorage.clear();
 });

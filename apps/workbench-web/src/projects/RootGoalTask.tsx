@@ -139,20 +139,16 @@ export function RootGoalTask({
   project,
   taskId,
   destination,
-  openOrganization,
   loadProjectActivity,
   projectActivity,
   openAgents,
-  navigate,
 }: {
   project: Project;
   taskId: string;
   destination?: TaskDestination | undefined;
-  openOrganization?: (teamId: string) => void;
   loadProjectActivity?: ProductMounts["loadProjectActivity"];
   projectActivity?: ReturnType<typeof useProjectTasks>;
   openAgents?: () => void;
-  navigate?: import("./productMounts").TaskMountContext["navigate"];
 }) {
   const t = useCopy();
   const refreshChat = useRefreshProjectChat();
@@ -374,10 +370,6 @@ export function RootGoalTask({
           });
         }}
         {...(openAgents && { onOpenAgentConnections: openAgents })}
-        {...(navigate && {
-          onOpenProjectSettings: () => navigate({ page: "settings", projectId: project.id }),
-        })}
-        {...(teamId && openOrganization && { onOpenOrganization: () => openOrganization(teamId) })}
         readOnly
         showNavigation={false}
         goalSnapshot={detail}

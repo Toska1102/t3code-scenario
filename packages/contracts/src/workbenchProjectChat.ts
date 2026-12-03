@@ -34,7 +34,7 @@ export const WorkbenchRoleChatRoles = Schema.Array(
 export const WorkbenchRoleChatReceipt = Schema.Struct({ messageId: Schema.String });
 
 export const WorkbenchChatMessageAction = Schema.Struct({
-  kind: Schema.Literals(["draft", "start", "preview", "suggestions"]),
+  kind: Schema.Literals(["draft", "new_task", "start", "preview", "suggestions"]),
   planVersionId: Schema.optional(Schema.String),
   items: Schema.optional(
     Schema.Array(

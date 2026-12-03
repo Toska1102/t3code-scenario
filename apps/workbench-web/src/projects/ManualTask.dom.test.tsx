@@ -1,4 +1,4 @@
-import { getAllByRole, getByRole } from "@testing-library/dom";
+import { getByRole } from "@testing-library/dom";
 import { act } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -207,32 +207,22 @@ it("mounts the real task detail with scoped reads, read-only history and event r
       ),
     ).toContain("afterPosition=99");
     expect(transport.mock.calls.some(([path]) => String(path).includes("/goals/"))).toBe(false);
-    const organization = getByRole(screen.container.querySelector(".task-sidebar")!, "button", {
-      name: "组织架构",
-    });
-    organization.focus();
-    await act(() => organization.click());
-    await vi.waitFor(() =>
-      expect(getByRole(screen.container, "textbox", { name: "团队名称" })).toHaveProperty(
-        "value",
-        "原团队",
+    // Organization and project settings leave the task rails; both stay reachable
+    // from their own management pages.
+    expect(
+      Array.from(screen.container.querySelectorAll("button")).some(
+        (button) => button.textContent?.trim() === "组织架构",
       ),
-    );
-    await act(() => getByRole(screen.container, "button", { name: "取消" }).click());
-    expect(document.activeElement).toBe(organization);
+    ).toBe(false);
+    expect(
+      Array.from(screen.container.querySelectorAll("button")).some(
+        (button) => button.textContent?.trim() === "项目设置",
+      ),
+    ).toBe(false);
     await act(() =>
       screen.container.querySelector<HTMLButtonElement>('[data-task-id="goal-other"]')!.click(),
     );
     await vi.waitFor(() => expect(screen.container.textContent).toContain("预览结果"));
-    const goalOrganization = getAllByRole(screen.container, "button", { name: "组织架构" })[0]!;
-    await act(() => goalOrganization.click());
-    await vi.waitFor(() =>
-      expect(getByRole(screen.container, "textbox", { name: "团队名称" })).toHaveProperty(
-        "value",
-        "原团队",
-      ),
-    );
-    await act(() => getByRole(screen.container, "button", { name: "取消" }).click());
     await act(() =>
       screen.container.querySelector<HTMLButtonElement>('[data-task-id="manual-2"]')!.click(),
     );
@@ -245,6 +235,63 @@ it("mounts the real task detail with scoped reads, read-only history and event r
     expect(transport.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
   }
   await vi.waitFor(() => expect(closed).toBe(true));
+});
+
+it("collapses and reopens the manual task rails without duplicating the back control", async () => {
+  window.history.replaceState({}, "", "/#/projects/project-a/tasks/manual-2");
+  using _transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const path = String(input);
+    if (path === "/api/workbench/projects/project-a")
+      return Response.json({
+        id: "project-a",
+        name: "招聘",
+        teamId: "team-a",
+        workDirectory: "/work",
+      });
+    if (path === "/api/workbench/teams")
+      return Response.json({ teams: [{ id: "team-a", name: "原团队" }] });
+    if (path === "/api/workbench/projects/project-a/activity")
+      return Response.json({
+        tasks: [{ kind: "manual", id: task.taskId, title: task.title, status: "launched" }],
+        workflows: [],
+      });
+    if (path === "/api/workbench/projects/project-a/tasks/manual-2")
+      return Response.json({ ...task, status: "running" });
+    if (path.endsWith("/workflow-version"))
+      return Response.json({
+        workflowVersionId: "hiring/v2",
+        projectId: "project-a",
+        teamId: "team-a",
+        steps: [],
+      });
+    if (path.endsWith("/step-details")) return Response.json({ attempt: 1 });
+    if (path.includes("/steps/")) return Response.json({ activities: [], trail: null });
+    if (path.endsWith("/goals/goal-other")) throw new Error("goal read must not happen");
+    return Response.json({});
+  });
+  await using screen = await renderDom(<ProductApp />);
+  await vi.waitFor(() => expect(screen.container.querySelector(".task-sidebar")).not.toBeNull());
+  const buttons = () =>
+    Array.from(screen.container.querySelectorAll("button")).map((b) => b.textContent?.trim());
+  // One back control on the manual task page, not the old duplicate pair.
+  expect(
+    Array.from(screen.container.querySelectorAll("button")).filter(
+      (button) => button.textContent?.trim() === "返回项目",
+    ),
+  ).toHaveLength(1);
+  const sidebar = screen.container.querySelector(".task-sidebar")!;
+  const collapse = getByRole(sidebar as HTMLElement, "button", { name: "收起左栏" });
+  await act(() => collapse.click());
+  // Collapsed keeps the rail mounted (its panels return on reopen) and offers the same-side way in.
+  await vi.waitFor(() => expect(sidebar.classList.contains("task-rail-collapsed")).toBe(true));
+  expect(sidebar.querySelector(".task-sidebar-body")?.hasAttribute("hidden")).toBe(true);
+  const reopen = getByRole(sidebar as HTMLElement, "button", { name: "展开左栏" });
+  await act(() => reopen.click());
+  await vi.waitFor(() => expect(sidebar.classList.contains("task-rail-collapsed")).toBe(false));
+  expect(getByRole(sidebar as HTMLElement, "heading", { name: "团队管理" })).toBeTruthy();
+  expect(buttons()).not.toContain("组织架构");
+  expect(buttons()).not.toContain("项目设置");
+  window.history.replaceState({}, "", "/workbench");
 });
 
 it("mounts the manual root composer, keeps leaf history read-only and scopes a late send", async () => {

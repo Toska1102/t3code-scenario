@@ -71,47 +71,8 @@
 .task-sidebar .task-status-badge {
   max-width: 46%;
 }
-.task-sidebar dl button {
-  min-height: 45px;
-  padding: 6px 16px;
-  background: var(--product-background);
-  color: var(--product-foreground);
-  border-radius: 12.5px;
-  font-size: 17.5px;
-  font-weight: 500;
-  line-height: 25px;
-}
-.task-sidebar dl button:enabled:hover {
-  border-color: var(--product-control-border);
-}
-.task-sidebar dl button:enabled,
-.task-sidebar section > div > button:enabled,
-.task-project-settings {
-  cursor: pointer;
-}
-.task-sidebar dl button:disabled,
-.task-sidebar section > div > button:disabled,
 .task-toolbar button:disabled {
   opacity: 0.55;
-}
-.task-sidebar section > div > button,
-.task-project-settings {
-  padding: 3px 0;
-  border: 0;
-  background: transparent;
-  font-size: 15px;
-  line-height: 20px;
-}
-.task-sidebar section > div > button {
-  color: var(--product-accent);
-}
-.task-sidebar section > div > button:enabled:hover,
-.task-project-settings:hover {
-  text-decoration: underline;
-}
-.task-project-settings {
-  margin-top: 8px;
-  color: var(--product-muted);
 }
 .task-main {
   --task-toolbar-height: 65px;
@@ -583,21 +544,29 @@
 .product-shell:has(.goal-task-workspace) > .product-nav {
   flex-shrink: 0;
 }
-.task-side-controls {
+.task-rail-heading {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  flex-shrink: 0;
+  align-items: center;
   justify-content: space-between;
-  padding: 8px 12px;
-  border-block-end: 1px solid var(--product-border);
-}
-.task-side-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
   gap: 8px;
-  margin-inline-start: auto;
+}
+.task-rail-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 2px 8px;
+  border: 1px solid var(--product-border);
+  border-radius: 8px;
+  background: var(--product-background);
+  color: var(--product-muted);
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.task-rail-toggle:enabled:hover {
+  color: var(--product-foreground);
+  border-color: var(--product-control-border);
 }
 .task-detail-side-layout {
   position: relative;
@@ -619,9 +588,40 @@
   background: var(--product-surface);
   border-inline-end: 1px solid var(--product-border);
 }
-.task-detail-side-layout > [hidden],
-.task-followup[hidden] {
+.task-detail-side-layout > [hidden] {
   display: none;
+}
+/* A collapsed rail is a 40px strip on either the goal-task or the manual-task page. */
+.task-sidebar.task-rail-collapsed {
+  width: 40px;
+  padding: 8px 0;
+  align-items: center;
+}
+.task-sidebar-body,
+.task-followup-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  width: 100%;
+  min-height: 0;
+  flex: 1;
+}
+.task-sidebar-body[hidden],
+.task-followup-body[hidden] {
+  display: none;
+}
+.task-rail-reopen {
+  width: 100%;
+  justify-content: center;
+  padding: 8px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--product-muted);
+}
+.task-followup.task-rail-collapsed {
+  width: 40px;
+  align-items: flex-start;
 }
 .task-followup {
   min-width: 0;
@@ -634,10 +634,6 @@
   background: var(--product-surface);
 }
 @media (max-width: 1023px) {
-  .task-side-controls > .product-button {
-    max-width: calc(50% - 4px);
-    white-space: normal;
-  }
   .task-followup,
   .task-detail-side-layout > .task-sidebar {
     position: absolute;
@@ -647,9 +643,29 @@
     z-index: 5;
     box-shadow: -8px 0 24px var(--product-shadow);
   }
-  .task-detail-side-layout > .task-sidebar {
+  /* Both task pages show the left rail as an overlay here, so the same-side
+     toggle stays reachable instead of opening an invisible panel. Width stays
+     separate: the collapsed strip rules win by coming later. */
+  .task-sidebar {
+    display: flex;
+    position: absolute;
+    inset-block: 0;
     inset-inline: 0 auto;
+    width: min(400px, 90vw);
+    z-index: 5;
     box-shadow: 8px 0 24px var(--product-shadow);
+  }
+  .task-sidebar.task-rail-collapsed,
+  .task-followup.task-rail-collapsed {
+    width: 40px;
+  }
+  /* The collapsed strips float over the centre, so the centre keeps a gutter as
+     wide as the strip plus its own padding rather than running underneath it. */
+  :has(> .task-sidebar.task-rail-collapsed) > .task-main {
+    padding-inline-start: 52px;
+  }
+  :has(> .task-followup.task-rail-collapsed) > .task-main {
+    padding-inline-end: 52px;
   }
 }
 
@@ -683,8 +699,7 @@
   margin-inline-start: auto;
 }
 .goal-result-bar .product-button,
-.goal-thread .product-button,
-.task-side-controls .product-button {
+.goal-thread .product-button {
   min-height: 34px;
   padding: 6px 10px;
   font-size: 13px;

@@ -7,6 +7,7 @@ import { render } from "../../test-support/render";
 import { buildDemoProject } from "./fixtures";
 import { createDemoPorts, type DemoTestPorts } from "./demoAdapter";
 import { TaskDetailPage, type TaskDetailPageProps } from "./TaskDetailPage";
+import { TaskRailCollapseButton } from "./taskRail";
 
 /**
  * The page is a controlled surface: the owner of the task rail decides which
@@ -71,6 +72,12 @@ describe("TaskDetailPage (04.01)", () => {
     const { screen } = setupResult;
     await expect.element(screen.getByText("返回项目详情")).toBeInTheDocument();
     await expect.element(screen.getByText("Agent 连接")).toBeInTheDocument();
+    // The team info rail is a definition list: every term still has a description.
+    const terms = Array.from(screen.container.querySelectorAll(".task-sidebar dl dt"));
+    expect(terms.length).toBeGreaterThan(0);
+    for (const term of terms) {
+      expect(term.nextElementSibling?.tagName).toBe("DD");
+    }
     await expect.element(screen.getByTitle("t25", { exact: true }).first()).toBeInTheDocument();
     expect(screen.container.querySelector(".task-sidebar")?.textContent).not.toContain("#025");
     // Step graph nodes
@@ -522,5 +529,162 @@ describe("TaskDetailPage (04.01)", () => {
     await expect.element(screen.getByText("已完成 · 4 / 4 步完成")).toBeInTheDocument();
     node = screen.container.querySelector('[data-step-id="step-review"]');
     expect(node?.getAttribute("data-selected")).toBe("true");
+  });
+
+  it("collapses each side rail from its own section title and reopens from the same side", async () => {
+    await browserPage.viewport(1440, 900);
+    const demo = buildDemoProject();
+    const ports = createDemoPorts(demo);
+    const page = (props: Partial<TaskDetailPageProps> = {}) => (
+      <TaskDetailPage
+        projectName={demo.projectName}
+        team={demo.team}
+        tasks={demo.tasks}
+        selectedTaskId="t25"
+        onSelectTask={vi.fn()}
+        ports={ports}
+        onBackToProject={vi.fn()}
+        renderGoalStepDetails={(step) => <p>{step.title}</p>}
+        projectChat={
+          <div className="goal-thread">
+            <div className="goal-thread-header">
+              <TaskRailCollapseButton />
+              <h2>项目群聊</h2>
+            </div>
+            <textarea aria-label="发给root" defaultValue="" />
+          </div>
+        }
+        {...props}
+      />
+    );
+    await using screen = await render(page());
+    await expect.element(screen.getByText("已完成 · 4 / 4 步完成")).toBeInTheDocument();
+    const main = () => screen.container.querySelector(".task-main")!.getBoundingClientRect();
+    const expanded = main().width;
+    // The old horizontal collapse bar is gone; each control lives in its own rail title.
+    expect(screen.container.querySelector(".task-side-controls")).toBeNull();
+    expect(
+      Array.from(screen.container.querySelectorAll("button")).some(
+        (button) => button.textContent?.trim() === "组织架构",
+      ),
+    ).toBe(false);
+    expect(
+      Array.from(screen.container.querySelectorAll("button")).some(
+        (button) => button.textContent?.trim() === "项目设置",
+      ),
+    ).toBe(false);
+    const user = userEvent.setup();
+    // Both collapse controls are the same bordered pill, not the old text link.
+    const leftToggle = screen.getByRole("button", { name: "收起左栏" }).element();
+    const leftStyle = getComputedStyle(leftToggle);
+    expect(leftStyle.borderTopWidth).toBe("1px");
+    expect(parseFloat(leftStyle.paddingInlineStart)).toBeGreaterThan(0);
+    // aria-controls names the element that actually hides, the rail body.
+    expect(leftToggle.getAttribute("aria-controls")).toBe(
+      screen.container.querySelector(".task-sidebar-body")!.id,
+    );
+    // Right-rail collapse sits beside the 项目群聊 title, matching the left rail.
+    const collapseRight = screen.getByRole("button", { name: "收起右栏" });
+    expect(
+      screen.container.querySelector(".goal-thread-header")?.contains(collapseRight.element()),
+    ).toBe(true);
+    expect(collapseRight.element().textContent).toContain("收起右栏");
+    await user.type(screen.getByRole("textbox", { name: "发给root" }), "未发送的输入");
+    const composer = screen.getByRole("textbox", { name: "发给root" }).element();
+    await user.click(screen.getByRole("button", { name: "收起左栏" }));
+    await expect.element(screen.getByRole("heading", { name: "团队管理" })).not.toBeInTheDocument();
+    await expect.element(screen.getByRole("button", { name: "展开左栏" })).toBeVisible();
+    // Focus follows the control the collapse replaced, so the way back is keyboard reachable.
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("展开左栏");
+    expect(main().width).toBeGreaterThan(expanded);
+    await user.click(screen.getByRole("button", { name: "展开左栏" }));
+    await expect.element(screen.getByRole("heading", { name: "团队管理" })).toBeVisible();
+    expect(document.activeElement?.textContent).toBe("团队管理");
+    expect(main().width).toBeCloseTo(expanded, 0);
+    await user.click(screen.getByRole("button", { name: "收起右栏" }));
+    await expect.element(screen.getByRole("heading", { name: "项目群聊" })).not.toBeInTheDocument();
+    await expect.element(screen.getByRole("button", { name: "展开右栏" })).toBeVisible();
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("展开右栏");
+    expect(main().width).toBeGreaterThan(expanded);
+    await user.click(screen.getByRole("button", { name: "展开右栏" }));
+    await expect.element(screen.getByRole("heading", { name: "项目群聊" })).toBeVisible();
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("项目群聊");
+    expect(main().width).toBeCloseTo(expanded, 0);
+    // Collapse hides the rail instead of unmounting it, so unsent input survives
+    // the round trip as the same field (S04).
+    const restored = screen.getByRole("textbox", { name: "发给root" }).element();
+    expect(restored).toBe(composer);
+    expect((restored as HTMLTextAreaElement).value).toBe("未发送的输入");
+  });
+
+  it("keeps both rail toggles reachable on a narrow screen", async () => {
+    await browserPage.viewport(390, 844);
+    try {
+      const demo = buildDemoProject();
+      const ports = createDemoPorts(demo);
+      await using screen = await render(
+        <TaskDetailPage
+          projectName={demo.projectName}
+          team={demo.team}
+          tasks={demo.tasks}
+          selectedTaskId="t25"
+          onSelectTask={vi.fn()}
+          ports={ports}
+          onBackToProject={vi.fn()}
+          renderGoalStepDetails={(step) => <p>{step.title}</p>}
+          projectChat={
+            <div className="goal-thread">
+              <div className="goal-thread-header">
+                <TaskRailCollapseButton />
+                <h2>项目群聊</h2>
+              </div>
+              <textarea aria-label="发给root" defaultValue="" />
+            </div>
+          }
+        />,
+      );
+      await expect.element(screen.getByText("已完成 · 4 / 4 步完成")).toBeInTheDocument();
+      const user = userEvent.setup();
+      const width = (selector: string) =>
+        screen.container.querySelector(selector)!.getBoundingClientRect().width;
+      // Both rails start collapsed as overlays, so the glyph strips are the way in,
+      // and a collapsed rail stays a narrow strip in the narrow layout too.
+      await expect.element(screen.getByRole("button", { name: "展开左栏" })).toBeVisible();
+      // 40px plus the rail's 1px border.
+      expect(width(".task-sidebar")).toBeLessThanOrEqual(41);
+      expect(width(".task-sidebar")).toBeGreaterThanOrEqual(40);
+      expect(width(".task-followup")).toBeLessThanOrEqual(41);
+      expect(width(".task-followup")).toBeGreaterThanOrEqual(40);
+      // The collapsed strips are overlays, so the centre keeps clear of them
+      // instead of having its controls and labels clipped under the edge.
+      const edge = (selector: string) =>
+        screen.container.querySelector(selector)!.getBoundingClientRect();
+      expect(edge(".task-toolbar").left).toBeGreaterThanOrEqual(edge(".task-sidebar").right);
+      expect(edge(".task-main").right - edge(".task-followup").left).toBeGreaterThanOrEqual(0);
+      expect(edge(".task-run-view").right).toBeLessThanOrEqual(edge(".task-followup").left);
+      await user.click(screen.getByRole("button", { name: "展开左栏" }));
+      await expect.element(screen.getByRole("heading", { name: "团队管理" })).toBeVisible();
+      expect(width(".task-sidebar")).toBeGreaterThan(200);
+      // Open the right overlay too, so closing the left one collapses both. The
+      // overlays cover each other at this width, so reach the left control by keyboard.
+      await user.click(screen.getByRole("button", { name: "展开右栏" }));
+      await expect.element(screen.getByRole("heading", { name: "项目群聊" })).toBeVisible();
+      screen.getByRole("button", { name: "收起左栏" }).element().focus();
+      await user.keyboard("{Enter}");
+      await expect.element(screen.getByRole("button", { name: "展开左栏" })).toBeVisible();
+      // Collapsing the left rail also closes the right overlay here, but focus
+      // stays with the rail the user actually closed.
+      expect(document.activeElement?.getAttribute("aria-label")).toBe("展开左栏");
+      expect(width(".task-sidebar")).toBeLessThanOrEqual(41);
+      await user.click(screen.getByRole("button", { name: "展开右栏" }));
+      await expect.element(screen.getByRole("heading", { name: "项目群聊" })).toBeVisible();
+      expect(width(".task-followup")).toBeGreaterThan(200);
+      await user.click(screen.getByRole("button", { name: "收起右栏" }));
+      await expect.element(screen.getByRole("button", { name: "展开右栏" })).toBeVisible();
+      expect(width(".task-followup")).toBeLessThanOrEqual(41);
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
+    } finally {
+      await browserPage.viewport(1440, 900);
+    }
   });
 });

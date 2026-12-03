@@ -52,8 +52,8 @@ const workbenchDraftActions = [
 ].join("\n");
 const workbenchRouterActions = [
   "工作台约定：回复必须是 JSON 对象，包含 answer 字符串，可选 action 对象。",
-  '只有当用户明确提出新的正式委托（有明确目标和交付）时，才加 action：{"kind":"draft","goal":"…","deliverable":"…","acceptance":"…"}，工作台会建立任务草稿；确认拆分预览前不会派发任何岗位。',
-  '当用户要求调整多个现有任务的步骤时，才加 action：{"kind":"suggestions","items":[{"taskId":"…","stepId":"…","target":"…","source":"…"}]}，逐任务列出目标与待核查来源，来源不明写“待核查”；每项由用户单独确认后才会执行。',
+  '只有当用户明确提出新的正式委托（有明确目标和交付）时，才加 action：{"kind":"draft","goal":"…","deliverable":"…","acceptance":"…"}。这只是一个意图标记：工作台不会建立草稿，只会把用户引导到「新建任务」入口；确认拆分预览前不会派发任何岗位。',
+  "项目群聊不提供项目级反馈或直接调整：要改动某个任务，请说明该任务需要什么，并让用户在该任务内提交。不要输出 suggestions 之类的调整候选。",
   "探索性讨论、进度问答不加 action，也不会启动任何执行。",
 ].join("\n");
 
@@ -193,18 +193,21 @@ const make = Effect.gen(function* () {
       const anchored = yield* goalsService.get(message.projectId, draftAnchor).pipe(Effect.option);
       if (anchored._tag === "Some" && anchored.value.status === "draft") draftTarget = draftAnchor;
     }
-    const router =
-      (message.taskId === undefined && routerRole === true) || draftTarget !== undefined;
+    const projectScope = message.taskId === undefined;
+    // Only the configured root may act on a draft; every project-level answer, root or
+    // not, gets the same delegation guidance so a @ role still points at New task.
+    const router = (projectScope && routerRole === true) || draftTarget !== undefined;
+    const guidance = router || projectScope;
     const instructions = [
       rolePrompt,
       `Answer the user's project chat question as ${message.roleName}. Reply in the user's language. Only answer the question. Do not start work, change plans or files, or record decisions.`,
-      ...(router ? [draftTarget ? workbenchDraftActions : workbenchRouterActions] : []),
+      ...(guidance ? [draftTarget ? workbenchDraftActions : workbenchRouterActions] : []),
       taskContext,
     ]
       .filter(Boolean)
       .join("\n\n");
     const question = `Question: ${message.text}`;
-    const format = router
+    const format = guidance
       ? 'Return a JSON object with an "answer" string and, only when the workbench rules above apply, an optional "action" object.'
       : 'Return a JSON object with a single "answer" string containing your reply.';
     const heading = "Recent project chat:\n";
@@ -243,7 +246,14 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
-    if (!router) return { text: outcome.answer };
+    if (!router) {
+      // A non-root project answer may still signal a delegation; keep it to the
+      // non-mutating New task marker and ignore anything else it proposed.
+      const kind = (outcome.action as { kind?: unknown } | undefined)?.kind;
+      return projectScope && kind === "draft"
+        ? { text: outcome.answer, action: { kind: "new_task" } satisfies RoleChatReplyAction }
+        : { text: outcome.answer };
+    }
     return yield* applyRouterAction(message, outcome, draftTarget);
   });
 
@@ -310,61 +320,12 @@ const make = Effect.gen(function* () {
           action: { kind: "draft" } satisfies RoleChatReplyAction,
         };
       }
-      if (typeof draft.goal !== "string") return { text: outcome.answer };
-      const created = yield* goalsService
-        .createDraft(
-          message.projectId,
-          message.actorId,
-          {
-            requestId: `${message.id}/draft`,
-            goal: draft.goal,
-            ...(field(draft.audience) && { audience: field(draft.audience) }),
-            ...(field(draft.materialScope) && { materialScope: field(draft.materialScope) }),
-            ...(field(draft.deliverable) && { deliverable: field(draft.deliverable) }),
-            ...(field(draft.acceptance) && { acceptance: field(draft.acceptance) }),
-          },
-          { allowMaterials: false },
-        )
-        .pipe(Effect.result);
-      if (created._tag === "Failure")
-        return {
-          text: `${outcome.answer}\n\n任务草稿未能建立：${created.failure.message}`,
-        };
+      // Project chat only points at New task; the client localizes that guidance,
+      // so a delegation intent stores the role's answer and never creates a draft.
       return {
-        text: `${outcome.answer}\n\n已建立任务草稿。继续讨论会更新草稿；确认拆分预览前不会派发任何岗位。`,
-        taskId: created.success.taskId,
-        action: { kind: "draft" } satisfies RoleChatReplyAction,
+        text: outcome.answer,
+        action: { kind: "new_task" } satisfies RoleChatReplyAction,
       };
-    }
-    if (kind === "suggestions" && Array.isArray((action as { items?: unknown }).items)) {
-      const items = (action as { items: unknown[] }).items.flatMap((item) => {
-        if (!item || typeof item !== "object") return [];
-        const entry = item as {
-          taskId?: unknown;
-          stepId?: unknown;
-          target?: unknown;
-          source?: unknown;
-        };
-        if (
-          typeof entry.taskId !== "string" ||
-          typeof entry.target !== "string" ||
-          !entry.target.trim()
-        )
-          return [];
-        return [
-          {
-            taskId: entry.taskId,
-            target: entry.target,
-            ...(typeof entry.stepId === "string" && { stepId: entry.stepId }),
-            ...(typeof entry.source === "string" && { source: entry.source }),
-          },
-        ];
-      });
-      if (items.length)
-        return {
-          text: outcome.answer,
-          action: { kind: "suggestions", items } satisfies RoleChatReplyAction,
-        };
     }
     return { text: outcome.answer };
   });
