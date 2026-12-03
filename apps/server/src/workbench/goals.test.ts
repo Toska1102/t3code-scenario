@@ -6257,16 +6257,23 @@ it.effect(
           const beforeChange = yield* read();
           expect(beforeChange.materialIds).toEqual([oldMaterial]);
           expect(beforeChange.status).toBe("waiting_review");
-          expect(
-            yield* Effect.promise(() =>
-              send(handler, "POST", `${path}/${taskId}/task-changes`, admin, {
-                requestId: "replan-materials-change-a",
-                text: "先做人审",
-                materialIds: [promotedA],
-                planningMaterialIds: [planningOnlyA],
-              }),
-            ),
-          ).toMatchObject({ status: 202 });
+          const originalChange = {
+            requestId: "replan-materials-change-a",
+            text: "先做人审",
+            materialIds: [promotedA],
+            planningMaterialIds: [planningOnlyA],
+          };
+          const accepted = yield* Effect.promise(async () => {
+            const response = await send(
+              handler,
+              "POST",
+              `${path}/${taskId}/task-changes`,
+              admin,
+              originalChange,
+            );
+            expect(response.status).toBe(202);
+            return response.json();
+          });
           yield* awaitIdle(taskId);
           expect(
             yield* Effect.promise(() =>
@@ -6281,6 +6288,23 @@ it.effect(
           yield* awaitIdle(taskId);
           const planned = yield* read();
           const versionId = planned.taskReplan!.preview!.planVersionId!;
+          yield* Effect.promise(async () => {
+            const replay = await send(
+              handler,
+              "POST",
+              `${path}/${taskId}/task-changes`,
+              admin,
+              originalChange,
+            );
+            expect(replay.status).toBe(202);
+            expect(await replay.json()).toEqual(accepted);
+            const changed = await send(handler, "POST", `${path}/${taskId}/task-changes`, admin, {
+              ...originalChange,
+              planningMaterialIds: [planningOnlyB],
+            });
+            expect(changed.status).toBe(409);
+            expect(await changed.json()).toMatchObject({ error: { code: "idempotency_conflict" } });
+          });
           const overLimit = yield* Effect.promise(() =>
             send(handler, "POST", `${path}/${taskId}/task-changes`, admin, {
               requestId: "replan-materials-over-limit",

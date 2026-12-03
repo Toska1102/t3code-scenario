@@ -3552,8 +3552,30 @@ const make = Effect.gen(function* () {
         if (!input.text.trim()) return yield* invalid("Enter the intended task change.");
         const materialIds = [...new Set(input.materialIds ?? [])];
         const planningMaterialIds = [...new Set(input.planningMaterialIds ?? [])];
+        const requestKey = `task-change/${input.requestId}`;
+        const fingerprint = goalKey([
+          input.text,
+          [...materialIds].sort(),
+          [...planningMaterialIds].sort(),
+        ]);
         const acceptedAt = DateTime.formatIso(yield* DateTime.now);
         const state = yield* change(taskId, (state) => {
+          authorizeMessageMaterials(
+            state,
+            actor,
+            [...materialIds, ...planningMaterialIds],
+            access.allowMaterials,
+          );
+          const accepted = state.taskChangeReceipts?.[requestKey];
+          if (accepted) {
+            if (accepted.fingerprint !== fingerprint)
+              throw new GoalError({
+                status: 409,
+                code: "idempotency_conflict",
+                message: "The same request ID was used for a different task change.",
+              });
+            return;
+          }
           if (state.taskReplan?.confirmation)
             throw new GoalError({
               status: 409,
@@ -3573,12 +3595,6 @@ const make = Effect.gen(function* () {
               code: "replan_restoring",
               message: "正在恢复旧轮。请等待恢复完成后再发起重规划。",
             });
-          authorizeMessageMaterials(
-            state,
-            actor,
-            [...materialIds, ...planningMaterialIds],
-            access.allowMaterials,
-          );
           const decision = acceptTaskReplan({
             current: state.taskReplan as TaskReplan | undefined,
             status: state.status,
@@ -3621,6 +3637,7 @@ const make = Effect.gen(function* () {
           if (planningMaterialIds.length) replan.planningMaterialIds = planningMaterialIds;
           else delete replan.planningMaterialIds;
           state.taskReplan = replan;
+          (state.taskChangeReceipts ??= {})[requestKey] = { fingerprint, pause: replan.pause };
           delete state.replanPreview;
           delete state.replanPlanRunKey;
           const key = replanPlanKey(taskId, replan.replanId, replan.revisions);
@@ -3632,7 +3649,7 @@ const make = Effect.gen(function* () {
             purpose: "planning",
           };
           recordGoalMessage(state, {
-            id: `task-change/${input.requestId}`,
+            id: requestKey,
             role: "user",
             text: input.text,
             actorId: actor,
@@ -3643,8 +3660,8 @@ const make = Effect.gen(function* () {
             ? "已更新重规划，旧预览已失效，仍在暂停旧轮并生成新版计划。"
             : "已暂停当前执行轮，正在生成新版计划。继续修改或取消恢复。";
         });
-        const replan = state.taskReplan!;
-        return { taskId, requestId: input.requestId, pause: replan.pause };
+        const pause = state.taskChangeReceipts?.[requestKey]?.pause ?? state.taskReplan!.pause;
+        return { taskId, requestId: input.requestId, pause };
       },
     ),
     markTaskChangePaused: Effect.fn("GoalExecution.markTaskChangePaused")(function* (taskId) {

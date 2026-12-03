@@ -140,6 +140,7 @@ export interface GoalState extends Omit<Mutable<WorkbenchGoalSnapshot>, "steps">
   retiredRoundKeys?: readonly string[];
   /** The latest planning-run key while a paused replan is still generating its preview. */
   replanPlanRunKey?: string;
+  taskChangeReceipts?: Record<string, { fingerprint: string; pause: "pausing" | "paused" }>;
   /** Materials a replanned round locked; absent keeps legacy first-plan hashing. */
   planMaterials?: readonly string[];
   /** The plan a paused replan would run, kept with the task so a restart can adopt it. */

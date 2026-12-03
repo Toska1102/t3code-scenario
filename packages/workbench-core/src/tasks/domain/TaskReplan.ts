@@ -259,11 +259,13 @@ export function taskReplanChanges(
       const old = before.get(step.id);
       if (!old) return [];
       const changed = fields.filter((field) => {
-        const before = old[field];
-        const after = step[field];
-        if (Array.isArray(before) && Array.isArray(after))
-          return JSON.stringify([...before].sort()) !== JSON.stringify([...after].sort());
-        return JSON.stringify(before ?? null) !== JSON.stringify(after ?? null);
+        const previousValue = old[field];
+        const nextValue = step[field];
+        if (Array.isArray(previousValue) && Array.isArray(nextValue))
+          return (
+            JSON.stringify([...previousValue].sort()) !== JSON.stringify([...nextValue].sort())
+          );
+        return JSON.stringify(previousValue ?? null) !== JSON.stringify(nextValue ?? null);
       });
       return changed.length ? [{ stepId: step.id, fields: changed }] : [];
     }),
@@ -287,9 +289,6 @@ export function replanCancelSuperseded(
   const confirmation = state.taskReplan?.confirmation;
   return confirmation?.oldRunId !== undefined && confirmation.oldRunId === runId;
 }
-
-/** Any write that belongs to the old round is refused while a replan is open. */
-export const blockedByTaskReplan = (replan: TaskReplan | undefined) => replan !== undefined;
 
 /**
  * Stop is proven only by a run that ended with no provider step still running.
