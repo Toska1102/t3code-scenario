@@ -1031,7 +1031,6 @@ it.live(
             },
           }),
         );
-        const consumerRunning = Deferred.makeUnsafe<void>();
         const callReadDone = Deferred.makeUnsafe<void>();
         const stopInterrupted = Deferred.makeUnsafe<void>();
         const stopReadHeld = Deferred.makeUnsafe<void>();
@@ -1111,7 +1110,6 @@ it.live(
                 rules: [{ ownerNodeId: "reviewed", ruleId: "quality" }],
               },
             });
-            void consumerRunning;
             yield* Deferred.await(callReadDone);
             const gate = (yield* reviews.listOpenReviews("reviewer-1"))[0];
             if (!gate) return yield* Effect.die("The review gate never opened.");
