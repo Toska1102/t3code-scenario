@@ -657,6 +657,112 @@ const withGoals = <Value, Error>(
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+it.effect("pauses the old round on an accepted task-level = and restores it on cancel", () =>
+  Effect.gen(function* () {
+    const db = database();
+    const agents = scriptedAgents((input) =>
+      Effect.succeed(
+        input.origin.step === "plan"
+          ? {
+              message: "Research and draft",
+              needsInput: false,
+              steps: [plannedStep("research"), plannedStep("draft")],
+            }
+          : input.origin.step === "draft"
+            ? { needsInput: true, text: "What is the budget?" }
+            : input.origin.step === "clarification"
+              ? "Please tell us the budget."
+              : input.origin.step === "research"
+                ? { needsInput: false, text: "Verified research" }
+                : "Formal conclusion",
+      ),
+    );
+    yield* withGoals(
+      db,
+      agents.service,
+      Effect.gen(function* () {
+        const goals = yield* WorkbenchGoals;
+        const { taskId } = yield* goals.submit("project-1", "admin", {
+          goal: "Budget report",
+          requestId: "replan-pause",
+        });
+        yield* goals.awaitIdle(taskId);
+        expect(yield* goals.get("project-1", taskId)).toMatchObject({
+          status: "waiting_input",
+          steps: [
+            { id: "research", status: "succeeded" },
+            { id: "draft", status: "waiting_input" },
+          ],
+        });
+        const beforeDispatch = agents.calls.length;
+
+        yield* goals.changeTask("project-1", taskId, "admin", {
+          requestId: "change-1",
+          text: "先做人审",
+          materialIds: [],
+        });
+        expect(yield* goals.get("project-1", taskId)).toMatchObject({
+          status: "replanning",
+          taskReplan: {
+            requestId: "change-1",
+            revisions: 1,
+            pause: "pausing",
+            pausedFrom: "waiting_input",
+          },
+        });
+
+        // Continued `=` revises the same replan and invalidates the earlier one.
+        yield* goals.changeTask("project-1", taskId, "admin", {
+          requestId: "change-2",
+          text: "还是先研究",
+          materialIds: [],
+        });
+        expect((yield* goals.get("project-1", taskId)).taskReplan).toMatchObject({
+          requestId: "change-2",
+          revisions: 2,
+        });
+
+        // An old-round step action is refused while paused, without being queued.
+        const refusal = yield* goals
+          .adjust(
+            "project-1",
+            taskId,
+            "admin",
+            {
+              requestId: "step-1",
+              action: "retry",
+              stepId: "draft",
+              attempt: 1,
+              nodeId: "draft",
+              planVersionId: "goal-plan/stale",
+              text: "retry",
+            },
+            { allowMaterials: false },
+          )
+          .pipe(Effect.flip);
+        expect(refusal).toMatchObject({ code: "replan_paused" });
+
+        // Pausing never dispatches new work.
+        expect(agents.calls.length).toBe(beforeDispatch);
+
+        const cancelled = yield* goals.cancelTaskChange("project-1", taskId, "admin", {
+          requestId: "change-2",
+        });
+        expect(cancelled).toMatchObject({ restored: true });
+        const restored = yield* goals.get("project-1", taskId);
+        expect(restored).toMatchObject({
+          status: "waiting_input",
+          steps: [
+            { id: "research", status: "succeeded" },
+            { id: "draft", status: "waiting_input" },
+          ],
+        });
+        expect(restored.taskReplan).toBeUndefined();
+      }),
+    ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+  }),
+);
+
 it.effect.each([
   { name: "no tools", tools: [], tokenLimit: null },
   { name: "read allowlist", tools: ["read"], tokenLimit: null },

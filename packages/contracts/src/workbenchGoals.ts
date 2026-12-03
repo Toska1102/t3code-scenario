@@ -94,6 +94,29 @@ export const RequestWorkbenchGoalAdjustment = Schema.Struct({
 });
 export type RequestWorkbenchGoalAdjustment = typeof RequestWorkbenchGoalAdjustment.Type;
 
+export const RequestWorkbenchTaskChange = Schema.Struct({
+  requestId,
+  text,
+  // Attachments stay on this planning message only; they are not task materials.
+  materialIds,
+});
+export type RequestWorkbenchTaskChange = typeof RequestWorkbenchTaskChange.Type;
+
+export const CancelWorkbenchTaskChange = Schema.Struct({ requestId });
+export type CancelWorkbenchTaskChange = typeof CancelWorkbenchTaskChange.Type;
+
+export const WorkbenchTaskReplan = Schema.Struct({
+  replanId: Schema.String,
+  requestId,
+  text,
+  revisions: Schema.Int,
+  acceptedAt: Schema.String,
+  // The round status restored if the replan is cancelled.
+  pausedFrom: Schema.String,
+  pause: Schema.Literals(["pausing", "paused"]),
+});
+export type WorkbenchTaskReplan = typeof WorkbenchTaskReplan.Type;
+
 export const WorkbenchGoalAdjustmentScope = Schema.Struct({
   requestId,
   action: RequestWorkbenchGoalAdjustment.fields.action,
@@ -355,6 +378,7 @@ export const WorkbenchGoalSnapshot = Schema.Struct({
     "queued",
     "planning",
     "running",
+    "replanning",
     "waiting_input",
     "waiting_review",
     "failed",
@@ -366,6 +390,7 @@ export const WorkbenchGoalSnapshot = Schema.Struct({
   message: Schema.String,
   replyPending: Schema.optional(Schema.Boolean),
   adjustmentPending: Schema.optional(Schema.Boolean),
+  taskReplan: Schema.optional(WorkbenchTaskReplan),
   adjustmentProgress: Schema.optional(
     Schema.Struct({
       requestId,

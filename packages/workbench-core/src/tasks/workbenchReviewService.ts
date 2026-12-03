@@ -20,6 +20,7 @@ export type WorkbenchReviewErrorCode =
   | "unknown_step"
   | "review_not_open"
   | "review_read_only"
+  | "review_paused"
   | "wrong_reviewer"
   | "idempotency_conflict"
   | "invalid_step_completion"

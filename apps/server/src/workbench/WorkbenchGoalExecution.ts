@@ -20,6 +20,8 @@ import {
   WorkbenchGoalExecutionAnswers,
   WorkbenchGoalRunPayload,
   RequestWorkbenchGoalAdjustment,
+  type RequestWorkbenchTaskChange,
+  type CancelWorkbenchTaskChange,
   GOAL_EXECUTOR_NAME,
   GOAL_EXECUTOR_VERSION,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
@@ -64,6 +66,11 @@ import {
   currentAdjustmentStep,
   goalDeliveryIdentity,
 } from "../../../../packages/workbench-core/src/tasks/domain/GoalAdjustment.ts";
+import {
+  acceptTaskReplan,
+  cancelTaskReplan,
+  taskReplanStopped,
+} from "../../../../packages/workbench-core/src/tasks/domain/TaskReplan.ts";
 import { layersOf } from "../../../../packages/workbench-core/src/tasks/domain/ExecutionLayers.ts";
 import {
   goalDraftText,
@@ -192,6 +199,26 @@ export class GoalExecution extends Context.Service<
       input: RequestWorkbenchGoalAdjustment,
       access: { readonly allowMaterials: boolean },
     ) => Effect.Effect<{ taskId: string; requestId: string }, GoalError | GoalAdjustmentRejection>;
+    readonly changeTask: (
+      projectId: string,
+      taskId: string,
+      actor: string,
+      input: RequestWorkbenchTaskChange,
+      access: { readonly allowMaterials: boolean },
+    ) => Effect.Effect<
+      { taskId: string; requestId: string; pause: "pausing" | "paused" },
+      GoalError
+    >;
+    readonly markTaskChangePaused: (
+      taskId: string,
+      requestId: string,
+    ) => Effect.Effect<void, GoalError>;
+    readonly cancelTaskChange: (
+      projectId: string,
+      taskId: string,
+      actor: string,
+      input: CancelWorkbenchTaskChange,
+    ) => Effect.Effect<{ taskId: string; requestId: string; restored: boolean }, GoalError>;
     readonly readEvidence: (
       projectId: string,
       taskId: string,
@@ -2591,6 +2618,7 @@ const make = Effect.gen(function* () {
         completed: "done",
         saving: "running",
         running: "running",
+        replanning: "running",
         failed: "failed",
         cancelled: "cancelled",
       } as const;
@@ -2654,6 +2682,7 @@ const make = Effect.gen(function* () {
           replyPending: true,
         }),
         ...(latestAdjustment && !latestAdjustment.outcome && { adjustmentPending: true }),
+        ...(task.taskReplan && { taskReplan: task.taskReplan }),
         ...(progress && {
           adjustmentProgress: {
             requestId: latestAdjustment!.request.requestId,
@@ -2782,10 +2811,96 @@ const make = Effect.gen(function* () {
       },
     ),
     adjust: Effect.fn("GoalExecution.adjust")(function* (projectId, taskId, actor, input, access) {
-      yield* scopedTask(projectId, taskId);
+      const task = yield* scopedTask(projectId, taskId);
+      if (task.taskReplan)
+        return yield* new GoalError({
+          status: 409,
+          code: "replan_paused",
+          message: "重规划期间不能对旧轮步骤执行操作，请继续修改或取消恢复。",
+        });
       yield* adjustments.submit(taskId, actor, input, access.allowMaterials);
       return { taskId, requestId: input.requestId };
     }),
+    changeTask: Effect.fn("GoalExecution.changeTask")(
+      function* (projectId, taskId, actor, input, access) {
+        yield* scopedTask(projectId, taskId);
+        if (!input.text.trim()) return yield* invalid("Enter the intended task change.");
+        const materialIds = [...new Set(input.materialIds ?? [])];
+        const acceptedAt = DateTime.formatIso(yield* DateTime.now);
+        const state = yield* change(taskId, (state) => {
+          if (
+            state.taskReplan === undefined &&
+            (state.status === "draft" || state.status === "awaiting_start")
+          )
+            throw invalid("未确认的草稿用普通描述修改，不需要暂停执行。");
+          if (state.taskReplan === undefined && !state.planSaved)
+            throw invalid("任务还没有确认的计划，不能发起结构性重规划。");
+          authorizeMessageMaterials(state, actor, materialIds, access.allowMaterials);
+          const decision = acceptTaskReplan({
+            current: state.taskReplan,
+            status: state.status,
+            requestId: input.requestId,
+            text: input.text,
+            replanId: goalKey([
+              "task-replan",
+              taskId,
+              state.taskReplan?.replanId ?? input.requestId,
+            ]),
+            acceptedAt,
+          });
+          if ("code" in decision) throw invalid(decision.message);
+          state.taskReplan = decision.replan;
+          recordGoalMessage(state, {
+            id: `task-change/${input.requestId}`,
+            role: "user",
+            text: input.text,
+            actorId: actor,
+            ...(materialIds.length && { materialIds }),
+          });
+          state.status = "replanning";
+          state.message = decision.revised
+            ? "已更新重规划，旧预览已失效，仍在暂停旧轮。"
+            : "已暂停当前执行轮，继续修改或取消恢复。";
+        });
+        const replan = state.taskReplan!;
+        return { taskId, requestId: input.requestId, pause: replan.pause };
+      },
+    ),
+    markTaskChangePaused: Effect.fn("GoalExecution.markTaskChangePaused")(
+      function* (taskId, requestId) {
+        yield* change(taskId, (state) => {
+          const replan = state.taskReplan;
+          if (!replan || replan.requestId !== requestId) return;
+          state.taskReplan = taskReplanStopped(replan);
+          if (state.status === "replanning") state.message = "旧轮已停妥，可继续修改或取消恢复。";
+        });
+      },
+    ),
+    cancelTaskChange: Effect.fn("GoalExecution.cancelTaskChange")(
+      function* (projectId, taskId, actor, input) {
+        const task = yield* scopedTask(projectId, taskId);
+        if (workbenchFileOwnerId(task.actor) !== workbenchFileOwnerId(actor))
+          return yield* new GoalError({
+            status: 404,
+            code: "not_found",
+            message: "The goal was not found for this actor.",
+          });
+        let restored = false;
+        yield* change(taskId, (state) => {
+          const replan = state.taskReplan;
+          if (!replan) return false;
+          if (input.requestId && replan.requestId !== input.requestId) return false;
+          const restore = cancelTaskReplan(replan);
+          delete state.taskReplan;
+          if (restore && state.status === "replanning")
+            state.status = restore as GoalState["status"];
+          state.message = "已取消重规划，恢复原执行轮。";
+          restored = true;
+          return true;
+        });
+        return { taskId, requestId: input.requestId, restored };
+      },
+    ),
     retryDelivery: Effect.fn("WorkbenchGoals.retryDelivery")(function* (projectId, taskId) {
       yield* scopedTask(projectId, taskId);
       yield* change(taskId, (state) => {
@@ -2849,6 +2964,7 @@ const make = Effect.gen(function* () {
               };
             });
       const pending = task.messages.find((message) => !message.handled);
+      if (task.taskReplan) return;
       if (task.status === "completed" && !pending) return;
       if (!task.execution)
         return yield* invalid(

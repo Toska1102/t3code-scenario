@@ -821,7 +821,9 @@
     "Execution started": "Ausführung gestartet",
     "Steps dispatched": "Schritte verteilt",
     "Agent is working": "Agent arbeitet",
-    "{type} (Reviewer: {reviewer})": "{type} (Prüfer: {reviewer})"
+    "{type} (Reviewer: {reviewer})": "{type} (Prüfer: {reviewer})",
+    "Pausing the old round…": "Die alte Runde wird angehalten …",
+    "Cancel replan and resume execution": "Neuplanung abbrechen und Ausführung fortsetzen"
   },
   "es": {
     "Cancel editing": "Cancelar edición",
@@ -1645,7 +1647,9 @@
     "Execution started": "Ejecución iniciada",
     "Steps dispatched": "Pasos enviados",
     "Agent is working": "El agente está trabajando",
-    "{type} (Reviewer: {reviewer})": "{type} (Revisor: {reviewer})"
+    "{type} (Reviewer: {reviewer})": "{type} (Revisor: {reviewer})",
+    "Pausing the old round…": "Pausando la ronda anterior…",
+    "Cancel replan and resume execution": "Cancelar la replanificación y reanudar la ejecución"
   },
   "fr": {
     "Cancel editing": "Annuler la modification",
@@ -2469,7 +2473,9 @@
     "Execution started": "Exécution démarrée",
     "Steps dispatched": "Étapes envoyées",
     "Agent is working": "L’agent travaille",
-    "{type} (Reviewer: {reviewer})": "{type} (Réviseur : {reviewer})"
+    "{type} (Reviewer: {reviewer})": "{type} (Réviseur : {reviewer})",
+    "Pausing the old round…": "Mise en pause de l’ancienne exécution…",
+    "Cancel replan and resume execution": "Annuler la replanification et reprendre l’exécution"
   },
   "ja": {
     "Cancel editing": "編集をキャンセル",
@@ -3293,7 +3299,9 @@
     "Execution started": "実行を開始しました",
     "Steps dispatched": "ステップを配布しました",
     "Agent is working": "Agent が実行中です",
-    "{type} (Reviewer: {reviewer})": "{type}（レビュアー：{reviewer}）"
+    "{type} (Reviewer: {reviewer})": "{type}（レビュアー：{reviewer}）",
+    "Pausing the old round…": "前の実行を一時停止しています…",
+    "Cancel replan and resume execution": "再計画をキャンセルして実行を再開"
   },
   "ko": {
     "Cancel editing": "편집 취소",
@@ -4117,7 +4125,9 @@
     "Execution started": "실행이 시작되었습니다",
     "Steps dispatched": "단계가 배포되었습니다",
     "Agent is working": "에이전트가 작업 중입니다",
-    "{type} (Reviewer: {reviewer})": "{type} (검토자: {reviewer})"
+    "{type} (Reviewer: {reviewer})": "{type} (검토자: {reviewer})",
+    "Pausing the old round…": "이전 라운드를 일시 중지하는 중…",
+    "Cancel replan and resume execution": "재계획을 취소하고 실행 재개"
   },
   "pt-BR": {
     "Cancel editing": "Cancelar edição",
@@ -4941,7 +4951,9 @@
     "Execution started": "Execução iniciada",
     "Steps dispatched": "Etapas despachadas",
     "Agent is working": "O agente está trabalhando",
-    "{type} (Reviewer: {reviewer})": "{type} (Revisor: {reviewer})"
+    "{type} (Reviewer: {reviewer})": "{type} (Revisor: {reviewer})",
+    "Pausing the old round…": "Pausando a rodada anterior…",
+    "Cancel replan and resume execution": "Cancelar o replanejamento e retomar a execução"
   },
   "ru": {
     "Cancel editing": "Отменить редактирование",
@@ -5765,7 +5777,9 @@
     "Execution started": "Выполнение запущено",
     "Steps dispatched": "Шаги отправлены",
     "Agent is working": "Агент работает",
-    "{type} (Reviewer: {reviewer})": "{type} (Проверяющий: {reviewer})"
+    "{type} (Reviewer: {reviewer})": "{type} (Проверяющий: {reviewer})",
+    "Pausing the old round…": "Приостановка предыдущего раунда…",
+    "Cancel replan and resume execution": "Отменить перепланирование и возобновить выполнение"
   },
   "sv": {
     "Cancel editing": "Avbryt redigering",
@@ -6589,6 +6603,8 @@
     "Execution started": "Körning startad",
     "Steps dispatched": "Steg skickade",
     "Agent is working": "Agenten arbetar",
-    "{type} (Reviewer: {reviewer})": "{type} (Granskare: {reviewer})"
+    "{type} (Reviewer: {reviewer})": "{type} (Granskare: {reviewer})",
+    "Pausing the old round…": "Pausar den gamla omgången…",
+    "Cancel replan and resume execution": "Avbryt omplaneringen och återuppta körningen"
   }
 }

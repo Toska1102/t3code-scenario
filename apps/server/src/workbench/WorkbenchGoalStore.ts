@@ -586,7 +586,7 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
              WHERE NOT EXISTS (SELECT 1 FROM workbench_tombstones d
                WHERE (d.kind = 'goal' AND d.id = g.task_id) OR (d.kind = 'project' AND d.id = g.project_id))
                AND json_extract(snapshot, '$.status') != 'cancelled'
-               AND (json_extract(snapshot, '$.status') NOT IN ('completed', 'failed', 'waiting_input', 'draft', 'awaiting_start')
+               AND (json_extract(snapshot, '$.status') NOT IN ('completed', 'failed', 'waiting_input', 'draft', 'awaiting_start', 'replanning')
                  OR (json_extract(snapshot, '$.status') IN ('failed', 'waiting_input')
                      AND r.version > COALESCE(json_extract(snapshot, '$.reviewVersion'), 0))
                  OR json_type(snapshot, '$.goalBlocker.notice') IS NOT NULL

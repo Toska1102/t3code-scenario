@@ -11,6 +11,8 @@ import type {
   WorkbenchPinnedGoalPlan,
   SubmitWorkbenchGoal,
   SendWorkbenchDirectGoalMessage,
+  RequestWorkbenchTaskChange,
+  CancelWorkbenchTaskChange,
 } from "@t3tools/contracts";
 import { GoalError } from "./WorkbenchGoalStore.ts";
 import { GoalExecution, GoalExecutionOutcome } from "./WorkbenchGoalExecution.ts";
@@ -29,6 +31,9 @@ export class WorkbenchGoals extends Context.Service<
       projectId: string,
       taskId: string,
     ) => Effect.Effect<WorkbenchGoalDetail, GoalError>;
+    readonly taskReplan: (
+      taskId: string,
+    ) => Effect.Effect<WorkbenchGoalDetail["taskReplan"], GoalError>;
     readonly pinnedPlan: (
       projectId: string,
       taskId: string,
@@ -46,6 +51,22 @@ export class WorkbenchGoals extends Context.Service<
       access?: { readonly allowMaterials: boolean },
     ) => Effect.Effect<{ taskId: string }, GoalError>;
     readonly adjust: GoalExecution["Service"]["adjust"];
+    readonly changeTask: (
+      projectId: string,
+      taskId: string,
+      actor: string,
+      input: RequestWorkbenchTaskChange,
+      access?: { readonly allowMaterials: boolean },
+    ) => Effect.Effect<
+      { taskId: string; requestId: string; pause: "pausing" | "paused" },
+      GoalError
+    >;
+    readonly cancelTaskChange: (
+      projectId: string,
+      taskId: string,
+      actor: string,
+      input: CancelWorkbenchTaskChange,
+    ) => Effect.Effect<{ taskId: string; requestId: string; restored: boolean }, GoalError>;
     readonly readEvidence: (
       projectId: string,
       taskId: string,
@@ -220,6 +241,9 @@ const make = Effect.gen(function* () {
   yield* wakePending;
   return WorkbenchGoals.of({
     get: execution.get,
+    taskReplan: Effect.fn("WorkbenchGoals.taskReplan")((taskId: string) =>
+      execution.state(taskId).pipe(Effect.map((state) => state.taskReplan)),
+    ),
     cancelWaiting: Effect.fn("WorkbenchGoals.cancelWaiting")(function* (projectId, taskId) {
       const task = yield* execution.state(taskId);
       const runId = task.execution?.runId;
@@ -309,6 +333,36 @@ const make = Effect.gen(function* () {
       yield* wake(receipt.taskId);
       return receipt;
     }),
+    changeTask: Effect.fn("WorkbenchGoals.changeTask")(
+      function* (projectId, taskId, actor, input, access) {
+        const receipt = yield* execution.changeTask(
+          projectId,
+          taskId,
+          actor,
+          input,
+          access ?? { allowMaterials: false },
+        );
+        // A parked round has no run left to stop; an active one keeps the
+        // honest "still pausing" projection until its stop is proven.
+        const state = yield* execution.state(taskId);
+        const runId = state.execution?.runId;
+        const stopped =
+          runId === undefined ||
+          (yield* workflows.get(runId).pipe(
+            Effect.map((details) => details.run.endedAt !== null),
+            Effect.orElseSucceed(() => false),
+          ));
+        if (stopped) yield* execution.markTaskChangePaused(taskId, input.requestId);
+        return { ...receipt, pause: stopped ? ("paused" as const) : ("pausing" as const) };
+      },
+    ),
+    cancelTaskChange: Effect.fn("WorkbenchGoals.cancelTaskChange")(
+      function* (projectId, taskId, actor, input) {
+        const receipt = yield* execution.cancelTaskChange(projectId, taskId, actor, input);
+        if (receipt.restored) yield* wake(taskId);
+        return receipt;
+      },
+    ),
     retryDelivery: Effect.fn("WorkbenchGoals.retryDelivery")(function* (projectId, taskId) {
       yield* execution.retryDelivery(projectId, taskId);
       yield* wake(taskId);

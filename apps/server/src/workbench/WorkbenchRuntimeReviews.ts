@@ -73,6 +73,8 @@ const retryBusy = <A>(action: Effect.Effect<A, WorkbenchReviewError | ReviewOper
 interface ReviewRuntime {
   readonly manualRuntime?: (taskId: string) => Effect.Effect<ManualReviewRuntime | undefined>;
   readonly wakeAfterDecision?: Effect.Effect<void>;
+  /** True while a task-level replan has paused this task's old round. */
+  readonly taskReplanOpen?: (taskId: string) => Effect.Effect<boolean>;
 }
 
 export function makeReviewOperations(
@@ -82,10 +84,18 @@ export function makeReviewOperations(
 ) {
   const manualRuntime = runtime.manualRuntime ?? (() => Effect.undefined);
   return {
-    listOpenReviews: Effect.fn("WorkbenchRuntimeReviews.listOpenReviews")(
-      (reviewerId: string) => reviewEffect(() => service.listOpenReviews({ reviewerId })),
-      retryBusy,
-    ),
+    listOpenReviews: Effect.fn("WorkbenchRuntimeReviews.listOpenReviews")(function* (
+      reviewerId: string,
+    ) {
+      const entries = yield* reviewEffect(() => service.listOpenReviews({ reviewerId }));
+      const open = runtime.taskReplanOpen;
+      if (!open || entries.length === 0) return entries;
+      // A paused old round withdraws its review todos from the reviewer queue.
+      const paused = yield* Effect.forEach(entries, (entry) => open(entry.taskId), {
+        concurrency: "unbounded",
+      });
+      return entries.filter((_, index) => !paused[index]);
+    }, retryBusy),
     getTaskSnapshot: Effect.fn("WorkbenchRuntimeReviews.getTaskSnapshot")(function* (
       taskId: string,
       reviewerId: string,
@@ -96,6 +106,16 @@ export function makeReviewOperations(
     }, retryBusy),
     decideReview: Effect.fn("WorkbenchRuntimeReviews.decideReview")(
       function* (input: DecideReviewInput, actor: DecideReviewActor) {
+        const paused = yield* (runtime.taskReplanOpen ?? (() => Effect.succeed(false)))(
+          input.taskId,
+        );
+        if (paused) {
+          // Server acceptance order decides: a decision that already landed keeps
+          // its receipt, a later one cannot sign the paused old round.
+          const receipt = service.replayDecision(input, actor);
+          if (receipt) return receipt;
+          throw new WorkbenchReviewError("review_paused", "重规划已暂停旧轮，评审签批已停止。");
+        }
         const manual = yield* manualRuntime(input.taskId);
         return yield* reviewEffect(() => {
           if (canResume(manual)) {
@@ -328,6 +348,11 @@ export const reviewOperations = Effect.gen(function* () {
       : Effect.void;
   const runtime = {
     manualRuntime,
+    taskReplanOpen: (taskId: string) =>
+      goals.taskReplan(taskId).pipe(
+        Effect.map((replan) => replan !== undefined),
+        Effect.orElseSucceed(() => false),
+      ),
     wakeAfterDecision: Effect.all([goals.wakePending, notify], { discard: true }),
   };
   if (Option.isSome(runtimeReviews)) return runtimeReviews.value.operations(runtime);

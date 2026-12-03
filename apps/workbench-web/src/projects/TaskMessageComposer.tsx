@@ -48,6 +48,7 @@ export function TaskMessageComposer({
   storageKey,
   step,
   onSent,
+  firstPlan,
 }: {
   context: ComposerContext;
   port: TaskMessagePort;
@@ -56,6 +57,8 @@ export function TaskMessageComposer({
   /** A pinned or linked step: a plain message carries it as its focus. */
   step?: { readonly stepId: string; readonly attempt: number } | undefined;
   onSent?: (() => void) | undefined;
+  /** An unconfirmed first draft changes by ordinary description, never by `=`. */
+  firstPlan?: boolean | undefined;
 }) {
   const t = useCopy();
   const listboxId = useId();
@@ -109,7 +112,8 @@ export function TaskMessageComposer({
           }));
   const materials = uploadedOf(materialsState.items);
   const unsettledMaterials = materialsState.items.some((item) => item.status !== "uploaded");
-  const tooManyMaterials = materialsState.items.length > materialsController.limits.maxMaterialsPerScope;
+  const tooManyMaterials =
+    materialsState.items.length > materialsController.limits.maxMaterialsPerScope;
   const mode: TaskMessageMode =
     reading.step !== null
       ? "step"
@@ -122,7 +126,7 @@ export function TaskMessageComposer({
   const candidateOpen = candidates.length > 0 || pendingStepId !== null || trigger !== null;
   const attachmentsPresent = materials.length > 0;
   const attachmentsUnsupported = attachmentsPresent && mode !== "message";
-  const structuralBlocked = mode === "task" && !port.supportsTaskChange;
+  const structuralBlocked = mode === "task" && (!port.supportsTaskChange || firstPlan === true);
   const filesBusy = busy || unsettledMaterials || tooManyMaterials;
   const recipientName = reading.recipient.name ?? t("根节点", "Root agent");
   const messageLabel = t("发给{role}", "Message to {role}", { role: recipientName });
@@ -308,7 +312,9 @@ export function TaskMessageComposer({
             ? t("岗位问答", "Role question")
             : t("普通问答", "Question");
   const activeDescendant =
-    highlight >= 0 && highlight < candidates.length ? `${listboxId}-option-${highlight}` : undefined;
+    highlight >= 0 && highlight < candidates.length
+      ? `${listboxId}-option-${highlight}`
+      : undefined;
 
   return (
     <form
@@ -359,9 +365,7 @@ export function TaskMessageComposer({
             {t("消息类型", "Message type")}
             <select
               value={draft.intent}
-              onChange={(event) =>
-                update({ ...draft, intent: event.target.value as RoleIntent })
-              }
+              onChange={(event) => update({ ...draft, intent: event.target.value as RoleIntent })}
             >
               <option value="question">{t("普通问答", "Question")}</option>
               <option value="feedback">{t("岗位反馈", "Role feedback")}</option>
@@ -384,10 +388,15 @@ export function TaskMessageComposer({
       )}
       {structuralBlocked && (
         <p role="status">
-          {t(
-            "结构性调整由下一版提供，暂时不能发送；“当前任务”范围已保留。",
-            "Structural changes arrive in the next slice; “this task” stays selected and cannot send yet.",
-          )}
+          {firstPlan === true
+            ? t(
+                "首次计划尚未确认，不需要用 =，直接描述修改即可。",
+                "The first plan is not confirmed yet, so = is not needed. Describe the change directly.",
+              )
+            : t(
+                "结构性调整由下一版提供，暂时不能发送；“当前任务”范围已保留。",
+                "Structural changes arrive in the next slice; “this task” stays selected and cannot send yet.",
+              )}
         </p>
       )}
       {attachmentsUnsupported && (
