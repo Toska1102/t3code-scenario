@@ -23,7 +23,7 @@ import {
 } from "../files/materialsDraftController";
 import { productClient, type Project } from "./productClient";
 import { routeHref } from "./productRoutes";
-import { ForeignDraftPrompt } from "./ProjectChat";
+import { FirstPlanReplanHint, ForeignDraftPrompt, startsReplan } from "./ProjectChat";
 import { rootGoalClient } from "./rootGoalClient";
 import { manualRootClient } from "./manualRootClient";
 import { useResource } from "./useResource";
@@ -135,9 +135,12 @@ export function RootGoalComposer({
   manual = false,
   organizationRefresh = 0,
   step,
+  firstPlan = false,
 }: {
   project: Project;
   taskId?: string;
+  /** An unconfirmed first-plan draft: `=` has no run to replan. */
+  firstPlan?: boolean;
   onSent?: () => void;
   rootRoleName?: string;
   manual?: boolean;
@@ -159,6 +162,7 @@ export function RootGoalComposer({
       manual={manual}
       organizationRefresh={organizationRefresh}
       step={step}
+      firstPlan={firstPlan}
       storageKey={`workbench:root-draft:${scope}`}
     />
   );
@@ -172,9 +176,11 @@ function ScopedRootComposer({
   manual,
   organizationRefresh,
   step,
+  firstPlan,
   storageKey,
 }: {
   project: Project;
+  firstPlan: boolean;
   taskId: string | undefined;
   onSent: (() => void) | undefined;
   rootRoleName: string | undefined;
@@ -321,7 +327,8 @@ function ScopedRootComposer({
       !draft.text.trim() ||
       unsettledMaterials ||
       tooManyMaterials ||
-      (!taskId && !project.teamId)
+      (!taskId && !project.teamId) ||
+      (firstPlan && startsReplan(draft.text))
     )
       return;
     const text =
@@ -624,6 +631,7 @@ function ScopedRootComposer({
   );
   const feedback = (
     <>
+      {firstPlan && startsReplan(draft.text) && <FirstPlanReplanHint />}
       {error && (
         <p className="product-error" role="alert">
           {error}

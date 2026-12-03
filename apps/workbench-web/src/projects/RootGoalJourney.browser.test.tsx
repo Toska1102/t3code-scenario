@@ -1059,7 +1059,7 @@ it("sends project-level ordinary chat through the root role queue without creati
   sessionStorage.clear();
 });
 
-it("confirms a preview card, applies one suggestion item and links the chat draft", async () => {
+it("keeps a preview card read-only, applies one suggestion item and links the chat draft", async () => {
   window.history.replaceState({}, "", "/#/projects/project-a");
   const previewCardId = JSON.stringify(["root-task", "conversation", "preview/v2"]);
   const chatWrites: Record<string, unknown>[] = [];
@@ -1245,22 +1245,18 @@ it("confirms a preview card, applies one suggestion item and links the chat draf
     .getByRole("link", { name: "查看任务" })
     .element() as HTMLAnchorElement;
   expect(draftLink.hash).toBe("#/projects/project-a/goals/root-task");
-  // The current preview card confirms through the root queue with the card's own version.
+  // The preview card cannot start work; it only links to the task's full plan.
   const composer = screen.getByRole("textbox", { name: "发给root" });
   await expect.element(composer).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "确认启动" }));
-  await expect.poll(() => chatWrites).toHaveLength(1);
-  expect(chatWrites[0]).toMatchObject({
-    kind: "question",
-    roleId: "root",
-    text: "按这一版启动",
-    replyTo: previewCardId,
-  });
+  expect(screen.getByRole("button", { name: "确认启动" }).elements()).toHaveLength(0);
+  expect(
+    (screen.getByRole("link", { name: "查看完整计划" }).element() as HTMLAnchorElement).hash,
+  ).toBe("#/projects/project-a/goals/root-task");
   await userEvent.click(screen.getByRole("button", { name: "回复预览" }));
   await userEvent.fill(screen.getByRole("textbox", { name: "回复预览" }), "确认启动");
   await userEvent.click(screen.getByRole("button", { name: "发送回复" }));
-  await expect.poll(() => chatWrites).toHaveLength(2);
-  expect(chatWrites[1]).toMatchObject({
+  await expect.poll(() => chatWrites).toHaveLength(1);
+  expect(chatWrites[0]).toMatchObject({
     kind: "question",
     roleId: "root",
     text: "确认启动",
@@ -1288,7 +1284,7 @@ it("confirms a preview card, applies one suggestion item and links the chat draf
     planVersionId: "v2",
     text: "改用公开年报",
   });
-  expect(chatWrites).toHaveLength(2);
+  expect(chatWrites).toHaveLength(1);
   // No worker was started: the only goal writes are the single suggestion adjustment.
   expect(adjustmentWrites).toHaveLength(1);
   window.history.replaceState({}, "", "/");

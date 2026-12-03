@@ -546,6 +546,7 @@ export function RootGoalTask({
                     project={project}
                     taskId={taskId}
                     {...(composerStep && { step: composerStep })}
+                    firstPlan={Boolean(snapshot.draft && !snapshot.startConfirmation)}
                     onSent={() => {
                       refresh();
                       refreshChat();

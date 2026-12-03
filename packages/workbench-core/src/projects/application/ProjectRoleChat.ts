@@ -298,7 +298,7 @@ const isAiRole = (role: OrgNode) => role.type === "role" && role.assignee?.kind 
  * reuses a requestId for another message must fail instead of replaying. One
  * comparison shared by every submit path so conflict semantics cannot drift.
  */
-export const roleChatReceiptConflicts = (
+const roleChatReceiptConflicts = (
   saved: RoleChatReceipt,
   actorId: string,
   input: ProjectRoleChatInput,

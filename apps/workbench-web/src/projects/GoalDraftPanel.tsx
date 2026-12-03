@@ -1,5 +1,4 @@
-import { useState, useSyncExternalStore } from "react";
-import * as SecureRandom from "effect/crypto/SecureRandom";
+import { useRef, useState, useSyncExternalStore } from "react";
 import type { WorkbenchGoalDraft } from "@t3tools/contracts";
 
 import { useCopy } from "../i18n/LanguageProvider";
@@ -9,6 +8,7 @@ import {
   createMaterialsDraftController,
   type MaterialsDraftUploadItem,
 } from "../files/materialsDraftController";
+import { GoalPlanDialog } from "./GoalPlanDialog";
 import { RootGoalContent } from "./RootGoalContent";
 import { rootGoalClient, type RootGoalSnapshot } from "./rootGoalClient";
 
@@ -49,6 +49,9 @@ export function GoalDraftPanel({
   const [fields, setFields] = useState(() => fieldsOf(snapshot.draft));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [openVersion, setOpenVersion] = useState<string>();
+  const opener = useRef<HTMLButtonElement>(null);
+  const goalField = useRef<HTMLTextAreaElement>(null);
   const [materialsController] = useState(createMaterialsDraftController);
   const materialsState = useSyncExternalStore(
     materialsController.subscribe,
@@ -130,6 +133,7 @@ export function GoalDraftPanel({
           <textarea
             value={fields[field]}
             rows={field === "goal" ? 3 : 1}
+            {...(field === "goal" && { ref: goalField })}
             disabled={busy}
             onChange={(event) => setFields({ ...fields, [field]: event.target.value })}
           />
@@ -188,19 +192,13 @@ export function GoalDraftPanel({
         </button>
         {planVersionId && !dirty && (
           <button
+            ref={opener}
             type="button"
-            className="product-button"
+            className="product-button product-primary"
             disabled={busy}
-            onClick={() =>
-              void act(() =>
-                rootGoalClient.start(projectId, snapshot.taskId, {
-                  requestId: SecureRandom.uuidV4Unsafe(),
-                  planVersionId,
-                }),
-              )
-            }
+            onClick={() => setOpenVersion(planVersionId)}
           >
-            {t("确认启动", "Confirm and start")}
+            {t("查看完整计划", "View full plan")}
           </button>
         )}
       </div>
@@ -211,6 +209,48 @@ export function GoalDraftPanel({
         </div>
       ) : null}
       {error && <p role="alert">{error}</p>}
+      {openVersion && planVersionId && !dirty && (
+        <GoalPlanDialog
+          title={t("{task} · 完整计划", "{task} · Full plan", {
+            task: snapshot.draft.goal || snapshot.goal,
+          })}
+          versionId={openVersion}
+          steps={snapshot.steps.map((step) => {
+            const id = String(step.id);
+            const reviewRules = Array.isArray(step.reviewRules) ? step.reviewRules : [];
+            return {
+              id,
+              taskType: String(step.taskType ?? id),
+              role: roles.get(id) || String(step.nodeId),
+              input: String(step.input ?? ""),
+              expectedOutput: String(step.expectedOutput ?? ""),
+              dependsOn: Array.isArray(step.dependsOn) ? step.dependsOn.map(String) : [],
+              reviews: reviewRules.map((rule) =>
+                rule && typeof rule === "object" && "ruleId" in rule
+                  ? String(rule.ruleId)
+                  : String(rule),
+              ),
+            };
+          })}
+          materials={snapshot.draft.materialIds ?? []}
+          stale={openVersion !== planVersionId}
+          confirmLabel={t("确认并开始执行", "Confirm and start")}
+          onConfirm={async () => {
+            await rootGoalClient.start(projectId, snapshot.taskId, {
+              // One intent per version: repeats and lost receipts replay the same start.
+              requestId: `start/${planVersionId}`,
+              planVersionId,
+            });
+            onChanged();
+          }}
+          onViewLatest={() => setOpenVersion(planVersionId)}
+          onClose={(reason) => {
+            setOpenVersion(undefined);
+            // The dialog unmounts after this; return focus where the user is headed.
+            queueMicrotask(() => (reason === "edit" ? goalField.current : opener.current)?.focus());
+          }}
+        />
+      )}
       {planVersionId && (
         <ol className="goal-draft-preview" aria-label={t("拆分预览", "Split preview")}>
           {snapshot.steps.map((step) => {

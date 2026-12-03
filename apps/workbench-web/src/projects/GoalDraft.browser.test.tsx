@@ -57,7 +57,31 @@ it("creates a draft from the project, previews its split, and starts it only on 
   expect(planning.map(({ stage }) => stage)).toEqual(["plan"]);
   expect(planning[0]!.bytes).toEqual([new TextDecoder().decode(materialBytes)]);
 
-  await userEvent.click(draft.getByRole("button", { name: "确认启动" }));
+  // A first-plan `=` keeps the text and points to plain descriptions; nothing is sent.
+  const composer = screen.getByRole("textbox", { name: /发给/ });
+  await userEvent.fill(composer, "= 改成两页");
+  await expect.element(screen.getByText(/首版计划尚未确认/)).toBeVisible();
+  await expect.element(composer).toHaveValue("= 改成两页");
+
+  // Back to editing and Esc close the full plan without dispatching anything.
+  const viewPlan = draft.getByRole("button", { name: "查看完整计划" });
+  await userEvent.click(viewPlan);
+  const dialog = screen.getByRole("dialog", { name: /完整计划/ });
+  await expect.element(dialog.getByText("Evidence", { exact: true })).toBeVisible();
+  await expect.element(dialog.getByText(/计划版本/)).toBeVisible();
+  await userEvent.click(dialog.getByRole("button", { name: "返回修改" }));
+  await expect.element(draft.getByRole("textbox", { name: "目标", exact: true })).toHaveFocus();
+  await userEvent.click(viewPlan);
+  await userEvent.keyboard("{Escape}");
+  await expect.element(viewPlan).toHaveFocus();
+  expect((await fixture.readAgentBytes()).map(({ stage }) => stage)).toEqual(["plan"]);
+
+  await userEvent.click(viewPlan);
+  await userEvent.click(
+    screen
+      .getByRole("dialog", { name: /完整计划/ })
+      .getByRole("button", { name: "确认并开始执行" }),
+  );
   await expect.element(screen.getByRole("link", { name: "预览结果" })).toBeVisible();
   await expect.element(screen.getByRole("region", { name: "任务草稿" })).not.toBeInTheDocument();
   expect((await fixture.readAgentBytes()).map(({ stage }) => stage)).toEqual([
