@@ -3,13 +3,14 @@ import {
   canDecideReview,
   isCurrentOpenReview,
   buildReviewTask,
-  downstreamStepIds,
-  invalidateApprovalsForReturn,
   isReviewReady,
   reviewerForSeat,
   findStep,
+  returnImpact,
+  type ReturnImpactInput,
   type WorkbenchReviewTask,
   type WorkbenchReviewRecord,
+  type WorkbenchStepConsumption,
   type WorkbenchStepRun,
   type WorkbenchTaskReviewState,
 } from "./workbenchReview.ts";
@@ -81,6 +82,13 @@ export interface DecideReviewInput {
 export interface DecideReviewActor {
   /** Always derived from authentication by the transport layer, never from a payload. */
   actorId: string;
+}
+
+export interface RecordConsumptionInput {
+  taskId: string;
+  stepId: string;
+  attempt: number;
+  consumed: WorkbenchStepConsumption["consumed"];
 }
 
 function decisionReceipt(
@@ -259,6 +267,28 @@ export function createWorkbenchReviewService(options: CreateWorkbenchReviewServi
       return { task: { ...state, reviews }, currentUserId, canOperate, actionableReviewCount };
     },
 
+    /**
+     * Records the upstream outputs that a step attempt's dispatched context actually
+     * contained. A return then invalidates exactly what read the old output (S48).
+     */
+    recordConsumption(input: RecordConsumptionInput): void {
+      mutateTask(input.taskId, (state) => {
+        const run = state.stepRuns[input.stepId];
+        if (!run) throw new WorkbenchReviewError("unknown_step", `Unknown step: ${input.stepId}`);
+        // Consumption belongs to the attempt that was actually dispatched; a stale
+        // report must not attach to the current attempt, so it is dropped and no write lands.
+        if (run.attempt !== input.attempt) return state;
+        (state.consumedOutputs ??= {})[input.stepId] = {
+          attempt: input.attempt,
+          consumed: input.consumed.map((output) => ({
+            stepId: output.stepId,
+            attempt: output.attempt,
+          })),
+        };
+        return state;
+      });
+    },
+
     redo(taskId: string, affectedStepIds: readonly string[]) {
       return mutateTask(taskId, (state, emit) => {
         applyRework(state, affectedStepIds, emit);
@@ -335,14 +365,7 @@ export function createWorkbenchReviewService(options: CreateWorkbenchReviewServi
           record.reason = input.reason;
           record.returnToStepId = target.stepId;
           run.status = "returned";
-          const completed = new Set(
-            Object.values(state.stepRuns)
-              .filter((step) => step.status === "succeeded" || step.status === "approved")
-              .map((step) => step.stepId),
-          );
-          const affected = invalidateApprovalsForReturn(state.task, target.stepId, completed);
-          for (const stepId of downstreamStepIds(state.task, target.stepId)) affected.add(stepId);
-          applyRework(state, affected, emit);
+          applyRework(state, returnImpact(impactOf(state), target.stepId), emit);
           emit({ type: "review.decided", payload: record });
           return state;
         }
@@ -353,6 +376,17 @@ export function createWorkbenchReviewService(options: CreateWorkbenchReviewServi
     },
   };
 }
+
+const impactOf = (state: WorkbenchTaskReviewState): ReturnImpactInput => ({
+  steps: state.task.steps,
+  attempts: Object.fromEntries(
+    Object.values(state.stepRuns).map((run) => [run.stepId, run.attempt]),
+  ),
+  statuses: Object.fromEntries(
+    Object.values(state.stepRuns).map((run) => [run.stepId, run.status]),
+  ),
+  ...(state.consumedOutputs ? { consumedOutputs: state.consumedOutputs } : {}),
+});
 
 function applyRework(
   state: WorkbenchTaskReviewState,

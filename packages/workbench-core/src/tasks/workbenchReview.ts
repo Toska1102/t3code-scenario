@@ -2,6 +2,8 @@ import type {
   WorkbenchReviewRecord,
   WorkbenchReviewStep,
   WorkbenchReviewTask,
+  WorkbenchStepConsumption,
+  WorkbenchStepStatus,
   WorkbenchTaskReviewState,
 } from "../../../contracts/src/workbenchTaskDetail.ts";
 
@@ -9,6 +11,7 @@ export type {
   WorkbenchReviewRecord,
   WorkbenchReviewStep,
   WorkbenchReviewTask,
+  WorkbenchStepConsumption,
   WorkbenchStepRun,
   WorkbenchStepStatus,
   WorkbenchTaskReviewState,
@@ -45,10 +48,77 @@ export function isReviewReady(
   return step.dependsOn.every((upstream) => succeededStepIds.has(upstream));
 }
 
+/**
+ * How a step's return impact was decided. A live record names the exact output attempts that
+ * step read, so a return follows it. A record for a superseded attempt, or no record at all,
+ * leaves the structural edges as the only evidence. "recorded" with an empty list is a real
+ * fact — the attempt read nothing — and must not be confused with absent legacy data.
+ */
+export type ConsumptionBasis = "recorded" | "stale" | "absent";
+
+export interface ReturnImpactInput {
+  readonly steps: readonly WorkbenchReviewStep[];
+  /** Current attempt per step. A step missing here has no attempt to match against. */
+  readonly attempts: Readonly<Record<string, number>>;
+  /** Current attempt status per step, so a step that never ran is not given fake rework. */
+  readonly statuses?: Readonly<Record<string, WorkbenchStepStatus>> | undefined;
+  readonly consumedOutputs?: Readonly<Record<string, WorkbenchStepConsumption>> | undefined;
+}
+
+export function consumptionBasis(input: ReturnImpactInput, stepId: string): ConsumptionBasis {
+  const record = input.consumedOutputs?.[stepId];
+  if (!record) return "absent";
+  const attempt = input.attempts[stepId];
+  return attempt !== undefined && record.attempt === attempt ? "recorded" : "stale";
+}
+
+/**
+ * Steps whose outputs must be redone because they actually read the returned output (S48/S49).
+ * An attempt-exact record decides; a stale record or none falls back to the structural edges,
+ * so upgrading or an undispatched attempt never under-invalidates. Direct edges only, to a
+ * fixpoint: an intermediate that is not affected does not drag its dependents in.
+ */
+export function consumingStepIds(input: ReturnImpactInput, returnedStepId: string): string[] {
+  const affected = new Set<string>([returnedStepId]);
+  // Provenance decides only where it exists. A task recorded before it does keeps the structural
+  // fallback for every step, so an upgrade never under-invalidates.
+  const hasProvenance = Object.keys(input.consumedOutputs ?? {}).length > 0;
+  // A step that never ran cannot have consumed the returned output and must keep its first
+  // attempt. It is only provably undispatched when the task has provenance and its attempt is
+  // still pending at 1; a legacy task or an attempt already rerun falls back to the edges.
+  const neverDispatched = (stepId: string) =>
+    hasProvenance && input.statuses?.[stepId] === "pending" && (input.attempts[stepId] ?? 1) <= 1;
+  // A producer counts only at the attempt being returned; an older output is already history.
+  const read = (stepId: string) => {
+    const record = input.consumedOutputs?.[stepId];
+    if (!record || consumptionBasis(input, stepId) !== "recorded") return undefined;
+    return record.consumed.filter(
+      (output) => affected.has(output.stepId) && output.attempt === input.attempts[output.stepId],
+    );
+  };
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const step of input.steps) {
+      if (affected.has(step.stepId)) continue;
+      const record = read(step.stepId);
+      const hit =
+        record !== undefined
+          ? record.length > 0
+          : !neverDispatched(step.stepId) &&
+            step.dependsOn.some((upstream) => affected.has(upstream));
+      if (!hit) continue;
+      affected.add(step.stepId);
+      changed = true;
+    }
+  }
+  affected.delete(returnedStepId);
+  return [...affected];
+}
+
 /** Steps that transitively consume the step's output, direct and indirect. */
-export function downstreamStepIds(task: WorkbenchReviewTask, stepId: string): string[] {
+export function downstreamStepIds(steps: readonly WorkbenchReviewStep[], stepId: string): string[] {
   const dependents = new Map<string, string[]>();
-  for (const step of task.steps) {
+  for (const step of steps) {
     for (const upstream of step.dependsOn) {
       const bucket = dependents.get(upstream) ?? [];
       bucket.push(step.stepId);
@@ -69,19 +139,17 @@ export function downstreamStepIds(task: WorkbenchReviewTask, stepId: string): st
 }
 
 /**
- * A returned output invalidates the approval of everything downstream of it (A04),
- * while steps on independent branches and historical review records stay intact (R10).
+ * Every step whose output must be redone after `returnedStepId` is returned, including the
+ * returned step. Expiring the approvals those steps carried is `applyRework`'s job, since a
+ * step that never completed has no approval to expire.
  */
-export function invalidateApprovalsForReturn(
-  task: WorkbenchReviewTask,
+export function returnImpact(
+  input: ReturnImpactInput,
   returnedStepId: string,
-  approvedStepIds: ReadonlySet<string>,
-): Set<string> {
-  const invalidated = new Set<string>([returnedStepId]);
-  for (const stepId of downstreamStepIds(task, returnedStepId)) {
-    if (approvedStepIds.has(stepId)) invalidated.add(stepId);
-  }
-  return invalidated;
+): ReadonlySet<string> {
+  const affected = new Set<string>([returnedStepId]);
+  for (const stepId of consumingStepIds(input, returnedStepId)) affected.add(stepId);
+  return affected;
 }
 
 export interface WorkbenchStepAttempt {

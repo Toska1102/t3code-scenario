@@ -349,3 +349,371 @@ describe("join and unlock", () => {
     });
   });
 });
+
+/**
+ * E13 / S48–S49: a return propagates along the outputs the downstream steps actually
+ * consumed, not along every structural dependency edge.
+ */
+describe("return impact follows real consumption", () => {
+  function createConsumptionTask() {
+    const store = createWorkbenchReviewMemoryStore();
+    const service = createWorkbenchReviewService({ store });
+    service.createTask({
+      taskId: "task-e13",
+      steps: [
+        { stepId: "criteria", dependsOn: [], executor: "OD / Claude Code" },
+        { stepId: "gate", dependsOn: ["criteria"], executor: "HR 总管", reviewerId: "user-hr" },
+        // Reads criteria's output and is still running with no output of its own.
+        { stepId: "consumerInFlight", dependsOn: ["criteria"], executor: "招聘 / Codex" },
+        // Structurally depends on criteria but never read it.
+        { stepId: "sibling", dependsOn: ["criteria"], executor: "招聘 / Codex" },
+        { stepId: "independent", dependsOn: ["sibling"], executor: "招聘 / Codex" },
+      ],
+    });
+    return { store, service };
+  }
+
+  function runToGate(service: ReturnType<typeof createConsumptionTask>["service"]) {
+    service.completeStep({ taskId: "task-e13", stepId: "criteria" });
+    service.completeStep({ taskId: "task-e13", stepId: "sibling" });
+  }
+
+  it("stops the in-flight consumer that read the returned output, even with no output yet", () => {
+    const { service } = createConsumptionTask();
+    runToGate(service);
+    service.recordConsumption({
+      taskId: "task-e13",
+      stepId: "consumerInFlight",
+      attempt: 1,
+      consumed: [{ stepId: "criteria", attempt: 1 }],
+    });
+    expect(service.getTask("task-e13")?.stepRuns.consumerInFlight).toMatchObject({
+      attempt: 1,
+      status: "pending",
+    });
+
+    service.decideReview(
+      {
+        taskId: "task-e13",
+        stepId: "gate",
+        attempt: 1,
+        decision: "return",
+        reason: "标准理解错了",
+        returnToStepId: "criteria",
+      },
+      { actorId: "user-hr" },
+    );
+
+    const task = service.getTask("task-e13");
+    expect(task?.stepRuns.criteria).toMatchObject({ attempt: 2, status: "pending" });
+    expect(task?.stepRuns.consumerInFlight).toMatchObject({ attempt: 2, status: "pending" });
+  });
+
+  it("preserves structural dependents that never consumed the returned output", () => {
+    const { service } = createConsumptionTask();
+    runToGate(service);
+    service.recordConsumption({
+      taskId: "task-e13",
+      stepId: "consumerInFlight",
+      attempt: 1,
+      consumed: [{ stepId: "criteria", attempt: 1 }],
+    });
+    // sibling was dispatched and reports that it read no upstream output.
+    service.recordConsumption({
+      taskId: "task-e13",
+      stepId: "sibling",
+      attempt: 1,
+      consumed: [],
+    });
+
+    service.decideReview(
+      {
+        taskId: "task-e13",
+        stepId: "gate",
+        attempt: 1,
+        decision: "return",
+        reason: "标准理解错了",
+        returnToStepId: "criteria",
+      },
+      { actorId: "user-hr" },
+    );
+
+    const task = service.getTask("task-e13");
+    // sibling only shares the structural edge; it keeps its result and its attempt.
+    expect(task?.stepRuns.sibling).toMatchObject({ attempt: 1, status: "succeeded" });
+    expect(task?.stepRuns.independent).toMatchObject({ attempt: 1, status: "pending" });
+  });
+
+  it("rework expires the old sign-off but leaves an unconsumed branch intact", () => {
+    const { service } = createConsumptionTask();
+    runToGate(service);
+    service.recordConsumption({
+      taskId: "task-e13",
+      stepId: "consumerInFlight",
+      attempt: 1,
+      consumed: [{ stepId: "criteria", attempt: 1 }],
+    });
+    service.decideReview(
+      { taskId: "task-e13", stepId: "gate", attempt: 1, decision: "approve" },
+      { actorId: "user-hr" },
+    );
+
+    service.redo("task-e13", ["gate"]);
+
+    const task = service.getTask("task-e13");
+    expect(task?.stepRuns.gate).toMatchObject({ attempt: 2, status: "pending" });
+    // The old sign-off stays as history on attempt 1 and no longer authorizes attempt 2.
+    const history = service.getReviewHistory({ taskId: "task-e13", stepId: "gate" });
+    expect(history).toHaveLength(1);
+    expect(history[0]).toMatchObject({ attempt: 1, status: "approved" });
+    expect(history[0]?.attempt).not.toBe(task?.stepRuns.gate?.attempt);
+    // The branch that never consumed the returned output keeps its result and attempt.
+    expect(task?.stepRuns.sibling).toMatchObject({ attempt: 1, status: "succeeded" });
+  });
+
+  it("falls back to the structural graph for a step with no record of its own", () => {
+    const { service } = createConsumptionTask();
+    runToGate(service);
+    // A step dispatched before provenance recording existed has no record. Its structural
+    // edge is all the evidence there is, so it must still be invalidated.
+    service.recordConsumption({
+      taskId: "task-e13",
+      stepId: "consumerInFlight",
+      attempt: 1,
+      consumed: [{ stepId: "criteria", attempt: 1 }],
+    });
+    service.decideReview(
+      {
+        taskId: "task-e13",
+        stepId: "gate",
+        attempt: 1,
+        decision: "return",
+        reason: "标准理解错了",
+        returnToStepId: "criteria",
+      },
+      { actorId: "user-hr" },
+    );
+    const task = service.getTask("task-e13");
+    expect(task?.stepRuns.consumerInFlight).toMatchObject({ attempt: 2, status: "pending" });
+    expect(task?.stepRuns.sibling).toMatchObject({ attempt: 2, status: "pending" });
+  });
+
+  it("falls back to the structural graph when no consumption was recorded", () => {
+    const { service } = createConsumptionTask();
+    runToGate(service);
+    service.decideReview(
+      {
+        taskId: "task-e13",
+        stepId: "gate",
+        attempt: 1,
+        decision: "return",
+        reason: "标准理解错了",
+        returnToStepId: "criteria",
+      },
+      { actorId: "user-hr" },
+    );
+    const task = service.getTask("task-e13");
+    expect(task?.stepRuns.consumerInFlight).toMatchObject({ attempt: 2, status: "pending" });
+    expect(task?.stepRuns.sibling).toMatchObject({ attempt: 2, status: "pending" });
+  });
+});
+
+/**
+ * Review findings F1/F2/F3/F4: the recorded provenance must name the exact producer AND
+ * consumer attempt, historical attempts must stay readable, and a recorded-empty read must
+ * stay distinguishable from absent legacy provenance.
+ */
+describe("consumption provenance is attempt-exact", () => {
+  function createChain() {
+    const store = createWorkbenchReviewMemoryStore();
+    const service = createWorkbenchReviewService({ store });
+    service.createTask({
+      taskId: "task-chain",
+      steps: [
+        { stepId: "producer", dependsOn: [], executor: "OD" },
+        { stepId: "gate", dependsOn: ["producer"], executor: "HR", reviewerId: "user-hr" },
+        { stepId: "consumer", dependsOn: ["producer"], executor: "Recruiting" },
+        { stepId: "unrelated", dependsOn: [], executor: "Recruiting" },
+      ],
+    });
+    return { store, service };
+  }
+
+  it("applies a return when the record names the producer attempt now being returned", () => {
+    const { service } = createChain();
+    service.completeStep({ taskId: "task-chain", stepId: "producer" });
+    service.recordConsumption({
+      taskId: "task-chain",
+      stepId: "consumer",
+      attempt: 1,
+      consumed: [{ stepId: "producer", attempt: 1 }],
+    });
+    service.decideReview(
+      {
+        taskId: "task-chain",
+        stepId: "gate",
+        attempt: 1,
+        decision: "return",
+        reason: "Producer output was wrong",
+        returnToStepId: "producer",
+      },
+      { actorId: "user-hr" },
+    );
+    expect(service.getTask("task-chain")?.stepRuns.consumer).toMatchObject({
+      attempt: 2,
+      status: "pending",
+    });
+  });
+
+  it("keeps the previous attempt's consumption readable after a rework bump", () => {
+    const { store, service } = createChain();
+    service.completeStep({ taskId: "task-chain", stepId: "producer" });
+    service.recordConsumption({
+      taskId: "task-chain",
+      stepId: "consumer",
+      attempt: 1,
+      consumed: [{ stepId: "producer", attempt: 1 }],
+    });
+    service.decideReview(
+      {
+        taskId: "task-chain",
+        stepId: "gate",
+        attempt: 1,
+        decision: "return",
+        reason: "Producer output was wrong",
+        returnToStepId: "producer",
+      },
+      { actorId: "user-hr" },
+    );
+    // After the rework the consumer is at attempt 2 with no report yet: the old attempt's
+    // provenance is history and must still be readable, not overwritten.
+    expect(store.getConsumptionHistory("task-chain", "consumer")).toContainEqual({
+      attempt: 1,
+      consumed: [{ stepId: "producer", attempt: 1 }],
+    });
+    expect(service.getTask("task-chain")?.consumedOutputs?.consumer?.attempt).toBe(1);
+  });
+
+  it("distinguishes a recorded read of nothing from absent legacy provenance", () => {
+    const { service } = createChain();
+    service.completeStep({ taskId: "task-chain", stepId: "producer" });
+    // `consumer` ran before provenance existed: no record, but it was genuinely dispatched.
+    service.completeStep({ taskId: "task-chain", stepId: "consumer" });
+    service.recordConsumption({
+      taskId: "task-chain",
+      stepId: "unrelated",
+      attempt: 1,
+      consumed: [],
+    });
+    service.decideReview(
+      {
+        taskId: "task-chain",
+        stepId: "gate",
+        attempt: 1,
+        decision: "return",
+        reason: "Producer output was wrong",
+        returnToStepId: "producer",
+      },
+      { actorId: "user-hr" },
+    );
+    const state = service.getTask("task-chain")!;
+    // Reported: dispatched and read nothing, and structurally unrelated, so it is preserved.
+    expect(state.stepRuns.unrelated).toMatchObject({ attempt: 1, status: "pending" });
+    // Legacy absence on a step that did run: the structural edge decides and it reruns.
+    expect(state.stepRuns.consumer).toMatchObject({ attempt: 2, status: "pending" });
+  });
+
+  it("drops a stale report without writing: no new attempt, no provenance, no version bump", () => {
+    const { service } = createChain();
+    service.completeStep({ taskId: "task-chain", stepId: "producer" });
+    const before = service.getTask("task-chain")!;
+    // consumer is at attempt 1; a report claiming attempt 2 must not attach to anything.
+    service.recordConsumption({
+      taskId: "task-chain",
+      stepId: "consumer",
+      attempt: 2,
+      consumed: [{ stepId: "producer", attempt: 1 }],
+    });
+    const after = service.getTask("task-chain")!;
+    expect(after.version).toBe(before.version);
+    expect(after.consumedOutputs).toBeUndefined();
+    expect(after.stepRuns.consumer).toMatchObject({ attempt: 1, status: "pending" });
+  });
+});
+
+/**
+ * E13's completed-and-signed consumer: returning an *upstream* output must expire the
+ * approval a consumer had already earned, while an unrelated branch keeps its own.
+ */
+describe("upstream return invalidates a completed consumer's approval", () => {
+  function createSignedChain() {
+    const store = createWorkbenchReviewMemoryStore();
+    const service = createWorkbenchReviewService({ store });
+    service.createTask({
+      taskId: "task-signed",
+      steps: [
+        { stepId: "producer", dependsOn: [], executor: "OD" },
+        { stepId: "consumer", dependsOn: ["producer"], executor: "Recruiting" },
+        {
+          stepId: "consumerReview",
+          dependsOn: ["consumer"],
+          executor: "HR",
+          reviewerId: "user-hr",
+        },
+        { stepId: "observer", dependsOn: ["producer"], executor: "Recruiting" },
+        {
+          stepId: "observerReview",
+          dependsOn: ["observer"],
+          executor: "HR",
+          reviewerId: "user-hr",
+        },
+        { stepId: "unrelated", dependsOn: [], executor: "Recruiting" },
+      ],
+    });
+    return { store, service };
+  }
+
+  it("expires the consumer's sign-off and keeps the unrelated branch", () => {
+    const { service } = createSignedChain();
+    service.completeStep({ taskId: "task-signed", stepId: "producer" });
+    service.recordConsumption({
+      taskId: "task-signed",
+      stepId: "consumer",
+      attempt: 1,
+      consumed: [{ stepId: "producer", attempt: 1 }],
+    });
+    service.completeStep({ taskId: "task-signed", stepId: "consumer" });
+    service.decideReview(
+      { taskId: "task-signed", stepId: "consumerReview", attempt: 1, decision: "approve" },
+      { actorId: "user-hr" },
+    );
+    service.completeStep({ taskId: "task-signed", stepId: "unrelated" });
+    service.completeStep({ taskId: "task-signed", stepId: "observer" });
+
+    // Return the upstream producer through the observer's gate.
+    service.decideReview(
+      {
+        taskId: "task-signed",
+        stepId: "observerReview",
+        attempt: 1,
+        decision: "return",
+        reason: "The producer output was wrong",
+        returnToStepId: "producer",
+      },
+      { actorId: "user-hr" },
+    );
+
+    const task = service.getTask("task-signed")!;
+    // The completed consumer and its approved gate both rerun.
+    expect(task.stepRuns.consumer).toMatchObject({ attempt: 2, status: "pending" });
+    expect(task.stepRuns.consumerReview).toMatchObject({ attempt: 2, status: "pending" });
+    // The old approval stays as history on attempt 1, not carried to the new attempt.
+    expect(
+      service
+        .getReviewHistory({ taskId: "task-signed", stepId: "consumerReview" })
+        .map((record) => [record.attempt, record.status]),
+    ).toEqual([[1, "approved"]]);
+    // An unrelated branch keeps its result and its attempt.
+    expect(task.stepRuns.unrelated).toMatchObject({ attempt: 1, status: "succeeded" });
+  });
+});

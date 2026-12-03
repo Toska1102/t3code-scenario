@@ -94,8 +94,11 @@ const retryBusy = <A>(action: Effect.Effect<A, WorkbenchReviewError | ReviewOper
 interface ReviewRuntime {
   readonly manualRuntime?: (taskId: string) => Effect.Effect<ManualReviewRuntime | undefined>;
   readonly wakeAfterDecision?: Effect.Effect<void>;
-  /** True while a task-level replan has paused this task's old round. */
   readonly taskReplanOpen?: (taskId: string) => Effect.Effect<boolean>;
+  readonly stopAfterReturn?: (
+    taskId: string,
+    superseded: ReadonlyArray<{ readonly stepId: string; readonly attempt: number }>,
+  ) => Effect.Effect<void>;
 }
 
 export function makeReviewOperations(
@@ -126,34 +129,57 @@ export function makeReviewOperations(
       const actionable = canOperate && !paused && canResume(yield* manualRuntime(taskId));
       return yield* reviewEffect(() => service.getTaskSnapshot(taskId, reviewerId, actionable));
     }, retryBusy),
-    decideReview: Effect.fn("WorkbenchRuntimeReviews.decideReview")(
-      function* (input: DecideReviewInput, actor: DecideReviewActor) {
-        const paused = yield* (runtime.taskReplanOpen ?? (() => Effect.succeed(false)))(
-          input.taskId,
-        );
-        if (paused) {
-          // Server acceptance order decides: a decision that already landed keeps
-          // its receipt, a later one cannot sign the paused old round.
+    decideReview: Effect.fn("WorkbenchRuntimeReviews.decideReview")(function* (
+      input: DecideReviewInput,
+      actor: DecideReviewActor,
+    ) {
+      const paused = yield* (runtime.taskReplanOpen ?? (() => Effect.succeed(false)))(input.taskId);
+      if (paused)
+        return yield* reviewEffect(() => {
           const receipt = service.replayDecision(input, actor);
           if (receipt) return receipt;
           throw new WorkbenchReviewError("review_paused", "重规划已暂停旧轮，评审签批已停止。");
-        }
-        const manual = yield* manualRuntime(input.taskId);
-        return yield* reviewEffect(() => {
-          if (canResume(manual)) {
-            return transaction && manual
-              ? transaction(manual.projectId, (reviews) => reviews.decideReview(input, actor))
-              : service.decideReview(input, actor);
-          }
-          const receipt = service.replayDecision(input, actor);
-          if (receipt) return receipt;
-          throw new WorkbenchReviewError("review_read_only", "This task can no longer resume.");
         });
-      },
-      retryBusy,
-      Effect.tap(() => runtime.wakeAfterDecision ?? Effect.void),
-    ),
+      const manual = yield* manualRuntime(input.taskId);
+      const before =
+        input.decision === "return" && runtime.stopAfterReturn
+          ? yield* reviewEffect(() => service.getTask(input.taskId))
+          : undefined;
+      const record = yield* reviewEffect(() => {
+        if (canResume(manual)) {
+          return transaction && manual
+            ? transaction(manual.projectId, (reviews) => reviews.decideReview(input, actor))
+            : service.decideReview(input, actor);
+        }
+        const receipt = service.replayDecision(input, actor);
+        if (receipt) return receipt;
+        throw new WorkbenchReviewError("review_read_only", "This task can no longer resume.");
+      });
+      if (record.status === "returned" && before && runtime.stopAfterReturn) {
+        const after = yield* reviewEffect(() => service.getTask(input.taskId));
+        const superseded = supersededAttempts(before, after);
+        if (superseded.length > 0)
+          yield* runtime.stopAfterReturn(record.taskId, superseded).pipe(Effect.ignore);
+      }
+      yield* runtime.wakeAfterDecision ?? Effect.void;
+      return record;
+    }, retryBusy),
   };
+}
+
+/** Attempts a decision advanced, with the attempt each was running before it. */
+function supersededAttempts(
+  before: WorkbenchTaskReviewState | undefined,
+  after: WorkbenchTaskReviewState | undefined,
+): Array<{ stepId: string; attempt: number }> {
+  if (!before || !after) return [];
+  const superseded: Array<{ stepId: string; attempt: number }> = [];
+  for (const [stepId, run] of Object.entries(after.stepRuns)) {
+    const previous = before.stepRuns[stepId]?.attempt;
+    if (previous !== undefined && run.attempt > previous)
+      superseded.push({ stepId, attempt: previous });
+  }
+  return superseded;
 }
 
 const reviewsOf = (snapshot: ExecutionSnapshot) =>
@@ -375,6 +401,10 @@ export const reviewOperations = Effect.gen(function* () {
         Effect.map((replan) => replan !== undefined),
         Effect.orElseSucceed(() => false),
       ),
+    stopAfterReturn: (
+      taskId: string,
+      superseded: ReadonlyArray<{ readonly stepId: string; readonly attempt: number }>,
+    ) => goals.stopAfterReturn(taskId, superseded).pipe(Effect.ignore),
     wakeAfterDecision: Effect.all([goals.wakePending, notify], { discard: true }),
   };
   if (Option.isSome(runtimeReviews)) return runtimeReviews.value.operations(runtime);

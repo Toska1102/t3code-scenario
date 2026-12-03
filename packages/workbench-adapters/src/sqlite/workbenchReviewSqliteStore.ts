@@ -5,6 +5,7 @@ import { WorkbenchReviewError } from "../../../workbench-core/src/tasks/workbenc
 import type {
   WorkbenchReviewTask,
   WorkbenchReviewRecord,
+  WorkbenchStepConsumption,
   WorkbenchStepRun,
   WorkbenchTaskReviewState,
 } from "../../../workbench-core/src/tasks/workbenchReview.ts";
@@ -12,6 +13,7 @@ import type { WorkbenchReviewStore } from "../../../workbench-core/src/tasks/app
 
 type TaskRow = { definition: string; version: number };
 type JsonRow = { snapshot: string };
+type ConsumptionRow = JsonRow & { step_id: string };
 
 export function createWorkbenchReviewSqliteStore(
   database: NodeSqlite.DatabaseSync,
@@ -52,6 +54,15 @@ export function createWorkbenchReviewSqliteStore(
       snapshot TEXT NOT NULL,
       PRIMARY KEY (task_id, step_id, attempt)
     );
+    CREATE TABLE IF NOT EXISTS workbench_review_consumptions (
+      task_id TEXT NOT NULL,
+      step_id TEXT NOT NULL,
+      attempt INTEGER NOT NULL,
+      snapshot TEXT NOT NULL,
+      PRIMARY KEY (task_id, step_id, attempt),
+      FOREIGN KEY (task_id, step_id, attempt)
+        REFERENCES workbench_review_attempts(task_id, step_id, attempt)
+    );
     CREATE TABLE IF NOT EXISTS workbench_reviews (
       task_id TEXT NOT NULL,
       step_id TEXT NOT NULL,
@@ -80,6 +91,19 @@ export function createWorkbenchReviewSqliteStore(
   const findReviews = database.prepare(
     "SELECT snapshot FROM workbench_reviews WHERE task_id = ? ORDER BY rowid",
   );
+  // Only the live attempt per step projects into the state; superseded rows stay as history.
+  const findConsumptions = database.prepare(`
+    SELECT step_id, snapshot FROM workbench_review_consumptions AS consumption
+    WHERE task_id = ? AND attempt = (
+      SELECT MAX(attempt) FROM workbench_review_consumptions
+      WHERE task_id = consumption.task_id AND step_id = consumption.step_id
+    ) ORDER BY step_id
+  `);
+  const findConsumptionHistory = database.prepare(`
+    SELECT snapshot FROM workbench_review_consumptions
+    WHERE task_id = ? AND step_id = ? ORDER BY attempt
+  `);
+
   const insertTask = database.prepare(
     "INSERT INTO workbench_review_tasks VALUES (?, ?, ?) ON CONFLICT(task_id) DO NOTHING",
   );
@@ -88,6 +112,10 @@ export function createWorkbenchReviewSqliteStore(
   );
   const saveAttempt = database.prepare(`
     INSERT INTO workbench_review_attempts VALUES (?, ?, ?, ?)
+    ON CONFLICT(task_id, step_id, attempt) DO UPDATE SET snapshot = excluded.snapshot
+  `);
+  const saveConsumption = database.prepare(`
+    INSERT INTO workbench_review_consumptions VALUES (?, ?, ?, ?)
     ON CONFLICT(task_id, step_id, attempt) DO UPDATE SET snapshot = excluded.snapshot
   `);
   const saveReview = database.prepare(`
@@ -115,6 +143,19 @@ export function createWorkbenchReviewSqliteStore(
       reviews: (findReviews.all(taskId) as JsonRow[]).map(
         (review) => JSON.parse(review.snapshot) as WorkbenchReviewRecord,
       ),
+      ...consumptionField(taskId),
+    };
+  }
+
+  // Absent when nothing was recorded, so tasks pinned before consumption existed read
+  // exactly as they did and keep the structural return impact.
+  function consumptionField(taskId: string) {
+    const rows = findConsumptions.all(taskId) as ConsumptionRow[];
+    if (rows.length === 0) return {};
+    return {
+      consumedOutputs: Object.fromEntries(
+        rows.map((row) => [row.step_id, JSON.parse(row.snapshot) as WorkbenchStepConsumption]),
+      ),
     };
   }
 
@@ -124,6 +165,10 @@ export function createWorkbenchReviewSqliteStore(
     }
     for (const review of state.reviews) {
       saveReview.run(state.task.taskId, review.stepId, review.attempt, JSON.stringify(review));
+    }
+    const consumed = state.consumedOutputs ?? {};
+    for (const [stepId, record] of Object.entries(consumed)) {
+      saveConsumption.run(state.task.taskId, stepId, record.attempt, JSON.stringify(record));
     }
   }
 
@@ -142,6 +187,13 @@ export function createWorkbenchReviewSqliteStore(
     },
     getTask(taskId) {
       return transaction("DEFERRED", () => readTask(taskId));
+    },
+    getConsumptionHistory(taskId, stepId) {
+      return transaction("DEFERRED", () =>
+        (findConsumptionHistory.all(taskId, stepId) as JsonRow[]).map(
+          (row) => JSON.parse(row.snapshot) as WorkbenchStepConsumption,
+        ),
+      );
     },
     listTasks() {
       return transaction("DEFERRED", () => {

@@ -137,7 +137,7 @@ export function goalAdjustmentScope(
     action,
     nodeId,
     planVersionId,
-    affectedStepIds: [stepId, ...downstreamStepIds(reviewed.task, stepId)],
+    affectedStepIds: [stepId, ...downstreamStepIds(reviewed.task.steps, stepId)],
   };
 }
 

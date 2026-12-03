@@ -47,6 +47,15 @@ export function createGoalReviews(store: WorkbenchReviewStore, localReviewerId?:
   return {
     get: reviews.getTask,
     redo: reviews.redo,
+    /** Binds the outputs an attempt's dispatched context contained, so rework follows them. */
+    recordConsumption(
+      taskId: string,
+      stepId: string,
+      attempt: number,
+      consumed: readonly { readonly stepId: string; readonly attempt: number }[],
+    ) {
+      reviews.recordConsumption({ taskId, stepId, attempt, consumed });
+    },
     ensure(taskId: string, steps: readonly WorkbenchReviewStep[]) {
       if (!reviews.getTask(taskId)) reviews.createTask({ taskId, steps });
     },

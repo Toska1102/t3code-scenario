@@ -41,6 +41,7 @@ const statuses: ReadonlyMap<string, readonly [string, string]> = new Map([
   ["waiting_input", ["等待补充信息", "Waiting for input"]],
   ["awaiting_input", ["等待补充信息", "Waiting for input"]],
   ["waiting_review", ["等待人工评审", "Awaiting review"]],
+  ["replanning", ["重规划中", "Replanning"]],
   ["awaiting_review", ["等待人工评审", "Awaiting review"]],
   ["blocked", ["需要处理", "Needs attention"]],
   ["failed", ["执行失败", "Failed"]],

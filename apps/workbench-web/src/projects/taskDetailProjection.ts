@@ -17,6 +17,8 @@ function goalStatus(status: string): TaskDetailStatus {
       return "draft";
     case "awaiting_start":
       return "awaiting-start";
+    case "replanning":
+      return "paused";
     case "waiting_input":
       return "awaiting-input";
     case "waiting_review":

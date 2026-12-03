@@ -63,4 +63,24 @@ describe("return impact preview", () => {
     ]);
     expect(affectedDownstream(steps, "firstScreen")).toEqual(["secondReview"]);
   });
+
+  it("previews the same impact the server writes, following recorded consumption", () => {
+    const attempted = steps.map((step) => ({ ...step, attempt: 1 }));
+    // summarize reports it read nothing and secondReview never ran, so both are left alone.
+    expect(
+      affectedDownstream(attempted, "criteria", {
+        firstScreen: { attempt: 1, consumed: [{ stepId: "criteria", attempt: 1 }] },
+        summarize: { attempt: 1, consumed: [] },
+      }).sort(),
+    ).toEqual(["firstScreen"]);
+  });
+
+  it("falls back to the structural graph when a step has no provenance", () => {
+    // No attempt on the step means no record can be vouched for, so every edge is assumed.
+    expect(affectedDownstream(steps, "criteria").sort()).toEqual([
+      "firstScreen",
+      "secondReview",
+      "summarize",
+    ]);
+  });
 });

@@ -114,6 +114,27 @@ describe("task review view", () => {
     await expect.element(screen.getByText(/受影响下游：复核审核建议/)).toBeVisible();
   });
 
+  it("previews the impact from recorded provenance, keeping a proven-unread branch out", async () => {
+    const snapshot = waitingSnapshot();
+    const attempted: TaskReviewSnapshot = {
+      ...snapshot,
+      steps: snapshot.steps.map((step) => ({ ...step, attempt: 1 })),
+      consumedOutputs: {
+        // Both branches were dispatched; only one reports reading the upstream output.
+        初审简历: { attempt: 1, consumed: [{ stepId: "明确岗位审核标准", attempt: 1 }] },
+        汇总待核实项: { attempt: 1, consumed: [] },
+      },
+    };
+    await using screen = await render(
+      <TaskReviewView snapshot={attempted} currentUserId="user-hr" onDecide={async () => {}} />,
+    );
+    await userEvent.selectOptions(screen.getByLabelText("返工目标"), "明确岗位审核标准");
+    // 汇总待核实项 is structurally downstream but reported reading nothing, so it is preserved.
+    await expect
+      .element(screen.getByText(/受影响下游：/))
+      .toHaveTextContent("受影响下游：初审简历、复核审核建议，退回后将创建新尝试并需重新评审。");
+  });
+
   it("marks a deputy acting on someone else's review", async () => {
     await using screen = await render(
       <TaskReviewView

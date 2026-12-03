@@ -1,5 +1,5 @@
 import { taskDisplayTitle, taskHint } from "./taskIdentity";
-import type { WorkbenchReviewRecord } from "@t3tools/contracts";
+import type { WorkbenchReviewRecord, WorkbenchStepConsumption } from "@t3tools/contracts";
 import { ReviewBranchDiagram } from "./ReviewBranchDiagram";
 import { useCopy } from "../i18n/LanguageProvider";
 import { ReviewDecisionForm } from "./ReviewDecisionForm";
@@ -16,6 +16,8 @@ export interface TaskReviewSnapshot {
   title: string;
   steps: readonly ReviewDiagramStep[];
   reviews: readonly WorkbenchReviewRecord[];
+  /** What each step attempt actually read; absent on tasks recorded before provenance. */
+  consumedOutputs?: Readonly<Record<string, WorkbenchStepConsumption>>;
   queue: readonly ReviewQueueEntry[];
 }
 
@@ -54,6 +56,7 @@ export function TaskReviewView(props: {
             taskId={snapshot.taskId}
             steps={snapshot.steps}
             reviews={snapshot.reviews}
+            consumedOutputs={snapshot.consumedOutputs}
             currentUserId={props.currentUserId}
             onDecide={props.onDecide}
           />

@@ -65,7 +65,7 @@ const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodePlan = Schema.decodeEffect(WorkbenchGoalPlan);
 const decodeRun = Schema.decodeEffect(OrchestrationV2Run);
 const decodeJson = Schema.decodeUnknownEffect(Schema.Json);
-export async function createRootGoalUploadHarness(reviewMeter = false) {
+export async function createRootGoalUploadHarness(reviewMeter = false, reviewable = false) {
   const project = {
     id: "upload-project",
     teamId: "upload-team",
@@ -88,53 +88,65 @@ export async function createRootGoalUploadHarness(reviewMeter = false) {
       };
     }),
   ).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "root-goal-upload-" })));
+  const role = (id: string, parentIds: string[]) => ({
+    id,
+    parentIds,
+    name: id,
+    type: "role",
+    responsibility: id,
+    assignee: { kind: "agent", instanceId: "instance-1" },
+    prompt: "",
+    tools: null,
+    tokenLimit: null,
+    models: ["model-1"],
+    reviewRules: [],
+  });
+  const organization = {
+    rootNodeId: "root",
+    nodes: [
+      role("root", []),
+      ...(reviewMeter
+        ? [
+            {
+              ...role("leaf", ["root"]),
+              reviewRules: [
+                { id: "meter", taskType: "meter-review", reviewerNodeId: "human", required: true },
+              ],
+            },
+            { ...role("human", ["root"]), assignee: { kind: "person", personId: "reviewer" } },
+          ]
+        : [role("leaf", ["root"])]),
+    ],
+  };
+  // Rewrites the reviewer seat to the identity the signed-in session actually has, so the
+  // browser can decide the reviews it opens. A fixture only; production auth is untouched.
+  let updateReviewerSeat: ((reviewerId: string) => Effect.Effect<void>) | undefined;
+  let insertReviewProbe: (() => Effect.Effect<void>) | undefined;
   const fixtures = Layer.effectDiscard(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
+      // A bare review task row, so the reviewer's own identity can be read back without a
+      // full goal run. It carries no steps and is never decided.
+      insertReviewProbe = () =>
+        sql`INSERT INTO workbench_review_tasks VALUES ('reviewer-identity-probe', ${JSON.stringify({ taskId: "reviewer-identity-probe", steps: [] })}, 0) ON CONFLICT(task_id) DO NOTHING`.pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
+          Effect.asVoid,
+          Effect.orDie,
+        );
       yield* sql`INSERT INTO workbench_teams VALUES (${project.teamId},'upload-team-request','Team','','','','admin','admin')`;
       yield* sql`INSERT INTO workbench_projects VALUES (${project.id},'upload-project-request',${project.teamId},${project.name},NULL,'','','admin','admin')`;
       yield* sql`CREATE TABLE workbench_organization_revisions (team_id TEXT, revision INTEGER, snapshot TEXT)`;
-      const role = (id: string, parentIds: string[]) => ({
-        id,
-        parentIds,
-        name: id,
-        type: "role",
-        responsibility: id,
-        assignee: { kind: "agent", instanceId: "instance-1" },
-        prompt: "",
-        tools: null,
-        tokenLimit: null,
-        models: ["model-1"],
-        reviewRules: [],
-      });
-      const snapshot = encodeJson({
-        organization: {
-          rootNodeId: "root",
-          nodes: [
-            role("root", []),
-            ...(reviewMeter
-              ? [
-                  {
-                    ...role("leaf", ["root"]),
-                    reviewRules: [
-                      {
-                        id: "meter",
-                        taskType: "meter-review",
-                        reviewerNodeId: "human",
-                        required: true,
-                      },
-                    ],
-                  },
-                  {
-                    ...role("human", ["root"]),
-                    assignee: { kind: "person", personId: "reviewer" },
-                  },
-                ]
-              : [role("leaf", ["root"])]),
-          ],
-        },
-      });
-      yield* sql`INSERT INTO workbench_organization_revisions VALUES (${project.teamId},1,${snapshot})`;
+      yield* sql`INSERT INTO workbench_organization_revisions VALUES (${project.teamId},1,${encodeJson({ organization })})`;
+      updateReviewerSeat = (reviewerId) => {
+        const next = structuredClone(organization);
+        for (const node of next.nodes)
+          if (node.id === "human") node.assignee = { kind: "person", personId: reviewerId };
+        return sql`UPDATE workbench_organization_revisions SET snapshot = ${encodeJson({ organization: next })} WHERE team_id = ${project.teamId}`.pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
+          Effect.asVoid,
+          Effect.orDie,
+        );
+      };
     }),
   ).pipe(Layer.provide(SqliteWorkbenchStore.layer));
   const providers = Layer.mock(ProviderRegistry)({
@@ -396,6 +408,21 @@ export async function createRootGoalUploadHarness(reviewMeter = false) {
     const cookie = response.headers.getSetCookie()[0]?.split(";", 1)[0];
     if (response.status !== 200 || !cookie)
       throw new Error(`Harness sign-in failed: ${response.status}`);
+    if (reviewable) {
+      // The reviewer seat must name the identity this session actually authenticates as.
+      if (!updateReviewerSeat || !insertReviewProbe)
+        throw new Error("The review fixture is not initialized.");
+      await Effect.runPromise(insertReviewProbe());
+      const snapshot = await handler(
+        new Request("http://localhost/api/workbench/tasks/reviewer-identity-probe/review", {
+          headers: { cookie },
+        }),
+      );
+      const { currentUserId } = (await snapshot.json()) as { currentUserId?: string };
+      if (typeof currentUserId !== "string")
+        throw new Error("Review identity probe found no reviewer seat.");
+      await Effect.runPromise(updateReviewerSeat(currentUserId));
+    }
     return {
       project,
       cookie,

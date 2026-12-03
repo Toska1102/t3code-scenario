@@ -274,6 +274,8 @@ const withServer = <Value>(
     dbPath?: string;
     reopen?: boolean;
     review?: boolean;
+    /** A real downstream consumer of `leaf`, so a return has a chain to propagate. */
+    downstream?: boolean;
     existingProjectId?: string;
     historyPages?: boolean;
     foreignHistoryProject?: boolean;
@@ -391,23 +393,44 @@ const withServer = <Value>(
                                       expectedOutput: "Independent evidence",
                                       taskType: "other",
                                     },
+                                    ...(options.downstream
+                                      ? [
+                                          {
+                                            id: "consumer",
+                                            nodeId: "independent",
+                                            input: "Summarize the leaf evidence",
+                                            dependsOn: ["leaf"],
+                                            expectedOutput: "Summary",
+                                            taskType: "other",
+                                          },
+                                        ]
+                                      : []),
                                   ]
                                 : []),
                             ],
                           }
-                      : requests.get(turn.turnId) === "leaf"
-                        ? { needsInput: false, text: "Internal leaf evidence" }
-                        : requests.get(turn.turnId) === "independent"
-                          ? { needsInput: false, text: "Independent evidence" }
-                          : requests.get(turn.turnId) === "proactive"
-                            ? "Please review the current output."
-                            : requests.get(turn.turnId) === "proactive-blocker"
-                              ? "The research branch is blocked. Reconnect its provider to retry."
-                              : requests.get(turn.turnId) === "proactive-delivery"
-                                ? "The report is ready but could not be saved. Retry saving it."
-                                : (options.synthesisOutput?.(
-                                    calls.filter((stage) => stage === "synthesis").length,
-                                  ) ?? "Formal team report")),
+                      : requests.get(turn.turnId) === "consumer"
+                        ? { needsInput: false, text: "Consumer summary" }
+                        : requests.get(turn.turnId) === "leaf"
+                          ? {
+                              needsInput: false,
+                              text: options.downstream
+                                ? `Internal leaf evidence (attempt ${
+                                    calls.filter((stage) => stage === "leaf").length
+                                  })`
+                                : "Internal leaf evidence",
+                            }
+                          : requests.get(turn.turnId) === "independent"
+                            ? { needsInput: false, text: "Independent evidence" }
+                            : requests.get(turn.turnId) === "proactive"
+                              ? "Please review the current output."
+                              : requests.get(turn.turnId) === "proactive-blocker"
+                                ? "The research branch is blocked. Reconnect its provider to retry."
+                                : requests.get(turn.turnId) === "proactive-delivery"
+                                  ? "The report is ready but could not be saved. Retry saving it."
+                                  : (options.synthesisOutput?.(
+                                      calls.filter((stage) => stage === "synthesis").length,
+                                    ) ?? "Formal team report")),
                 });
       }),
       interrupt: options.interrupt ?? (() => Effect.succeed("ended" as const)),
@@ -4291,6 +4314,131 @@ it.effect("keeps provenance on each exact formal result and reads legacy bare re
   ),
 );
 
+it.effect(
+  "E13: a return stops the consumer that read the output and reruns it only after the new output is approved",
+  () => {
+    const taskPrompts: { stage: string; prompt: string }[] = [];
+    return withServer(
+      (handler, calls, awaitIdle, _store, _beforeNextActivityRead, reviewerToken) =>
+        Effect.gen(function* () {
+          const admin = yield* Effect.promise(() => signIn(handler));
+          const reviewRequirements = { teamId: "team-1", rules: [explicitReview] };
+          const taskId = yield* Effect.promise(async () => {
+            const response = await send(handler, "POST", path, admin, {
+              goal: "Reviewed goal with a downstream consumer",
+              requestId: "chain-goal",
+              reviewRequirements,
+            });
+            expect(response.status).toBe(200);
+            return ((await response.json()) as { taskId: string }).taskId;
+          });
+          const read = async () =>
+            decodeGoal(await (await send(handler, "GET", `${path}/${taskId}`, admin)).json());
+          const reviews = async () =>
+            (
+              await send(handler, "GET", `/api/workbench/tasks/${taskId}/review`, admin)
+            ).json() as Promise<{
+              currentUserId: string;
+              task: WorkbenchTaskReviewState;
+            }>;
+          const decide = (input: object) =>
+            handler(
+              new Request("http://127.0.0.1/api/workbench/reviews/decide", {
+                method: "POST",
+                headers: {
+                  authorization: `Bearer ${reviewerToken()}`,
+                  "content-type": "application/json",
+                },
+                body: JSON.stringify(input),
+              }),
+            );
+          const consumerRuns = () => taskPrompts.filter(({ stage }) => stage === "consumer");
+          yield* awaitIdle(taskId);
+          yield* Effect.promise(async () => {
+            // The first plan is withheld until the review requirement is confirmed.
+            expect(await read()).toMatchObject({ status: "waiting_input" });
+            const reply = await send(handler, "POST", `${path}/${taskId}/messages`, admin, {
+              text: "Keep the sources review on the leaf output.",
+              requestId: "chain-confirm-review",
+              reviewRequirements,
+            });
+            expect(reply.status).toBe(200);
+          });
+          yield* awaitIdle(taskId);
+
+          yield* Effect.promise(async () => {
+            // The leaf gate holds the consumer, so nothing downstream has read the output yet.
+            expect(consumerRuns()).toHaveLength(0);
+            expect((await read()).steps.find((step) => step.id === "independent")).toMatchObject({
+              status: "succeeded",
+            });
+          });
+
+          yield* Effect.promise(async () => {
+            const open = (await reviews()).task.reviews.filter((entry) => entry.status === "open");
+            const gate = open.find((entry) => entry.stepId.startsWith("review/leaf"));
+            expect(gate).toBeDefined();
+            const returned = await decide({
+              taskId,
+              stepId: gate!.stepId,
+              attempt: gate!.attempt,
+              decision: "return",
+              reason: "Verify the leaf source",
+              returnToStepId: "leaf",
+              requestId: "chain-return",
+            });
+            expect(returned.status).toBe(200);
+          });
+          yield* awaitIdle(taskId);
+          yield* Effect.promise(async () => {
+            const afterReturn = await read();
+            expect(afterReturn.steps.find((step) => step.id === "leaf")).toMatchObject({
+              attempt: 2,
+            });
+            // The gate held the consumer, so it never ran: it keeps its first attempt and waits
+            // for the new output rather than gaining a fake rework history.
+            const consumer = afterReturn.steps.find((step) => step.id === "consumer");
+            expect(consumer?.status).not.toBe("succeeded");
+            expect(consumer?.attempt).toBe(1);
+            // The parallel branch never read the returned output, so it keeps its result.
+            expect(afterReturn.steps.find((step) => step.id === "independent")).toMatchObject({
+              attempt: 1,
+              status: "succeeded",
+            });
+            // Nothing was dispatched for the consumer before the new output passed review.
+            expect(consumerRuns()).toHaveLength(0);
+          });
+
+          yield* Effect.promise(async () => {
+            const open = (await reviews()).task.reviews.filter((entry) => entry.status === "open");
+            const gates = open.filter((entry) => entry.stepId.startsWith("review/leaf"));
+            // Every gate on the returned output reopens on the new attempt.
+            expect(gates.length).toBeGreaterThan(0);
+            expect(gates.every((entry) => entry.attempt === 2)).toBe(true);
+            for (const gate of gates) {
+              const approved = await decide({
+                taskId,
+                stepId: gate.stepId,
+                attempt: gate.attempt,
+                decision: "approve",
+                requestId: `chain-approve-${gate.stepId}`,
+              });
+              expect(approved.status).toBe(200);
+            }
+          });
+          yield* awaitIdle(taskId);
+          yield* Effect.promise(async () => {
+            // Only now does the consumer run, and it read the approved new output.
+            expect(consumerRuns()).toHaveLength(1);
+            expect(consumerRuns()[0]!.prompt).toContain("Internal leaf evidence (attempt 2)");
+            expect(consumerRuns()[0]!.prompt).not.toContain("Internal leaf evidence (attempt 1)");
+          });
+        }),
+      { review: true, downstream: true, taskPrompts },
+    );
+  },
+);
+
 it.effect("records delivery provenance on the saved formal result", () =>
   withServer((handler, _calls, awaitIdle) =>
     Effect.gen(function* () {
@@ -5779,6 +5927,17 @@ it.effect("projects an authenticated restore receipt before the old provider tur
               return await response.json();
             });
           expect(yield* cancel()).toMatchObject({ restored: false, restoring: true });
+          const pausedMessage = yield* Effect.promise(() =>
+            send(handler, "POST", `${taskPath}/messages`, admin, {
+              requestId: "restore-http-paused-message",
+              text: "请重做当前步骤",
+              focus: { stepId: "leaf", attempt: 1 },
+            }),
+          );
+          expect(pausedMessage.status).toBe(409);
+          expect(yield* Effect.promise(() => pausedMessage.json())).toMatchObject({
+            error: { code: "replan_paused" },
+          });
           const revision = yield* Effect.promise(() =>
             send(handler, "POST", `${taskPath}/task-changes`, admin, {
               requestId: "restore-http-competing-revision",
