@@ -19,6 +19,7 @@ import {
   GoalDatabase,
   GoalError,
   goalKey,
+  legacyRoundProvenance,
   openGoalStore,
   type GoalActivity,
   type GoalState,
@@ -169,17 +170,13 @@ const make = Effect.gen(function* () {
       const frozen = stored.leafKeys?.[stepId];
       if (!frozen || frozen.attempt !== round.attempt) return yield* missing();
       saved = store.roundActivity(taskId, frozen.key);
-    } else {
-      const provenance = goal.conversation?.findLast(
-        (entry) =>
-          entry.role === "assistant" &&
-          entry.resultProvenance?.planVersionId === roundMeta!.planVersionId,
-      );
+    } else if (roundMeta) {
+      const provenance = legacyRoundProvenance(goal, roundMeta);
       const reconstructed = provenance?.resultProvenance?.attempts?.find(
         (entry) => entry.stepId === stepId,
       );
       if (!reconstructed || reconstructed.attempt !== round.attempt) return yield* missing();
-      saved = store.leafActivity(taskId, stepId, round.attempt);
+      saved = store.leafActivity(taskId, stepId, round.attempt, undefined, roundMeta.planVersionId);
     }
     if (!saved) return yield* missing();
     const reviews = yield* Effect.try({

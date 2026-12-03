@@ -134,6 +134,7 @@ import {
   followupKey,
   goalKey,
   goalTaskId,
+  legacyRoundProvenance,
   pendingFollowup,
   recordGoalMessage,
   sameGoalReviewRequirements,
@@ -693,6 +694,7 @@ type ReadLeafActivity = (
   stepId: string,
   attempt: number,
   clarificationRound?: number,
+  planVersionId?: string,
 ) => { readonly activity: GoalActivity } | undefined;
 
 /**
@@ -738,10 +740,7 @@ export function legacyRoundHistory(
   leafActivity: ReadLeafActivity,
   reviews: WorkbenchTaskReviewState | undefined,
 ): WorkbenchGoalDetail {
-  const provenance = task.conversation?.findLast(
-    (entry) =>
-      entry.role === "assistant" && entry.resultProvenance?.planVersionId === round.planVersionId,
-  );
+  const provenance = legacyRoundProvenance(task, round);
   const attempts = provenance?.resultProvenance?.attempts ?? [];
   const attemptByStep = new Map(attempts.map(({ stepId, attempt }) => [stepId, attempt]));
   const fallbackAttempt = attempts.length
@@ -761,8 +760,13 @@ export function legacyRoundHistory(
       }
     : null;
   const steps: WorkbenchGoalSnapshot["steps"] = plan.steps.map((step) => {
-    const attempt = attemptByStep.get(step.id) ?? fallbackAttempt ?? 1;
-    const saved = reconstruct ? leafActivity(task.taskId, step.id, attempt)?.activity : undefined;
+    const recordedAttempt = attemptByStep.get(step.id);
+    const attempt = recordedAttempt ?? fallbackAttempt ?? 1;
+    const saved =
+      recordedAttempt === undefined
+        ? undefined
+        : leafActivity(task.taskId, step.id, recordedAttempt, undefined, round.planVersionId)
+            ?.activity;
     const status: WorkbenchGoalSnapshot["steps"][number]["status"] = saved?.preProviderFailure
       ? "failed"
       : saved && (saved.registeredHandoff !== undefined || saved.output !== undefined)
@@ -3898,7 +3902,13 @@ const make = Effect.gen(function* () {
       });
       const leafKeys: Record<string, { attempt: number; key: string }> = {};
       for (const step of current.steps) {
-        const saved = store.leafActivity(taskId, step.id, step.attempt);
+        const saved = store.leafActivity(
+          taskId,
+          step.id,
+          step.attempt,
+          undefined,
+          oldPlanVersionId,
+        );
         if (saved) leafKeys[step.id] = { attempt: step.attempt, key: saved.key };
       }
       const frozenPayload: WorkbenchGoalRoundSnapshot = {

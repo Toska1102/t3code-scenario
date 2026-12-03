@@ -230,6 +230,23 @@ function leafOutput(output: unknown) {
     : { output: result.value.text };
 }
 
+export function legacyRoundProvenance(
+  task: GoalState,
+  round: NonNullable<GoalState["rounds"]>[number],
+) {
+  if (
+    task.execution?.workflowVersionId === round.planVersionId ||
+    task.rounds?.some(
+      (entry) => entry.roundId !== round.roundId && entry.planVersionId === round.planVersionId,
+    )
+  )
+    return undefined;
+  return task.conversation?.findLast(
+    (entry) =>
+      entry.role === "assistant" && entry.resultProvenance?.planVersionId === round.planVersionId,
+  );
+}
+
 export const goalKey = (value: unknown) => hashTelemetryId(JSON.stringify(value));
 export const goalTaskId = (projectId: string, requestId: string) =>
   goalKey(["workbench-goal", projectId, requestId]);
@@ -390,6 +407,7 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
     stepId: string,
     attempt: number,
     clarificationRound?: number,
+    planVersionId?: string,
   ) {
     const prefix = `leaf/${stepId}/${attempt}/`;
     const rows = database
@@ -407,7 +425,9 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
         match &&
         (clarificationRound === undefined || Number(match[1] ?? 0) === clarificationRound)
       ) {
-        return { key: row.activity_key, activity: JSON.parse(row.snapshot) as GoalActivity };
+        const activity = JSON.parse(row.snapshot) as GoalActivity;
+        if (planVersionId === undefined || activity.planVersionId === planVersionId)
+          return { key: row.activity_key, activity };
       }
     }
     return undefined;

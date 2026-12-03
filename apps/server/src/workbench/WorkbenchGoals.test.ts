@@ -6352,7 +6352,9 @@ it.effect("reconstructs a pre-snapshot round only from its pinned plan and prove
         expect(completed.result).toMatchObject({ text: "Root response" });
         const planVersionId = completed.execution!.workflowVersionId!;
         // A provisional #32-style round: metadata only, no frozen snapshot row.
-        openGoalStore(db).mutate(created.taskId, (goal) => {
+        const store = openGoalStore(db);
+        store.mutate(created.taskId, (goal) => {
+          goal.execution = { ...goal.execution!, workflowVersionId: "goal-plan/current" };
           goal.rounds = [
             {
               roundId: "round/legacy",
@@ -6361,6 +6363,11 @@ it.effect("reconstructs a pre-snapshot round only from its pinned plan and prove
               reason: "replanned",
             },
           ];
+        });
+        store.saveActivity(created.taskId, "leaf/research/1/0/newer", {
+          attempt: 1,
+          preProviderFailure: { message: "New round failed", time: "2026-01-02T00:00:00.000Z" },
+          planVersionId: "goal-plan/current",
         });
         const history = yield* goals.round("project-1", created.taskId, "round/legacy");
         expect(history).toMatchObject({
@@ -6376,8 +6383,13 @@ it.effect("reconstructs a pre-snapshot round only from its pinned plan and prove
           id: "research",
           status: "done",
         });
+        store.mutate(created.taskId, (goal) => {
+          goal.execution = { ...goal.execution!, workflowVersionId: planVersionId };
+        });
+        const ambiguous = yield* goals.round("project-1", created.taskId, "round/legacy");
+        expect(ambiguous).toMatchObject({ roundHistory: "legacy", result: null });
         // With no snapshot and no readable plan, the round is explicitly unavailable.
-        openGoalStore(db).mutate(created.taskId, (goal) => {
+        store.mutate(created.taskId, (goal) => {
           goal.rounds = [
             {
               roundId: "round/missing",
