@@ -658,8 +658,16 @@ describe("TaskDetailPage (04.01)", () => {
       await user.click(screen.getByRole("button", { name: "展开左栏" }));
       await expect.element(screen.getByRole("heading", { name: "团队管理" })).toBeVisible();
       expect(width(".task-sidebar")).toBeGreaterThan(200);
-      await user.click(screen.getByRole("button", { name: "收起左栏" }));
+      // Open the right overlay too, so closing the left one collapses both. The
+      // overlays cover each other at this width, so reach the left control by keyboard.
+      await user.click(screen.getByRole("button", { name: "展开右栏" }));
+      await expect.element(screen.getByRole("heading", { name: "项目群聊" })).toBeVisible();
+      screen.getByRole("button", { name: "收起左栏" }).element().focus();
+      await user.keyboard("{Enter}");
       await expect.element(screen.getByRole("button", { name: "展开左栏" })).toBeVisible();
+      // Collapsing the left rail also closes the right overlay here, but focus
+      // stays with the rail the user actually closed.
+      expect(document.activeElement?.getAttribute("aria-label")).toBe("展开左栏");
       expect(width(".task-sidebar")).toBeLessThanOrEqual(41);
       await user.click(screen.getByRole("button", { name: "展开右栏" }));
       await expect.element(screen.getByRole("heading", { name: "项目群聊" })).toBeVisible();

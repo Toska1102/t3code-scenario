@@ -119,25 +119,23 @@ export function TaskDetailPage({
   const leftReopen = useRef<HTMLButtonElement | null>(null);
   const rightAside = useRef<HTMLElement | null>(null);
   const rightReopen = useRef<HTMLButtonElement | null>(null);
-  const leftFocusSettled = useRef(false);
-  const rightFocusSettled = useRef(false);
-  // A rail swap unmounts the focused control, so carry focus to its replacement:
-  // the reopen strip when hidden, otherwise the section title. The initial state
-  // is skipped so first render never steals focus.
+  const focusRail = useRef<"left" | "right" | null>(null);
+  // Hiding a rail hides the control that had focus, so carry focus to that rail's
+  // replacement: the reopen strip when hidden, otherwise the section itself. Only
+  // the rail the user toggled moves focus, even when the other one closes too.
   useEffect(() => {
-    if (!leftFocusSettled.current) {
-      leftFocusSettled.current = true;
-      return;
-    }
-    (navigationCollapsed ? leftReopen.current : leftHeading.current)?.focus();
-  }, [navigationCollapsed]);
-  useEffect(() => {
-    if (!rightFocusSettled.current) {
-      rightFocusSettled.current = true;
-      return;
-    }
-    (conversationCollapsed ? rightReopen.current : rightAside.current)?.focus();
-  }, [conversationCollapsed]);
+    const rail = focusRail.current;
+    if (!rail) return;
+    focusRail.current = null;
+    (rail === "left"
+      ? navigationCollapsed
+        ? leftReopen.current
+        : leftHeading.current
+      : conversationCollapsed
+        ? rightReopen.current
+        : rightAside.current
+    )?.focus();
+  }, [navigationCollapsed, conversationCollapsed]);
   const navigationId = useId();
   const conversationId = useId();
   const navigationBodyId = `${navigationId}-body`;
@@ -464,7 +462,10 @@ export function TaskDetailPage({
               aria-expanded={false}
               aria-controls={navigationBodyId}
               aria-label={t("展开左栏", "Expand left sidebar")}
-              onClick={() => setNavigationCollapsed(false)}
+              onClick={() => {
+                focusRail.current = "left";
+                setNavigationCollapsed(false);
+              }}
             >
               <span aria-hidden="true">▸</span>
             </button>
@@ -482,6 +483,7 @@ export function TaskDetailPage({
                   aria-expanded={!navigationCollapsed}
                   aria-controls={navigationBodyId}
                   onClick={() => {
+                    focusRail.current = "left";
                     setNavigationCollapsed(true);
                     if (compact()) setConversationCollapsed(true);
                   }}
@@ -928,7 +930,10 @@ export function TaskDetailPage({
                 aria-expanded={false}
                 aria-controls={conversationBodyId}
                 aria-label={t("展开右栏", "Expand right sidebar")}
-                onClick={() => setConversationCollapsed(false)}
+                onClick={() => {
+                  focusRail.current = "right";
+                  setConversationCollapsed(false);
+                }}
               >
                 <span aria-hidden="true">◂</span>
               </button>
@@ -938,6 +943,7 @@ export function TaskDetailPage({
               controlsId={conversationBodyId}
               expanded={!conversationCollapsed}
               collapseRightRail={() => {
+                focusRail.current = "right";
                 setConversationCollapsed(true);
                 if (compact()) setNavigationCollapsed(true);
               }}

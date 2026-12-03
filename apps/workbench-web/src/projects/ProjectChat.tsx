@@ -743,6 +743,12 @@ export function ProjectChat({
                   <GoalMarkdown text={message.text} />
                   {"action" in message && message.action?.kind === "new_task" && onNewTask && (
                     <footer>
+                      <p className="product-muted">
+                        {t(
+                          "如需开始这项工作，请点「新建任务」建立草稿。",
+                          "To start this work, create a draft with New task.",
+                        )}
+                      </p>
                       <button
                         type="button"
                         className="product-button product-primary"

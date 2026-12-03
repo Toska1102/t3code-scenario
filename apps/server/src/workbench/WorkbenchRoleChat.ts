@@ -338,11 +338,10 @@ const make = Effect.gen(function* () {
           action: { kind: "draft" } satisfies RoleChatReplyAction,
         };
       }
-      // Project chat is ordinary question and answer: a delegation intent only
-      // points at the New task entry. Creating the draft is the user's explicit
-      // click, never a side effect of a chat message.
+      // Project chat only points at New task; the client localizes that guidance,
+      // so a delegation intent stores the role's answer and never creates a draft.
       return {
-        text: `${outcome.answer}\n\n如需开始这项工作，请点「新建任务」建立草稿。`,
+        text: outcome.answer,
         action: { kind: "new_task" } satisfies RoleChatReplyAction,
       };
     }

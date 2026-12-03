@@ -588,8 +588,7 @@
   background: var(--product-surface);
   border-inline-end: 1px solid var(--product-border);
 }
-.task-detail-side-layout > [hidden],
-.task-followup[hidden] {
+.task-detail-side-layout > [hidden] {
   display: none;
 }
 /* A collapsed rail is a 40px strip on either the goal-task or the manual-task page. */

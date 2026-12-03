@@ -1094,7 +1094,7 @@ it("answers project chat as ordinary Q&A and points delegation at New task", asy
         createdAt: "2025-12-01T12:00:01.000Z",
         kind: "role_reply",
         questionId: "delegation-question",
-        text: "如需开始这项工作，请点「新建任务」建立草稿。",
+        text: "这需要一项新任务。",
         action: { kind: "new_task" },
       },
     ],
@@ -1180,8 +1180,14 @@ it("answers project chat as ordinary Q&A and points delegation at New task", asy
     text: "项目整体进度如何？",
   });
   expect(chatWrites[0]!.task).toBeUndefined();
-  // Delegation guidance is the New task entry itself: nothing is created until it is clicked.
-  expect(screen.container.textContent).toContain("如需开始这项工作，请点「新建任务」建立草稿。");
+  // The guidance sentence is the UI's own localized copy, not text the server
+  // stored: the recorded reply is only the role's answer.
+  expect(chat.messages[1]!.text).not.toContain("如需开始这项工作");
+  const guidanceText = page
+    .getByRole("listitem")
+    .filter({ hasText: "这需要一项新任务。" })
+    .getByText("如需开始这项工作，请点「新建任务」建立草稿。");
+  await expect.element(guidanceText).toBeVisible();
   expect(otherWrites).toEqual([]);
   const guidance = screen
     .getByRole("listitem")

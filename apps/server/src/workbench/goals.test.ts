@@ -4699,6 +4699,9 @@ it.effect("answers a project delegation intent with New task guidance and create
         const reply = after.at(-1)!;
         // A delegation intent only points at New task; it never creates a draft.
         expect(reply).toMatchObject({ kind: "role_reply", action: { kind: "new_task" } });
+        // The stored text is only the role's answer: the client localizes the
+        // New task guidance itself, so no Chinese copy is baked into the record.
+        expect(reply.text).toBe("好的，我来安排。");
         expect(reply.taskId).toBeUndefined();
         expect(after).toHaveLength(messages.length + 2);
         expect(calls).toEqual(["role-question", "role-question"]);
