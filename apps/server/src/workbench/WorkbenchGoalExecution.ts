@@ -1692,15 +1692,25 @@ const make = Effect.gen(function* () {
             });
             if (!execution) return;
             const { item, dependencies, rework } = execution;
+            const { attempt } = item;
             const upstream = dependencies.map((step) => ({
               id: step.id,
               attempt: step.attempt,
               ...(step.handoff ? { handoff: step.handoff } : { output: step.output }),
             }));
+            // These exact attempts are placed in the dispatched context; a return of any of
+            // them must stop this attempt instead of relying on the structural graph (S48).
+            yield* io(() =>
+              review.recordConsumption(
+                taskId,
+                item.id,
+                item.attempt,
+                dependencies.map((step) => ({ stepId: step.id, attempt: step.attempt })),
+              ),
+            );
             const role = context.organization.nodes.find(
               (candidate) => candidate.id === item.nodeId,
             )!;
-            const { attempt } = item;
             const round = item.clarifications?.length ?? 0;
             const leafKey = `leaf/${item.id}/${attempt}/${round}`;
             const readReviewed = io(() => review.get(taskId));

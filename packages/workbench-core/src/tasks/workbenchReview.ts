@@ -45,6 +45,36 @@ export function isReviewReady(
   return step.dependsOn.every((upstream) => succeededStepIds.has(upstream));
 }
 
+/**
+ * Steps that actually read the returned output (S48). A recorded attempt is followed by what
+ * it recorded; a step with no record falls back to its structural edges, so upgrading or an
+ * undispatched attempt never under-invalidates. Direct edges only, to a fixpoint: an
+ * unaffected intermediate does not drag its dependents in.
+ */
+export function consumingStepIds(
+  task: WorkbenchReviewTask,
+  returnedStepId: string,
+  consumedOutputs: Readonly<Record<string, WorkbenchStepConsumption>> | undefined,
+): string[] {
+  const recorded = consumedOutputs ?? {};
+  const affected = new Set<string>([returnedStepId]);
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const step of task.steps) {
+      if (affected.has(step.stepId)) continue;
+      const record = recorded[step.stepId];
+      const hit = record
+        ? record.consumed.some((output) => affected.has(output.stepId))
+        : step.dependsOn.some((upstream) => affected.has(upstream));
+      if (!hit) continue;
+      affected.add(step.stepId);
+      changed = true;
+    }
+  }
+  affected.delete(returnedStepId);
+  return [...affected];
+}
+
 /** Steps that transitively consume the step's output, direct and indirect. */
 export function downstreamStepIds(task: WorkbenchReviewTask, stepId: string): string[] {
   const dependents = new Map<string, string[]>();
@@ -76,9 +106,10 @@ export function invalidateApprovalsForReturn(
   task: WorkbenchReviewTask,
   returnedStepId: string,
   approvedStepIds: ReadonlySet<string>,
+  consumedOutputs?: Readonly<Record<string, WorkbenchStepConsumption>>,
 ): Set<string> {
   const invalidated = new Set<string>([returnedStepId]);
-  for (const stepId of downstreamStepIds(task, returnedStepId)) {
+  for (const stepId of consumingStepIds(task, returnedStepId, consumedOutputs)) {
     if (approvedStepIds.has(stepId)) invalidated.add(stepId);
   }
   return invalidated;
@@ -86,6 +117,17 @@ export function invalidateApprovalsForReturn(
 
 export interface WorkbenchStepAttempt {
   readonly attempt: number;
+}
+
+/** One upstream output placed into a step attempt's dispatched context. */
+export interface WorkbenchOutputConsumption {
+  readonly stepId: string;
+  readonly attempt: number;
+}
+
+export interface WorkbenchStepConsumption {
+  readonly attempt: number;
+  readonly consumed: readonly WorkbenchOutputConsumption[];
 }
 
 /** Returning work starts an independent attempt; history from earlier attempts is kept. */

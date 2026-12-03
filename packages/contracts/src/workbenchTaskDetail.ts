@@ -203,16 +203,29 @@ const WorkbenchReviewRecord = Schema.Struct({
 });
 export type WorkbenchReviewRecord = typeof WorkbenchReviewRecord.Type;
 
+const WorkbenchStepConsumption = Schema.Struct({
+  attempt: PositiveInt,
+  consumed: Schema.Array(
+    Schema.Struct({ stepId: Schema.String, attempt: Schema.mutableKey(PositiveInt) }),
+  ),
+});
+
 const WorkbenchTaskReviewState = Schema.Struct({
   task: Schema.mutableKey(WorkbenchReviewTask),
   stepRuns: Schema.mutableKey(Schema.Record(Schema.String, Schema.mutableKey(WorkbenchStepRun))),
   reviews: Schema.mutableKey(Schema.mutable(Schema.Array(WorkbenchReviewRecord))),
+  // Which upstream outputs each step attempt actually read. Absent on tasks pinned before
+  // consumption was recorded; those keep the structural return impact.
+  consumedOutputs: Schema.mutableKey(
+    Schema.optionalKey(Schema.Record(Schema.String, Schema.mutableKey(WorkbenchStepConsumption))),
+  ),
   // Goal tasks pinned before assigned-reviewer-only gates still require the assignee.
   legacyGoal: Schema.mutableKey(Schema.optionalKey(Schema.Literal(true))),
   // Compare-and-set version for the whole task state.
   version: Schema.mutableKey(NonNegativeInt),
 });
 export type WorkbenchTaskReviewState = typeof WorkbenchTaskReviewState.Type;
+export type WorkbenchStepConsumption = typeof WorkbenchStepConsumption.Type;
 
 export const WorkbenchTaskReviewSnapshot = Schema.Struct({
   currentUserId: Schema.String.check(Schema.isMinLength(1)),

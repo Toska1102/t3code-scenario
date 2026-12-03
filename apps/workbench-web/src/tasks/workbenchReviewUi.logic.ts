@@ -1,9 +1,11 @@
 import type {
   WorkbenchReviewRecord,
   WorkbenchReviewStep,
+  WorkbenchStepConsumption,
   WorkbenchStepRun,
   WorkbenchStepStatus,
 } from "@t3tools/contracts";
+import { consumingStepIds } from "../../../../packages/workbench-core/src/tasks/workbenchReview.ts";
 import type { Translate } from "../i18n/copy";
 
 export interface ReviewDiagramStep extends WorkbenchReviewStep, Pick<WorkbenchStepRun, "status"> {
@@ -93,28 +95,17 @@ export function statusTone(status: WorkbenchStepStatus): StatusTone {
   }
 }
 
-/** Steps whose outputs are invalidated when the reviewer returns work to `targetStepId`. */
+/**
+ * Steps whose outputs are invalidated when the reviewer returns work to `targetStepId`.
+ * Uses the same rule the server applies, so the warning matches the write: recorded
+ * consumption decides, and an unreported step falls back to its structural edges.
+ */
 export function affectedDownstream(
   steps: readonly ReviewDiagramStep[],
   targetStepId: string,
+  consumedOutputs?: Readonly<Record<string, WorkbenchStepConsumption>>,
 ): string[] {
-  const dependents = new Map<string, string[]>();
-  for (const step of steps) {
-    for (const upstream of step.dependsOn) {
-      dependents.set(upstream, [...(dependents.get(upstream) ?? []), step.stepId]);
-    }
-  }
-  const affected: string[] = [];
-  const visited = new Set([targetStepId]);
-  const queue = [...(dependents.get(targetStepId) ?? [])];
-  while (queue.length > 0) {
-    const current = queue.shift()!;
-    if (visited.has(current)) continue;
-    visited.add(current);
-    affected.push(current);
-    queue.push(...(dependents.get(current) ?? []));
-  }
-  return affected;
+  return consumingStepIds({ taskId: "", steps }, targetStepId, consumedOutputs);
 }
 
 /** The review the actor can act on, or undefined when someone else already decided. */

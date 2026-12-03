@@ -325,3 +325,171 @@ describe("join and unlock", () => {
     });
   });
 });
+
+/**
+ * E13 / S48–S49: a return propagates along the outputs the downstream steps actually
+ * consumed, not along every structural dependency edge.
+ */
+describe("return impact follows real consumption", () => {
+  function createConsumptionTask() {
+    const store = createWorkbenchReviewMemoryStore();
+    const service = createWorkbenchReviewService({ store });
+    service.createTask({
+      taskId: "task-e13",
+      steps: [
+        { stepId: "criteria", dependsOn: [], executor: "OD / Claude Code" },
+        { stepId: "gate", dependsOn: ["criteria"], executor: "HR 总管", reviewerId: "user-hr" },
+        // Reads criteria's output and is still running with no output of its own.
+        { stepId: "consumerInFlight", dependsOn: ["criteria"], executor: "招聘 / Codex" },
+        // Structurally depends on criteria but never read it.
+        { stepId: "sibling", dependsOn: ["criteria"], executor: "招聘 / Codex" },
+        { stepId: "independent", dependsOn: ["sibling"], executor: "招聘 / Codex" },
+      ],
+    });
+    return { store, service };
+  }
+
+  function runToGate(service: ReturnType<typeof createConsumptionTask>["service"]) {
+    service.completeStep({ taskId: "task-e13", stepId: "criteria" });
+    service.completeStep({ taskId: "task-e13", stepId: "sibling" });
+  }
+
+  it("stops the in-flight consumer that read the returned output, even with no output yet", () => {
+    const { service } = createConsumptionTask();
+    runToGate(service);
+    service.recordConsumption({
+      taskId: "task-e13",
+      stepId: "consumerInFlight",
+      attempt: 1,
+      consumed: [{ stepId: "criteria", attempt: 1 }],
+    });
+    expect(service.getTask("task-e13")?.stepRuns.consumerInFlight).toMatchObject({
+      attempt: 1,
+      status: "pending",
+    });
+
+    service.decideReview(
+      {
+        taskId: "task-e13",
+        stepId: "gate",
+        attempt: 1,
+        decision: "return",
+        reason: "标准理解错了",
+        returnToStepId: "criteria",
+      },
+      { actorId: "user-hr" },
+    );
+
+    const task = service.getTask("task-e13");
+    expect(task?.stepRuns.criteria).toMatchObject({ attempt: 2, status: "pending" });
+    expect(task?.stepRuns.consumerInFlight).toMatchObject({ attempt: 2, status: "pending" });
+  });
+
+  it("preserves structural dependents that never consumed the returned output", () => {
+    const { service } = createConsumptionTask();
+    runToGate(service);
+    service.recordConsumption({
+      taskId: "task-e13",
+      stepId: "consumerInFlight",
+      attempt: 1,
+      consumed: [{ stepId: "criteria", attempt: 1 }],
+    });
+    // sibling was dispatched and reports that it read no upstream output.
+    service.recordConsumption({
+      taskId: "task-e13",
+      stepId: "sibling",
+      attempt: 1,
+      consumed: [],
+    });
+
+    service.decideReview(
+      {
+        taskId: "task-e13",
+        stepId: "gate",
+        attempt: 1,
+        decision: "return",
+        reason: "标准理解错了",
+        returnToStepId: "criteria",
+      },
+      { actorId: "user-hr" },
+    );
+
+    const task = service.getTask("task-e13");
+    // sibling only shares the structural edge; it keeps its result and its attempt.
+    expect(task?.stepRuns.sibling).toMatchObject({ attempt: 1, status: "succeeded" });
+    expect(task?.stepRuns.independent).toMatchObject({ attempt: 1, status: "pending" });
+  });
+
+  it("rework expires the old sign-off but leaves an unconsumed branch intact", () => {
+    const { service } = createConsumptionTask();
+    runToGate(service);
+    service.recordConsumption({
+      taskId: "task-e13",
+      stepId: "consumerInFlight",
+      attempt: 1,
+      consumed: [{ stepId: "criteria", attempt: 1 }],
+    });
+    service.decideReview(
+      { taskId: "task-e13", stepId: "gate", attempt: 1, decision: "approve" },
+      { actorId: "user-hr" },
+    );
+
+    service.redo("task-e13", ["gate"]);
+
+    const task = service.getTask("task-e13");
+    expect(task?.stepRuns.gate).toMatchObject({ attempt: 2, status: "pending" });
+    // The old sign-off stays as history on attempt 1 and no longer authorizes attempt 2.
+    const history = service.getReviewHistory({ taskId: "task-e13", stepId: "gate" });
+    expect(history).toHaveLength(1);
+    expect(history[0]).toMatchObject({ attempt: 1, status: "approved" });
+    expect(history[0]?.attempt).not.toBe(task?.stepRuns.gate?.attempt);
+    // The branch that never consumed the returned output keeps its result and attempt.
+    expect(task?.stepRuns.sibling).toMatchObject({ attempt: 1, status: "succeeded" });
+  });
+
+  it("falls back to the structural graph for a step with no record of its own", () => {
+    const { service } = createConsumptionTask();
+    runToGate(service);
+    // A step dispatched before provenance recording existed has no record. Its structural
+    // edge is all the evidence there is, so it must still be invalidated.
+    service.recordConsumption({
+      taskId: "task-e13",
+      stepId: "consumerInFlight",
+      attempt: 1,
+      consumed: [{ stepId: "criteria", attempt: 1 }],
+    });
+    service.decideReview(
+      {
+        taskId: "task-e13",
+        stepId: "gate",
+        attempt: 1,
+        decision: "return",
+        reason: "标准理解错了",
+        returnToStepId: "criteria",
+      },
+      { actorId: "user-hr" },
+    );
+    const task = service.getTask("task-e13");
+    expect(task?.stepRuns.consumerInFlight).toMatchObject({ attempt: 2, status: "pending" });
+    expect(task?.stepRuns.sibling).toMatchObject({ attempt: 2, status: "pending" });
+  });
+
+  it("falls back to the structural graph when no consumption was recorded", () => {
+    const { service } = createConsumptionTask();
+    runToGate(service);
+    service.decideReview(
+      {
+        taskId: "task-e13",
+        stepId: "gate",
+        attempt: 1,
+        decision: "return",
+        reason: "标准理解错了",
+        returnToStepId: "criteria",
+      },
+      { actorId: "user-hr" },
+    );
+    const task = service.getTask("task-e13");
+    expect(task?.stepRuns.consumerInFlight).toMatchObject({ attempt: 2, status: "pending" });
+    expect(task?.stepRuns.sibling).toMatchObject({ attempt: 2, status: "pending" });
+  });
+});

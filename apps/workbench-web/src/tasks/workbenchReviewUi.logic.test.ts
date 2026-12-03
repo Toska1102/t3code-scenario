@@ -63,4 +63,14 @@ describe("return impact preview", () => {
     ]);
     expect(affectedDownstream(steps, "firstScreen")).toEqual(["secondReview"]);
   });
+
+  it("previews the same impact the server writes, following recorded consumption", () => {
+    // summarize never read criteria's output, so the return leaves it alone.
+    expect(
+      affectedDownstream(steps, "criteria", {
+        firstScreen: { attempt: 1, consumed: [{ stepId: "criteria", attempt: 1 }] },
+        summarize: { attempt: 1, consumed: [] },
+      }).sort(),
+    ).toEqual(["firstScreen", "secondReview"]);
+  });
 });
