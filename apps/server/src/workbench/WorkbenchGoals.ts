@@ -44,6 +44,11 @@ export class WorkbenchGoals extends Context.Service<
       taskId: string,
       versionId?: string,
     ) => Effect.Effect<WorkbenchPinnedGoalPlan, GoalError>;
+    readonly round: (
+      projectId: string,
+      taskId: string,
+      roundId: string,
+    ) => Effect.Effect<WorkbenchGoalDetail, GoalError>;
     readonly createDraft: GoalExecution["Service"]["createDraft"];
     readonly updateDraft: GoalExecution["Service"]["updateDraft"];
     readonly preview: (projectId: string, taskId: string) => Effect.Effect<void, GoalError>;
@@ -515,6 +520,7 @@ const make = Effect.gen(function* () {
       return receipt;
     }),
     pinnedPlan: execution.pinnedPlan,
+    round: execution.round,
     submit: Effect.fn("WorkbenchGoals.submit")(function* (projectId, actor, input, access) {
       const task = yield* execution.submit(projectId, actor, input, access);
       const state = yield* execution.state(task.taskId);

@@ -26,6 +26,11 @@ import * as TaskDetailThreads from "./TaskDetailThreads.ts";
 import { WorkbenchRuntimeReviews } from "./WorkbenchRuntimeReviews.ts";
 import { attemptEvidence } from "./attemptEvidence.ts";
 
+export interface GoalRoundRef {
+  readonly roundId: string;
+  readonly attempt: number;
+}
+
 export class GoalStepDetails extends Context.Service<
   GoalStepDetails,
   {
@@ -35,6 +40,7 @@ export class GoalStepDetails extends Context.Service<
       stepId: string,
       expectedAttempt?: number,
       historicalAttempt?: number,
+      round?: GoalRoundRef,
     ) => Effect.Effect<WorkbenchGoalStepActivity, GoalError>;
     readonly history: (
       projectId: string,
@@ -44,6 +50,7 @@ export class GoalStepDetails extends Context.Service<
       expectedAttempt?: number,
       historicalAttempt?: number,
       allowMaterials?: boolean,
+      round?: GoalRoundRef,
     ) => Effect.Effect<WorkbenchGoalStepHistoryPage, GoalError>;
   }
 >()("t3/workbench/GoalStepDetails") {}
@@ -137,6 +144,50 @@ const make = Effect.gen(function* () {
     ]);
     return { goal, step, saved, binding, reviews };
   });
+  /** Round-addressed read: serves an exact archived attempt without requiring the live step,
+   *  so a step the new plan dropped stays readable in its own round. */
+  const readArchived = Effect.fn("GoalStepDetails.readArchived")(function* (
+    projectId: string,
+    taskId: string,
+    stepId: string,
+    round: GoalRoundRef,
+  ) {
+    const goal = yield* Effect.try({
+      try: () => store.get(taskId),
+      catch: (cause) => (isGoalError(cause) ? cause : unavailable(cause)),
+    });
+    if (goal.projectId !== projectId) return yield* missing();
+    const inTask = goal.rounds?.some((entry) => entry.roundId === round.roundId);
+    const stored = store.roundSnapshot(taskId, round.roundId);
+    if (!inTask && !stored) return yield* missing();
+    const saved = yield* Effect.try({
+      try: () => store.leafActivity(taskId, stepId, round.attempt),
+      catch: unavailable,
+    });
+    if (!saved) return yield* missing();
+    const reviews = yield* Effect.try({
+      try: () => Option.getOrUndefined(runtimeReviews)?.service.getTask(taskId),
+      catch: unavailable,
+    });
+    const step: GoalState["steps"][number] = {
+      id: stepId,
+      nodeId: "",
+      input: "",
+      dependsOn: [],
+      expectedOutput: "",
+      taskType: "",
+      status: saved.activity.preProviderFailure ? "failed" : "succeeded",
+      attempt: round.attempt,
+    };
+    const binding = encodeBinding([
+      round.roundId,
+      round.attempt,
+      saved.key,
+      saved.activity.attempt ?? null,
+      saved.activity.turn ?? null,
+    ]);
+    return { goal, step, saved, binding, reviews };
+  });
   const readEarlier = Effect.fn("GoalStepDetails.readEarlier")(function* (
     taskId: string,
     stepId: string,
@@ -153,10 +204,12 @@ const make = Effect.gen(function* () {
   });
   return GoalStepDetails.of({
     activity: Effect.fn("GoalStepDetails.activity")(
-      function* (projectId, taskId, stepId, expectedAttempt, historicalAttempt) {
-        const pinned = yield* readStep(projectId, taskId, stepId, expectedAttempt);
+      function* (projectId, taskId, stepId, expectedAttempt, historicalAttempt, round) {
+        const pinned = round
+          ? yield* readArchived(projectId, taskId, stepId, round)
+          : yield* readStep(projectId, taskId, stepId, expectedAttempt);
         const older =
-          historicalAttempt === undefined
+          round !== undefined || historicalAttempt === undefined
             ? undefined
             : yield* readEarlier(taskId, stepId, pinned.step.attempt, historicalAttempt);
         const savedActivity = older ?? pinned.saved;
@@ -185,7 +238,9 @@ const make = Effect.gen(function* () {
                 Effect.orElseSucceed(() => undefined),
               )
             : undefined;
-        const latest = yield* readStep(projectId, taskId, stepId, pinned.step.attempt);
+        const latest = round
+          ? pinned
+          : yield* readStep(projectId, taskId, stepId, pinned.step.attempt);
         if (latest.binding !== pinned.binding) return yield* stepChanged();
         const roleMemory = yield* Effect.try({
           try: () => store.leafRoleMemory(taskId, stepId, historicalAttempt ?? pinned.step.attempt),
@@ -299,15 +354,21 @@ const make = Effect.gen(function* () {
         expectedAttempt,
         historicalAttempt,
         allowMaterials,
+        round,
       ) {
         const {
           goal,
           step,
           saved: current,
           binding: pinnedBinding,
-        } = yield* readStep(projectId, taskId, stepId, expectedAttempt);
+        } = round
+          ? yield* readArchived(projectId, taskId, stepId, round)
+          : yield* readStep(projectId, taskId, stepId, expectedAttempt);
+        // The archived attempt is addressed by the selected round; otherwise it is the
+        // older attempt the caller named on the live step.
+        const archiveAttempt = round ? round.attempt : historicalAttempt;
         const saved =
-          historicalAttempt === undefined
+          round !== undefined || historicalAttempt === undefined
             ? current
             : yield* readEarlier(taskId, stepId, step.attempt, historicalAttempt);
         const attemptDetails = yield* Effect.try({
@@ -318,17 +379,16 @@ const make = Effect.gen(function* () {
               activity.turn && (allowMaterials || !activity.materialIds?.length)
                 ? activity.sentInput
                 : undefined;
-            if (historicalAttempt === undefined)
+            if (archiveAttempt === undefined)
               return sentInput === undefined ? {} : { attemptDetails: { sentInput } };
             const { planVersionId } = activity;
-            const version =
-              planVersionId ?? historicalBriefVersion(goal, stepId, historicalAttempt);
+            const version = planVersionId ?? historicalBriefVersion(goal, stepId, archiveAttempt);
             const input =
               version === undefined
                 ? undefined
                 : store.pinnedPlan(goal, version)?.steps.find((entry) => entry.id === stepId)
                     ?.input;
-            const delivery = store.leafDelivery(goal, stepId, historicalAttempt);
+            const delivery = store.leafDelivery(goal, stepId, archiveAttempt);
             const output = delivery?.output ?? recordedOutput(activity.output);
             const handoff = delivery?.handoff;
             const failureSummary = saved.activity.preProviderFailure?.message;
@@ -371,7 +431,7 @@ const make = Effect.gen(function* () {
           projectId,
           taskId,
           stepId,
-          historicalAttempt ?? step.attempt,
+          archiveAttempt ?? step.attempt,
           saved.key,
           saved.activity.attempt,
           goalKey(saved.activity.turn.turnId),
@@ -382,7 +442,9 @@ const make = Effect.gen(function* () {
         const page = yield* threads
           .history(target, cursor?.afterPosition)
           .pipe(Effect.mapError(unavailable));
-        const latest = yield* readStep(projectId, taskId, stepId, step.attempt);
+        const latest = round
+          ? { binding: pinnedBinding }
+          : yield* readStep(projectId, taskId, stepId, step.attempt);
         if (latest.binding !== pinnedBinding) return yield* stepChanged();
         return {
           ...attemptDetails,

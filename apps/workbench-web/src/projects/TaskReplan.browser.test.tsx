@@ -145,4 +145,51 @@ it("locks the new plan from the full plan dialog and switches to the new round",
   // then a leaf from each round: the new round really dispatched after the lock.
   expect(stages.filter((stage) => stage === "plan")).toHaveLength(2);
   expect(stages.filter((stage) => stage === "leaf")).toHaveLength(2);
+
+  // The ended round is reachable read-only from the run-version selector.
+  const selector = screen.getByRole("combobox", { name: "运行版本" });
+  await expect.element(selector).toHaveClass("workbench-language-picker");
+  const historyOption = screen.getByRole("option", { name: /历史执行轮/ });
+  await expect.element(historyOption).toBeInTheDocument();
+  await userEvent.selectOptions(selector, historyOption.element() as HTMLOptionElement);
+  const historyRoute = parseProductRoute(window.location.hash);
+  await screen.rerender(
+    <ProjectChatScope projectId={fixture.project.id}>
+      <RootGoalTask
+        project={fixture.project}
+        taskId={taskId}
+        {...(historyRoute.page === "goal-task" && historyRoute.roundId
+          ? { roundId: historyRoute.roundId }
+          : {})}
+      />
+    </ProjectChatScope>,
+  );
+  await expect.element(screen.getByRole("button", { name: "返回当前执行轮" })).toBeVisible();
+  await expect.element(screen.getByRole("textbox", { name: /发给/ })).not.toBeInTheDocument();
+  const historyStep = screen.getByRole("button", { name: /^查看/ });
+  await expect.element(historyStep).toBeVisible();
+  await userEvent.click(historyStep);
+  await expect.element(screen.getByRole("region", { name: /· 第 1 次尝试/ })).toBeVisible();
+  // The ended round's activity is read with its own attempt, never the live attempt.
+  await userEvent.click(screen.getByText("步骤活动", { exact: true }));
+  await expect
+    .poll(() =>
+      fixture.requests.some(
+        (url) =>
+          /\/steps\/[^/]+\/activity\?/.test(url) &&
+          /[?&]round=/.test(url) &&
+          url.includes("historicalAttempt=1") &&
+          !url.includes("expectedAttempt="),
+      ),
+    )
+    .toBe(true);
+
+  // Switching back re-enters the live round with its composer.
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "运行版本" }), "");
+  await screen.rerender(
+    <ProjectChatScope projectId={fixture.project.id}>
+      <RootGoalTask project={fixture.project} taskId={taskId} />
+    </ProjectChatScope>,
+  );
+  await expect.element(screen.getByRole("textbox", { name: /发给/ })).toBeVisible();
 });

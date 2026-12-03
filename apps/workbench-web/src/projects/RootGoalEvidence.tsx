@@ -15,6 +15,7 @@ export function RootGoalEvidence({
   stepId,
   handoff,
   historicalAttempt,
+  roundId,
   onSelectStep,
 }: {
   projectId: string;
@@ -22,6 +23,7 @@ export function RootGoalEvidence({
   stepId: string;
   handoff: typeof WorkbenchGoalHandoffPreview.Type;
   historicalAttempt?: number | undefined;
+  roundId?: string | undefined;
   onSelectStep?: (stepId: string) => void;
 }) {
   const t = useCopy();
@@ -105,6 +107,7 @@ export function RootGoalEvidence({
                           page: "goal-task",
                           projectId,
                           taskId,
+                          ...(roundId ? { roundId } : {}),
                           destination: {
                             section: "step",
                             stepId: reference.stepId,

@@ -46,6 +46,13 @@ it("keeps goals and manual tasks distinct, including escaped project and task ID
     destination: { section: "results" },
   } as const;
   expect(parseProductRoute(routeHref(result))).toEqual(result);
+  const history = {
+    page: "goal-task",
+    projectId: "project/a",
+    taskId: "task/b",
+    roundId: "round/1",
+  } as const;
+  expect(parseProductRoute(routeHref(history))).toEqual(history);
 });
 
 it("distinguishes the unassigned scope from all projects and preserves its create route", () => {

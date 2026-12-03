@@ -118,6 +118,7 @@ function MountedCapability({
         ...context,
         taskId: route.taskId,
         ...(route.destination ? { destination: route.destination } : {}),
+        ...(route.roundId ? { roundId: route.roundId } : {}),
       });
     }
   }

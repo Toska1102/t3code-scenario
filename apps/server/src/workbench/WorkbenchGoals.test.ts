@@ -43,6 +43,8 @@ import {
   ProjectId,
   ThreadId,
   WorkbenchGoalRunPayload,
+  type WorkbenchGoalDetail,
+  type WorkbenchTaskReviewState,
 } from "@t3tools/contracts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -3416,6 +3418,132 @@ it("commits the exact executor start intent with the goal before any T3 start", 
   }
 });
 
+it("drops internal delivery blocks from the public step projection", () => {
+  const step = {
+    id: "leaf",
+    nodeId: "research",
+    input: "work",
+    dependsOn: [],
+    expectedOutput: "output",
+    taskType: "leaf",
+    status: "succeeded",
+    attempt: 1,
+    blocks: [{ id: "body", markdown: "internal body" }],
+  } as unknown as GoalState["steps"][number];
+  const projected = GoalExecution.projectGoalSteps([step], undefined);
+  expect(projected).toEqual([
+    {
+      id: "leaf",
+      nodeId: "research",
+      input: "work",
+      dependsOn: [],
+      expectedOutput: "output",
+      taskType: "leaf",
+      status: "succeeded",
+      attempt: 1,
+    },
+  ]);
+  expect(projected[0]).not.toHaveProperty("blocks");
+});
+
+it("keeps ended rounds with the same plan version distinct by durable lineage", () => {
+  const shared = { planVersionId: "goal-plan/same" };
+  const first = GoalExecution.archivedRoundId(
+    "task-1",
+    shared.planVersionId,
+    undefined,
+    "workbench-goal/task-1/replan-round/first",
+  );
+  const second = GoalExecution.archivedRoundId(
+    "task-1",
+    shared.planVersionId,
+    undefined,
+    "workbench-goal/task-1/replan-round/second",
+  );
+  expect(first).not.toBe(second);
+  // Stable for the same lineage, so a restart reads back the same round row.
+  expect(
+    GoalExecution.archivedRoundId(
+      "task-1",
+      shared.planVersionId,
+      undefined,
+      "workbench-goal/task-1/replan-round/first",
+    ),
+  ).toBe(first);
+});
+
+it("keeps archived sign-offs bound to the frozen gate attempt", () => {
+  const reviews = {
+    task: { taskId: "task-1", steps: [] },
+    stepRuns: {},
+    reviews: [
+      {
+        taskId: "task-1",
+        stepId: "review/research/quality",
+        attempt: 1,
+        status: "approved",
+        assignedReviewerId: "seat",
+        decidedByActorId: "old-signer",
+        decidedAt: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        taskId: "task-1",
+        stepId: "review/research/quality",
+        attempt: 2,
+        status: "approved",
+        assignedReviewerId: "seat",
+        decidedByActorId: "new-signer",
+        decidedAt: "2026-01-02T00:00:00.000Z",
+      },
+    ],
+    version: 2,
+  } as unknown as WorkbenchTaskReviewState;
+  const snapshot = {
+    detail: {
+      attemptEvidence: [{ stepId: "review/research/quality", attempt: 1, activities: [] }],
+    },
+  } as unknown as WorkbenchGoalDetail;
+  // Only the frozen attempt's signer is exposed; the live signer at attempt 2 is not.
+  expect(GoalExecution.archivedSignOffs(reviews, snapshot)).toEqual([
+    {
+      stepId: "review/research/quality",
+      attempt: 1,
+      status: "approved",
+      reviewerId: "old-signer",
+      decidedAt: "2026-01-01T00:00:00.000Z",
+    },
+  ]);
+  expect(
+    GoalExecution.archivedSignOffs(reviews, { detail: undefined } as WorkbenchGoalDetail),
+  ).toEqual([]);
+});
+
+it("keeps the first frozen round snapshot when an archive is replayed", () => {
+  const db = database();
+  try {
+    const store = openGoalStore(db);
+    const state = store.create(
+      "project-1",
+      "admin",
+      { goal: "Report", requestId: "round-insert-only" },
+      () => {},
+    );
+    const frozen = (message: string): WorkbenchGoalDetail => ({
+      taskId: state.taskId,
+      goal: "Report",
+      status: "completed",
+      message,
+      result: null,
+      steps: [],
+    });
+    store.saveRoundSnapshot(state.taskId, "round-1", frozen("first"));
+    store.saveRoundSnapshot(state.taskId, "round-1", frozen("replayed"));
+    expect(store.roundSnapshot(state.taskId, "round-1")).toMatchObject({ message: "first" });
+  } finally {
+    db.close();
+  }
+});
+
 it.effect(
   "independent leaves start concurrently and a failed branch retries without rerunning valid outputs",
   () =>
@@ -6009,6 +6137,7 @@ it.effect("locks the latest replanned version and hands off exactly one new roun
         expect(after.rounds![0]).toMatchObject({
           planVersionId: originalVersion,
           runId: originalRunId,
+          ordinal: 1,
           reason: "replanned",
         });
         expect(after.taskReplan).toBeUndefined();
@@ -6035,6 +6164,287 @@ it.effect("locks the latest replanned version and hands off exactly one new roun
           }),
         ).toMatchObject({ planVersionId: versionId, launch: "started" });
         expect((yield* goals.get("project-1", taskId)).rounds).toHaveLength(1);
+        // The archived round is readable end to end, with its own graph, counts and outputs.
+        const archivedRound = (yield* goals.get("project-1", taskId)).rounds![0]!;
+        const history = yield* goals.round("project-1", taskId, archivedRound.roundId);
+        expect(history).toMatchObject({
+          taskId,
+          status: "waiting_input",
+          steps: [
+            { id: "research", attempt: 1, status: "succeeded", output: "Verified research" },
+            { id: "draft", attempt: 1, status: "waiting_input" },
+          ],
+        });
+        expect(history.detail).toMatchObject({
+          completedSteps: 1,
+          totalSteps: 2,
+          workflowVersion: originalVersion,
+        });
+        expect(history.detail!.graph.steps.map((step) => step.id)).toEqual(["research", "draft"]);
+        // Reading history never rewrites the current round.
+        expect((yield* goals.get("project-1", taskId)).steps.map((step) => step.id)).toEqual([
+          "research",
+        ]);
+        // An unknown or foreign round id is refused.
+        expect(
+          yield* goals.round("project-1", taskId, "round/not-this-task").pipe(Effect.flip),
+        ).toMatchObject({ code: "not_found" });
+        // Persisted history is keyed by task+round, so it survives capped metadata.
+        openGoalStore(db).mutate(taskId, (goal) => {
+          delete goal.rounds;
+        });
+        expect((yield* goals.get("project-1", taskId)).rounds).toBeUndefined();
+        const orphaned = yield* goals.round("project-1", taskId, archivedRound.roundId);
+        expect(orphaned.steps[0]).toMatchObject({ id: "research", attempt: 1 });
+      }),
+    ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+  }),
+);
+
+it.effect(
+  "registers an ended round and its readable history in one commit, and recovers the failed commit",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const db = database(path.join(root, "round-atomic.sqlite"));
+      const agents = scriptedAgents((input) =>
+        Effect.succeed(
+          input.origin.step === "plan"
+            ? {
+                message: "Research and draft",
+                needsInput: false,
+                steps: [plannedStep("research"), plannedStep("draft", ["research"])],
+              }
+            : input.origin.step === "replan"
+              ? {
+                  message: "Research only",
+                  needsInput: false,
+                  steps: [plannedStep("research")],
+                }
+              : input.origin.step === "draft"
+                ? { needsInput: true, text: "What is the budget?" }
+                : "Verified research",
+        ),
+      );
+      yield* withGoals(
+        db,
+        agents.service,
+        Effect.gen(function* () {
+          const goals = yield* WorkbenchGoals;
+          const created = yield* goals.submit("project-1", "admin", {
+            goal: "Budget report",
+            requestId: "round-atomic",
+          });
+          yield* goals.awaitIdle(created.taskId);
+          yield* goals.changeTask("project-1", created.taskId, "admin", {
+            requestId: "change-atomic",
+            text: "只做研究",
+            materialIds: [],
+          });
+          yield* goals.awaitIdle(created.taskId);
+          const planned = yield* goals.get("project-1", created.taskId);
+          const versionId = planned.taskReplan!.preview!.planVersionId!;
+          // A snapshot write failure must roll the round registration back with it, so no
+          // listed round is ever left without readable history.
+          db.exec(
+            "CREATE TRIGGER reject_round_snapshot BEFORE INSERT ON workbench_goal_rounds BEGIN SELECT RAISE(ABORT, 'interrupted round commit'); END",
+          );
+          yield* goals.confirmTaskChange("project-1", created.taskId, "admin", {
+            requestId: "confirm-atomic",
+            planVersionId: versionId,
+          });
+          yield* goals.awaitIdle(created.taskId).pipe(Effect.exit);
+          expect((yield* goals.get("project-1", created.taskId)).rounds ?? []).toEqual([]);
+          db.exec("DROP TRIGGER reject_round_snapshot");
+        }),
+      ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("reads an ended round's history after a restart", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped();
+    const filename = path.join(root, "round-restart.sqlite");
+    let db = database(filename);
+    const agents = scriptedAgents((input) =>
+      Effect.succeed(
+        input.origin.step === "plan"
+          ? {
+              message: "Research and draft",
+              needsInput: false,
+              steps: [plannedStep("research"), plannedStep("draft", ["research"])],
+            }
+          : input.origin.step === "replan"
+            ? { message: "Research only", needsInput: false, steps: [plannedStep("research")] }
+            : input.origin.step === "draft"
+              ? { needsInput: true, text: "What is the budget?" }
+              : "Verified research",
+      ),
+    );
+    const taskId = yield* withGoals(
+      db,
+      agents.service,
+      Effect.gen(function* () {
+        const goals = yield* WorkbenchGoals;
+        const created = yield* goals.submit("project-1", "admin", {
+          goal: "Budget report",
+          requestId: "round-restart",
+        });
+        yield* goals.awaitIdle(created.taskId);
+        yield* goals.changeTask("project-1", created.taskId, "admin", {
+          requestId: "change-restart",
+          text: "只做研究",
+          materialIds: [],
+        });
+        yield* goals.awaitIdle(created.taskId);
+        const planned = yield* goals.get("project-1", created.taskId);
+        yield* goals.confirmTaskChange("project-1", created.taskId, "admin", {
+          requestId: "confirm-restart",
+          planVersionId: planned.taskReplan!.preview!.planVersionId!,
+        });
+        yield* goals.awaitIdle(created.taskId);
+        expect((yield* goals.get("project-1", created.taskId)).rounds).toHaveLength(1);
+        return created.taskId;
+      }),
+    ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+    // A fresh process reads the same durable round and its readable history.
+    db = new NodeSqlite.DatabaseSync(filename);
+    yield* withGoals(
+      db,
+      agents.service,
+      Effect.gen(function* () {
+        const goals = yield* WorkbenchGoals;
+        const after = yield* goals.get("project-1", taskId);
+        expect(after.rounds).toHaveLength(1);
+        const history = yield* goals.round("project-1", taskId, after.rounds![0]!.roundId);
+        expect(history.steps[0]).toMatchObject({ id: "research", attempt: 1 });
+      }),
+    ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("reconstructs a pre-snapshot round only from its pinned plan and provenance result", () =>
+  Effect.gen(function* () {
+    const db = database();
+    const agents = scriptedAgents((input) =>
+      Effect.succeed(
+        input.origin.step === "plan"
+          ? { message: "Leaf work", needsInput: false, steps: [plannedStep("research")] }
+          : input.origin.step === "research"
+            ? { needsInput: false, text: "Leaf output" }
+            : "Root response",
+      ),
+    );
+    yield* withGoals(
+      db,
+      agents.service,
+      Effect.gen(function* () {
+        const goals = yield* WorkbenchGoals;
+        const created = yield* goals.submit("project-1", "admin", {
+          goal: "Report",
+          requestId: "round-legacy",
+        });
+        yield* goals.awaitIdle(created.taskId);
+        const completed = yield* goals.get("project-1", created.taskId);
+        expect(completed.status, completed.message).toBe("completed");
+        expect(completed.result).toMatchObject({ text: "Root response" });
+        const planVersionId = completed.execution!.workflowVersionId!;
+        // A provisional #32-style round: metadata only, no frozen snapshot row.
+        openGoalStore(db).mutate(created.taskId, (goal) => {
+          goal.rounds = [
+            {
+              roundId: "round/legacy",
+              planVersionId,
+              endedAt: "2026-01-01T00:00:00.000Z",
+              reason: "replanned",
+            },
+          ];
+        });
+        const history = yield* goals.round("project-1", created.taskId, "round/legacy");
+        expect(history).toMatchObject({
+          roundHistory: "reconstructed",
+          steps: [{ id: "research", attempt: 1, status: "succeeded" }],
+          result: { text: "Root response" },
+          detail: { completedSteps: 1, totalSteps: 1 },
+        });
+        // The live step output is never borrowed into the reconstructed history.
+        expect(openGoalStore(db).get(created.taskId).steps[0]?.output).toBe("Leaf output");
+        expect(history.steps[0]).not.toHaveProperty("output");
+        expect(history.detail!.graph.steps[0]).toMatchObject({
+          id: "research",
+          status: "done",
+        });
+        // With no snapshot and no readable plan, the round is explicitly unavailable.
+        openGoalStore(db).mutate(created.taskId, (goal) => {
+          goal.rounds = [
+            {
+              roundId: "round/missing",
+              planVersionId: "goal-plan/absent",
+              endedAt: "2026-01-01T00:00:00.000Z",
+              reason: "replanned",
+            },
+          ];
+        });
+        expect(
+          yield* goals.round("project-1", created.taskId, "round/missing").pipe(Effect.flip),
+        ).toMatchObject({ code: "not_found" });
+      }),
+    ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+  }),
+);
+
+it.effect("marks a pre-snapshot round irrecoverable when it has no persisted provenance", () =>
+  Effect.gen(function* () {
+    const db = database();
+    const agents = scriptedAgents((input) =>
+      Effect.succeed(
+        input.origin.step === "plan"
+          ? {
+              message: "Research and draft",
+              needsInput: false,
+              steps: [plannedStep("research"), plannedStep("draft", ["research"])],
+            }
+          : input.origin.step === "draft"
+            ? { needsInput: true, text: "What is the budget?" }
+            : "Verified research",
+      ),
+    );
+    yield* withGoals(
+      db,
+      agents.service,
+      Effect.gen(function* () {
+        const goals = yield* WorkbenchGoals;
+        const created = yield* goals.submit("project-1", "admin", {
+          goal: "Report",
+          requestId: "round-irrecoverable",
+        });
+        yield* goals.awaitIdle(created.taskId);
+        const pending = yield* goals.get("project-1", created.taskId);
+        expect(pending.status).toBe("waiting_input");
+        expect(pending.result).toBeNull();
+        const planVersionId = pending.execution!.workflowVersionId!;
+        openGoalStore(db).mutate(created.taskId, (goal) => {
+          goal.rounds = [
+            {
+              roundId: "round/irrecoverable",
+              planVersionId,
+              endedAt: "2026-01-01T00:00:00.000Z",
+              reason: "replanned",
+            },
+          ];
+        });
+        const history = yield* goals.round("project-1", created.taskId, "round/irrecoverable");
+        expect(history).toMatchObject({
+          roundHistory: "legacy",
+          result: null,
+          detail: { completedSteps: 0, totalSteps: 2 },
+        });
+        expect(history.steps.map((step) => step.status)).toEqual(["pending", "pending"]);
+        expect(history.roundSignOffs ?? []).toEqual([]);
       }),
     ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
   }),

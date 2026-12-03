@@ -129,12 +129,18 @@ const history = async (
     teamId: "legacy-team",
   });
   expect(await getJson(task)).toMatchObject({ status: "done", completedSteps: 1, totalSteps: 1 });
-  expect(await getJson(`${project}/goals/saved-goal`)).toMatchObject({
+  const legacyGoal = (await getJson(`${project}/goals/saved-goal`)) as {
+    readonly rounds?: readonly unknown[];
+  };
+  expect(legacyGoal).toMatchObject({
     taskId: "saved-goal",
     goal: "Archived goal",
     status: "completed",
     result: { text: "Archived goal result" },
   });
+  // A pre-feature task has no round metadata, so no history is fabricated for it.
+  expect(legacyGoal.rounds ?? []).toEqual([]);
+  assert.equal((await server.get(`${project}/goals/saved-goal/rounds/round-legacy`)).status, 404);
   expect(await getJson("/api/workbench/tasks/saved-task/review")).toMatchObject({
     task: {
       reviews: [

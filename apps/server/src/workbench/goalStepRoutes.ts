@@ -31,8 +31,8 @@ const read = Effect.fnUntraced(
     const query = new URL(request.url, "http://localhost").searchParams;
     const allowed =
       kind === "messages"
-        ? ["stepIndex", "afterPosition", "binding", "expectedAttempt", "historicalAttempt"]
-        : ["expectedAttempt", "historicalAttempt"];
+        ? ["stepIndex", "afterPosition", "binding", "expectedAttempt", "historicalAttempt", "round"]
+        : ["expectedAttempt", "historicalAttempt", "round"];
     if ([...query.keys()].some((key) => !allowed.includes(key) || query.getAll(key).length !== 1))
       return yield* invalid();
     const integer = (key: string) =>
@@ -48,12 +48,21 @@ const read = Effect.fnUntraced(
       : undefined;
     if (
       historicalAttempt !== undefined &&
-      (!Number.isSafeInteger(historicalAttempt) ||
-        historicalAttempt < 1 ||
-        expectedAttempt === undefined ||
-        historicalAttempt >= expectedAttempt)
+      (!Number.isSafeInteger(historicalAttempt) || historicalAttempt < 1)
     )
       return yield* invalid();
+    // A round-addressed read names the archived attempt directly; otherwise the attempt
+    // must be an earlier one on the live step.
+    const roundId = query.get("round");
+    if (roundId !== null && (roundId.trim() === "" || historicalAttempt === undefined))
+      return yield* invalid();
+    if (
+      roundId === null &&
+      historicalAttempt !== undefined &&
+      (expectedAttempt === undefined || historicalAttempt >= expectedAttempt)
+    )
+      return yield* invalid();
+    const round = roundId === null ? undefined : { roundId, attempt: historicalAttempt! };
     const hasCursor = ["stepIndex", "afterPosition", "binding"].some((key) => query.has(key));
     const cursor = !hasCursor
       ? undefined
@@ -73,8 +82,9 @@ const read = Effect.fnUntraced(
           expectedAttempt,
           historicalAttempt,
           scopes.includes(AuthFilesystemReadScope),
+          round,
         )
-      : service.activity(projectId!, taskId!, stepId!, expectedAttempt, historicalAttempt);
+      : service.activity(projectId!, taskId!, stepId!, expectedAttempt, historicalAttempt, round);
     return HttpServerResponse.jsonUnsafe(result, { headers: { "cache-control": "no-store" } });
   },
   Effect.catchTags({

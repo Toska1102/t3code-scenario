@@ -18,7 +18,13 @@ export type ProductRoute =
     }
   | { page: "settings"; projectId: string }
   | { page: "assistant"; projectId: string }
-  | { page: "task" | "goal-task"; projectId: string; taskId: string; destination?: TaskDestination }
+  | {
+      page: "task" | "goal-task";
+      projectId: string;
+      taskId: string;
+      destination?: TaskDestination;
+      roundId?: string;
+    }
   | { page: "not-found" };
 
 export function routeHref(route: ProductRoute): string {
@@ -55,6 +61,7 @@ export function routeHref(route: ProductRoute): string {
         if (destination.stepId) params.set("step", destination.stepId);
         if (destination.attempt !== undefined) params.set("attempt", String(destination.attempt));
       }
+      if (route.roundId) params.set("round", route.roundId);
       return `#/projects/${encode(route.projectId)}/${route.page === "task" ? "tasks" : "goals"}/${encode(route.taskId)}${params.size ? `?${params}` : ""}`;
     }
     case "not-found":
@@ -99,6 +106,7 @@ export function parseProductRoute(hash: string): ProductRoute {
         const section = params.get("section");
         const stepId = params.get("step");
         const resultId = params.get("result");
+        const roundId = params.get("round");
         const attempt = Number(params.get("attempt"));
         const destination: TaskDestination | undefined =
           section === "step" && stepId && Number.isSafeInteger(attempt) && attempt > 0
@@ -117,6 +125,7 @@ export function parseProductRoute(hash: string): ProductRoute {
           projectId,
           taskId: segments[3],
           ...(destination ? { destination } : {}),
+          ...(roundId ? { roundId } : {}),
         };
       }
       if (action === "new-workflow" || action === "workflows") {

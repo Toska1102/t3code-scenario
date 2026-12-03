@@ -22,6 +22,10 @@ import {
   WorkbenchGoalLeafSubmission,
   WorkbenchGoalExecutionAnswers,
   WorkbenchGoalRunPayload,
+  type WorkbenchGoalReviewRequirements,
+  type WorkbenchGoalRoundSignOff,
+  type WorkbenchGoalSnapshot,
+  type WorkbenchTaskReviewState,
   RequestWorkbenchGoalAdjustment,
   type RequestWorkbenchTaskChange,
   type CancelWorkbenchTaskChange,
@@ -198,6 +202,11 @@ export class GoalExecution extends Context.Service<
       taskId: string,
       versionId?: string,
     ) => Effect.Effect<WorkbenchPinnedGoalPlan, GoalError>;
+    readonly round: (
+      projectId: string,
+      taskId: string,
+      roundId: string,
+    ) => Effect.Effect<WorkbenchGoalDetail, GoalError>;
     readonly message: (
       projectId: string,
       taskId: string,
@@ -372,6 +381,17 @@ const replanPlanKey = (taskId: string, replanId: string, revisions: number) =>
   `workbench-goal/${taskId}/replan-plan/${replanId}/${revisions}`;
 const replanRoundKey = (taskId: string, replanId: string) =>
   `workbench-goal/${taskId}/replan-round/${replanId}`;
+/**
+ * Durable identity of an ended round. The successor's lineage key is part of the id so
+ * two rounds that share a plan version (or ran no step and never got a run id) can never
+ * collapse into one history row.
+ */
+export const archivedRoundId = (
+  taskId: string,
+  planVersionId: string,
+  runId: string | undefined,
+  successorKey: string,
+) => goalKey(["round", taskId, planVersionId, runId ?? "", successorKey]);
 const queuedAdjustment = (state: GoalState, stepId?: string) =>
   state.messages.some(
     ({ handled, adjustment }) =>
@@ -472,6 +492,362 @@ const evidenceCoverage = ({
   end,
   ...(materialId ? { materialId } : {}),
 });
+
+/**
+ * The read-only view of one execution round's steps, graph and approval evidence.
+ * Current-round reads and frozen historical-round reads share it so history cannot
+ * drift from how the live round is projected.
+ */
+export function goalDetailView(input: {
+  readonly taskId: string;
+  readonly projectId: string;
+  readonly title: string;
+  readonly status: WorkbenchGoalSnapshot["status"];
+  readonly workflowVersion: string;
+  readonly steps: GoalState["steps"];
+  readonly reviewState: WorkbenchTaskReviewState | undefined;
+  readonly roles: NonNullable<GoalState["executionContext"]>["organization"]["nodes"];
+  readonly reviewRequirements: WorkbenchGoalReviewRequirements | undefined;
+  readonly scheduled?: boolean;
+}): { readonly detail: TaskDetailSnapshot; readonly steps: GoalState["steps"] } {
+  const {
+    taskId,
+    projectId,
+    title,
+    status,
+    workflowVersion,
+    steps,
+    reviewState,
+    roles,
+    reviewRequirements,
+    scheduled = false,
+  } = input;
+  const currentSteps = steps.map((step) => {
+    const current = currentGoalAttempt(step, reviewState?.stepRuns[step.id]?.attempt);
+    if (current.attempt === step.attempt) return step;
+    const {
+      output: _output,
+      message: _message,
+      clarifications: _clarifications,
+      handoff: _handoff,
+      ...planned
+    } = step;
+    return { ...planned, ...current };
+  });
+  const recordedGates = reviewState?.task.steps.filter((step) => step.reviewerId) ?? [];
+  const openGates = currentOpenReviewSteps(reviewState);
+  const graph: TaskDetailSnapshot["graph"] = {
+    steps: [
+      ...currentSteps.map((step): TaskDetailSnapshot["graph"]["steps"][number] => ({
+        id: step.id,
+        title: step.taskType,
+        agentName: roles.find((role) => role.id === step.nodeId)?.name ?? "",
+        kind: "execution",
+        expectedOutput: step.expectedOutput,
+        attempt: step.attempt,
+        status:
+          step.status === "succeeded"
+            ? "done"
+            : step.status === "waiting_input"
+              ? "waiting-input"
+              : step.status === "waiting_review"
+                ? "waiting-review"
+                : step.status,
+      })),
+      ...recordedGates.map((gate): TaskDetailSnapshot["graph"]["steps"][number] => {
+        const run = reviewState?.stepRuns[gate.stepId];
+        const producer = gate.dependsOn[0];
+        const rule =
+          producer === undefined
+            ? undefined
+            : roles.flatMap((role) =>
+                role.reviewRules.filter(
+                  (rule) =>
+                    gate.stepId ===
+                    gateId(producer, role.id, rule.id, reviewRequirements !== undefined),
+                ),
+              )[0];
+        return {
+          id: gate.stepId,
+          title: rule?.taskType === "*" ? gate.executor : (rule?.taskType ?? gate.executor),
+          agentName: gate.executor,
+          kind: "humanReview",
+          attempt: run?.attempt ?? 1,
+          status:
+            run?.status === "approved"
+              ? "done"
+              : openGates.has(gate.stepId)
+                ? "waiting-review"
+                : "pending",
+        };
+      }),
+    ],
+    edges: [
+      ...steps.flatMap((step) =>
+        step.dependsOn.flatMap((from) => {
+          const gates = recordedGates.filter((gate) => gate.dependsOn.includes(from));
+          return gates.length
+            ? gates.map((gate) => ({ from: gate.stepId, to: step.id }))
+            : [{ from, to: step.id }];
+        }),
+      ),
+      ...recordedGates.flatMap((gate) => gate.dependsOn.map((from) => ({ from, to: gate.stepId }))),
+    ],
+  };
+  const approvalEvidence = graph.steps.flatMap((step) => {
+    if (step.kind !== "humanReview" || step.attempt === undefined) return [];
+    const decision = reviewState?.reviews.findLast(
+      (record) => record.stepId === step.id && record.attempt === step.attempt,
+    );
+    const waiting = step.status === "waiting-review";
+    return [
+      attemptEvidence({
+        stepId: step.id,
+        attempt: step.attempt,
+        status: step.status,
+        ...(waiting && { waitReason: "approval" }),
+        journal: decision?.decidedAt
+          ? [
+              {
+                id: `${step.id}/${step.attempt}/${decision.status}`,
+                kind: "review",
+                title: "人工评审决定",
+                time: decision.decidedAt,
+                actor: "T3",
+                stepId: step.id,
+              },
+            ]
+          : [],
+      }),
+    ];
+  });
+  const detailStatuses = {
+    draft: "draft",
+    awaiting_start: "awaiting-start",
+    queued: "planning",
+    planning: "planning",
+    waiting_input: "awaiting-input",
+    waiting_review: openGates.size > 0 ? "awaiting-review" : "running",
+    pending_delivery: "pending-delivery",
+    completed: "done",
+    saving: "running",
+    running: "running",
+    replanning: "paused",
+    failed: "failed",
+    cancelled: "cancelled",
+  } as const;
+  const summaryStatus =
+    status !== "cancelled" && currentSteps.some((step) => step.status === "failed")
+      ? "failed"
+      : status === "queued" && scheduled
+        ? "scheduled"
+        : detailStatuses[status];
+  const detail: TaskDetailSnapshot = {
+    taskId,
+    title,
+    status: summaryStatus,
+    workflowVersion,
+    planOrigin: "goal",
+    completedSteps: graph.steps.filter((step) => step.status === "done").length,
+    totalSteps: graph.steps.length,
+    graph,
+    ...(approvalEvidence.length > 0 && { attemptEvidence: approvalEvidence }),
+    activities: [],
+    agentTrail: agentTrailAvailability("unlinked"),
+    conversations: [
+      {
+        scope: { taskId, projectId, kind: "project-assistant", stepId: null },
+        label: "根节点会话",
+      },
+    ],
+  };
+  return { detail, steps: currentSteps };
+}
+
+/**
+ * The public step projection shipped by every goal read: internal `blocks` never leave
+ * the server, and delivery handoffs are narrowed to the preview contract.
+ */
+export function projectGoalSteps(
+  steps: GoalState["steps"],
+  reviewState: WorkbenchTaskReviewState | undefined,
+): WorkbenchGoalSnapshot["steps"] {
+  return steps.map(({ blocks: _blocks, handoff, ...step }) => ({
+    ...step,
+    ...(handoff &&
+      reviewState?.stepRuns[step.id]?.attempt === step.attempt && {
+        handoff: {
+          ...handoff,
+          evidence: handoff.evidence.map(({ quote, ...entry }) => ({
+            ...entry,
+            ...(entry.reference.materialId === undefined && { quote }),
+          })),
+        },
+      }),
+  }));
+}
+
+type ReadLeafActivity = (
+  taskId: string,
+  stepId: string,
+  attempt: number,
+  clarificationRound?: number,
+) => { readonly activity: GoalActivity } | undefined;
+
+/**
+ * Archived sign-offs for an ended round reconstructed from persisted provenance. A review is
+ * kept only when its recorded `outputAttempts` name outputs from this round's own result
+ * provenance, so an earlier round's signature can never be surfaced.
+ */
+export function legacySignOffs(
+  reviews: WorkbenchTaskReviewState | undefined,
+  attempts: readonly { readonly stepId: string; readonly attempt: number }[],
+): readonly WorkbenchGoalRoundSignOff[] {
+  if (!reviews || attempts.length === 0) return [];
+  const provenanceKeys = new Set(attempts.map(({ stepId, attempt }) => `${stepId}/${attempt}`));
+  return reviews.reviews
+    .filter(
+      (record) =>
+        record.status !== "open" &&
+        Object.entries(record.outputAttempts ?? {}).some(([stepId, attempt]) =>
+          provenanceKeys.has(`${stepId}/${attempt}`),
+        ),
+    )
+    .map((record) => ({
+      stepId: record.stepId,
+      attempt: record.attempt,
+      status: record.status as "approved" | "returned" | "invalidated",
+      reviewerId:
+        record.decidedByActorId ?? record.effectiveReviewerId ?? record.assignedReviewerId,
+      ...(record.decidedAt && { decidedAt: record.decidedAt }),
+      ...(record.reason && { reason: record.reason }),
+    }));
+}
+
+/**
+ * Reconstructs an ended round that predates the frozen archive from persisted provenance
+ * only: real attempts from the formal result's `resultProvenance`, step outcomes from the
+ * immutable per-attempt activity, and sign-offs validated against those attempts. Rounds
+ * with no provenance keep no fabricated attempt-1 graph and are marked irrecoverable.
+ */
+export function legacyRoundHistory(
+  task: GoalState,
+  round: NonNullable<GoalState["rounds"]>[number],
+  plan: WorkbenchPinnedGoalPlan,
+  leafActivity: ReadLeafActivity,
+  reviews: WorkbenchTaskReviewState | undefined,
+): WorkbenchGoalDetail {
+  const provenance = task.conversation?.findLast(
+    (entry) =>
+      entry.role === "assistant" && entry.resultProvenance?.planVersionId === round.planVersionId,
+  );
+  const attempts = provenance?.resultProvenance?.attempts ?? [];
+  const attemptByStep = new Map(attempts.map(({ stepId, attempt }) => [stepId, attempt]));
+  const fallbackAttempt = attempts.length
+    ? Math.min(...attempts.map(({ attempt }) => attempt))
+    : undefined;
+  const reconstruct = fallbackAttempt !== undefined;
+  const result = provenance
+    ? {
+        id: provenance.id,
+        text: provenance.text,
+        ...(provenance.resultProvenance?.planVersionId && {
+          planVersionId: provenance.resultProvenance.planVersionId,
+        }),
+        ...(provenance.resultProvenance?.attempts && {
+          attempts: provenance.resultProvenance.attempts,
+        }),
+      }
+    : null;
+  const steps: WorkbenchGoalSnapshot["steps"] = plan.steps.map((step) => {
+    const attempt = attemptByStep.get(step.id) ?? fallbackAttempt ?? 1;
+    const saved = reconstruct ? leafActivity(task.taskId, step.id, attempt)?.activity : undefined;
+    const status: WorkbenchGoalSnapshot["steps"][number]["status"] = saved?.preProviderFailure
+      ? "failed"
+      : saved && (saved.registeredHandoff !== undefined || saved.output !== undefined)
+        ? "succeeded"
+        : "pending";
+    return { ...step, dependsOn: [...step.dependsOn], status, attempt };
+  });
+  const completedSteps = steps.filter((step) => step.status === "succeeded").length;
+  const graph: TaskDetailSnapshot["graph"] = {
+    steps: steps.map((step): TaskDetailSnapshot["graph"]["steps"][number] => ({
+      id: step.id,
+      title: step.taskType,
+      agentName: step.nodeId,
+      kind: "execution",
+      expectedOutput: step.expectedOutput,
+      attempt: step.attempt,
+      status:
+        step.status === "succeeded" ? "done" : step.status === "failed" ? "failed" : "pending",
+    })),
+    edges: steps.flatMap((step) => step.dependsOn.map((from) => ({ from, to: step.id }))),
+  };
+  const detail: TaskDetailSnapshot = {
+    taskId: task.taskId,
+    title: task.draft?.goal ?? task.goal,
+    status: "cancelled",
+    workflowVersion: round.planVersionId,
+    planOrigin: "goal",
+    completedSteps,
+    totalSteps: steps.length,
+    graph,
+    activities: [],
+    agentTrail: agentTrailAvailability("unlinked"),
+    conversations: [
+      {
+        scope: {
+          taskId: task.taskId,
+          projectId: task.projectId,
+          kind: "project-assistant",
+          stepId: null,
+        },
+        label: "根节点会话",
+      },
+    ],
+  };
+  const signOffs = legacySignOffs(reviews, attempts);
+  return {
+    taskId: task.taskId,
+    goal: task.draft?.goal ?? task.goal,
+    status: "cancelled",
+    message: "",
+    result,
+    steps,
+    detail,
+    rounds: task.rounds,
+    roundHistory: reconstruct ? "reconstructed" : "legacy",
+    ...(signOffs.length > 0 && { roundSignOffs: [...signOffs] }),
+  };
+}
+
+/**
+ * Archived sign-offs for a historical round: the immutable review records whose exact
+ * (step, attempt) identity is captured by the frozen round's gate evidence. The live
+ * round's reviews carry later attempts and never match.
+ */
+export function archivedSignOffs(
+  reviews: WorkbenchTaskReviewState | undefined,
+  snapshot: WorkbenchGoalDetail,
+): readonly WorkbenchGoalRoundSignOff[] {
+  const gateAttempts = new Map(
+    (snapshot.detail?.attemptEvidence ?? []).map((evidence) => [evidence.stepId, evidence.attempt]),
+  );
+  if (!reviews || gateAttempts.size === 0) return [];
+  return reviews.reviews
+    .filter(
+      (record) => record.status !== "open" && gateAttempts.get(record.stepId) === record.attempt,
+    )
+    .map((record) => ({
+      stepId: record.stepId,
+      attempt: record.attempt,
+      status: record.status as "approved" | "returned" | "invalidated",
+      reviewerId:
+        record.decidedByActorId ?? record.effectiveReviewerId ?? record.assignedReviewerId,
+      ...(record.decidedAt && { decidedAt: record.decidedAt }),
+      ...(record.reason && { reason: record.reason }),
+    }));
+}
 
 const make = Effect.gen(function* () {
   const { store, review } = yield* GoalPersistence;
@@ -2919,151 +3295,24 @@ const make = Effect.gen(function* () {
         currentAdjustmentStep(latestAdjustment.request, task, reviewState)
           ? { request: latestAdjustment.request, message: latestAdjustment.outcome.message }
           : undefined;
-      const recordedGates = reviewState?.task.steps.filter((step) => step.reviewerId) ?? [];
-      const openGates = currentOpenReviewSteps(reviewState);
-      const currentSteps = steps.map((step) => {
-        const current = currentGoalAttempt(step, reviewState?.stepRuns[step.id]?.attempt);
-        if (current.attempt === step.attempt) return step;
-        const {
-          output: _output,
-          message: _message,
-          clarifications: _clarifications,
-          handoff: _handoff,
-          ...planned
-        } = step;
-        return { ...planned, ...current };
-      });
       const roles = task.executionContext?.organization.nodes ?? [];
       const rootRoleName = roles.find(
         (role) => role.id === task.executionContext?.organization.rootNodeId,
       )?.name;
-      const graph: TaskDetailSnapshot["graph"] = {
-        steps: [
-          ...currentSteps.map((step): TaskDetailSnapshot["graph"]["steps"][number] => ({
-            id: step.id,
-            title: step.taskType,
-            agentName: roles.find((role) => role.id === step.nodeId)?.name ?? "",
-            kind: "execution",
-            expectedOutput: step.expectedOutput,
-            attempt: step.attempt,
-            status:
-              step.status === "succeeded"
-                ? "done"
-                : step.status === "waiting_input"
-                  ? "waiting-input"
-                  : step.status === "waiting_review"
-                    ? "waiting-review"
-                    : step.status,
-          })),
-          ...recordedGates.map((gate): TaskDetailSnapshot["graph"]["steps"][number] => {
-            const run = reviewState?.stepRuns[gate.stepId];
-            const producer = gate.dependsOn[0];
-            const rule =
-              producer === undefined
-                ? undefined
-                : roles.flatMap((role) =>
-                    role.reviewRules.filter(
-                      (rule) =>
-                        gate.stepId ===
-                        gateId(producer, role.id, rule.id, reviewRequirements !== undefined),
-                    ),
-                  )[0];
-            return {
-              id: gate.stepId,
-              title: rule?.taskType === "*" ? gate.executor : (rule?.taskType ?? gate.executor),
-              agentName: gate.executor,
-              kind: "humanReview",
-              attempt: run?.attempt ?? 1,
-              status:
-                run?.status === "approved"
-                  ? "done"
-                  : openGates.has(gate.stepId)
-                    ? "waiting-review"
-                    : "pending",
-            };
-          }),
-        ],
-        edges: [
-          ...steps.flatMap((step) =>
-            step.dependsOn.flatMap((from) => {
-              const gates = recordedGates.filter((gate) => gate.dependsOn.includes(from));
-              return gates.length
-                ? gates.map((gate) => ({ from: gate.stepId, to: step.id }))
-                : [{ from, to: step.id }];
-            }),
-          ),
-          ...recordedGates.flatMap((gate) =>
-            gate.dependsOn.map((from) => ({ from, to: gate.stepId })),
-          ),
-        ],
-      };
-      const approvalEvidence = graph.steps.flatMap((step) => {
-        if (step.kind !== "humanReview" || step.attempt === undefined) return [];
-        const decision = reviewState?.reviews.findLast(
-          (record) => record.stepId === step.id && record.attempt === step.attempt,
-        );
-        const waiting = step.status === "waiting-review";
-        return [
-          attemptEvidence({
-            stepId: step.id,
-            attempt: step.attempt,
-            status: step.status,
-            ...(waiting && { waitReason: "approval" }),
-            journal: decision?.decidedAt
-              ? [
-                  {
-                    id: `${step.id}/${step.attempt}/${decision.status}`,
-                    kind: "review",
-                    title: "人工评审决定",
-                    time: decision.decidedAt,
-                    actor: "T3",
-                    stepId: step.id,
-                  },
-                ]
-              : [],
-          }),
-        ];
-      });
-      const detailStatuses = {
-        draft: "draft",
-        awaiting_start: "awaiting-start",
-        queued: "planning",
-        planning: "planning",
-        waiting_input: "awaiting-input",
-        waiting_review: openGates.size > 0 ? "awaiting-review" : "running",
-        pending_delivery: "pending-delivery",
-        completed: "done",
-        saving: "running",
-        running: "running",
-        replanning: "paused",
-        failed: "failed",
-        cancelled: "cancelled",
-      } as const;
-      const summaryStatus =
-        status !== "cancelled" && currentSteps.some((step) => step.status === "failed")
-          ? "failed"
-          : status === "queued" && task.startConfirmation
-            ? "scheduled"
-            : detailStatuses[status];
-      const detail: TaskDetailSnapshot = {
+      const view = goalDetailView({
         taskId,
+        projectId: task.projectId,
         title: task.draft?.goal ?? goal,
-        status: summaryStatus,
+        status,
         workflowVersion: execution?.workflowVersionId ?? "",
-        planOrigin: "goal",
-        completedSteps: graph.steps.filter((step) => step.status === "done").length,
-        totalSteps: graph.steps.length,
-        graph,
-        ...(approvalEvidence.length > 0 && { attemptEvidence: approvalEvidence }),
-        activities: [],
-        agentTrail: agentTrailAvailability("unlinked"),
-        conversations: [
-          {
-            scope: { taskId, projectId, kind: "project-assistant", stepId: null },
-            label: "根节点会话",
-          },
-        ],
-      };
+        steps,
+        reviewState,
+        roles,
+        reviewRequirements,
+        scheduled: Boolean(task.startConfirmation),
+      });
+      const currentSteps = view.steps;
+      const detail = view.detail;
       const teamId = task.executionContext?.teamId ?? task.teamId;
       return {
         taskId: id,
@@ -3076,19 +3325,7 @@ const make = Effect.gen(function* () {
         message,
         result,
         ...(directAnswer && { directAnswer }),
-        steps: currentSteps.map(({ blocks: _blocks, handoff, ...step }) => ({
-          ...step,
-          ...(handoff &&
-            reviewState?.stepRuns[step.id]?.attempt === step.attempt && {
-              handoff: {
-                ...handoff,
-                evidence: handoff.evidence.map(({ quote, ...entry }) => ({
-                  ...entry,
-                  ...(entry.reference.materialId === undefined && { quote }),
-                })),
-              },
-            }),
-        })),
+        steps: projectGoalSteps(currentSteps, reviewState),
         ...(materialIds && { materialIds }),
         ...(task.draft && { draft: task.draft }),
         ...(task.startConfirmation && { startConfirmation: task.startConfirmation }),
@@ -3125,6 +3362,47 @@ const make = Effect.gen(function* () {
           message: "The pinned goal plan is unavailable.",
         });
       return plan;
+    }),
+    round: Effect.fn("WorkbenchGoals.round")(function* (projectId, taskId, roundId) {
+      const task = yield* scopedTask(projectId, taskId);
+      const round = task.rounds?.find((entry) => entry.roundId === roundId);
+      const snapshot = yield* io(() => {
+        // Snapshots are keyed by task+round, so a round stays readable even when capped
+        // metadata dropped it from the task's own list. A foreign round has neither key.
+        const stored = store.roundSnapshot(taskId, roundId);
+        if (stored) return stored;
+        if (!round) return undefined;
+        const plan = store.pinnedPlan(task, round.planVersionId);
+        return plan
+          ? legacyRoundHistory(task, round, plan, store.leafActivity, review.get(taskId))
+          : undefined;
+      });
+      if (!snapshot)
+        return yield* new GoalError({
+          status: 404,
+          code: "not_found",
+          message: round
+            ? "The execution round has no readable history."
+            : "The execution round is not part of this task.",
+        });
+      const reviews = yield* io(() => review.get(taskId));
+      const signOffs = snapshot.roundSignOffs ?? archivedSignOffs(reviews, snapshot);
+      // The selector gets the union of the live durable rounds and the frozen round list, so
+      // an older deep-linked round always has a matching option (no invented entries).
+      const roundList = (() => {
+        const byId = new Map<string, NonNullable<GoalState["rounds"]>[number]>();
+        for (const entry of task.rounds ?? []) byId.set(entry.roundId, entry);
+        for (const entry of snapshot.rounds ?? []) {
+          if (!byId.has(entry.roundId)) byId.set(entry.roundId, entry);
+        }
+        if (round) byId.set(round.roundId, round);
+        return [...byId.values()];
+      })();
+      return {
+        ...snapshot,
+        rounds: roundList,
+        ...(signOffs.length > 0 && { roundSignOffs: [...signOffs] }),
+      };
     }),
     message: Effect.fn("WorkbenchGoals.message")(
       function* (projectId, taskId, actor, input, access) {
@@ -3558,6 +3836,46 @@ const make = Effect.gen(function* () {
           message: policy,
         });
       const endedAt = DateTime.formatIso(yield* DateTime.now);
+      const roundId = archivedRoundId(taskId, oldPlanVersionId, oldRunId, key);
+      const existingRounds = current.rounds ?? [];
+      const highestOrdinal = existingRounds.reduce(
+        (max, entry, index) => Math.max(max, entry.ordinal ?? existingRounds.length - index),
+        0,
+      );
+      const roundEntry: NonNullable<GoalState["rounds"]>[number] = {
+        roundId,
+        planVersionId: oldPlanVersionId,
+        ...(oldRunId && { runId: oldRunId }),
+        ordinal: highestOrdinal + 1,
+        endedAt,
+        reason: "replanned" as const,
+      };
+      const frozenStatus =
+        (current.taskReplan?.pausedFrom as WorkbenchGoalSnapshot["status"]) ?? current.status;
+      const frozenView = goalDetailView({
+        taskId,
+        projectId: current.projectId,
+        title: current.draft?.goal ?? current.goal,
+        status: frozenStatus,
+        workflowVersion: oldPlanVersionId,
+        steps: current.steps,
+        reviewState,
+        roles: current.executionContext!.organization.nodes,
+        reviewRequirements: current.reviewRequirements,
+        scheduled: Boolean(current.startConfirmation),
+      });
+      const frozenPayload: WorkbenchGoalDetail = {
+        taskId,
+        goal: current.goal,
+        status: frozenStatus,
+        message: current.message,
+        result: current.result,
+        ...(current.materialIds && { materialIds: [...current.materialIds] }),
+        ...(current.conversation && { conversation: current.conversation }),
+        steps: projectGoalSteps(frozenView.steps, reviewState),
+        detail: frozenView.detail,
+        rounds: [roundEntry, ...existingRounds],
+      };
       const steps = preview.steps.map((step) => {
         const previous = reviewState?.stepRuns[step.id]?.attempt;
         return {
@@ -3576,16 +3894,10 @@ const make = Effect.gen(function* () {
             ...(state.retiredRoundKeys ?? []).filter((entry) => entry !== oldKey),
             oldKey,
           ];
-        state.rounds = [
-          {
-            roundId: goalKey(["round", taskId, oldPlanVersionId, oldRunId ?? ""]),
-            planVersionId: oldPlanVersionId,
-            ...(oldRunId && { runId: oldRunId }),
-            endedAt,
-            reason: "replanned" as const,
-          },
-          ...(state.rounds ?? []),
-        ];
+        state.rounds = [roundEntry, ...(state.rounds ?? [])];
+        // The round entry and its readable snapshot are one commit: a failure cannot
+        // leave a listed round that no history read can serve.
+        store.saveRoundSnapshot(taskId, roundId, frozenPayload);
         state.steps = steps;
         if (preview.materialIds?.length) {
           state.materialIds = [...preview.materialIds];
