@@ -493,3 +493,110 @@ describe("return impact follows real consumption", () => {
     expect(task?.stepRuns.sibling).toMatchObject({ attempt: 2, status: "pending" });
   });
 });
+
+/**
+ * Review findings F1/F2/F3/F4: the recorded provenance must name the exact producer AND
+ * consumer attempt, historical attempts must stay readable, and a recorded-empty read must
+ * stay distinguishable from absent legacy provenance.
+ */
+describe("consumption provenance is attempt-exact", () => {
+  function createChain() {
+    const store = createWorkbenchReviewMemoryStore();
+    const service = createWorkbenchReviewService({ store });
+    service.createTask({
+      taskId: "task-chain",
+      steps: [
+        { stepId: "producer", dependsOn: [], executor: "OD" },
+        { stepId: "gate", dependsOn: ["producer"], executor: "HR", reviewerId: "user-hr" },
+        { stepId: "consumer", dependsOn: ["producer"], executor: "Recruiting" },
+        { stepId: "unrelated", dependsOn: [], executor: "Recruiting" },
+      ],
+    });
+    return { store, service };
+  }
+
+  it("applies a return when the record names the producer attempt now being returned", () => {
+    const { service } = createChain();
+    service.completeStep({ taskId: "task-chain", stepId: "producer" });
+    service.recordConsumption({
+      taskId: "task-chain",
+      stepId: "consumer",
+      attempt: 1,
+      consumed: [{ stepId: "producer", attempt: 1 }],
+    });
+    service.decideReview(
+      {
+        taskId: "task-chain",
+        stepId: "gate",
+        attempt: 1,
+        decision: "return",
+        reason: "Producer output was wrong",
+        returnToStepId: "producer",
+      },
+      { actorId: "user-hr" },
+    );
+    expect(service.getTask("task-chain")?.stepRuns.consumer).toMatchObject({
+      attempt: 2,
+      status: "pending",
+    });
+  });
+
+  it("keeps the previous attempt's consumption readable after a rework bump", () => {
+    const { service } = createChain();
+    service.completeStep({ taskId: "task-chain", stepId: "producer" });
+    service.recordConsumption({
+      taskId: "task-chain",
+      stepId: "consumer",
+      attempt: 1,
+      consumed: [{ stepId: "producer", attempt: 1 }],
+    });
+    service.decideReview(
+      {
+        taskId: "task-chain",
+        stepId: "gate",
+        attempt: 1,
+        decision: "return",
+        reason: "Producer output was wrong",
+        returnToStepId: "producer",
+      },
+      { actorId: "user-hr" },
+    );
+    // After the rework the consumer is at attempt 2 with no report yet: the old attempt's
+    // provenance is history and must still be readable, not overwritten.
+    expect(
+      service.getConsumptionHistory({ taskId: "task-chain", stepId: "consumer" }),
+    ).toContainEqual({
+      attempt: 1,
+      consumed: [{ stepId: "producer", attempt: 1 }],
+    });
+    expect(service.getTask("task-chain")?.consumedOutputs?.consumer?.attempt).toBe(1);
+  });
+
+  it("distinguishes a recorded read of nothing from absent legacy provenance", () => {
+    const { service } = createChain();
+    service.completeStep({ taskId: "task-chain", stepId: "producer" });
+    service.recordConsumption({
+      taskId: "task-chain",
+      stepId: "unrelated",
+      attempt: 1,
+      consumed: [],
+    });
+    service.decideReview(
+      {
+        taskId: "task-chain",
+        stepId: "gate",
+        attempt: 1,
+        decision: "return",
+        reason: "Producer output was wrong",
+        returnToStepId: "producer",
+      },
+      { actorId: "user-hr" },
+    );
+    const state = service.getTask("task-chain")!;
+    // Reported: dispatched and read nothing, so it is preserved.
+    expect(state.stepRuns.unrelated).toMatchObject({ attempt: 1, status: "pending" });
+    expect(service.consumptionBasis("task-chain", "unrelated")).toBe("recorded");
+    // Absent: no provenance at all, so the structural edge decides.
+    expect(service.consumptionBasis("task-chain", "consumer")).toBe("absent");
+  });
+});

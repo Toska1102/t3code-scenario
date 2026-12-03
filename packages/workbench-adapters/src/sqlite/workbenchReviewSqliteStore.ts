@@ -59,7 +59,7 @@ export function createWorkbenchReviewSqliteStore(
       step_id TEXT NOT NULL,
       attempt INTEGER NOT NULL,
       snapshot TEXT NOT NULL,
-      PRIMARY KEY (task_id, step_id),
+      PRIMARY KEY (task_id, step_id, attempt),
       FOREIGN KEY (task_id, step_id, attempt)
         REFERENCES workbench_review_attempts(task_id, step_id, attempt)
     );
@@ -91,9 +91,18 @@ export function createWorkbenchReviewSqliteStore(
   const findReviews = database.prepare(
     "SELECT snapshot FROM workbench_reviews WHERE task_id = ? ORDER BY rowid",
   );
-  const findConsumptions = database.prepare(
-    "SELECT step_id, snapshot FROM workbench_review_consumptions WHERE task_id = ? ORDER BY step_id",
-  );
+  // Only the live attempt per step projects into the state; superseded rows stay as history.
+  const findConsumptions = database.prepare(`
+    SELECT step_id, snapshot FROM workbench_review_consumptions AS consumption
+    WHERE task_id = ? AND attempt = (
+      SELECT MAX(attempt) FROM workbench_review_consumptions
+      WHERE task_id = consumption.task_id AND step_id = consumption.step_id
+    ) ORDER BY step_id
+  `);
+  const findConsumptionHistory = database.prepare(`
+    SELECT snapshot FROM workbench_review_consumptions
+    WHERE task_id = ? AND step_id = ? ORDER BY attempt
+  `);
 
   const insertTask = database.prepare(
     "INSERT INTO workbench_review_tasks VALUES (?, ?, ?) ON CONFLICT(task_id) DO NOTHING",
@@ -107,12 +116,8 @@ export function createWorkbenchReviewSqliteStore(
   `);
   const saveConsumption = database.prepare(`
     INSERT INTO workbench_review_consumptions VALUES (?, ?, ?, ?)
-    ON CONFLICT(task_id, step_id) DO UPDATE SET attempt = excluded.attempt,
-      snapshot = excluded.snapshot
+    ON CONFLICT(task_id, step_id, attempt) DO UPDATE SET snapshot = excluded.snapshot
   `);
-  const deleteConsumption = database.prepare(
-    "DELETE FROM workbench_review_consumptions WHERE task_id = ? AND step_id = ?",
-  );
   const saveReview = database.prepare(`
     INSERT INTO workbench_reviews VALUES (?, ?, ?, ?)
     ON CONFLICT(task_id, step_id, attempt) DO UPDATE SET snapshot = excluded.snapshot
@@ -165,9 +170,6 @@ export function createWorkbenchReviewSqliteStore(
     for (const [stepId, record] of Object.entries(consumed)) {
       saveConsumption.run(state.task.taskId, stepId, record.attempt, JSON.stringify(record));
     }
-    for (const { step_id } of findConsumptions.all(state.task.taskId) as ConsumptionRow[]) {
-      if (!consumed[step_id]) deleteConsumption.run(state.task.taskId, step_id);
-    }
   }
 
   return {
@@ -185,6 +187,13 @@ export function createWorkbenchReviewSqliteStore(
     },
     getTask(taskId) {
       return transaction("DEFERRED", () => readTask(taskId));
+    },
+    getConsumptionHistory(taskId, stepId) {
+      return transaction("DEFERRED", () =>
+        (findConsumptionHistory.all(taskId, stepId) as JsonRow[]).map(
+          (row) => JSON.parse(row.snapshot) as WorkbenchStepConsumption,
+        ),
+      );
     },
     listTasks() {
       return transaction("DEFERRED", () => {

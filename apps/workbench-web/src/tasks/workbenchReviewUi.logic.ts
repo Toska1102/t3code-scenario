@@ -5,7 +5,7 @@ import type {
   WorkbenchStepRun,
   WorkbenchStepStatus,
 } from "@t3tools/contracts";
-import { consumingStepIds } from "../../../../packages/workbench-core/src/tasks/workbenchReview.ts";
+import { consumingStepIds } from "@t3tools/workbench-core/review";
 import type { Translate } from "../i18n/copy";
 
 export interface ReviewDiagramStep extends WorkbenchReviewStep, Pick<WorkbenchStepRun, "status"> {
@@ -105,7 +105,16 @@ export function affectedDownstream(
   targetStepId: string,
   consumedOutputs?: Readonly<Record<string, WorkbenchStepConsumption>>,
 ): string[] {
-  return consumingStepIds({ taskId: "", steps }, targetStepId, consumedOutputs);
+  return consumingStepIds(
+    {
+      steps,
+      attempts: Object.fromEntries(
+        steps.flatMap((step) => (step.attempt === undefined ? [] : [[step.stepId, step.attempt]])),
+      ),
+      ...(consumedOutputs ? { consumedOutputs } : {}),
+    },
+    targetStepId,
+  );
 }
 
 /** The review the actor can act on, or undefined when someone else already decided. */

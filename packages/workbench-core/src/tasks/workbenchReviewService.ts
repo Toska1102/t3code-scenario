@@ -1,13 +1,15 @@
 import {
   attemptCreated,
   canDecideReview,
-  consumingStepIds,
   isCurrentOpenReview,
   buildReviewTask,
-  invalidateApprovalsForReturn,
+  consumptionBasis,
   isReviewReady,
   reviewerForSeat,
   findStep,
+  returnImpact,
+  type ConsumptionBasis,
+  type ReturnImpactInput,
   type WorkbenchReviewTask,
   type WorkbenchReviewRecord,
   type WorkbenchStepConsumption,
@@ -293,6 +295,16 @@ export function createWorkbenchReviewService(options: CreateWorkbenchReviewServi
       return store.getTask(taskId);
     },
 
+    /** Every recorded read for a step, oldest first, including superseded attempts. */
+    getConsumptionHistory(query: { taskId: string; stepId: string }): WorkbenchStepConsumption[] {
+      return store.getConsumptionHistory(query.taskId, query.stepId);
+    },
+
+    /** Which evidence decided the return impact for a step: a live record, or the graph. */
+    consumptionBasis(taskId: string, stepId: string): ConsumptionBasis {
+      return consumptionBasis(impactOf(requireTask(taskId)), stepId);
+    },
+
     getReviewHistory(query: { taskId: string; stepId: string }): WorkbenchReviewRecord[] {
       return requireTask(query.taskId).reviews.filter((record) => record.stepId === query.stepId);
     },
@@ -362,15 +374,11 @@ export function createWorkbenchReviewService(options: CreateWorkbenchReviewServi
               .filter((step) => step.status === "succeeded" || step.status === "approved")
               .map((step) => step.stepId),
           );
-          const affected = invalidateApprovalsForReturn(
-            state.task,
-            target.stepId,
-            completed,
-            state.consumedOutputs,
+          applyRework(
+            state,
+            returnImpact(impactOf(state), target.stepId, completed).affected,
+            emit,
           );
-          for (const stepId of consumingStepIds(state.task, target.stepId, state.consumedOutputs))
-            affected.add(stepId);
-          applyRework(state, affected, emit);
           emit({ type: "review.decided", payload: record });
           return state;
         }
@@ -381,6 +389,14 @@ export function createWorkbenchReviewService(options: CreateWorkbenchReviewServi
     },
   };
 }
+
+const impactOf = (state: WorkbenchTaskReviewState): ReturnImpactInput => ({
+  steps: state.task.steps,
+  attempts: Object.fromEntries(
+    Object.values(state.stepRuns).map((run) => [run.stepId, run.attempt]),
+  ),
+  ...(state.consumedOutputs ? { consumedOutputs: state.consumedOutputs } : {}),
+});
 
 function applyRework(
   state: WorkbenchTaskReviewState,

@@ -415,3 +415,61 @@ NodeTest.test(
     }
   },
 );
+
+NodeTest.test(
+  "consumption provenance is attempt-scoped and a superseded attempt stays readable (S48)",
+  () => {
+    const { database, service } = openService(":memory:");
+    try {
+      service.createTask({
+        taskId: "task-e13",
+        steps: [
+          { stepId: "producer", dependsOn: [], executor: "OD" },
+          { stepId: "gate", dependsOn: ["producer"], executor: "HR", reviewerId: "reviewer" },
+          { stepId: "consumer", dependsOn: ["producer"], executor: "Recruiting" },
+        ],
+      });
+      service.completeStep({ taskId: "task-e13", stepId: "producer" });
+      service.recordConsumption({
+        taskId: "task-e13",
+        stepId: "consumer",
+        attempt: 1,
+        consumed: [{ stepId: "producer", attempt: 1 }],
+      });
+      service.decideReview(
+        {
+          taskId: "task-e13",
+          stepId: "gate",
+          attempt: 1,
+          decision: "return",
+          reason: "Producer output was wrong",
+          returnToStepId: "producer",
+        },
+        { actorId: "reviewer" },
+      );
+      service.completeStep({ taskId: "task-e13", stepId: "producer" });
+      service.recordConsumption({
+        taskId: "task-e13",
+        stepId: "consumer",
+        attempt: 2,
+        consumed: [{ stepId: "producer", attempt: 2 }],
+      });
+
+      // The live attempt projects into the state.
+      NodeAssert.deepEqual(service.getTask("task-e13")?.consumedOutputs?.consumer, {
+        attempt: 2,
+        consumed: [{ stepId: "producer", attempt: 2 }],
+      });
+      // The superseded attempt was kept as history, not overwritten in place.
+      NodeAssert.deepEqual(
+        service.getConsumptionHistory({ taskId: "task-e13", stepId: "consumer" }),
+        [
+          { attempt: 1, consumed: [{ stepId: "producer", attempt: 1 }] },
+          { attempt: 2, consumed: [{ stepId: "producer", attempt: 2 }] },
+        ],
+      );
+    } finally {
+      database.close();
+    }
+  },
+);

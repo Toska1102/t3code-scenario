@@ -3,9 +3,11 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   attemptCreated,
   buildReviewTask,
+  consumptionBasis,
+  consumingStepIds,
   downstreamStepIds,
-  invalidateApprovalsForReturn,
   isReviewReady,
+  returnImpact,
 } from "./workbenchReview.ts";
 
 const resumeReviewGraph = buildReviewTask({
@@ -43,8 +45,8 @@ describe("review join readiness", () => {
 
 describe("return impact", () => {
   it("collects only the steps that transitively depend on the returned output", () => {
-    expect(downstreamStepIds(resumeReviewGraph, "firstScreen")).toEqual(["secondReview"]);
-    expect(downstreamStepIds(resumeReviewGraph, "criteria").sort()).toEqual([
+    expect(downstreamStepIds(resumeReviewGraph.steps, "firstScreen")).toEqual(["secondReview"]);
+    expect(downstreamStepIds(resumeReviewGraph.steps, "criteria").sort()).toEqual([
       "firstScreen",
       "secondReview",
       "summarize",
@@ -52,8 +54,8 @@ describe("return impact", () => {
   });
 
   it("invalidates dependent approvals but preserves independent branches", () => {
-    const invalidated = invalidateApprovalsForReturn(
-      resumeReviewGraph,
+    const { invalidated } = returnImpact(
+      { steps: resumeReviewGraph.steps, attempts: { firstScreen: 1, secondReview: 1 } },
       "firstScreen",
       new Set(["criteria", "firstScreen", "summarize", "secondReview"]),
     );
@@ -63,10 +65,112 @@ describe("return impact", () => {
     expect(invalidated.has("criteria")).toBe(false);
     expect(invalidated.has("summarize")).toBe(false);
   });
+
+  it("reports the whole affected set separately from the expired approvals", () => {
+    const { affected, invalidated } = returnImpact(
+      { steps: resumeReviewGraph.steps, attempts: {} },
+      "criteria",
+      new Set(["summarize"]),
+    );
+    // Every consumer must redo its output; only the approved one loses a sign-off.
+    expect([...affected].sort()).toEqual(["criteria", "firstScreen", "secondReview", "summarize"]);
+    expect([...invalidated]).toEqual(["summarize"]);
+  });
 });
 
 describe("attempts", () => {
   it("starts the returned step's next attempt at a fresh number", () => {
     expect(attemptCreated({ attempt: 2 })).toEqual({ attempt: 3 });
+  });
+});
+
+describe("attempt-exact consumption", () => {
+  const steps = buildReviewTask({
+    taskId: "task-attempts",
+    steps: [
+      { stepId: "producer", dependsOn: [], executor: "OD" },
+      { stepId: "consumer", dependsOn: ["producer"], executor: "Recruiting" },
+      { stepId: "sibling", dependsOn: ["producer"], executor: "Recruiting" },
+    ],
+  }).steps;
+
+  const attempts = { producer: 2, consumer: 2, sibling: 2 };
+
+  it("follows a record that names the output attempt being returned", () => {
+    expect(
+      consumingStepIds(
+        {
+          steps,
+          attempts,
+          consumedOutputs: {
+            consumer: { attempt: 2, consumed: [{ stepId: "producer", attempt: 2 }] },
+            sibling: { attempt: 2, consumed: [] },
+          },
+        },
+        "producer",
+      ),
+    ).toEqual(["consumer"]);
+  });
+
+  it("drops an output whose attempt is not the one being returned", () => {
+    // consumer read producer attempt 1; producer now returns attempt 2, which it never read,
+    // so consumer is preserved while the unreported sibling falls back to its structural edge.
+    const stale = {
+      consumer: { attempt: 2, consumed: [{ stepId: "producer", attempt: 1 }] },
+    };
+    expect(consumptionBasis({ steps, attempts, consumedOutputs: stale }, "consumer")).toBe(
+      "recorded",
+    );
+    expect(consumingStepIds({ steps, attempts, consumedOutputs: stale }, "producer")).toEqual([
+      "sibling",
+    ]);
+  });
+
+  it("ignores a record left over from a superseded consumer attempt", () => {
+    // consumer is at attempt 3 but its only record is for attempt 2: unknown, so structural.
+    expect(
+      consumptionBasis(
+        {
+          steps,
+          attempts: { ...attempts, consumer: 3 },
+          consumedOutputs: { consumer: { attempt: 2, consumed: [] } },
+        },
+        "consumer",
+      ),
+    ).toBe("stale");
+  });
+
+  it("trusts a live record that lists no outputs", () => {
+    // Reported "read nothing" at the live attempt: the step is preserved, no structural guess.
+    expect(
+      consumingStepIds(
+        {
+          steps,
+          attempts,
+          consumedOutputs: {
+            consumer: { attempt: 2, consumed: [{ stepId: "producer", attempt: 2 }] },
+            sibling: { attempt: 2, consumed: [] },
+          },
+        },
+        "producer",
+      ),
+    ).toEqual(["consumer"]);
+  });
+
+  it("does not treat a stale record's output as read", () => {
+    // A live record on consumer but naming producer attempt 1 while producer returns
+    // attempt 2: the exact-attempt filter drops it, so sibling's structural edge decides.
+    expect(
+      consumingStepIds(
+        {
+          steps,
+          attempts,
+          consumedOutputs: {
+            consumer: { attempt: 2, consumed: [{ stepId: "producer", attempt: 1 }] },
+          },
+        },
+        "producer",
+      ),
+    ).toContain("sibling");
   });
 });

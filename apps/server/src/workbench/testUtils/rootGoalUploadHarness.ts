@@ -65,14 +65,15 @@ const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodePlan = Schema.decodeEffect(WorkbenchGoalPlan);
 const decodeRun = Schema.decodeEffect(OrchestrationV2Run);
 const decodeJson = Schema.decodeUnknownEffect(Schema.Json);
-export async function createRootGoalUploadHarness(reviewMeter = false) {
+export async function createRootGoalUploadHarness(reviewMeter = false, downstream = false) {
   const project = {
     id: "upload-project",
     teamId: "upload-team",
     name: "材料项目",
     workDirectory: null,
   };
-  const received: Array<{ stage: string; bytes: string[]; threadId: string }> = [];
+  // `text` is the dispatched context, so a test can prove what a step actually read.
+  const received: Array<{ stage: string; bytes: string[]; threadId: string; text: string }> = [];
   const runs = new Map<string, OrchestrationV2Run>();
   const taskIds = new Set<string>();
   let goals: Goals.WorkbenchGoals["Service"] | undefined;
@@ -167,6 +168,7 @@ export async function createRootGoalUploadHarness(reviewMeter = false) {
         stage: string,
         attachments: readonly ChatAttachment[],
         outputSchema: Readonly<Record<string, Schema.Json>> | undefined,
+        sentText = "",
       ) {
         if (!messageId) throw new Error("Agent turn has no message ID");
         const bytes = yield* Effect.forEach(attachments, (attachment) => {
@@ -174,7 +176,7 @@ export async function createRootGoalUploadHarness(reviewMeter = false) {
           if (!path) throw new Error("Agent attachment has no stored bytes");
           return fs.readFileString(path);
         });
-        received.push({ stage, bytes, threadId });
+        received.push({ stage, bytes, threadId, text: sentText });
         const output =
           stage === "plan"
             ? yield* decodePlan({
@@ -190,34 +192,59 @@ export async function createRootGoalUploadHarness(reviewMeter = false) {
                     taskType: reviewMeter ? "meter-review" : "research",
                     ...(reviewMeter && { reviewRuleIds: ["meter"] }),
                   },
+                  // A real consumer of the leaf output, so a return has a chain to propagate.
+                  ...(downstream
+                    ? [
+                        {
+                          id: "consumer",
+                          nodeId: "leaf",
+                          input: "Summarize the leaf evidence",
+                          dependsOn: ["leaf"],
+                          expectedOutput: "Summary",
+                          taskType: "research",
+                        },
+                      ]
+                    : []),
                 ],
               })
-            : stage === "leaf"
+            : stage === "consumer"
               ? {
                   version: 2,
                   needsInput: false,
-                  blocks: [
-                    { id: "reading", markdown: "Verified leaf evidence" },
-                    {
-                      id: "meter",
-                      markdown: reviewMeter
-                        ? `The meter was overdue for calibration.\n\n${"A calibration entry was recorded. ".repeat(70)}End of log.`
-                        : "The meter was overdue for calibration.",
-                    },
-                  ],
+                  blocks: [{ id: "summary", markdown: "Consumer read the leaf output" }],
                   handoff: {
-                    conclusions: ["Review the reading"],
+                    conclusions: ["Summarized"],
                     measurements: [],
                     unresolved: [],
-                    evidence: [
-                      { kind: "paragraph", blockId: "reading", stance: "supports" },
-                      { kind: "paragraph", blockId: "meter", stance: "opposes" },
-                    ],
+                    evidence: [{ kind: "paragraph", blockId: "summary", stance: "supports" }],
                   },
                 }
-              : stage === "message"
-                ? "Clarification received"
-                : "Verified team conclusion";
+              : stage === "leaf"
+                ? {
+                    version: 2,
+                    needsInput: false,
+                    blocks: [
+                      { id: "reading", markdown: "Verified leaf evidence" },
+                      {
+                        id: "meter",
+                        markdown: reviewMeter
+                          ? `The meter was overdue for calibration.\n\n${"A calibration entry was recorded. ".repeat(70)}End of log.`
+                          : "The meter was overdue for calibration.",
+                      },
+                    ],
+                    handoff: {
+                      conclusions: ["Review the reading"],
+                      measurements: [],
+                      unresolved: [],
+                      evidence: [
+                        { kind: "paragraph", blockId: "reading", stance: "supports" },
+                        { kind: "paragraph", blockId: "meter", stance: "opposes" },
+                      ],
+                    },
+                  }
+                : stage === "message"
+                  ? "Clarification received"
+                  : "Verified team conclusion";
         const now = DateTime.makeUnsafe("2026-11-29T00:00:00.000Z");
         const run = yield* decodeRun({
           id: messageId,
@@ -256,6 +283,7 @@ export async function createRootGoalUploadHarness(reviewMeter = false) {
               input.workflowRun.step,
               message.attachments,
               message.outputSchema,
+              message.text,
             );
             return { threadId: input.threadId, projection: { runs: [run] } } as never;
           }),
@@ -278,6 +306,7 @@ export async function createRootGoalUploadHarness(reviewMeter = false) {
                   : "message",
               input.attachments,
               input.outputSchema,
+              input.text,
             ).pipe(Effect.map((run) => ({ run }) as never)),
           waitForThread: (input) =>
             Effect.sync(() => {
@@ -404,6 +433,11 @@ export async function createRootGoalUploadHarness(reviewMeter = false) {
         if (!goals) throw new Error("Goal service is not initialized");
         for (const taskId of taskIds) await Effect.runPromise(goals.awaitIdle(taskId));
         return received.map((entry) => ({ ...entry, bytes: [...entry.bytes] }));
+      },
+      readAgentTurns: async () => {
+        if (!goals) throw new Error("Goal service is not initialized");
+        for (const taskId of taskIds) await Effect.runPromise(goals.awaitIdle(taskId));
+        return received.map(({ stage, text }) => ({ stage, text }));
       },
       dispose: server.dispose,
     };
