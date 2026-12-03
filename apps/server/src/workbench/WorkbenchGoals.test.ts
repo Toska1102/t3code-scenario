@@ -706,7 +706,7 @@ it.effect("pauses the old round on an accepted task-level = and restores it on c
           taskReplan: {
             requestId: "change-1",
             revisions: 1,
-            pause: "pausing",
+            pause: "paused",
             pausedFrom: "waiting_input",
           },
         });
@@ -754,11 +754,117 @@ it.effect("pauses the old round on an accepted task-level = and restores it on c
           status: "waiting_input",
           steps: [
             { id: "research", status: "succeeded" },
-            { id: "draft", status: "waiting_input" },
+            { id: "draft", status: "pending" },
           ],
         });
         expect(restored.taskReplan).toBeUndefined();
       }),
+    ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+  }),
+);
+
+it.effect("stops an active old turn before pausing and resumes it with a fresh run on cancel", () =>
+  Effect.gen(function* () {
+    const db = database();
+    const draftStarted = yield* Deferred.make<void>();
+    const releaseStop = yield* Deferred.make<void>();
+    const stopRequested = yield* Deferred.make<void>();
+    const interrupted: Array<Parameters<WorkflowAgents["Service"]["interrupt"]>[0]> = [];
+    const starts: Array<Parameters<WorkflowAgents["Service"]["start"]>[0]> = [];
+    const agents = scriptedAgents((input) =>
+      Effect.succeed(
+        input.origin.step === "plan"
+          ? {
+              message: "Research and draft",
+              needsInput: false,
+              steps: [plannedStep("research"), plannedStep("draft", ["research"])],
+            }
+          : input.origin.step === "research"
+            ? { needsInput: false, text: "Verified research" }
+            : { needsInput: false, text: "Late draft" },
+      ),
+    );
+    // An active controlled Provider: the draft turn neither ends until it is stopped.
+    const service = WorkflowAgents.of({
+      ...agents.service,
+      start: (input) =>
+        Effect.sync(() => {
+          starts.push(input);
+        }).pipe(Effect.andThen(agents.service.start(input))),
+      result: (turn) =>
+        turn.threadId === "thread-draft"
+          ? Deferred.succeed(draftStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseStop)),
+              Effect.as({ ending: "stopped", detail: "Cancelled", reply: "" } as const),
+            )
+          : agents.service.result(turn),
+      interrupt: (target) =>
+        Effect.sync(() => {
+          interrupted.push(target);
+        }).pipe(
+          Effect.andThen(Deferred.succeed(stopRequested, undefined)),
+          Effect.andThen(Deferred.await(releaseStop)),
+          Effect.as("stopped" as const),
+        ),
+    });
+    yield* withGoals(
+      db,
+      service,
+      Effect.gen(function* () {
+        const goals = yield* WorkbenchGoals;
+        const { taskId } = yield* goals.submit("project-1", "admin", {
+          goal: "Budget report",
+          requestId: "replan-stop",
+        });
+        yield* Deferred.await(draftStarted);
+        expect(yield* goals.get("project-1", taskId)).toMatchObject({
+          status: "running",
+          steps: [
+            { id: "research", status: "succeeded" },
+            { id: "draft", status: "running" },
+          ],
+        });
+        const draftStartsBefore = starts.filter((entry) => entry.origin.step === "draft").length;
+
+        const change = yield* Effect.forkChild(
+          goals.changeTask("project-1", taskId, "admin", {
+            requestId: "change-stop",
+            text: "换顺序",
+            materialIds: [],
+          }),
+        );
+        // The stop request must reach the exact active turn before the replan pauses.
+        yield* Deferred.await(stopRequested);
+        expect(interrupted).toEqual([
+          expect.objectContaining({ threadId: "thread-draft", turnId: expect.any(String) }),
+        ]);
+        expect((yield* goals.get("project-1", taskId)).taskReplan).toMatchObject({
+          pause: "pausing",
+        });
+        // No replacement run is issued before the stop is terminal.
+        expect(starts.filter((entry) => entry.origin.step === "draft").length).toBe(
+          draftStartsBefore,
+        );
+
+        yield* Deferred.succeed(releaseStop, undefined);
+        yield* Fiber.join(change);
+        expect((yield* goals.get("project-1", taskId)).taskReplan).toMatchObject({
+          pause: "paused",
+        });
+
+        // Cancel after the terminal stop resumes the unfinished step on a fresh attempt.
+        yield* goals.cancelTaskChange("project-1", taskId, "admin", { requestId: "change-stop" });
+        yield* goals.awaitIdle(taskId);
+        expect(starts.filter((entry) => entry.origin.step === "draft").length).toBeGreaterThan(
+          draftStartsBefore,
+        );
+        expect(yield* goals.get("project-1", taskId)).toMatchObject({
+          steps: [
+            { id: "research", status: "succeeded" },
+            expect.objectContaining({ id: "draft" }),
+          ],
+        });
+      }).pipe(Effect.ensuring(Deferred.succeed(releaseStop, undefined).pipe(Effect.ignore))),
     ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
   }),
 );

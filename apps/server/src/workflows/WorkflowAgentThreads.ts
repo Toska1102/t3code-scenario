@@ -33,6 +33,7 @@ import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
 import * as WorkbenchThreadInput from "../orchestration-v2/WorkbenchThreadInput.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import { isTerminalRunStatus } from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -52,6 +53,8 @@ import { type IssueAddress, linkedPullRequestReferences, WorkflowForge } from ".
 
 // A turn can run for hours. Each look is bounded so a wait that lost its event is asked again.
 const WAIT_SLICE = Duration.minutes(10);
+// An interrupt request is not proof the provider ended; the run must reach a terminal status.
+const STOP_SETTLE_TIMEOUT_MS = 60_000;
 const encodeTextOutput = Schema.encodeSync(Schema.fromJsonString(Schema.String));
 
 const failed = (reason: string) => (cause: unknown) =>
@@ -493,7 +496,21 @@ const make = Effect.gen(function* () {
           ...(target.turnId === undefined ? {} : { runId: target.turnId as RunId }),
         })
         .pipe(Effect.mapError(failed("Could not stop the thread")));
-      return stopped.type === "interrupt_requested" ? ("stopped" as const) : ("ended" as const);
+      if (stopped.type !== "interrupt_requested") return "ended" as const;
+      // `interrupt_requested` is an acknowledgement, not terminal evidence. Wait for
+      // the exact provider run to end before calling the turn stopped.
+      const waited = yield* threads
+        .waitForThread({
+          projectId: shell.projectId,
+          threadId,
+          ...(target.turnId === undefined ? {} : { runId: target.turnId as RunId }),
+          timeoutMs: STOP_SETTLE_TIMEOUT_MS,
+        })
+        .pipe(Effect.mapError(failed("Could not wait for the stopped thread")));
+      if (waited.run !== null && isTerminalRunStatus(waited.run.status)) return "stopped" as const;
+      return yield* new WorkflowAgentError({
+        reason: "The provider turn did not reach a terminal state after the stop request.",
+      });
     }),
   });
   return checks.guard(agents);

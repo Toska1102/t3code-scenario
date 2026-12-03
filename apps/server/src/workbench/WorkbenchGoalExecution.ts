@@ -2171,6 +2171,12 @@ const make = Effect.gen(function* () {
         if (!state.runIntents?.[key] || (state.runIds?.[key] && state.runIds[key] !== runId))
           throw invalid("The registered goal run identity changed.");
         (state.runIds ??= {})[key] = runId;
+        if (state.taskReplan) {
+          // A cancelled engine run is never reused: record the pinned run id and
+          // leave the paused round's status and step history alone.
+          if (state.execution) state.execution = { ...state.execution, runId };
+          return;
+        }
         if (state.status === "completed") {
           const message = pendingFollowup(state, key);
           if (message) {
@@ -2894,10 +2900,30 @@ const make = Effect.gen(function* () {
           delete state.taskReplan;
           if (restore && state.status === "replanning")
             state.status = restore as GoalState["status"];
+          // The stop cancelled the old engine run, so resuming needs a fresh
+          // durable intent key; the user-facing execution round is unchanged.
+          const key = followupKey(state.taskId, `replan-cancel/${input.requestId}`);
+          (state.runIntents ??= {})[key] = {
+            taskId: state.taskId,
+            projectId: state.projectId,
+            ownerId: state.actor,
+            key,
+          };
+          state.recoveryRunKey = key;
           state.message = "已取消重规划，恢复原执行轮。";
           restored = true;
           return true;
         });
+        if (restored) {
+          // Unfinished steps resume on a new attempt; saved siblings keep theirs.
+          const current = yield* io(() => store.get(taskId));
+          const reviewed = review.get(taskId);
+          const unfinished = current.steps
+            .filter((step) => step.status !== "succeeded" && step.status !== "failed")
+            .map((step) => step.id)
+            .filter((id) => reviewed?.stepRuns[id] !== undefined);
+          if (unfinished.length) yield* io(() => review.redo(taskId, unfinished));
+        }
         return { taskId, requestId: input.requestId, restored };
       },
     ),
@@ -3047,6 +3073,18 @@ const make = Effect.gen(function* () {
       }
       const turns = goalTurns(taskId, cycle, run);
       const current = yield* io(() => store.get(taskId));
+      // The replan paused this round; a late turn result belongs to its old
+      // attempt only and must not advance the current process.
+      if (current.taskReplan)
+        return yield* io(() => {
+          const task = store.get(taskId);
+          return {
+            status: task.status,
+            message: task.message,
+            messages: task.messages.length,
+            reviewVersion: task.reviewVersion ?? review.get(taskId)?.version ?? 0,
+          };
+        });
       // The snapshot can commit before advance's workflow checkpoint does.
       const failed =
         current.goalBlocker?.runId === run.runId && current.goalBlocker.cycle === cycle

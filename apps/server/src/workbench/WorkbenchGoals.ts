@@ -2,6 +2,7 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import type {
@@ -342,16 +343,24 @@ const make = Effect.gen(function* () {
           input,
           access ?? { allowMaterials: false },
         );
-        // A parked round has no run left to stop; an active one keeps the
-        // honest "still pausing" projection until its stop is proven.
-        const state = yield* execution.state(taskId);
-        const runId = state.execution?.runId;
-        const stopped =
-          runId === undefined ||
-          (yield* workflows.get(runId).pipe(
-            Effect.map((details) => details.run.endedAt !== null),
-            Effect.orElseSucceed(() => false),
-          ));
+        // Stop the old round's provider work before the replan counts as paused.
+        // `cancel` now waits for the pinned provider turns to reach a terminal
+        // status, and the run's steps show whether that stop was proven.
+        const oldRun = (yield* execution.state(taskId)).execution?.runId;
+        let stopped = oldRun === undefined;
+        if (oldRun !== undefined) {
+          yield* workflows
+            .cancel(oldRun, "A task-level replan pauses the old round.")
+            .pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("Could not stop the old goal run", { taskId, error }),
+              ),
+            );
+          const after = yield* workflows.get(oldRun).pipe(Effect.option);
+          stopped =
+            Option.isNone(after) ||
+            !after.value.steps.some((step) => step.threadId !== null && step.status === "running");
+        }
         if (stopped) yield* execution.markTaskChangePaused(taskId, input.requestId);
         return { ...receipt, pause: stopped ? ("paused" as const) : ("pausing" as const) };
       },
@@ -359,7 +368,13 @@ const make = Effect.gen(function* () {
     cancelTaskChange: Effect.fn("WorkbenchGoals.cancelTaskChange")(
       function* (projectId, taskId, actor, input) {
         const receipt = yield* execution.cancelTaskChange(projectId, taskId, actor, input);
-        if (receipt.restored) yield* wake(taskId);
+        if (receipt.restored) {
+          // Let the old cancelled run's driver finish before starting the restored
+          // round, so its wake is not lost to a loop that is already exiting.
+          const idle = active.get(taskId);
+          if (idle) yield* Deferred.await(idle);
+          yield* wake(taskId);
+        }
         return receipt;
       },
     ),
