@@ -57,7 +57,9 @@ export function createGoalReviews(store: WorkbenchReviewStore, localReviewerId?:
       reviews.recordConsumption({ taskId, stepId, attempt, consumed });
     },
     ensure(taskId: string, steps: readonly WorkbenchReviewStep[]) {
-      if (!reviews.getTask(taskId)) reviews.createTask({ taskId, steps });
+      // The goal executor records each dispatch, so absence there is a real "never ran".
+      if (!reviews.getTask(taskId))
+        reviews.createTask({ taskId, steps, consumptionRecording: true });
     },
     retryFailed(goal: GoalAttempts<GoalAttempt>) {
       const failed = goal.steps.filter((step) => step.status === "failed");

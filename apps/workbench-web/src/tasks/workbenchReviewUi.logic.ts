@@ -104,6 +104,7 @@ export function affectedDownstream(
   steps: readonly ReviewDiagramStep[],
   targetStepId: string,
   consumedOutputs?: Readonly<Record<string, WorkbenchStepConsumption>>,
+  consumptionRecording?: boolean,
 ): string[] {
   return consumingStepIds(
     {
@@ -112,6 +113,7 @@ export function affectedDownstream(
         steps.flatMap((step) => (step.attempt === undefined ? [] : [[step.stepId, step.attempt]])),
       ),
       statuses: Object.fromEntries(steps.map((step) => [step.stepId, step.status])),
+      consumptionRecording: consumptionRecording === true,
       ...(consumedOutputs ? { consumedOutputs } : {}),
     },
     targetStepId,

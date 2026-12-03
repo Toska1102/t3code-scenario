@@ -172,14 +172,45 @@ describe("attempt-exact consumption", () => {
       consumedOutputs: {
         consumer: { attempt: 1, consumed: [{ stepId: "producer", attempt: 1 }] },
       },
+      consumptionRecording: true,
     };
     // `waiting` never ran and must keep its first attempt; `gate` is dispatched, so it reruns.
     expect(consumingStepIds(input, "producer").sort()).toEqual(["consumer", "gate"]);
-    // Without provenance the task is legacy: absent records fall back to the structural edges.
-    expect(consumingStepIds({ ...input, consumedOutputs: undefined }, "producer").sort()).toEqual([
+    // Without the recording-from-creation fact the task is legacy: absence falls back.
+    expect(consumingStepIds({ ...input, consumptionRecording: false }, "producer").sort()).toEqual([
       "consumer",
       "gate",
       "waiting",
+    ]);
+  });
+
+  it("keeps the structural fallback for a legacy absence even when another step recorded", () => {
+    const chain = buildReviewTask({
+      taskId: "task-mixed",
+      steps: [
+        { stepId: "producer", dependsOn: [], executor: "OD" },
+        { stepId: "recorded", dependsOn: ["producer"], executor: "Recruiting" },
+        { stepId: "legacyRunning", dependsOn: ["producer"], executor: "Recruiting" },
+      ],
+    }).steps;
+    const mixed = {
+      steps: chain,
+      attempts: { producer: 1, recorded: 1, legacyRunning: 1 },
+      statuses: {
+        producer: "succeeded" as const,
+        recorded: "pending" as const,
+        legacyRunning: "pending" as const,
+      },
+      consumedOutputs: {
+        recorded: { attempt: 1, consumed: [{ stepId: "producer", attempt: 1 }] },
+      },
+      // A graph that did not record every dispatch: `legacyRunning` may be running with no record.
+      consumptionRecording: false,
+    };
+    expect(consumingStepIds(mixed, "producer").sort()).toEqual(["legacyRunning", "recorded"]);
+    // A graph that recorded from creation reads the same absence as "never dispatched".
+    expect(consumingStepIds({ ...mixed, consumptionRecording: true }, "producer").sort()).toEqual([
+      "recorded",
     ]);
   });
 
