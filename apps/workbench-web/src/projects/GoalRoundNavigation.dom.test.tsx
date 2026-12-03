@@ -143,6 +143,12 @@ it("navigates from an ended round back to the paused replan state through Produc
     name: "运行版本",
   }) as HTMLSelectElement;
   expect(settled.value).toBe("__replanning__");
+  // The paused item names the current round once; no inert "current" duplicate remains.
+  expect([...settled.querySelectorAll("option")].map((option) => option.value)).toEqual([
+    "__replanning__",
+    "round-1",
+  ]);
+  expect(getByText(screen.container, /重规划中 · v2 暂停/)).toBeTruthy();
   // The ended round's graph is not left standing in the paused central state.
   expect(queryByText(screen.container, "历史步骤")).toBeNull();
   window.history.replaceState({}, "", "/");

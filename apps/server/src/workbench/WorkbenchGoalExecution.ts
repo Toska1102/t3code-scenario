@@ -686,15 +686,66 @@ export function projectGoalSteps(
   }));
 }
 
+type ReadLeafActivity = (
+  taskId: string,
+  stepId: string,
+  attempt: number,
+  clarificationRound?: number,
+) => { readonly activity: GoalActivity } | undefined;
+
+/**
+ * Archived sign-offs for an ended round reconstructed from persisted provenance. A review is
+ * kept only when its recorded `outputAttempts` name outputs from this round's own result
+ * provenance, so an earlier round's signature can never be surfaced.
+ */
+export function legacySignOffs(
+  reviews: WorkbenchTaskReviewState | undefined,
+  attempts: readonly { readonly stepId: string; readonly attempt: number }[],
+): readonly WorkbenchGoalRoundSignOff[] {
+  if (!reviews || attempts.length === 0) return [];
+  const provenanceKeys = new Set(attempts.map(({ stepId, attempt }) => `${stepId}/${attempt}`));
+  return reviews.reviews
+    .filter(
+      (record) =>
+        record.status !== "open" &&
+        Object.entries(record.outputAttempts ?? {}).some(([stepId, attempt]) =>
+          provenanceKeys.has(`${stepId}/${attempt}`),
+        ),
+    )
+    .map((record) => ({
+      stepId: record.stepId,
+      attempt: record.attempt,
+      status: record.status as "approved" | "returned" | "invalidated",
+      reviewerId:
+        record.decidedByActorId ?? record.effectiveReviewerId ?? record.assignedReviewerId,
+      ...(record.decidedAt && { decidedAt: record.decidedAt }),
+      ...(record.reason && { reason: record.reason }),
+    }));
+}
+
+/**
+ * Reconstructs an ended round that predates the frozen archive from persisted provenance
+ * only: real attempts from the formal result's `resultProvenance`, step outcomes from the
+ * immutable per-attempt activity, and sign-offs validated against those attempts. Rounds
+ * with no provenance keep no fabricated attempt-1 graph and are marked irrecoverable.
+ */
 export function legacyRoundHistory(
   task: GoalState,
   round: NonNullable<GoalState["rounds"]>[number],
   plan: WorkbenchPinnedGoalPlan,
+  leafActivity: ReadLeafActivity,
+  reviews: WorkbenchTaskReviewState | undefined,
 ): WorkbenchGoalDetail {
   const provenance = task.conversation?.findLast(
     (entry) =>
       entry.role === "assistant" && entry.resultProvenance?.planVersionId === round.planVersionId,
   );
+  const attempts = provenance?.resultProvenance?.attempts ?? [];
+  const attemptByStep = new Map(attempts.map(({ stepId, attempt }) => [stepId, attempt]));
+  const fallbackAttempt = attempts.length
+    ? Math.min(...attempts.map(({ attempt }) => attempt))
+    : undefined;
+  const reconstruct = fallbackAttempt !== undefined;
   const result = provenance
     ? {
         id: provenance.id,
@@ -707,12 +758,17 @@ export function legacyRoundHistory(
         }),
       }
     : null;
-  const steps: WorkbenchGoalSnapshot["steps"] = plan.steps.map((step) => ({
-    ...step,
-    dependsOn: [...step.dependsOn],
-    status: "pending" as const,
-    attempt: 1,
-  }));
+  const steps: WorkbenchGoalSnapshot["steps"] = plan.steps.map((step) => {
+    const attempt = attemptByStep.get(step.id) ?? fallbackAttempt ?? 1;
+    const saved = reconstruct ? leafActivity(task.taskId, step.id, attempt)?.activity : undefined;
+    const status: WorkbenchGoalSnapshot["steps"][number]["status"] = saved?.preProviderFailure
+      ? "failed"
+      : saved && (saved.registeredHandoff !== undefined || saved.output !== undefined)
+        ? "succeeded"
+        : "pending";
+    return { ...step, dependsOn: [...step.dependsOn], status, attempt };
+  });
+  const completedSteps = steps.filter((step) => step.status === "succeeded").length;
   const graph: TaskDetailSnapshot["graph"] = {
     steps: steps.map((step): TaskDetailSnapshot["graph"]["steps"][number] => ({
       id: step.id,
@@ -721,7 +777,8 @@ export function legacyRoundHistory(
       kind: "execution",
       expectedOutput: step.expectedOutput,
       attempt: step.attempt,
-      status: "pending",
+      status:
+        step.status === "succeeded" ? "done" : step.status === "failed" ? "failed" : "pending",
     })),
     edges: steps.flatMap((step) => step.dependsOn.map((from) => ({ from, to: step.id }))),
   };
@@ -731,7 +788,7 @@ export function legacyRoundHistory(
     status: "cancelled",
     workflowVersion: round.planVersionId,
     planOrigin: "goal",
-    completedSteps: 0,
+    completedSteps,
     totalSteps: steps.length,
     graph,
     activities: [],
@@ -748,6 +805,7 @@ export function legacyRoundHistory(
       },
     ],
   };
+  const signOffs = legacySignOffs(reviews, attempts);
   return {
     taskId: task.taskId,
     goal: task.draft?.goal ?? task.goal,
@@ -757,7 +815,8 @@ export function legacyRoundHistory(
     steps,
     detail,
     rounds: task.rounds,
-    roundHistory: "legacy",
+    roundHistory: reconstruct ? "reconstructed" : "legacy",
+    ...(signOffs.length > 0 && { roundSignOffs: [...signOffs] }),
   };
 }
 
@@ -3260,7 +3319,9 @@ const make = Effect.gen(function* () {
         if (stored) return stored;
         if (!round) return undefined;
         const plan = store.pinnedPlan(task, round.planVersionId);
-        return plan ? legacyRoundHistory(task, round, plan) : undefined;
+        return plan
+          ? legacyRoundHistory(task, round, plan, store.leafActivity, review.get(taskId))
+          : undefined;
       });
       if (!snapshot)
         return yield* new GoalError({
@@ -3271,8 +3332,23 @@ const make = Effect.gen(function* () {
             : "The execution round is not part of this task.",
         });
       const reviews = yield* io(() => review.get(taskId));
-      const signOffs = archivedSignOffs(reviews, snapshot);
-      return signOffs.length > 0 ? { ...snapshot, roundSignOffs: [...signOffs] } : snapshot;
+      const signOffs = snapshot.roundSignOffs ?? archivedSignOffs(reviews, snapshot);
+      // The selector gets the union of the live durable rounds and the frozen round list, so
+      // an older deep-linked round always has a matching option (no invented entries).
+      const roundList = (() => {
+        const byId = new Map<string, NonNullable<GoalState["rounds"]>[number]>();
+        for (const entry of task.rounds ?? []) byId.set(entry.roundId, entry);
+        for (const entry of snapshot.rounds ?? []) {
+          if (!byId.has(entry.roundId)) byId.set(entry.roundId, entry);
+        }
+        if (round) byId.set(round.roundId, round);
+        return [...byId.values()];
+      })();
+      return {
+        ...snapshot,
+        rounds: roundList,
+        ...(signOffs.length > 0 && { roundSignOffs: [...signOffs] }),
+      };
     }),
     message: Effect.fn("WorkbenchGoals.message")(
       function* (projectId, taskId, actor, input, access) {

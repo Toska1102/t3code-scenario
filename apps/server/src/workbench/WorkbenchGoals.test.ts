@@ -6358,17 +6358,17 @@ it.effect("reconstructs a pre-snapshot round only from its pinned plan and prove
         });
         const history = yield* goals.round("project-1", created.taskId, "round/legacy");
         expect(history).toMatchObject({
-          roundHistory: "legacy",
-          steps: [{ id: "research", attempt: 1, status: "pending" }],
+          roundHistory: "reconstructed",
+          steps: [{ id: "research", attempt: 1, status: "succeeded" }],
           result: { text: "Root response" },
-          detail: { completedSteps: 0, totalSteps: 1 },
+          detail: { completedSteps: 1, totalSteps: 1 },
         });
         // The live step output is never borrowed into the reconstructed history.
         expect(openGoalStore(db).get(created.taskId).steps[0]?.output).toBe("Leaf output");
         expect(history.steps[0]).not.toHaveProperty("output");
         expect(history.detail!.graph.steps[0]).toMatchObject({
           id: "research",
-          status: "pending",
+          status: "done",
         });
         // With no snapshot and no readable plan, the round is explicitly unavailable.
         openGoalStore(db).mutate(created.taskId, (goal) => {
@@ -6384,6 +6384,59 @@ it.effect("reconstructs a pre-snapshot round only from its pinned plan and prove
         expect(
           yield* goals.round("project-1", created.taskId, "round/missing").pipe(Effect.flip),
         ).toMatchObject({ code: "not_found" });
+      }),
+    ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+  }),
+);
+
+it.effect("marks a pre-snapshot round irrecoverable when it has no persisted provenance", () =>
+  Effect.gen(function* () {
+    const db = database();
+    const agents = scriptedAgents((input) =>
+      Effect.succeed(
+        input.origin.step === "plan"
+          ? {
+              message: "Research and draft",
+              needsInput: false,
+              steps: [plannedStep("research"), plannedStep("draft", ["research"])],
+            }
+          : input.origin.step === "draft"
+            ? { needsInput: true, text: "What is the budget?" }
+            : "Verified research",
+      ),
+    );
+    yield* withGoals(
+      db,
+      agents.service,
+      Effect.gen(function* () {
+        const goals = yield* WorkbenchGoals;
+        const created = yield* goals.submit("project-1", "admin", {
+          goal: "Report",
+          requestId: "round-irrecoverable",
+        });
+        yield* goals.awaitIdle(created.taskId);
+        const pending = yield* goals.get("project-1", created.taskId);
+        expect(pending.status).toBe("waiting_input");
+        expect(pending.result).toBeNull();
+        const planVersionId = pending.execution!.workflowVersionId!;
+        openGoalStore(db).mutate(created.taskId, (goal) => {
+          goal.rounds = [
+            {
+              roundId: "round/irrecoverable",
+              planVersionId,
+              endedAt: "2026-01-01T00:00:00.000Z",
+              reason: "replanned",
+            },
+          ];
+        });
+        const history = yield* goals.round("project-1", created.taskId, "round/irrecoverable");
+        expect(history).toMatchObject({
+          roundHistory: "legacy",
+          result: null,
+          detail: { completedSteps: 0, totalSteps: 2 },
+        });
+        expect(history.steps.map((step) => step.status)).toEqual(["pending", "pending"]);
+        expect(history.roundSignOffs ?? []).toEqual([]);
       }),
     ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
   }),

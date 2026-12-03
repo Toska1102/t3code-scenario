@@ -1,4 +1,4 @@
-import { getByRole, getByText, queryByText } from "@testing-library/dom";
+import { getByRole, getByText, queryByRole, queryByText } from "@testing-library/dom";
 import { act, useEffect, useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -27,7 +27,7 @@ function snapshot(options: {
   message: string;
   attempt: number;
   result?: unknown;
-  roundHistory?: "legacy";
+  roundHistory?: "legacy" | "reconstructed";
   roundSignOffs?: readonly {
     stepId: string;
     attempt: number;
@@ -41,6 +41,7 @@ function snapshot(options: {
     planVersionId: string;
     ordinal?: number;
     endedAt: string;
+    reason?: "replanned";
   }[];
 }) {
   return {
@@ -62,7 +63,12 @@ function snapshot(options: {
       },
     ],
     rounds: options.rounds ?? [
-      { roundId: "round-1", planVersionId: "plan-1", endedAt: "2026-01-01T00:00:00.000Z" },
+      {
+        roundId: "round-1",
+        planVersionId: "plan-1",
+        endedAt: "2026-01-01T00:00:00.000Z",
+        reason: "replanned",
+      },
     ],
     detail: {
       taskId: "goal-1",
@@ -644,5 +650,140 @@ it("keeps a source-step link inside the selected historical round", async () => 
   expect(href).toContain("section=step");
   expect(href).toContain("step=source");
   expect(href).toContain("attempt=1");
+  window.history.replaceState({}, "", "/");
+});
+
+it("hides the live run view while the locked round is still stopping", async () => {
+  const liveStopping = {
+    ...snapshot({
+      title: "当前步骤",
+      status: "replanning",
+      message: "旧轮仍在停止",
+      attempt: 2,
+      result: { id: "live-result", text: "实时结果" },
+    }),
+    taskReplan: {
+      replanId: "replan-1",
+      requestId: "change-1",
+      text: "只做研究",
+      revisions: 1,
+      acceptedAt: "2026-01-01T00:00:00.000Z",
+      pausedFrom: "waiting_input",
+      pause: "paused",
+      preview: { revision: 1, status: "ready", planVersionId: "plan-2" },
+      confirmation: {
+        requestId: "confirm-1",
+        planVersionId: "plan-2",
+        actorId: "admin",
+        confirmedAt: "2026-01-01T00:00:00.000Z",
+        launch: "stopping",
+        roundKey: "round-2",
+      },
+    },
+  };
+  using _transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const path = String(input);
+    expect(init?.method ?? "GET").toBe("GET");
+    if (path.endsWith("/projects/project-a")) return Response.json(project);
+    if (path.endsWith("/goals/goal-1/rounds/round-1"))
+      return Response.json(
+        snapshot({
+          title: "历史步骤",
+          status: "completed",
+          message: "已完成",
+          attempt: 1,
+          result: { id: "historic-result", text: "历史结果" },
+        }),
+      );
+    if (path.endsWith("/goals/goal-1")) return Response.json(liveStopping);
+    if (path.endsWith("/activity")) return Response.json({ tasks: [], workflows: [] });
+    if (path.endsWith("/teams")) return Response.json({ teams: [] });
+    return Response.json({ error: { message: "not found" } }, { status: 404 });
+  });
+  {
+    // The locked live round hides its graph and result and shows the stopping state.
+    await using screen = await renderDom(
+      <ProjectChatScope projectId="project-a">
+        <RootGoalTask project={project} taskId="goal-1" />
+      </ProjectChatScope>,
+    );
+    await vi.waitFor(() =>
+      expect(getByText(screen.container, /已锁定新版计划，正在结束旧轮/)).toBeTruthy(),
+    );
+    expect(queryByText(screen.container, "当前步骤")).toBeNull();
+    expect(queryByRole(screen.container, "region", { name: "任务结果" })).toBeNull();
+  }
+  {
+    // A separately selected ended round still serves its own data and download.
+    await using screen = await renderDom(
+      <ProjectChatScope projectId="project-a">
+        <RootGoalTask project={project} taskId="goal-1" roundId="round-1" />
+      </ProjectChatScope>,
+    );
+    await vi.waitFor(() => expect(getByText(screen.container, "历史步骤")).toBeTruthy());
+    const results = getByRole(screen.container, "region", { name: "任务结果" });
+    expect(getByRole(results, "button", { name: "下载结果" })).toBeTruthy();
+    expect(queryByText(screen.container, "当前步骤")).toBeNull();
+  }
+  window.history.replaceState({}, "", "/");
+});
+
+it("gives a deep-linked older round a matching menu option", async () => {
+  window.history.replaceState(
+    {},
+    "",
+    "/workbench#/projects/project-a/goals/goal-1?round=round-old",
+  );
+  using _transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const path = String(input);
+    expect(init?.method ?? "GET").toBe("GET");
+    if (path.endsWith("/projects/project-a")) return Response.json(project);
+    if (path.endsWith("/goals/goal-1/rounds/round-old"))
+      return Response.json(
+        snapshot({
+          title: "历史步骤",
+          status: "completed",
+          message: "已完成",
+          attempt: 1,
+          // The live task no longer lists this round; the round read still does.
+          rounds: [
+            {
+              roundId: "round-old",
+              planVersionId: "plan-old",
+              ordinal: 1,
+              endedAt: "2026-01-01T00:00:00.000Z",
+              reason: "replanned",
+            },
+          ],
+        }),
+      );
+    if (path.endsWith("/goals/goal-1"))
+      return Response.json({
+        ...snapshot({
+          title: "当前步骤",
+          status: "waiting_input",
+          message: "待补充信息",
+          attempt: 2,
+          rounds: [],
+        }),
+        taskReplan: undefined,
+      });
+    if (path.endsWith("/activity")) return Response.json({ tasks: [], workflows: [] });
+    if (path.endsWith("/teams")) return Response.json({ teams: [] });
+    return Response.json({ error: { message: "not found" } }, { status: 404 });
+  });
+  await using screen = await renderDom(
+    <ProjectChatScope projectId="project-a">
+      <RootGoalTask project={project} taskId="goal-1" roundId="round-old" />
+    </ProjectChatScope>,
+  );
+  await vi.waitFor(() => expect(getByText(screen.container, "历史步骤")).toBeTruthy());
+  const selector = getByRole(screen.container, "combobox", {
+    name: "运行版本",
+  }) as HTMLSelectElement;
+  expect(selector.value).toBe("round-old");
+  expect([...selector.querySelectorAll("option")].map((option) => option.value)).toContain(
+    "round-old",
+  );
   window.history.replaceState({}, "", "/");
 });

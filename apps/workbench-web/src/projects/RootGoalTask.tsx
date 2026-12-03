@@ -279,15 +279,16 @@ export function GoalRoundSelector({
           value={value}
           onChange={(event) => onChange(event.currentTarget.value)}
         >
-          <option value="">
-            {t("当前执行轮 · v{version}", "Current round · v{version}", {
-              version: currentVersion,
-            })}
-          </option>
-          {replanPaused && (
+          {replanPaused ? (
             <option value="__replanning__">
               {t("重规划中 · v{version} 暂停", "Replanning · v{version} paused", {
-                version: currentVersion + 1,
+                version: currentVersion,
+              })}
+            </option>
+          ) : (
+            <option value="">
+              {t("当前执行轮 · v{version}", "Current round · v{version}", {
+                version: currentVersion,
               })}
             </option>
           )}
@@ -518,7 +519,13 @@ export function RootGoalTask({
   const team = teamResource.status === "ready" ? teamResource.value : undefined;
   const historyView = roundId !== undefined;
   const reviewRead = useTaskReview(historyView ? undefined : snapshot);
-  const replanPaused = Boolean(snapshot?.taskReplan && !snapshot.taskReplan.confirmation);
+  const replanStopping = snapshot?.taskReplan?.confirmation?.launch === "stopping";
+  // The live round is paused while a replan is unconfirmed, and locked in place while the
+  // confirmed handoff is still stopping the old round; both hide the live run view.
+  const replanPaused = Boolean(
+    snapshot?.taskReplan &&
+    (!snapshot.taskReplan.confirmation || snapshot.taskReplan.confirmation.launch === "stopping"),
+  );
   const liveVersion = currentRoundOrdinal(snapshot?.rounds ?? []);
   const displayedSnapshot = historyView ? roundSnapshot : snapshot;
   const detail = displayedSnapshot
@@ -551,10 +558,15 @@ export function RootGoalTask({
     ) : undefined
   ) : replanPaused ? (
     <p role="status">
-      {t(
-        "正在重规划中，当前执行轮已暂停；确认新版或取消后恢复。",
-        "Replanning is in progress; the current round is paused. Confirm the new version or cancel to resume.",
-      )}
+      {replanStopping
+        ? t(
+            "已锁定新版计划，正在结束旧轮；停妥后切换新版。",
+            "The new plan is locked; the old round is still ending before the switch.",
+          )
+        : t(
+            "正在重规划中，当前执行轮已暂停；确认新版或取消后恢复。",
+            "Replanning is in progress; the current round is paused. Confirm the new version or cancel to resume.",
+          )}
     </p>
   ) : undefined;
   // One team read serves both the root role name and the roles offered under `@`.
@@ -718,7 +730,7 @@ export function RootGoalTask({
         runSelector={
           (snapshot?.rounds?.length ?? 0) > 0 || replanPaused || historyView ? (
             <GoalRoundSelector
-              rounds={snapshot?.rounds ?? []}
+              rounds={displayedSnapshot?.rounds ?? []}
               currentVersion={liveVersion}
               replanPaused={replanPaused}
               value={roundId ?? (replanPaused && !historyView ? "__replanning__" : "")}

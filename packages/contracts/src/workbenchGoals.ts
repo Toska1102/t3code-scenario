@@ -486,8 +486,9 @@ export const WorkbenchGoalSnapshot = Schema.Struct({
     Schema.Literals(["confirmed", "started", "dispatched", "running"]),
   ),
   originalPlanVersionId: Schema.optional(Schema.String),
-  // A reconstructed ended round that predates the frozen archive; only plan and result are real.
-  roundHistory: Schema.optional(Schema.Literal("legacy")),
+  // A reconstructed ended round that predates the frozen archive. `legacy` means its run
+  // evidence was irrecoverable; `reconstructed` means attempts came from persisted provenance.
+  roundHistory: Schema.optional(Schema.Literals(["legacy", "reconstructed"])),
   // Read-only sign-offs recorded while the selected round was current.
   roundSignOffs: Schema.optional(Schema.Array(WorkbenchGoalRoundSignOff)),
   adjustmentQuestion: Schema.optional(

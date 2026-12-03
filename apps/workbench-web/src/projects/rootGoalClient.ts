@@ -37,6 +37,7 @@ const isDraft = Schema.is(WorkbenchGoalDraft);
 const isStartConfirmation = Schema.is(WorkbenchGoalSnapshot.fields.startConfirmation);
 const isTaskReplan = Schema.is(WorkbenchTaskReplan);
 const isSignOffs = Schema.is(WorkbenchGoalSnapshot.fields.roundSignOffs);
+const isRoundHistory = Schema.is(WorkbenchGoalSnapshot.fields.roundHistory);
 
 const decodePlan = Schema.decodeUnknownSync(WorkbenchPinnedGoalPlan);
 
@@ -67,8 +68,8 @@ export interface RootGoalSnapshot {
   conversation?: readonly WorkbenchGoalMessage[];
   draft?: WorkbenchGoalDraft;
   startConfirmation?: typeof WorkbenchGoalSnapshot.Type.startConfirmation;
-  /** An ended round that predates the frozen archive; only plan and result are real. */
-  roundHistory?: "legacy";
+  /** An ended round reconstructed from a pre-archive record. */
+  roundHistory?: "legacy" | "reconstructed";
   roundSignOffs?: typeof WorkbenchGoalSnapshot.Type.roundSignOffs;
 }
 
@@ -150,7 +151,8 @@ function decodeGoalSnapshot(result: unknown, taskId: string): RootGoalSnapshot {
     ...(isStartConfirmation(result.startConfirmation) && {
       startConfirmation: result.startConfirmation,
     }),
-    ...(result.roundHistory === "legacy" && { roundHistory: "legacy" as const }),
+    ...(isRoundHistory(result.roundHistory) &&
+      result.roundHistory !== undefined && { roundHistory: result.roundHistory }),
     ...(isSignOffs(result.roundSignOffs) &&
       result.roundSignOffs !== undefined && { roundSignOffs: result.roundSignOffs }),
     ...(Array.isArray(result.conversation) &&
