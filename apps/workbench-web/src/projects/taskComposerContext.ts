@@ -6,6 +6,7 @@ interface Organization {
   readonly nodes: readonly {
     readonly id: string;
     readonly name: string;
+    readonly type?: string;
     readonly assignee: { readonly kind: string } | null;
   }[];
 }
@@ -32,8 +33,11 @@ export function taskComposerContext(input: {
   const rootName = input.rootName === undefined ? undefined : { name: input.rootName };
   const nodes = input.organization?.nodes ?? [];
   const rootNode = nodes.find((node) => node.id === input.organization?.rootNodeId);
+  // Match the canonical AI-role eligibility: a role node answered by an agent, not a capability.
   const roles = nodes
-    .filter((node) => node.assignee?.kind === "agent" && node.id !== rootNode?.id)
+    .filter(
+      (node) => node.type === "role" && node.assignee?.kind === "agent" && node.id !== rootNode?.id,
+    )
     .map((node) => ({ id: node.id, name: node.name }));
   const steps = input.steps.flatMap((step, index): ComposerStep[] => {
     const attempt = Number(step.attempt);

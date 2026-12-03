@@ -2736,7 +2736,11 @@ const make = Effect.gen(function* () {
             const messageMaterialIds = input.materialIds ?? [];
             if (input.messageScopedMaterials === true) {
               // The file is readable for this turn only; the task's shared list is untouched.
-              if (!isMaterialIds(messageMaterialIds))
+              // A fresh turn still cannot exceed the goal's 20-file readable set.
+              const mergedTurnMaterials = [
+                ...new Set([...(state.materialIds ?? []), ...messageMaterialIds]),
+              ];
+              if (!isMaterialIds(mergedTurnMaterials))
                 throw invalid("Attach at most 20 files to a goal conversation.");
             } else {
               const materialIds = [

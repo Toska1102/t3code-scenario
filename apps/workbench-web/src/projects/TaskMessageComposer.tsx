@@ -131,6 +131,22 @@ export function TaskMessageComposer({
   // A submitted-but-unconfirmed request replays its pinned attempt; a fresh stale step reselects.
   const staleStepBlocked = reading.staleStep && draft.pending === undefined;
   const filesBusy = busy || unsettledMaterials || tooManyMaterials;
+  // The correction names the control that is actually on screen for this scope.
+  const attachmentFix =
+    mode === "step"
+      ? t(
+          "附件只随发给根节点的普通消息发送。请移除步骤范围，或移除附件。",
+          "Attachments only travel with an ordinary message to the root role. Remove the step scope, or remove them.",
+        )
+      : mode === "task"
+        ? t(
+            "附件只随发给根节点的普通消息发送。请移除任务范围，或移除附件。",
+            "Attachments only travel with an ordinary message to the root role. Remove the task scope, or remove them.",
+          )
+        : t(
+            "附件只随发给根节点的普通消息发送。请移除收件岗位，或移除附件。",
+            "Attachments only travel with an ordinary message to the root role. Remove the recipient, or remove them.",
+          );
   const recipientName =
     reading.recipient.kind === "unresolved"
       ? t("已失效岗位", "Unavailable role")
@@ -309,11 +325,15 @@ export function TaskMessageComposer({
         return;
       }
     }
+    // A menu whose step vanished on a refresh still closes, so the composer cannot strand.
+    if (event.key === "Escape" && (pendingStepId !== null || trigger !== null)) {
+      event.preventDefault();
+      closeLists();
+      return;
+    }
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
-      if (pendingStepId !== null) return;
-      // A trigger with no rows closes on Enter; a second Enter then sends the text.
-      if (trigger !== null) {
+      if (pendingStepId !== null || trigger !== null) {
         closeLists();
         return;
       }
@@ -448,10 +468,7 @@ export function TaskMessageComposer({
       )}
       {attachmentsUnsupported && (
         <p className="product-error" role="alert">
-          {t(
-            "附件只随发给根节点的普通消息发送。请移除收件岗位，或移除附件。",
-            "Attachments only travel with an ordinary message to the root role. Remove the recipient, or remove them.",
-          )}
+          {attachmentFix}
         </p>
       )}
       <div className="task-message-input">

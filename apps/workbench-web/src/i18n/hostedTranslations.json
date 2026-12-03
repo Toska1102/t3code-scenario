@@ -834,7 +834,9 @@
     "Redo": "Erneut ausführen",
     "Change this step": "Diesen Schritt ändern",
     "Unavailable role": "Nicht verfügbare Rolle",
-    "This role is no longer available. Remove the recipient and try again.": "Diese Rolle ist nicht mehr verfügbar. Entferne den Empfänger und versuche es erneut."
+    "This role is no longer available. Remove the recipient and try again.": "Diese Rolle ist nicht mehr verfügbar. Entferne den Empfänger und versuche es erneut.",
+    "Attachments only travel with an ordinary message to the root role. Remove the step scope, or remove them.": "Anhänge werden nur mit einer gewöhnlichen Nachricht an die Wurzelrolle gesendet. Entferne den Schrittbereich oder die Anhänge.",
+    "Attachments only travel with an ordinary message to the root role. Remove the task scope, or remove them.": "Anhänge werden nur mit einer gewöhnlichen Nachricht an die Wurzelrolle gesendet. Entferne den Aufgabenbereich oder die Anhänge."
   },
   "es": {
     "Cancel editing": "Cancelar edición",
@@ -1671,7 +1673,9 @@
     "Redo": "Rehacer",
     "Change this step": "Cambiar este paso",
     "Unavailable role": "Rol no disponible",
-    "This role is no longer available. Remove the recipient and try again.": "Este rol ya no está disponible. Quita el destinatario e inténtalo de nuevo."
+    "This role is no longer available. Remove the recipient and try again.": "Este rol ya no está disponible. Quita el destinatario e inténtalo de nuevo.",
+    "Attachments only travel with an ordinary message to the root role. Remove the step scope, or remove them.": "Los archivos adjuntos solo se envían con un mensaje normal al rol raíz. Quita el ámbito del paso o los archivos.",
+    "Attachments only travel with an ordinary message to the root role. Remove the task scope, or remove them.": "Los archivos adjuntos solo se envían con un mensaje normal al rol raíz. Quita el ámbito de la tarea o los archivos."
   },
   "fr": {
     "Cancel editing": "Annuler la modification",
@@ -2508,7 +2512,9 @@
     "Redo": "Refaire",
     "Change this step": "Modifier cette étape",
     "Unavailable role": "Rôle indisponible",
-    "This role is no longer available. Remove the recipient and try again.": "Ce rôle n'est plus disponible. Retirez le destinataire et réessayez."
+    "This role is no longer available. Remove the recipient and try again.": "Ce rôle n'est plus disponible. Retirez le destinataire et réessayez.",
+    "Attachments only travel with an ordinary message to the root role. Remove the step scope, or remove them.": "Les pièces jointes ne voyagent qu'avec un message ordinaire adressé au rôle racine. Retirez la portée de l'étape ou les pièces jointes.",
+    "Attachments only travel with an ordinary message to the root role. Remove the task scope, or remove them.": "Les pièces jointes ne voyagent qu'avec un message ordinaire adressé au rôle racine. Retirez la portée de la tâche ou les pièces jointes."
   },
   "ja": {
     "Cancel editing": "編集をキャンセル",
@@ -3345,7 +3351,9 @@
     "Redo": "やり直す",
     "Change this step": "このステップを変更",
     "Unavailable role": "利用できない役割",
-    "This role is no longer available. Remove the recipient and try again.": "この役割は利用できなくなりました。受信者を削除して再試行してください。"
+    "This role is no longer available. Remove the recipient and try again.": "この役割は利用できなくなりました。受信者を削除して再試行してください。",
+    "Attachments only travel with an ordinary message to the root role. Remove the step scope, or remove them.": "添付ファイルはルート役割への通常メッセージにのみ付けられます。ステップ範囲または添付ファイルを削除してください。",
+    "Attachments only travel with an ordinary message to the root role. Remove the task scope, or remove them.": "添付ファイルはルート役割への通常メッセージにのみ付けられます。タスク範囲または添付ファイルを削除してください。"
   },
   "ko": {
     "Cancel editing": "편집 취소",
@@ -4182,7 +4190,9 @@
     "Redo": "다시 실행",
     "Change this step": "이 단계 변경",
     "Unavailable role": "사용할 수 없는 역할",
-    "This role is no longer available. Remove the recipient and try again.": "이 역할은 더 이상 사용할 수 없습니다. 수신자를 제거하고 다시 시도하세요."
+    "This role is no longer available. Remove the recipient and try again.": "이 역할은 더 이상 사용할 수 없습니다. 수신자를 제거하고 다시 시도하세요.",
+    "Attachments only travel with an ordinary message to the root role. Remove the step scope, or remove them.": "첨부 파일은 루트 역할에게 보내는 일반 메시지에만 포함됩니다. 단계 범위 또는 첨부 파일을 제거하세요.",
+    "Attachments only travel with an ordinary message to the root role. Remove the task scope, or remove them.": "첨부 파일은 루트 역할에게 보내는 일반 메시지에만 포함됩니다. 작업 범위 또는 첨부 파일을 제거하세요."
   },
   "pt-BR": {
     "Cancel editing": "Cancelar edição",
@@ -5019,7 +5029,9 @@
     "Redo": "Refazer",
     "Change this step": "Alterar esta etapa",
     "Unavailable role": "Função indisponível",
-    "This role is no longer available. Remove the recipient and try again.": "Esta função não está mais disponível. Remova o destinatário e tente novamente."
+    "This role is no longer available. Remove the recipient and try again.": "Esta função não está mais disponível. Remova o destinatário e tente novamente.",
+    "Attachments only travel with an ordinary message to the root role. Remove the step scope, or remove them.": "Os anexos só acompanham uma mensagem comum para a função raiz. Remova o escopo da etapa ou os anexos.",
+    "Attachments only travel with an ordinary message to the root role. Remove the task scope, or remove them.": "Os anexos só acompanham uma mensagem comum para a função raiz. Remova o escopo da tarefa ou os anexos."
   },
   "ru": {
     "Cancel editing": "Отменить редактирование",
@@ -5856,7 +5868,9 @@
     "Redo": "Повторить заново",
     "Change this step": "Изменить этот шаг",
     "Unavailable role": "Недоступная роль",
-    "This role is no longer available. Remove the recipient and try again.": "Эта роль больше недоступна. Удалите получателя и повторите попытку."
+    "This role is no longer available. Remove the recipient and try again.": "Эта роль больше недоступна. Удалите получателя и повторите попытку.",
+    "Attachments only travel with an ordinary message to the root role. Remove the step scope, or remove them.": "Вложения отправляются только с обычным сообщением корневой роли. Удалите область шага или вложения.",
+    "Attachments only travel with an ordinary message to the root role. Remove the task scope, or remove them.": "Вложения отправляются только с обычным сообщением корневой роли. Удалите область задачи или вложения."
   },
   "sv": {
     "Cancel editing": "Avbryt redigering",
@@ -6693,6 +6707,8 @@
     "Redo": "Gör om",
     "Change this step": "Ändra detta steg",
     "Unavailable role": "Otillgänglig roll",
-    "This role is no longer available. Remove the recipient and try again.": "Denna roll är inte längre tillgänglig. Ta bort mottagaren och försök igen."
+    "This role is no longer available. Remove the recipient and try again.": "Denna roll är inte längre tillgänglig. Ta bort mottagaren och försök igen.",
+    "Attachments only travel with an ordinary message to the root role. Remove the step scope, or remove them.": "Bilagor följer bara med ett vanligt meddelande till rotrollen. Ta bort stegomfånget eller bilagorna.",
+    "Attachments only travel with an ordinary message to the root role. Remove the task scope, or remove them.": "Bilagor följer bara med ett vanligt meddelande till rotrollen. Ta bort uppgiftsomfånget eller bilagorna."
   }
 }

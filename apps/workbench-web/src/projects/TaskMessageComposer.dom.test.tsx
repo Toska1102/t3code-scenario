@@ -217,6 +217,26 @@ describe("task message composer", () => {
     expect(sent[0]).toMatchObject({ mode: "message", recipient: { kind: "root" } });
   });
 
+  it("closes a stranded action menu when a refresh removes the pending step", async () => {
+    sessionStorage.clear();
+    const { element, port } = setup();
+    await using screen = await renderDom(element("task-1"));
+    await type(screen.container, "/审");
+    await press(screen.container, "Enter");
+    expect(screen.container.querySelectorAll('[role="option"]').length).toBeGreaterThan(0);
+
+    // The run refreshes and the chosen step is no longer offered.
+    await screen.rerender(element("task-1", { ...context, steps: [] }));
+    expect(screen.container.querySelectorAll('[role="option"]').length).toBe(0);
+    expect(sendButton(screen.container).disabled).toBe(true);
+
+    await press(screen.container, "Escape");
+    expect(sendButton(screen.container).disabled).toBe(false);
+    await act(() => sendButton(screen.container).click());
+    await act(async () => {});
+    expect(port.send).toHaveBeenCalledTimes(1);
+  });
+
   it("labels the step action candidates in the active language", async () => {
     sessionStorage.clear();
     const { element } = setup();
@@ -483,6 +503,37 @@ describe("task message attachments", () => {
     expect(port.upload).toHaveBeenCalledTimes(1);
     expect(sent[0]!.materialIds).toEqual(["material-报价单.txt"]);
     expect(sent[0]!.text).toBe("请据此报价");
+  });
+
+  it("names the scope control in the attachment correction", async () => {
+    sessionStorage.clear();
+    const step = setup();
+    {
+      await using screen = await renderDom(step.element("task-1"));
+      await upload(screen.container, "附件.txt");
+      await type(screen.container, "/审");
+      await press(screen.container, "Enter");
+      await press(screen.container, "Enter");
+      expect(alertOf(screen.container)?.textContent).toContain("步骤范围");
+    }
+    sessionStorage.clear();
+    const task = setup();
+    {
+      await using screen = await renderDom(task.element("task-1"));
+      await upload(screen.container, "附件.txt");
+      await type(screen.container, "=");
+      await press(screen.container, "Enter");
+      expect(alertOf(screen.container)?.textContent).toContain("任务范围");
+    }
+    sessionStorage.clear();
+    const role = setup();
+    {
+      await using screen = await renderDom(role.element("task-1"));
+      await upload(screen.container, "附件.txt");
+      await type(screen.container, "@");
+      await press(screen.container, "Enter");
+      expect(alertOf(screen.container)?.textContent).toContain("收件岗位");
+    }
   });
 
   it("keeps a file instead of dropping it when the selected mode cannot carry it", async () => {

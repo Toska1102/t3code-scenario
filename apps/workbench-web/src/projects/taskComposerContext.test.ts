@@ -6,9 +6,20 @@ const organization = {
   id: "org",
   rootNodeId: "lead",
   nodes: [
-    { id: "lead", name: "项目总监", assignee: { kind: "agent" } },
-    { id: "research", name: "研究员", assignee: { kind: "agent" } },
-    { id: "reviewer", name: "评审人", assignee: { kind: "person", personId: "u-1" } },
+    { id: "lead", name: "项目总监", type: "role", assignee: { kind: "agent" } },
+    { id: "research", name: "研究员", type: "role", assignee: { kind: "agent" } },
+    {
+      id: "capability",
+      name: "检索能力",
+      type: "capability",
+      assignee: { kind: "agent" },
+    },
+    {
+      id: "reviewer",
+      name: "评审人",
+      type: "role",
+      assignee: { kind: "person", personId: "u-1" },
+    },
   ],
 };
 
@@ -22,6 +33,7 @@ describe("task composer context", () => {
     });
     expect(context.rootRole).toEqual({ name: "项目总监" });
     // The root keeps its own queue; `@` lists the other roles an agent answers for.
+    // A capability node bound to an agent is not an addressable role.
     expect(context.roles).toEqual([{ id: "research", name: "研究员" }]);
     expect(context.task).toEqual({ taskId: "task-1", title: "招聘运营 #1" });
   });

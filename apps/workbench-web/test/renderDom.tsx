@@ -21,6 +21,7 @@ export async function renderDom(element: ReactNode) {
   }
   return {
     container,
+    rerender: (next: ReactNode) => act(() => root.render(next)),
     async [Symbol.asyncDispose]() {
       await act(() => root.unmount());
       container.remove();
