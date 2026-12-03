@@ -2847,11 +2847,7 @@ const make = Effect.gen(function* () {
             status: state.status,
             requestId: input.requestId,
             text: input.text,
-            replanId: goalKey([
-              "task-replan",
-              taskId,
-              state.taskReplan?.replanId ?? input.requestId,
-            ]),
+            replanId: goalKey(["task-replan", taskId, input.requestId]),
             acceptedAt,
           });
           if ("code" in decision) throw invalid(decision.message);
@@ -2904,8 +2900,7 @@ const make = Effect.gen(function* () {
             });
           const restore = cancelTaskReplan(replan);
           delete state.taskReplan;
-          if (restore && state.status === "replanning")
-            state.status = restore as GoalState["status"];
+          if (restore && state.status === "replanning") state.status = restore;
           // The stop cancelled the old engine run, so resuming needs a fresh
           // durable intent key; the user-facing execution round is unchanged.
           const key = followupKey(state.taskId, `replan-cancel/${input.requestId}`);

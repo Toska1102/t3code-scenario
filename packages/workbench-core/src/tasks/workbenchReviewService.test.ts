@@ -1,8 +1,7 @@
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
-import { createWorkbenchReviewService } from "./workbenchReviewService.ts";
+import { createWorkbenchReviewService, WorkbenchReviewError } from "./workbenchReviewService.ts";
 import { createWorkbenchReviewMemoryStore } from "./workbenchReviewMemoryStore.ts";
-import type { WorkbenchReviewError } from "./workbenchReviewService.ts";
 
 /** 04-01 task #025 shape: parallel branches joined by a manual review step. */
 function createService() {
@@ -45,6 +44,31 @@ function errorOf(action: () => unknown): WorkbenchReviewError {
   }
   throw new Error("Expected the action to fail");
 }
+
+describe("decision authorization", () => {
+  it("refuses and rolls back a decision that is no longer authorized", () => {
+    const store = createWorkbenchReviewMemoryStore();
+    const service = createWorkbenchReviewService({
+      store,
+      authorizeDecision: () => {
+        throw new WorkbenchReviewError("review_paused", "The old round is paused.");
+      },
+    });
+    service.createTask({
+      taskId: "task-a",
+      steps: [{ stepId: "review", dependsOn: [], executor: "HR", reviewerId: "user-hr" }],
+    });
+    const error = errorOf(() =>
+      service.decideReview(
+        { taskId: "task-a", stepId: "review", attempt: 1, decision: "approve" },
+        { actorId: "user-hr" },
+      ),
+    );
+    expect(error.code).toBe("review_paused");
+    // The throw happens before the write, so no signature lands.
+    expect(store.getTask("task-a")?.reviews).toMatchObject([{ stepId: "review", status: "open" }]);
+  });
+});
 
 describe("pending queue ownership", () => {
   it("opens an entry review immediately and unlocks dependent reviews after approval", () => {

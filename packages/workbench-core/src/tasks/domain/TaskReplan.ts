@@ -4,6 +4,15 @@
  * cancel restores the old round.
  */
 
+/** The round statuses a replan may pause and later restore. */
+export type TaskReplanRoundStatus =
+  | "queued"
+  | "planning"
+  | "running"
+  | "replanning"
+  | "waiting_input"
+  | "waiting_review";
+
 export interface TaskReplan {
   /** Stable across continued `=` revisions; the same replan throughout. */
   readonly replanId: string;
@@ -15,7 +24,7 @@ export interface TaskReplan {
   /** Server acceptance time; review writes are ordered against it. */
   readonly acceptedAt: string;
   /** The execution-round status to restore when the replan is cancelled. */
-  readonly pausedFrom: string;
+  readonly pausedFrom: TaskReplanRoundStatus;
   /** `pausing` until the old round's run proves it ended, then `paused`. */
   readonly pause: "pausing" | "paused";
 }
@@ -28,7 +37,7 @@ export interface TaskReplanRejection {
 }
 
 /** A task can start a replan while its current round is active or recoverable. */
-const replanEligibleStatuses = new Set([
+const replanEligibleStatuses: ReadonlySet<string> = new Set([
   "queued",
   "planning",
   "running",
@@ -37,7 +46,8 @@ const replanEligibleStatuses = new Set([
   "replanning",
 ]);
 
-export const taskReplanEligible = (status: string) => replanEligibleStatuses.has(status);
+export const taskReplanEligible = (status: string): status is TaskReplanRoundStatus =>
+  replanEligibleStatuses.has(status);
 
 export interface AcceptTaskReplanInput {
   readonly current: TaskReplan | undefined;
@@ -119,21 +129,8 @@ export function taskReplanStopProven({ run, steps, endStep }: TaskReplanStopEvid
 }
 
 /** Cancel is only meaningful while a replan is open; it restores the round. */
-export function cancelTaskReplan(current: TaskReplan | undefined): string | undefined {
+export function cancelTaskReplan(
+  current: TaskReplan | undefined,
+): TaskReplanRoundStatus | undefined {
   return current?.pausedFrom;
-}
-
-/** Any write that belongs to the old round is refused while a replan is open. */
-export const blockedByTaskReplan = (replan: TaskReplan | undefined) => replan !== undefined;
-
-/**
- * Reviews are ordered by server acceptance time. A review accepted at or
- * before the pause acceptance belongs to the old round's real history; a
- * later one arrived after the pause and must not write a signature.
- */
-export function reviewAcceptedBeforePause(
-  replan: TaskReplan | undefined,
-  reviewAcceptedAt: string,
-) {
-  return replan !== undefined && reviewAcceptedAt <= replan.acceptedAt;
 }

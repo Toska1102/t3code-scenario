@@ -189,9 +189,19 @@ export const layer = Layer.effect(
                 }));
                 const decodedTasks = yield* decodeTasks(tasks);
                 const taskIds = [...goalSources, ...decodedTasks].map((task) => task.id);
+                // A paused old round withdraws its reviewer todos from the project
+                // pending list, matching the reviewer queue read.
+                const pausedTaskIds =
+                  tables.has("workbench_goals") && taskIds.length > 0
+                    ? new Set(
+                        (yield* sql<{ id: string }>`
+          SELECT task_id AS id FROM workbench_goals WHERE ${sql.in("task_id", taskIds)}
+            AND json_type(snapshot, '$.taskReplan') IS NOT NULL`).map((row) => row.id),
+                      )
+                    : new Set<string>();
                 const openReviews =
                   tables.has("workbench_reviews") && taskIds.length > 0
-                    ? yield* sql<{
+                    ? (yield* sql<{
                         taskId: string;
                         stepId: string;
                         attempt: number;
@@ -201,7 +211,7 @@ export const layer = Layer.effect(
                  json_extract(snapshot, '$.assignedReviewerId') AS "assignedReviewerId"
           FROM workbench_reviews WHERE ${sql.in("task_id", taskIds)}
             AND json_extract(snapshot, '$.status') = 'open'
-          ORDER BY task_id, step_id, attempt`
+          ORDER BY task_id, step_id, attempt`).filter((review) => !pausedTaskIds.has(review.taskId))
                     : [];
                 return {
                   goals: goalSources,

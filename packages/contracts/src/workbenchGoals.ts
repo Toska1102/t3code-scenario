@@ -112,7 +112,14 @@ export const WorkbenchTaskReplan = Schema.Struct({
   revisions: Schema.Int,
   acceptedAt: Schema.String,
   // The round status restored if the replan is cancelled.
-  pausedFrom: Schema.String,
+  pausedFrom: Schema.Literals([
+    "queued",
+    "planning",
+    "running",
+    "replanning",
+    "waiting_input",
+    "waiting_review",
+  ]),
   pause: Schema.Literals(["pausing", "paused"]),
 });
 export type WorkbenchTaskReplan = typeof WorkbenchTaskReplan.Type;

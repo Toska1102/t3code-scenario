@@ -61,6 +61,26 @@ function reviewEffect<A>(action: () => A) {
 
 const isReviewOperationFailed = Schema.is(ReviewOperationFailed);
 
+/**
+ * The in-transaction pause guard: reading the goal snapshot on the same
+ * connection as the review write makes pause acceptance and the signature
+ * follow one server order. A decision that already landed replays above this.
+ */
+const taskReplanAuthorizer = (database: NodeSqlite.DatabaseSync) => (taskId: string) => {
+  let row: { snapshot: string } | undefined;
+  try {
+    row = database.prepare("SELECT snapshot FROM workbench_goals WHERE task_id = ?").get(taskId) as
+      | { snapshot: string }
+      | undefined;
+  } catch {
+    return;
+  }
+  if (!row) return;
+  const snapshot = JSON.parse(row.snapshot) as { taskReplan?: unknown };
+  if (snapshot.taskReplan !== undefined)
+    throw new WorkbenchReviewError("review_paused", "重规划已暂停旧轮，评审签批已停止。");
+};
+
 const retryBusy = <A>(action: Effect.Effect<A, WorkbenchReviewError | ReviewOperationFailed>) =>
   action.pipe(
     Effect.retry({
@@ -101,7 +121,8 @@ export function makeReviewOperations(
       reviewerId: string,
       canOperate: boolean,
     ) {
-      const actionable = canOperate && canResume(yield* manualRuntime(taskId));
+      const paused = yield* (runtime.taskReplanOpen ?? (() => Effect.succeed(false)))(taskId);
+      const actionable = canOperate && !paused && canResume(yield* manualRuntime(taskId));
       return yield* reviewEffect(() => service.getTaskSnapshot(taskId, reviewerId, actionable));
     }, retryBusy),
     decideReview: Effect.fn("WorkbenchRuntimeReviews.decideReview")(
@@ -364,6 +385,7 @@ export const reviewOperations = Effect.gen(function* () {
   const service = createWorkbenchReviewService({
     store: createWorkbenchReviewSqliteStore(database, { busyTimeoutMs: 0 }),
     localReviewerId,
+    authorizeDecision: taskReplanAuthorizer(database),
   });
   return makeReviewOperations(service, runtime);
 });
@@ -383,31 +405,39 @@ export const layer = Layer.effect(
       joinTransaction: true,
     });
     const chat = createProjectChat(openProjectChatStore(database));
-    return make(createWorkbenchReviewService({ store, localReviewerId }), tasks.unsettled, {
-      task: tasks.get,
-      transaction(projectId, action) {
-        const reviews = createWorkbenchReviewService({
-          store,
-          localReviewerId,
-          onEvent(event) {
-            if (event.type !== "review.opened") return;
-            const record = event.payload;
-            const gate = store
-              .getTask(record.taskId)
-              ?.task.steps.find((step) => step.stepId === record.stepId);
-            if (gate) chat.recordManualReview(projectId, record, gate.executor);
-          },
-        });
-        database.exec("BEGIN IMMEDIATE");
-        try {
-          const result = action(reviews);
-          database.exec("COMMIT");
-          return result;
-        } catch (error) {
-          database.exec("ROLLBACK");
-          throw error;
-        }
+    return make(
+      createWorkbenchReviewService({
+        store,
+        localReviewerId,
+        authorizeDecision: taskReplanAuthorizer(database),
+      }),
+      tasks.unsettled,
+      {
+        task: tasks.get,
+        transaction(projectId, action) {
+          const reviews = createWorkbenchReviewService({
+            store,
+            localReviewerId,
+            onEvent(event) {
+              if (event.type !== "review.opened") return;
+              const record = event.payload;
+              const gate = store
+                .getTask(record.taskId)
+                ?.task.steps.find((step) => step.stepId === record.stepId);
+              if (gate) chat.recordManualReview(projectId, record, gate.executor);
+            },
+          });
+          database.exec("BEGIN IMMEDIATE");
+          try {
+            const result = action(reviews);
+            database.exec("COMMIT");
+            return result;
+          } catch (error) {
+            database.exec("ROLLBACK");
+            throw error;
+          }
+        },
       },
-    });
+    );
   }),
 );

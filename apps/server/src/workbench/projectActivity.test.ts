@@ -110,9 +110,32 @@ it.effect("separates exact user clarifications and actionable reviews from team 
         goalBlocker: { runId: "run-1", cycle: 1 },
       },
     )})`;
+    // A paused old round keeps its review open in the review store but withdraws it here.
+    yield* sql`INSERT INTO workbench_goals VALUES('goal-paused', ${project.id}, 'request-paused', '暂停目标', ${JSON.stringify(
+      {
+        status: "replanning",
+        taskReplan: {
+          replanId: "replan-1",
+          requestId: "change-1",
+          text: "换顺序",
+          revisions: 1,
+          acceptedAt: "2024-01-01T00:00:00.000Z",
+          pausedFrom: "running",
+          pause: "paused",
+        },
+        steps: [{ id: "leaf", status: "running", attempt: 1 }],
+      },
+    )})`;
+    yield* sql`INSERT INTO workbench_reviews VALUES('goal-paused', 'paused-review', 1, ${JSON.stringify(
+      {
+        status: "open",
+        assignedReviewerId: "admin",
+      },
+    )})`;
     const tasks = (yield* projects.loadActivity(project.id, "admin")).tasks;
     const todo = tasks.find((task) => task.id === "goal-todo")!;
     const blocked = tasks.find((task) => task.id === "goal-blocked")!;
+    const paused = tasks.find((task) => task.id === "goal-paused")!;
     // The exact attempt of the waiting step is carried so todos deep-link precisely.
     expect(todo.clarifications).toEqual([{ stepId: "leaf", attempt: 3 }]);
     expect(todo.teamBlocked).toBe(false);
@@ -120,6 +143,9 @@ it.effect("separates exact user clarifications and actionable reviews from team 
     // A team-recoverable blocker and a genuine user clarification can coexist on one task.
     expect(blocked.clarifications).toEqual([{ stepId: "leaf", attempt: 1 }]);
     expect(blocked.teamBlocked).toBe(true);
+    // The paused round's open review is withdrawn from the project pending list.
+    expect(paused.pendingReviews).toEqual([]);
+    expect(paused.hasOpenReview).toBe(false);
   }).pipe(Effect.provide(layer)),
 );
 

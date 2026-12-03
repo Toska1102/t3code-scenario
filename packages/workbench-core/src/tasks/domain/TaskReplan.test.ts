@@ -2,9 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   acceptTaskReplan,
-  blockedByTaskReplan,
   cancelTaskReplan,
-  reviewAcceptedBeforePause,
   taskReplanEligible,
   taskReplanStopped,
   taskReplanStopProven,
@@ -134,17 +132,5 @@ describe("task-level replan", () => {
       acceptedAt: "2024-01-01T00:01:00.000Z",
     });
     expect(result).toEqual({ replan: openReplan, revised: false });
-  });
-
-  it("blocks old-round writes while paused", () => {
-    expect(blockedByTaskReplan(undefined)).toBe(false);
-    expect(blockedByTaskReplan(openReplan)).toBe(true);
-  });
-
-  it("keeps a review accepted before the pause and refuses a later one", () => {
-    expect(reviewAcceptedBeforePause(openReplan, "2024-01-01T00:00:05.000Z")).toBe(true);
-    expect(reviewAcceptedBeforePause(openReplan, openReplan.acceptedAt)).toBe(true);
-    expect(reviewAcceptedBeforePause(openReplan, "2024-01-01T00:00:11.000Z")).toBe(false);
-    expect(reviewAcceptedBeforePause(undefined, "2024-01-01T00:00:11.000Z")).toBe(false);
   });
 });
