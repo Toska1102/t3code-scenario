@@ -1077,6 +1077,11 @@ const make = Effect.gen(function* () {
         }),
       ),
     );
+    if (ended.providerStartedAt !== undefined)
+      activity = {
+        ...activity,
+        providerStartedAt: DateTime.formatIso(ended.providerStartedAt),
+      };
     if (receiptStage)
       yield* io(() =>
         store.recordContextUsage(
@@ -2132,11 +2137,11 @@ const make = Effect.gen(function* () {
                   change(taskId, (state) => {
                     if (!state.roundKey) return;
                     const activity = store.leafActivity(taskId, item.id, attempt, round);
-                    if (!activity?.activity.turn) return;
+                    if (!activity?.activity.providerStartedAt) return;
                     recordGoalMessage(state, {
                       id: `replan-running/${state.roundKey}/${item.id}/${attempt}`,
                       role: "assistant",
-                      text: `新版步骤 ${item.id} 的 Agent 已实际开始。`,
+                      text: `新版步骤 ${item.id} 的 Agent 已实际开始（${activity.activity.providerStartedAt}）。`,
                       actorId: "workbench",
                     });
                   }),

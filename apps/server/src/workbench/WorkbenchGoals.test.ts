@@ -1,5 +1,6 @@
 import * as NodeSqlite from "node:sqlite";
 import { expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
@@ -153,6 +154,7 @@ const scriptedAgents = (
           ...(output === null
             ? {}
             : {
+                providerStartedAt: DateTime.makeUnsafe("2026-12-03T00:00:00.000Z"),
                 output: (typeof output === "string" && inputIsLeaf(inputs.get(turn.turnId)!)
                   ? { needsInput: false, text: output }
                   : output) as import("effect/Schema").Json,
@@ -161,7 +163,7 @@ const scriptedAgents = (
       ),
     interrupt: () => Effect.succeed("ended" as const),
   });
-  return { calls, service };
+  return { calls, inputs, service };
 };
 
 it.effect("answers a self-contained calculation without dispatch or formal delivery", () =>
@@ -6745,13 +6747,19 @@ it.live("recovers an offline provider on the new round's step without another ro
               : "Formal conclusion",
     ),
   );
-  let researchStarts = 0;
+  let researchResults = 0;
   const agents = WorkflowAgents.of({
     ...base.service,
-    start: (input) =>
-      input.origin.step === "research" && researchStarts++ === 1
-        ? Effect.fail(new WorkflowAgentError({ reason: "Agent offline" }))
-        : base.service.start(input),
+    // Accepted launch, then the provider turn dies before reporting a native start.
+    result: (turn) =>
+      base.inputs.get(turn.turnId)?.origin.step === "research" && researchResults++ === 1
+        ? Effect.succeed({
+            ending: "failed" as const,
+            detail: "Agent offline",
+            reply: "",
+            usage: { kind: "unknown" as const },
+          })
+        : base.service.result(turn),
   });
   return withGoals(
     db,
@@ -6780,6 +6788,13 @@ it.live("recovers an offline provider on the new round's step without another ro
       expect(failed.rounds).toHaveLength(1);
       expect(failed.execution!.workflowVersionId).toBe(versionId);
       expect(failed.steps).toMatchObject([{ id: "research", status: "failed" }]);
+      const failedEvents = (failed.conversation ?? []).map((entry) => entry.id);
+      expect(failedEvents.some((id) => id.startsWith("replan-dispatch/"))).toBe(true);
+      expect(failedEvents.some((id) => id.startsWith("replan-running/"))).toBe(false);
+      expect(
+        openGoalStore(db).leafActivity(taskId, "research", failed.steps[0]!.attempt)?.activity
+          .providerStartedAt,
+      ).toBeUndefined();
 
       yield* goals.adjust(
         "project-1",
@@ -6804,6 +6819,18 @@ it.live("recovers an offline provider on the new round's step without another ro
       expect(recovered.steps).toMatchObject([
         { id: "research", status: "succeeded", attempt: failed.steps[0]!.attempt + 1 },
       ]);
+      const recoveredEvents = (recovered.conversation ?? []).map((entry) => entry.id);
+      expect(
+        recoveredEvents.some(
+          (id) =>
+            id.startsWith("replan-running/") &&
+            id.endsWith(`/research/${failed.steps[0]!.attempt + 1}`),
+        ),
+      ).toBe(true);
+      expect(
+        openGoalStore(db).leafActivity(taskId, "research", failed.steps[0]!.attempt + 1)?.activity
+          .providerStartedAt,
+      ).toBe("2026-12-03T00:00:00.000Z");
     }),
   ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
 });

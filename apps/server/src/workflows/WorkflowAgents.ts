@@ -80,6 +80,8 @@ const AgentUsage = Schema.Union([
 
 export const AgentResult = Schema.Struct({
   usage: Schema.optional(AgentUsage),
+  /** The provider's own start time for the exact active attempt, when it really started. */
+  providerStartedAt: Schema.optional(Schema.DateTimeUtc),
   /**
    * How the turn ended. `stopped` is someone ending it on purpose, which is not a reason to try
    * again; `failed` is the turn dying underneath the agent.
