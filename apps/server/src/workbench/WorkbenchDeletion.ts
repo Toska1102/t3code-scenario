@@ -100,7 +100,11 @@ const make = Effect.gen(function* () {
           AND ((COALESCE(json_extract(g.snapshot, '$.status'), '') != 'cancelled' AND (
             COALESCE(json_extract(g.snapshot, '$.status'), '') NOT IN ('completed', 'failed', 'waiting_input', 'draft', 'awaiting_start')
             OR json_extract(g.snapshot, '$.retryDelivery') = 1
-            OR EXISTS (SELECT 1 FROM json_each(g.snapshot, '$.messages') WHERE COALESCE(json_extract(value, '$.handled'), 0) = 0)
+            OR EXISTS (SELECT 1 FROM json_each(g.snapshot, '$.messages') AS message
+              WHERE COALESCE(json_extract(message.value, '$.handled'), 0) = 0
+                AND message.key >= CASE WHEN json_extract(g.snapshot, '$.status') = 'failed'
+                  THEN COALESCE(json_extract(g.snapshot, '$.failedRun.messageCount'), 0)
+                  ELSE 0 END)
           )) ${runPending}) LIMIT 1`;
             if (busy.length) return yield* active();
           } else if (kind === "goal") return yield* missing();

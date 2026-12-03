@@ -14,12 +14,12 @@ export async function mountWorkbench(onUncaughtError: (error: unknown) => void) 
   applyWorkbenchTheme(readWorkbenchTheme());
   const [language, initial] = await Promise.all([
     initialLanguage(standaloneLanguages),
-    getInitialSession(),
+    getInitialSession(true),
   ]);
   const root = createRoot(document.getElementById("root")!, { onUncaughtError });
   root.render(
     <LanguageProvider initial={language} languages={standaloneLanguages}>
-      <WorkbenchSession initial={initial}>
+      <WorkbenchSession initial={initial} standalone>
         <ProductApp standalone />
       </WorkbenchSession>
     </LanguageProvider>,

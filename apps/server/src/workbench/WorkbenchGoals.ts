@@ -13,7 +13,7 @@ import type {
   SendWorkbenchDirectGoalMessage,
 } from "@t3tools/contracts";
 import { GoalError } from "./WorkbenchGoalStore.ts";
-import { GoalExecution } from "./WorkbenchGoalExecution.ts";
+import { GoalExecution, GoalExecutionOutcome } from "./WorkbenchGoalExecution.ts";
 import { Workflows } from "../workflows/Workflows.ts";
 
 export class WorkbenchGoals extends Context.Service<
@@ -65,6 +65,7 @@ export class WorkbenchGoals extends Context.Service<
 
 const controlData = Schema.Struct({ messages: Schema.Number, reviewVersion: Schema.Number });
 const controlRequest = Schema.Struct({ data: controlData });
+const isGoalExecutionOutcome = Schema.is(GoalExecutionOutcome);
 
 const make = Effect.gen(function* () {
   const execution = yield* GoalExecution;
@@ -72,6 +73,32 @@ const make = Effect.gen(function* () {
   const scope = yield* Scope.Scope;
   const active = new Map<string, Deferred.Deferred<void>>();
   const dirty = new Set<string>();
+  const settleFailedCheckpoint = Effect.fn("WorkbenchGoals.settleFailedCheckpoint")(function* (
+    details: Effect.Success<ReturnType<typeof workflows.get>>,
+    ownerId: string,
+  ) {
+    const { run, steps } = details;
+    const question = run.detail;
+    if (run.status !== "waiting" || !question?.startsWith("goal-control/")) return run;
+    const checkpoint = steps.find(
+      ({ name }) => name === `advance/${question.slice("goal-control/".length)}`,
+    );
+    if (
+      checkpoint?.status !== "completed" ||
+      !isGoalExecutionOutcome(checkpoint.result) ||
+      checkpoint.result.status !== "failed"
+    )
+      return run;
+    // Replay reaches the saved failed outcome before executing any new work.
+    yield* workflows.answer(run.runId, question, { choice: "continue" }, { label: ownerId });
+    return yield* workflows.waitFor(
+      run.runId,
+      (current) =>
+        current.endedAt !== null ||
+        current.status === "paused" ||
+        (current.status === "waiting" && current.detail !== question),
+    );
+  });
   const wake = Effect.fn("WorkbenchGoals.wake")(function* (taskId: string) {
     if (active.has(taskId)) {
       dirty.add(taskId);
@@ -97,18 +124,22 @@ const make = Effect.gen(function* () {
         if ((yield* execution.state(taskId)).status === "cancelled") return;
         let intent = yield* execution.prepareRun(taskId);
         if (!intent) continue;
-        const previous =
-          !intent.followup || intent.runId === undefined
+        const details =
+          intent.runId === undefined
             ? undefined
-            : (yield* workflows.get(intent.runId)).run;
+            : yield* workflows
+                .get(intent.runId)
+                .pipe(Effect.catchTags({ WorkflowRunNotFoundError: () => Effect.undefined }));
+        const previous =
+          details && (yield* execution.state(taskId)).status === "failed"
+            ? yield* settleFailedCheckpoint(details, intent.payload.ownerId)
+            : details?.run;
         if (previous?.status === "cancelled")
           return yield* execution.cancel(taskId, intent.payload.key, previous.runId);
-        if (intent.followup && previous && previous.endedAt !== null) {
-          intent = yield* execution.prepareRun(taskId, {
-            key: intent.payload.key,
-            runId: previous.runId,
-          });
-          if (!intent) continue;
+        if (previous && previous.endedAt !== null) {
+          const endedKey = intent.payload.key;
+          intent = yield* execution.prepareRun(taskId, { key: endedKey, runId: previous.runId });
+          if (!intent || intent.payload.key === endedKey) continue;
         }
         const current = previous?.retired ? previous : yield* start(intent);
         const { runId } = current;
@@ -163,8 +194,13 @@ const make = Effect.gen(function* () {
             "The exact pinned executor is no longer registered. Restore that version before resuming.",
           );
         if (settled.endedAt !== null) {
-          const next = yield* execution.prepareRun(taskId);
-          if (next?.followup && next.payload.key !== intent.payload.key) dirty.add(taskId);
+          const failed = (yield* execution.state(taskId)).status === "failed";
+          const next = yield* execution.prepareRun(
+            taskId,
+            failed ? { key: intent.payload.key, runId } : undefined,
+          );
+          if (next && (next.followup || failed) && next.payload.key !== intent.payload.key)
+            dirty.add(taskId);
         }
       } while (dirty.has(taskId));
     }).pipe(
@@ -188,11 +224,13 @@ const make = Effect.gen(function* () {
       const task = yield* execution.state(taskId);
       const runId = task.execution?.runId;
       if (task.projectId !== projectId || !runId || active.has(taskId)) return false;
-      if (!["waiting_input", "cancelled", "draft", "awaiting_start"].includes(task.status))
+      if (
+        !["waiting_input", "cancelled", "draft", "awaiting_start", "failed"].includes(task.status)
+      )
         return false;
       const key = Object.keys(task.runIntents ?? {}).find((key) => task.runIds?.[key] === runId);
       if (!key) return false;
-      const { run } = yield* workflows.get(runId).pipe(
+      const details = yield* workflows.get(runId).pipe(
         Effect.mapError(
           (cause) =>
             new GoalError({
@@ -203,6 +241,23 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+      const { run } = details;
+      if (task.status === "failed") {
+        if (task.retryDelivery || task.messages.some((message) => !message.handled)) return false;
+        return (
+          (yield* settleFailedCheckpoint(details, task.actor).pipe(
+            Effect.mapError(
+              (cause) =>
+                new GoalError({
+                  status: 503,
+                  code: "unavailable",
+                  message: "无法结束旧版本等待中的执行，请重试。",
+                  cause,
+                }),
+            ),
+          )).endedAt !== null
+        );
+      }
       if (run.status !== "waiting" && run.status !== "cancelled") return false;
       yield* execution.cancel(taskId, key, runId, true);
       if (run.status === "waiting")

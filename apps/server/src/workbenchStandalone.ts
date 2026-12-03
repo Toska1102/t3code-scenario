@@ -54,7 +54,6 @@ import * as AgentScopeLive from "./process/agentScope.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import * as VcsProcess from "./vcs/VcsProcess.ts";
 import * as AuthHttp from "./auth/http.ts";
-import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as LocalWorkbenchUser from "./workbench/LocalWorkbenchUser.ts";
 import * as ServerHttp from "./http.ts";
 import { guardHttpResponseWriteErrors } from "./httpResponseErrorGuard.ts";
@@ -266,14 +265,13 @@ export const runWorkbench = Effect.fn("Workbench.run")(function* (checkInstall: 
   yield* Effect.gen(function* () {
     const { address } = yield* HttpServer.HttpServer;
     if (!("port" in address)) return yield* Effect.die("Workbench requires a TCP listener");
-    const auth = yield* EnvironmentAuth.EnvironmentAuth;
-    const url = yield* auth.issueStartupPairingUrl(`http://127.0.0.1:${address.port}`);
-    yield* Console.log(`Workbench pairing URL: ${url}`);
+    const url = `http://127.0.0.1:${address.port}/`;
+    yield* Console.log(`Workbench URL: ${url}`);
     if (!config.noBrowser) {
       const launcher = yield* ExternalLauncher.ExternalLauncher;
       yield* launcher.launchBrowser(url).pipe(
         Effect.catch(() =>
-          Effect.logWarning("Could not open the browser. Open the pairing URL above."),
+          Effect.logWarning("Could not open the browser. Open the Workbench URL above."),
         ),
         Effect.withTracerEnabled(false),
       );

@@ -22,7 +22,13 @@ const decodeLeafResult = Schema.decodeUnknownOption(WorkbenchGoalLeafResult);
 
 export function recoverGoalEvidenceFromActivity(output: unknown, attempt: number) {
   const decoded = decodeLeafResult(output);
-  if (decoded._tag === "None" || decoded.value.needsInput || !decoded.value.handoff) return;
+  if (
+    decoded._tag === "None" ||
+    decoded.value.needsInput ||
+    !("handoff" in decoded.value) ||
+    !decoded.value.handoff
+  )
+    return;
   return recoverGoalEvidence(decoded.value, decoded.value.handoff, attempt);
 }
 

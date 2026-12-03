@@ -205,39 +205,41 @@ export function ProjectDetail({
               className="product-card product-project-task-card"
               aria-label={t("项目任务", "Project tasks")}
             >
-              <div className="product-title-row">
-                <h2>{t("项目任务", "Project tasks")}</h2>
+              <div className="product-title-row product-project-task-heading">
+                <div className="product-project-task-label">
+                  <h2>{t("项目任务", "Project tasks")}</h2>
+                  {activity.resource.status === "ready" &&
+                    (pending.length === 1 ? (
+                      <a
+                        className="product-pending"
+                        href={taskLink(pending[0]!.task, pendingDestination(pending[0]!))}
+                      >
+                        {t("待我处理 · {count} 条", "Needs my attention · {count}", { count: 1 })}
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        className="product-pending"
+                        disabled={!pending.length && !reviewsOnly}
+                        aria-pressed={reviewsOnly}
+                        onClick={() => setReviewsOnly(!reviewsOnly)}
+                      >
+                        {reviewsOnly
+                          ? t("显示全部任务", "Show all tasks")
+                          : t("待我处理 · {count} 条", "Needs my attention · {count}", {
+                              count: pending.length,
+                            })}
+                      </button>
+                    ))}
+                </div>
                 <button
                   type="button"
-                  className="product-button"
+                  className="product-button product-project-new-task"
                   disabled={creating || !resource.value.project.teamId}
                   onClick={() => void createDraft()}
                 >
                   {t("新建任务", "New task")}
                 </button>
-                {activity.resource.status === "ready" &&
-                  (pending.length === 1 ? (
-                    <a
-                      className="product-pending"
-                      href={taskLink(pending[0]!.task, pendingDestination(pending[0]!))}
-                    >
-                      {t("待我处理 · {count} 条", "Needs my attention · {count}", { count: 1 })}
-                    </a>
-                  ) : (
-                    <button
-                      type="button"
-                      className="product-pending"
-                      disabled={!pending.length && !reviewsOnly}
-                      aria-pressed={reviewsOnly}
-                      onClick={() => setReviewsOnly(!reviewsOnly)}
-                    >
-                      {reviewsOnly
-                        ? t("显示全部任务", "Show all tasks")
-                        : t("待我处理 · {count} 条", "Needs my attention · {count}", {
-                            count: pending.length,
-                          })}
-                    </button>
-                  ))}
               </div>
               {createError && <p role="alert">{createError}</p>}
               <ResourceMessage resource={activity.resource} retry={activity.retry} />
@@ -359,7 +361,7 @@ export function ProjectDetail({
             </section>
             <TaskDestinationSection
               active={focusAssistant === true}
-              className="min-w-0"
+              className="product-project-chat min-w-0"
               label={t("项目群聊", "Project chat")}
             >
               <ProjectChat project={resource.value.project} />

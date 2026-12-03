@@ -7,7 +7,7 @@ import {
 } from "@t3tools/contracts";
 import { GoalExecutionOutcome, type GoalExecution } from "../workbench/WorkbenchGoalExecution.ts";
 import * as Workflows from "./Workflows.ts";
-import { step, workflow, type InRun } from "./workflow.ts";
+import { step, stop, workflow, type InRun } from "./workflow.ts";
 import { ask } from "./workflowAgent.ts";
 
 const decodePayload = Schema.decodeUnknownEffect(WorkbenchGoalRunPayload);
@@ -38,6 +38,7 @@ export const makeWorkbenchGoalExecutor = (execution: GoalExecution["Service"]) =
               ),
           );
           if (outcome.status === "completed" || outcome.status === "cancelled") return;
+          if (outcome.status === "failed") return yield* stop(outcome.message);
           yield* ask(`goal-control/${cycle}`, {
             title: outcome.message,
             choices: ["continue"],

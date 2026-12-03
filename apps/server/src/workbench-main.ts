@@ -41,7 +41,7 @@ const command = Command.make("agent-workbench", {
     Flag.withDefault(false),
   ),
   noBrowser: Flag.Boolean("no-browser").pipe(
-    Flag.withDescription("Print a pairing URL without opening a browser."),
+    Flag.withDescription("Print the local Workbench URL without opening a browser."),
     Flag.withDefault(false),
   ),
 }).pipe(

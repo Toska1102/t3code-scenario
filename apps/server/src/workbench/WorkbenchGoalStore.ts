@@ -120,6 +120,8 @@ export interface GoalState extends Omit<Mutable<WorkbenchGoalSnapshot>, "steps">
   runIds?: Record<string, string>;
   runIntents?: Record<string, typeof WorkbenchGoalRunPayload.Type>;
   adjustmentRunKey?: string;
+  recoveryRunKey?: string;
+  failedRun?: { readonly runId: string; readonly messageCount: number };
   goalBlocker?: {
     readonly runId: string;
     readonly cycle: number;
@@ -181,7 +183,13 @@ export interface GoalActivity {
 const decodeLeafResult = Schema.decodeUnknownOption(WorkbenchGoalLeafResult);
 function leafOutput(output: unknown) {
   const result = decodeLeafResult(output);
-  if (result._tag === "None" || result.value.needsInput || !result.value.handoff) return;
+  if (
+    result._tag === "None" ||
+    result.value.needsInput ||
+    !("handoff" in result.value) ||
+    !result.value.handoff
+  )
+    return;
   return "blocks" in result.value
     ? { output: locateGoalBlocks(result.value.blocks).text, blocks: result.value.blocks }
     : { output: result.value.text };
@@ -582,8 +590,11 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
                  OR (json_extract(snapshot, '$.status') IN ('failed', 'waiting_input')
                      AND r.version > COALESCE(json_extract(snapshot, '$.reviewVersion'), 0))
                  OR json_type(snapshot, '$.goalBlocker.notice') IS NOT NULL
-                 OR EXISTS (SELECT 1 FROM json_each(json_extract(snapshot, '$.messages'))
-                            WHERE json_extract(value, '$.handled') = 0))`,
+                 OR EXISTS (SELECT 1 FROM json_each(snapshot, '$.messages') AS message
+                            WHERE json_extract(message.value, '$.handled') = 0
+                              AND message.key >= CASE WHEN json_extract(snapshot, '$.status') = 'failed'
+                                THEN COALESCE(json_extract(snapshot, '$.failedRun.messageCount'), 0)
+                                ELSE 0 END))`,
           )
           .all() as Array<{ task_id: string }>
       ).map((row) => row.task_id);

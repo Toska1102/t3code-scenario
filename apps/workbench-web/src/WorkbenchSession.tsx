@@ -23,10 +23,19 @@ async function pair(credential: string) {
   if (!response.ok) throw pairingFailure;
 }
 
-export async function getInitialSession(): Promise<ProductIdentity & { problem?: SessionProblem }> {
-  const url = new URL(window.location.href);
-  const credential = getPairingTokenFromUrl(url);
+export async function getInitialSession(
+  standalone = false,
+): Promise<ProductIdentity & { problem?: SessionProblem }> {
   try {
+    if (standalone) {
+      const local = await workbenchFetch("/api/auth/local-workbench-session", {
+        method: "POST",
+        credentials: "same-origin",
+      });
+      if (!local.ok) return { authenticated: false, problem: "session" };
+    }
+    const url = new URL(window.location.href);
+    const credential = standalone ? undefined : getPairingTokenFromUrl(url);
     if (credential) {
       const clean = stripPairingTokenFromUrl(url);
       const base = import.meta.env.BASE_URL;
@@ -59,9 +68,11 @@ export async function getInitialSession(): Promise<ProductIdentity & { problem?:
 export function WorkbenchSession({
   initial,
   children,
+  standalone = false,
 }: {
   initial: Awaited<ReturnType<typeof getInitialSession>>;
   children: ReactNode;
+  standalone?: boolean;
 }) {
   const [identity, setIdentity] = useState(initial);
   const [problem, setProblem] = useState(initial.problem);
@@ -82,15 +93,15 @@ export function WorkbenchSession({
   async function connect(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const credential = String(new FormData(event.currentTarget).get("credential") ?? "").trim();
-    if (!credential || busy) return;
+    if ((!standalone && !credential) || busy) return;
     setBusy(true);
     try {
-      await pair(credential);
-      const session = await getInitialSession();
+      if (!standalone) await pair(credential);
+      const session = await getInitialSession(standalone);
       if (session.authenticated) setIdentity(session);
-      else setProblem(session.problem ?? "pairing");
+      else setProblem(session.problem ?? (standalone ? "session" : "pairing"));
     } catch {
-      setProblem("pairing");
+      setProblem(standalone ? "connection" : "pairing");
     } finally {
       setBusy(false);
     }
@@ -99,10 +110,12 @@ export function WorkbenchSession({
     <main className="workbench-session" data-workbench-ready="connection">
       <form onSubmit={connect}>
         <h1>{t("连接工作台", "Connect to the workbench")}</h1>
-        <label>
-          {t("配对凭据", "Pairing credential")}
-          <input name="credential" type="password" autoComplete="off" required />
-        </label>
+        {!standalone && (
+          <label>
+            {t("配对凭据", "Pairing credential")}
+            <input name="credential" type="password" autoComplete="off" required />
+          </label>
+        )}
         {problem && <p role="alert">{messages[problem]}</p>}
         <button type="submit" disabled={busy}>
           {busy ? t("连接中…", "Connecting…") : t("连接", "Connect")}

@@ -251,7 +251,8 @@
   line-height: 58px;
   overflow-wrap: anywhere;
 }
-.product-workspace h2 {
+.product-workspace h2,
+.product-project-chat .goal-thread-header h2 {
   font-size: 26px;
   line-height: 39px;
   font-weight: 600;
@@ -291,6 +292,61 @@
 }
 .product-detail-grid > .product-card {
   min-width: 0;
+}
+.product-project-task-heading {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.product-project-task-card {
+  padding-block-start: 16px;
+}
+.product-project-task-label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.product-project-task-label > h2 {
+  margin: 0;
+}
+.product-project-task-heading > .product-project-new-task {
+  margin-inline-start: auto;
+}
+.product-project-chat {
+  position: sticky;
+  inset-block-start: 16px;
+}
+.product-project-chat > .goal-thread {
+  height: clamp(27rem, calc(100dvh - 22rem), 54rem);
+  border: 1px solid var(--product-border);
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--product-card);
+  font-size: inherit;
+}
+.product-project-chat .goal-thread-header {
+  flex: none;
+  padding: 16px;
+}
+.product-project-chat .project-chat-history {
+  max-height: none;
+  padding: 16px;
+  overscroll-behavior-y: contain;
+}
+.product-project-chat .product-composer > .product-composer-label textarea {
+  min-height: 4.5rem;
+}
+@media (max-width: 960px) {
+  .product-project-chat {
+    position: static;
+  }
+  .product-project-chat > .goal-thread {
+    height: clamp(28rem, 76dvh, 54rem);
+  }
+  .product-project-task-card {
+    padding-inline: 16px;
+  }
 }
 .product-detail-grid .product-composer footer .product-button {
   line-height: 25px;
@@ -360,6 +416,9 @@
 .product-shell input,
 .product-shell select {
   height: 50px;
+}
+.product-shell textarea {
+  margin-block: 6px;
 }
 .product-shell input::placeholder,
 .product-shell textarea::placeholder {
@@ -458,7 +517,8 @@
   overflow-wrap: anywhere;
   word-break: keep-all;
 }
-.product-composer-label textarea {
+.product-composer-label textarea,
+.goal-thread textarea {
   display: block;
   resize: vertical;
 }
@@ -558,14 +618,15 @@
 .product-task-list li:last-child {
   border-bottom: 0;
 }
-.product-detail-grid > .product-card > .product-title-row > .product-pending {
-  font-size: 15px;
+.product-project-task-label > .product-pending {
+  display: inline-flex;
+  align-items: center;
+  background: var(--product-surface);
+  border: 1px solid var(--product-border);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 13px;
   line-height: 20px;
-}
-.product-detail-grid button.product-pending {
-  border: 0;
-  background: transparent;
-  padding: 4px 0;
 }
 .product-detail-grid button.product-pending:enabled {
   cursor: pointer;

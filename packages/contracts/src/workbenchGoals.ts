@@ -253,23 +253,54 @@ const evidenceRequests = Schema.Array(WorkbenchGoalEvidenceRequest).check(
   Schema.isMinLength(1),
   Schema.isMaxLength(4),
 );
+const submitDelivery = Schema.Struct({
+  ...paragraphDelivery.fields,
+  action: Schema.optional(Schema.Literal("submit_delivery")),
+});
+const requestClarification = Schema.Struct({
+  needsInput: Schema.Literal(true),
+  text,
+  action: Schema.optional(Schema.Literal("request_clarification")),
+});
+const readEvidence = Schema.Struct({
+  needsInput: Schema.Literal(false),
+  text,
+  evidenceRequests,
+  action: Schema.optional(Schema.Literal("read_evidence")),
+  version: Schema.optional(Schema.Literal(2)),
+});
+
+export const WorkbenchGoalLeafFinalSubmission = Schema.Union([
+  submitDelivery,
+  requestClarification,
+]);
 export const WorkbenchGoalLeafSubmission = Schema.Union([
-  paragraphDelivery,
-  Schema.Struct({ needsInput: Schema.Literal(true), text }),
-  Schema.Struct({ needsInput: Schema.Literal(false), text, evidenceRequests }),
+  submitDelivery,
+  requestClarification,
+  readEvidence,
+]);
+const legacyLeafDelivery = Schema.Struct({
+  needsInput: Schema.Boolean,
+  text,
+  handoff: Schema.optional(
+    Schema.Struct({
+      ...evidenceSummary,
+      evidence: Schema.Array(evidenceClaim).check(Schema.isMinLength(1), Schema.isMaxLength(12)),
+    }),
+  ),
+});
+export const WorkbenchGoalLeafFinalResult = Schema.Union([
+  submitDelivery,
+  requestClarification,
+  legacyLeafDelivery,
 ]);
 export const WorkbenchGoalLeafResult = Schema.Union([
-  paragraphDelivery,
+  submitDelivery,
+  requestClarification,
+  readEvidence,
   Schema.Struct({
-    needsInput: Schema.Boolean,
-    text,
+    ...legacyLeafDelivery.fields,
     evidenceRequests: Schema.optional(evidenceRequests),
-    handoff: Schema.optional(
-      Schema.Struct({
-        ...evidenceSummary,
-        evidence: Schema.Array(evidenceClaim).check(Schema.isMinLength(1), Schema.isMaxLength(12)),
-      }),
-    ),
   }),
 ]);
 export const WorkbenchGoalExecutionAnswers = Schema.Struct({

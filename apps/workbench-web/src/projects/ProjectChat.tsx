@@ -13,6 +13,7 @@ import {
 } from "react";
 import { useCopy } from "../i18n/LanguageProvider";
 import { ResourceMessage } from "../product-shell/ProductShell";
+import "../workbench/task-detail/taskDetail.css";
 import { GoalMarkdown } from "./GoalMarkdown";
 import { RoleChatComposer } from "./RoleChatComposer";
 import { productClient, type Project } from "./productClient";

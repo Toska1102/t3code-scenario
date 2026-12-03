@@ -138,7 +138,11 @@ export const goalLeafSections = (input: {
     : []),
   {
     source: "handoff_instructions",
-    text: "For a completed step, return version=2, needsInput=false, and ordered Markdown blocks with locally unique IDs. Put the full deliverable in blocks. Include a handoff with scoped conclusions, measurements with units, unresolved questions, and supporting or opposing evidence. For the step's own evidence, use kind=paragraph and cite its blockId. For material evidence, use the material ID and a unique exact excerpt. For a direct dependency, copy a current registered reference. To inspect more of a dependency source first, return needsInput=false, text, and up to four evidenceRequests with the exact reference and optional UTF-16 start (inclusive) and end (exclusive) range up to 2,000 characters. If essential information is missing, return needsInput=true and text containing the specific question for the root to ask.",
+    text: "Choose one action. submit_delivery: version=2, needsInput=false, ordered Markdown blocks with unique IDs, and a handoff with conclusions, measurements, unresolved questions and evidence. Cite your own paragraphs by blockId, authorized materials by ID and unique exact quote, and dependencies by a current registered reference. request_clarification: needsInput=true and text with the question for the root.",
+  },
+  {
+    source: "evidence_read_instructions",
+    text: "To inspect dependencies first, use action=read_evidence, needsInput=false, text, and up to four evidenceRequests. Copy each exact reference. Omit range to read the cited block. Optional ranges use absolute UTF-16 offsets, inclusive start and exclusive end, up to 2,000 units. Omit version, blocks and handoff.",
   },
 ];
 

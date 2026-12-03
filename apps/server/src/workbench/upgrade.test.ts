@@ -4,7 +4,6 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
 import { SERVER_EXIT_CODE_STATE_DIR_OWNED, WorkbenchProjectChat } from "@t3tools/contracts";
-import { getPairingTokenFromUrl } from "@t3tools/shared/remote";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -12,10 +11,6 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { legacyMaterialId, seedLegacyData } from "./testUtils/legacyData.ts";
-
-const encodePairing = Schema.encodeSync(
-  Schema.fromJsonString(Schema.Struct({ credential: Schema.String })),
-);
 
 const launch = Effect.fn("Test.launchWorkbench")(function* (
   home: string,
@@ -77,26 +72,23 @@ const start = Effect.fn("Test.startWorkbench")(function* (
   args: ReadonlyArray<string>,
 ) {
   const child = yield* launch(home, args);
-  const pairingLine = /^Workbench pairing URL: (http:\/\/\S+)$/;
+  const workbenchLine = /^Workbench URL: (http:\/\/\S+)$/;
   const startup = yield* child.all.pipe(
     Stream.decodeText(),
     Stream.splitLines,
-    Stream.takeUntil((line) => pairingLine.test(line)),
+    Stream.takeUntil((line) => workbenchLine.test(line)),
     Stream.runCollect,
   );
-  const pairingUrl = pairingLine.exec(startup.at(-1) ?? "")?.[1];
-  assert(pairingUrl, `Workbench exited before pairing:\n${startup.join("\n")}`);
-  const credential = getPairingTokenFromUrl(new URL(pairingUrl));
-  assert(credential);
+  const workbenchUrl = workbenchLine.exec(startup.at(-1) ?? "")?.[1];
+  assert(workbenchUrl, `Workbench exited before announcing its URL:\n${startup.join("\n")}`);
   // @effect-diagnostics-next-line globalFetch:off -- Exercise the application's real loopback listener.
-  const request = (route: string, init?: RequestInit) => fetch(new URL(route, pairingUrl), init);
+  const request = (route: string, init?: RequestInit) => fetch(new URL(route, workbenchUrl), init);
   const cookie = yield* Effect.promise(async () => {
-    const paired = await request("/api/auth/browser-session", {
+    const paired = await request("/api/auth/local-workbench-session", {
       method: "POST",
-      headers: { "content-type": "application/json" },
-      body: encodePairing({ credential }),
+      headers: { origin: new URL(workbenchUrl).origin },
     });
-    assert.equal(paired.status, 200);
+    assert.equal(paired.status, 204);
     const cookie = paired.headers.getSetCookie()[0]?.split(";", 1)[0];
     assert(cookie);
     return cookie;
@@ -235,7 +227,7 @@ it.live(
       const broken = yield* run(root, ["--base-dir", candidate, ...args]);
       assert.notEqual(broken.code, 0);
       assert.match(broken.output, /workflow_pool_places already exists/);
-      assert(!broken.output.includes("Workbench pairing URL"));
+      assert(!broken.output.includes("Workbench URL"));
       assert.match(broken.output, /Start the previous version with the pre-upgrade backup/);
 
       yield* Effect.gen(function* () {

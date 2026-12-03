@@ -2,6 +2,7 @@ import {
   authScopeRequiredResponse,
   AuthAccessTokenType,
   AuthAccessWriteScope,
+  AuthAdministrativeClientScopes,
   AuthStandardClientScopes,
   AuthGrantScope,
   EnvironmentAuthInvalidError,
@@ -32,7 +33,7 @@ import * as Schema from "effect/Schema";
 import * as Layer from "effect/Layer";
 import * as Cookies from "effect/http/Cookies";
 import * as HttpEffect from "effect/http/HttpEffect";
-import { HttpServerRequest, HttpServerResponse } from "effect/http";
+import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
@@ -287,10 +288,7 @@ export const layerAuthenticatedAuth = Layer.effect(
 
 const browserSessionEndpoints = EnvironmentHttpApi.groups.auth.endpoints;
 const workbenchBrowserAuth = HttpApi.make("workbench-browser-auth").add(
-  HttpApiGroup.make("auth").add(
-    browserSessionEndpoints.session,
-    browserSessionEndpoints.browserSession,
-  ),
+  HttpApiGroup.make("auth").add(browserSessionEndpoints.session),
 );
 
 const sessionHandler = (
@@ -392,18 +390,49 @@ const browserSessionHandler = (
     ),
   );
 
-export const layerWorkbenchBrowserAuth = HttpApiBuilder.layer(workbenchBrowserAuth).pipe(
-  Layer.provide(
-    HttpApiBuilder.group(
-      workbenchBrowserAuth,
-      "auth",
-      Effect.fnUntraced(function* (handlers) {
-        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
-        const sessions = yield* SessionStore.SessionStore;
-        return handlers
-          .handle("session", sessionHandler(serverAuth, sessions))
-          .handle("browserSession", browserSessionHandler(serverAuth, sessions));
-      }),
+const localWorkbenchSession = Effect.fn("WorkbenchAuth.localSession")(
+  function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const { host, origin, "sec-fetch-site": site } = request.headers;
+    if (
+      !host ||
+      !/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host) ||
+      origin !== `http://${host}` ||
+      (site && site !== "same-origin")
+    )
+      return HttpServerResponse.empty({ status: 403 });
+    const auth = yield* EnvironmentAuth.EnvironmentAuth;
+    if ((yield* auth.getSessionState(request)).authenticated)
+      return HttpServerResponse.empty({ status: 204, headers: { "cache-control": "no-store" } });
+    const sessions = yield* SessionStore.SessionStore;
+    const session = yield* sessions.issue({
+      method: "browser-session-cookie",
+      subject: EnvironmentAuth.INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT,
+      scopes: AuthAdministrativeClientScopes,
+      client: deriveAuthClientMetadata({ request }),
+    });
+    yield* appendSessionCookie(request, sessions.cookieName, session.token, session.expiresAt);
+    yield* appendCredentialResponseHeaders;
+    return HttpServerResponse.empty({ status: 204 });
+  },
+  Effect.orElseSucceed(() => HttpServerResponse.empty({ status: 503 })),
+);
+
+export const layerWorkbenchBrowserAuth = Layer.mergeAll(
+  HttpRouter.addAll([
+    HttpRouter.route("POST", "/api/auth/local-workbench-session", localWorkbenchSession()),
+  ]),
+  HttpApiBuilder.layer(workbenchBrowserAuth).pipe(
+    Layer.provide(
+      HttpApiBuilder.group(
+        workbenchBrowserAuth,
+        "auth",
+        Effect.fnUntraced(function* (handlers) {
+          const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+          const sessions = yield* SessionStore.SessionStore;
+          return handlers.handle("session", sessionHandler(serverAuth, sessions));
+        }),
+      ),
     ),
   ),
 );

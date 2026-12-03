@@ -2412,26 +2412,38 @@ it.effect(
           const failed = yield* goals.get("project-1", taskId);
           expect(failed.status).toBe("failed");
           expect(failed.result).toBeNull();
+          const workflows = yield* Workflows.Workflows;
+          const firstRunId = failed.execution!.runId!;
+          const stopped = (yield* workflows.get(firstRunId)).run;
+          expect(stopped.status).toBe("stopped");
+          expect(stopped.endedAt).not.toBeNull();
+          expect(yield* workflows.questions).toEqual([]);
           failDraft = false;
           db.prepare(
             "UPDATE workbench_projects SET team_id = NULL, work_directory = NULL WHERE id = ?",
           ).run("project-1");
-          yield* goals.adjust(
-            "project-1",
-            taskId,
-            "admin",
-            {
-              requestId: "retry",
-              action: "redo",
-              stepId: "draft",
-              attempt: 1,
-              nodeId: "draft",
-              planVersionId: failed.execution!.workflowVersionId!,
-              text: "Retry the failed branch",
-            },
-            { allowMaterials: false },
-          );
+          const retry = {
+            requestId: "retry",
+            action: "redo" as const,
+            stepId: "draft",
+            attempt: 1,
+            nodeId: "draft",
+            planVersionId: failed.execution!.workflowVersionId!,
+            text: "Retry the failed branch",
+          };
+          const receipt = yield* goals.adjust("project-1", taskId, "admin", retry, {
+            allowMaterials: false,
+          });
           yield* goals.awaitIdle(taskId);
+          expect(
+            yield* goals.adjust("project-1", taskId, "admin", retry, { allowMaterials: false }),
+          ).toEqual(receipt);
+          yield* goals.awaitIdle(taskId);
+          expect(yield* workflows.list()).toHaveLength(2);
+          const recovered = yield* goals.get("project-1", taskId);
+          expect(recovered.status).toBe("completed");
+          expect(recovered.execution?.runId).not.toBe(firstRunId);
+          expect((yield* workflows.get(recovered.execution!.runId!)).run.status).toBe("completed");
           yield* goals.message("project-1", taskId, "admin", {
             text: "Retry the failed branch",
             requestId: "followup",
@@ -3583,6 +3595,7 @@ it.effect.each(["legacy", "codex", "pi", "claudeAgent"] as const)(
             return driver === "legacy"
               ? Effect.succeed("Draft output")
               : submit({
+                  action: "submit_delivery",
                   version: 2,
                   needsInput: false,
                   blocks: [{ id: "summary", markdown: "The conclusion is limited to Site A." }],
@@ -3601,6 +3614,11 @@ it.effect.each(["legacy", "codex", "pi", "claudeAgent"] as const)(
                 });
           }
           return submit({
+            ...(driver === "pi"
+              ? { version: 2 }
+              : driver === "legacy"
+                ? {}
+                : { action: "read_evidence" }),
             needsInput: false,
             text: "Read the preceding paragraph",
             evidenceRequests: [{ reference, range: { start: 0, end: 22 } }],

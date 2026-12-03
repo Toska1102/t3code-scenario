@@ -13,6 +13,8 @@ import {
   type WorkbenchGoalDetail,
   type TaskDetailSnapshot,
   WorkbenchGoalMaterialIds,
+  WorkbenchGoalLeafFinalResult,
+  WorkbenchGoalLeafFinalSubmission,
   WorkbenchGoalLeafResult,
   WorkbenchGoalLeafSubmission,
   WorkbenchGoalExecutionAnswers,
@@ -121,6 +123,7 @@ import {
 interface AgentActivityOptions {
   readonly followupRunKey?: string;
   readonly outputOnDecodeFailure?: Schema.Json;
+  readonly leafPhase?: "after_evidence";
   readonly outputError?: string;
   readonly planningContext?: ReturnType<typeof assemblePlanningContext>;
   readonly context?: ReturnType<typeof assembleContext>;
@@ -615,7 +618,11 @@ const make = Effect.gen(function* () {
     if (!savedTurn) {
       const thread = root && !activity.coldRebuild ? task.rootThread : undefined;
       const outputSchema = goalOutputSchema(
-        options?.evidence?.step ? WorkbenchGoalLeafSubmission : returns,
+        options?.leafPhase === "after_evidence"
+          ? WorkbenchGoalLeafFinalSubmission
+          : options?.evidence?.step
+            ? WorkbenchGoalLeafSubmission
+            : returns,
       );
       const latestContext =
         continuityStage === "message" && task.status === "completed" && task.executionContext
@@ -1751,7 +1758,8 @@ const make = Effect.gen(function* () {
                   },
                 );
                 if ("evidenceRequests" in result && result.evidenceRequests) {
-                  if (result.handoff || result.needsInput) return yield* invalidEvidence();
+                  if (("handoff" in result && result.handoff) || result.needsInput)
+                    return yield* invalidEvidence();
                   const latest = yield* io(() => store.get(taskId));
                   const latestReviews = yield* readReviewed;
                   if (
@@ -1777,11 +1785,11 @@ const make = Effect.gen(function* () {
                       return evidence.read(latest, latestReviews, reference, range);
                     },
                   );
-                  const continued = budgetContext(WorkbenchGoalLeafSubmission, [
-                    ...leafSections,
+                  const continued = budgetContext(WorkbenchGoalLeafFinalSubmission, [
+                    ...leafSections.filter(({ source }) => source !== "evidence_read_instructions"),
                     {
                       source: "evidence_ranges",
-                      text: `Authorized excerpts: ${jsonText(fragments)}\nComplete the deliverable or ask the user for missing information. The evidence read round is complete.`,
+                      text: `Authorized excerpts: ${jsonText(fragments)}\nReturn action=submit_delivery with the final output, or action=request_clarification if essential information is still missing.`,
                     },
                   ]);
                   result = yield* call(
@@ -1789,11 +1797,12 @@ const make = Effect.gen(function* () {
                     item.id,
                     role,
                     continued.text,
-                    WorkbenchGoalLeafResult,
+                    WorkbenchGoalLeafFinalResult,
                     false,
                     [],
                     {
                       context: continued,
+                      leafPhase: "after_evidence",
                       evidence: {
                         ...evidenceContext,
                         coverage: [
@@ -1805,20 +1814,17 @@ const make = Effect.gen(function* () {
                       },
                     },
                   );
-                  if ("evidenceRequests" in result && result.evidenceRequests)
-                    return yield* invalid(
-                      "The evidence read round is complete. Ask the user for any remaining evidence.",
-                    );
                 }
-                if ("text" in result && (result.needsInput || !result.handoff)) {
+                if (!("handoff" in result) || !result.handoff) {
                   if (!result.needsInput && recovery)
                     return yield* invalidEvidence(
                       "Rebind the saved evidence or ask for the missing source.",
                     );
+                  if (!("text" in result)) return yield* invalidEvidence();
                   return { needsInput: result.needsInput, text: result.text };
                 }
                 const bound = yield* Effect.result(
-                  evidence.bind(current, reviewed, item, result, result.handoff!, recovery),
+                  evidence.bind(current, reviewed, item, result, result.handoff, recovery),
                 );
                 yield* io(() =>
                   store.saveContextReceipt(taskId, `${leafKey}/evidence`, 1, {
@@ -2786,10 +2792,28 @@ const make = Effect.gen(function* () {
         endedRun === undefined
           ? yield* io(() => store.get(taskId))
           : yield* change(taskId, (state) => {
+              if (state.runIds?.[endedRun.key] !== endedRun.runId) return;
+              if (state.status === "failed") {
+                const failedAt =
+                  state.failedRun?.runId === endedRun.runId ? state.failedRun.messageCount : 0;
+                const pending = state.messages
+                  .slice(failedAt)
+                  .find(
+                    (message) =>
+                      !message.handled &&
+                      followupKey(taskId, message.requestId, message.followupAttempt) !==
+                        endedRun.key,
+                  );
+                if (pending) {
+                  const key = followupKey(taskId, pending.requestId, pending.followupAttempt);
+                  if (state.runIntents?.[key]) state.recoveryRunKey = key;
+                }
+                return;
+              }
               const pending = state.messages.find((message) => !message.handled);
               if (state.status !== "completed" || !pending) return;
               const key = followupKey(taskId, pending.requestId, pending.followupAttempt);
-              if (key !== endedRun.key || state.runIds?.[key] !== endedRun.runId) return;
+              if (key !== endedRun.key) return;
               pending.followupAttempt = (pending.followupAttempt ?? 1) + 1;
               const next = followupKey(taskId, pending.requestId, pending.followupAttempt);
               (state.runIntents ??= {})[next] = {
@@ -2808,7 +2832,7 @@ const make = Effect.gen(function* () {
       const key =
         task.status === "completed" && pending
           ? followupKey(taskId, pending.requestId, pending.followupAttempt)
-          : (task.adjustmentRunKey ?? `workbench-goal/${taskId}`);
+          : (task.recoveryRunKey ?? task.adjustmentRunKey ?? `workbench-goal/${taskId}`);
       // purpose labels the stored intent (planning vs start); the parked
       // workflow keeps only these routing fields, so equality ignores purpose.
       const payload: typeof WorkbenchGoalRunPayload.Type = {
@@ -2900,6 +2924,8 @@ const make = Effect.gen(function* () {
                         : state.pendingResult
                           ? "pending_delivery"
                           : "failed";
+                    if (state.status === "failed")
+                      state.failedRun = { runId: run.runId, messageCount: current.messages.length };
                     state.message = error.message;
                     const notice = goalBlockerNotice(previous, state);
                     if (notice) {

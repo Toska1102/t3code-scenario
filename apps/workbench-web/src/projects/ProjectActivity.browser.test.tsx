@@ -148,6 +148,22 @@ it("the normal project route loads durable activity without workflow controls an
           nodes: [{ id: "lead", name: "招聘负责人", reviewRules: [] }],
         },
       });
+    if (path === "/api/workbench/projects/project-a/chat")
+      return Response.json({
+        version: 1,
+        messages: Array.from({ length: 20 }, (_, index) => ({
+          id: `message-${index}`,
+          projectId: "project-a",
+          actorId: "admin",
+          actorName: "项目成员",
+          taskId: "goal-a",
+          kind: "user",
+          text: `招聘项目讨论 ${index + 1}`,
+          createdAt: "2026-03-03T00:00:00.000Z",
+        })),
+      });
+    if (path === "/api/workbench/projects/project-a/chat?after=0")
+      return Response.json({ version: 1, messages: [] });
     if (path === "/api/workbench/projects/project-a/activity")
       return Response.json({
         ...activity,
@@ -178,18 +194,45 @@ it("the normal project route loads durable activity without workflow controls an
   };
   await using screen = await render(<ProductApp mounts={mounts} />);
   await expect.element(screen.getByRole("link", { name: /完成招聘目标/ })).toBeVisible();
-  await expect.element(screen.getByRole("button", { name: "交给招聘负责人" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "发送给招聘负责人" })).toBeVisible();
+  await expect.element(screen.getByText("招聘项目讨论 20", { exact: true })).toBeVisible();
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   await page.viewport(1440, 900);
   try {
     const region = (selector: string) =>
       screen.container.querySelector(selector)!.getBoundingClientRect();
     const tasks = region(".product-project-task-card");
-    const assistant = region(".product-composer");
-    expect(assistant.left).toBeGreaterThan(tasks.right);
-    expect(assistant.top).toBe(tasks.top);
+    const thread = screen.container.querySelector<HTMLElement>(
+      ".product-project-chat > .goal-thread",
+    )!;
+    const chat = thread.getBoundingClientRect();
+    const innerTop = chat.top + thread.clientTop;
+    const innerBottom = innerTop + thread.clientHeight;
+    expect(chat.left).toBeGreaterThan(tasks.right);
+    expect(chat.top).toBeCloseTo(tasks.top, 0);
+    expect(region(".goal-thread-header").top).toBeCloseTo(innerTop, 0);
+    expect(region(".product-project-chat .product-composer").bottom).toBeCloseTo(innerBottom, 0);
+    const history = screen.container.querySelector<HTMLElement>(".project-chat-history")!;
+    expect(history.scrollHeight).toBeGreaterThan(history.clientHeight);
+    history.scrollTop = 0;
+    expect(region(".goal-thread-header").top).toBeCloseTo(innerTop, 0);
+    expect(region(".product-project-chat .product-composer").bottom).toBeCloseTo(innerBottom, 0);
+    const fontSize = (selector: string) =>
+      getComputedStyle(screen.container.querySelector(selector)!).fontSize;
+    expect(fontSize(".goal-thread-header h2")).toBe(fontSize(".product-project-task-heading h2"));
+    const status = region(".product-project-task-heading .product-pending");
+    expect(status.left).toBeGreaterThan(region(".product-project-task-heading h2").right);
+    expect(region(".product-project-new-task").right).toBeCloseTo(
+      region(".product-project-task-heading").right,
+      0,
+    );
+    const field = getComputedStyle(
+      screen.container.querySelector(".product-project-chat textarea")!,
+    );
+    expect(parseFloat(field.marginBlockStart)).toBeGreaterThan(0);
+    expect(parseFloat(field.marginBlockEnd)).toBeGreaterThan(0);
     await page.viewport(390, 844);
-    expect(region(".product-composer").left).toBe(region(".product-project-task-card").left);
+    expect(region(".product-project-chat").left).toBe(region(".product-project-task-card").left);
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
   } finally {
     await page.viewport(viewport.width, viewport.height);

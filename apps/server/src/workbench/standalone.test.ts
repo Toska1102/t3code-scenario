@@ -9,29 +9,25 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { getPairingTokenFromUrl } from "@t3tools/shared/remote";
 import { createWorkbenchReviewSqliteStore } from "../../../../packages/workbench-adapters/src/sqlite/workbenchReviewSqliteStore.ts";
 import { createWorkbenchReviewService } from "../../../../packages/workbench-core/src/tasks/workbenchReviewService.ts";
 
-const pairingLine = /^Workbench pairing URL: (http:\/\/\S+)$/;
+const workbenchLine = /^Workbench URL: (http:\/\/\S+)$/;
 
-const awaitPairingUrl = (output: ChildProcessSpawner.ChildProcessHandle["all"]) =>
+const awaitWorkbenchUrl = (output: ChildProcessSpawner.ChildProcessHandle["all"]) =>
   output.pipe(
     Stream.decodeText(),
     Stream.splitLines,
-    Stream.takeUntil((line) => pairingLine.test(line)),
+    Stream.takeUntil((line) => workbenchLine.test(line)),
     Stream.runCollect,
     Effect.map((startup) => {
-      const pairingUrl = pairingLine.exec(startup.at(-1) ?? "")?.[1];
-      assert(
-        pairingUrl,
-        `Workbench exited before announcing its pairing URL:\n${startup.join("\n")}`,
-      );
-      return new URL(pairingUrl);
+      const workbenchUrl = workbenchLine.exec(startup.at(-1) ?? "")?.[1];
+      assert(workbenchUrl, `Workbench exited before announcing its URL:\n${startup.join("\n")}`);
+      return new URL(workbenchUrl);
     }),
   );
 
-it.live("pairs into the standalone Workbench and keeps general T3 routes closed", () =>
+it.live("opens the standalone Workbench and keeps general T3 routes closed", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const home = yield* fs.makeTempDirectoryScoped({ prefix: "workbench-launch-" });
@@ -60,7 +56,7 @@ it.live("pairs into the standalone Workbench and keeps general T3 routes closed"
     );
     const preflightOutput = yield* preflight.all.pipe(Stream.decodeText(), Stream.runCollect);
     assert.equal(yield* preflight.exitCode, 0);
-    assert.notMatch(preflightOutput.join(""), /Workbench pairing URL/);
+    assert.notMatch(preflightOutput.join(""), /Workbench URL/);
     assert.isTrue(yield* fs.exists(`${home}/preflight/userdata/statev2.sqlite`));
     const child = yield* spawner.spawn(
       ChildProcess.make(
@@ -69,10 +65,10 @@ it.live("pairs into the standalone Workbench and keeps general T3 routes closed"
         { cwd, env: { HOME: home, PATH: "/usr/bin:/bin" } },
       ),
     );
-    const url = yield* awaitPairingUrl(child.all);
+    const url = yield* awaitWorkbenchUrl(child.all);
     assert.equal(url.hostname, "127.0.0.1");
-    const credential = getPairingTokenFromUrl(url);
-    assert(credential);
+    assert.equal(url.hash, "");
+    assert.equal(url.pathname, "/");
     yield* Effect.promise(async () => {
       // @effect-diagnostics-next-line globalFetch:off -- Exercise the public listener with a standard browser-compatible request.
       const request = (path: string, init?: RequestInit) => fetch(new URL(path, url), init);
@@ -87,18 +83,30 @@ it.live("pairs into the standalone Workbench and keeps general T3 routes closed"
         }).on("error", reject);
       });
       assert.equal(foreignHostStatus, 403);
-      const foreignOrigin = await request("/api/auth/browser-session", {
+      const foreignOrigin = await request("/api/auth/local-workbench-session", {
         method: "POST",
-        headers: { origin: "http://127.0.0.1:1", "content-type": "application/json" },
-        body: JSON.stringify({ credential }),
+        headers: { origin: "http://127.0.0.1:1" },
       });
       assert.equal(foreignOrigin.status, 403);
-      const paired = await request("/api/auth/browser-session", {
+      assert.equal(
+        (await request("/api/auth/local-workbench-session", { method: "POST" })).status,
+        403,
+      );
+      assert.equal(
+        (
+          await request("/api/auth/local-workbench-session", {
+            method: "POST",
+            headers: { origin: url.origin, "sec-fetch-site": "cross-site" },
+          })
+        ).status,
+        403,
+      );
+      assert.equal((await request("/api/auth/browser-session", { method: "POST" })).status, 404);
+      const paired = await request("/api/auth/local-workbench-session", {
         method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ credential }),
+        headers: { origin: url.origin },
       });
-      assert.equal(paired.status, 200);
+      assert.equal(paired.status, 204);
       const cookie = paired.headers.getSetCookie()[0]?.split(";", 1)[0];
       assert(cookie);
       const headers = { cookie };
@@ -140,199 +148,198 @@ it.live("pairs into the standalone Workbench and keeps general T3 routes closed"
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.live("one local reviewer signs separate gates across standalone restarts and pairing", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const home = yield* fs.makeTempDirectoryScoped({ prefix: "workbench-review-" });
-    yield* fs.writeFileString(
-      `${home}/index.html`,
-      "<!doctype html><title>Agent Workbench</title>",
-    );
-    const path = yield* Path.Path;
-    const cwd = yield* path.fromFileUrl(new URL("../../", import.meta.url));
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const baseDir = `${home}/data`;
-    const start = (flag: string) =>
-      spawner.spawn(
-        ChildProcess.make(
-          process.execPath,
-          [
-            "src/workbench-main.ts",
-            "--base-dir",
-            baseDir,
-            "--port",
-            "0",
-            "--static-dir",
-            home,
-            flag,
-          ],
-          { cwd, env: { HOME: home, PATH: "/usr/bin:/bin" } },
-        ),
+it.live(
+  "one local reviewer signs separate gates across standalone restarts and browser sessions",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "workbench-review-" });
+      yield* fs.writeFileString(
+        `${home}/index.html`,
+        "<!doctype html><title>Agent Workbench</title>",
       );
-    yield* Effect.scoped(
-      Effect.gen(function* () {
-        const preflight = yield* start("--check-install");
-        const output = yield* preflight.all.pipe(Stream.decodeText(), Stream.runCollect);
-        assert.equal(yield* preflight.exitCode, 0, output.join(""));
-      }),
-    );
-    yield* Effect.sync(() => {
-      using database = new NodeSqlite.DatabaseSync(`${baseDir}/userdata/statev2.sqlite`);
-      database
-        .prepare(`INSERT INTO workbench_projects
-        (id, request_id, name, created_at, updated_at, created_by, updated_by)
-        VALUES ('review-project', 'fixture-project', 'Review project', '2026-01-01', '2026-01-01', 'fixture', 'fixture')`)
-        .run();
-      database
-        .prepare(`INSERT INTO workbench_goals (task_id, project_id, request_id, goal, snapshot)
-        VALUES ('review-task', 'review-project', 'fixture-goal', 'Review goal', ?)`)
-        .run(JSON.stringify({ status: "completed", steps: [] }));
-      const reviews = createWorkbenchReviewService({
-        store: createWorkbenchReviewSqliteStore(database),
-      });
-      reviews.createTask({
-        taskId: "review-task",
-        steps: [
-          { stepId: "draft", dependsOn: [], executor: "Research" },
-          ...[
-            ["archived", "Archived reviewer", "historical-reviewer"],
-            ["editor", "Editor", "former-editor"],
-            ["publisher", "Publisher", "former-publisher"],
-          ].map(([stepId, executor, reviewerId]) => ({
-            stepId: stepId!,
-            executor: executor!,
-            reviewerId: reviewerId!,
-            dependsOn: ["draft"],
-            assignedReviewerOnly: true,
-          })),
-        ],
-      });
-      reviews.completeStep({ taskId: "review-task", stepId: "draft" });
-      reviews.decideReview(
-        { taskId: "review-task", stepId: "archived", attempt: 1, decision: "approve" },
-        { actorId: "historical-reviewer" },
-      );
-    });
-
-    const withBrowser = <A>(
-      check: (request: (path: string, body?: unknown) => Promise<unknown>) => Promise<A>,
-    ) =>
-      Effect.scoped(
+      const path = yield* Path.Path;
+      const cwd = yield* path.fromFileUrl(new URL("../../", import.meta.url));
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const baseDir = `${home}/data`;
+      const start = (flag: string) =>
+        spawner.spawn(
+          ChildProcess.make(
+            process.execPath,
+            [
+              "src/workbench-main.ts",
+              "--base-dir",
+              baseDir,
+              "--port",
+              "0",
+              "--static-dir",
+              home,
+              flag,
+            ],
+            { cwd, env: { HOME: home, PATH: "/usr/bin:/bin" } },
+          ),
+        );
+      yield* Effect.scoped(
         Effect.gen(function* () {
-          const child = yield* start("--no-browser");
-          const url = yield* awaitPairingUrl(child.all);
-          const credential = getPairingTokenFromUrl(url);
-          assert(credential);
-          return yield* Effect.promise(async () => {
-            // @effect-diagnostics-next-line globalFetch:off -- Exercise the public standalone listener.
-            const send = (path: string, init: RequestInit) => fetch(new URL(path, url), init);
-            const login = await send("/api/auth/browser-session", {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify({ credential }),
-            });
-            assert.equal(login.status, 200);
-            const cookie = login.headers.getSetCookie()[0]?.split(";", 1)[0];
-            assert(cookie);
-            return check(async (path, body) => {
-              const response = await send(path, {
-                headers: { cookie, "content-type": "application/json" },
-                ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }),
-              });
-              const result: unknown = await response.json();
-              assert.equal(response.status, 200, JSON.stringify(result));
-              return result;
-            });
-          });
+          const preflight = yield* start("--check-install");
+          const output = yield* preflight.all.pipe(Stream.decodeText(), Stream.runCollect);
+          assert.equal(yield* preflight.exitCode, 0, output.join(""));
         }),
       );
-    const snapshot = "/api/workbench/tasks/review-task/review";
-    const activity = "/api/workbench/projects/review-project/activity";
-    type ReviewSnapshot = {
-      currentUserId: string;
-      task: {
-        reviews: Array<{
-          stepId: string;
-          status: string;
-          assignedReviewerId: string;
-          effectiveReviewerId?: string;
-          decidedByActorId?: string;
-        }>;
-      };
-    };
-    const decision = (stepId: string) => ({
-      taskId: "review-task",
-      stepId,
-      attempt: 1,
-      decision: "approve",
-      requestId: `approve-${stepId}`,
-    });
-    const first = yield* withBrowser(async (request) => {
-      const { currentUserId, task } = (await request(snapshot)) as ReviewSnapshot;
-      assert.deepEqual(
-        task.reviews
-          .filter((review) => review.status === "open")
-          .map(({ stepId, assignedReviewerId, effectiveReviewerId }) => [
-            stepId,
-            assignedReviewerId,
-            effectiveReviewerId,
-          ]),
-        [
-          ["editor", "former-editor", currentUserId],
-          ["publisher", "former-publisher", currentUserId],
-        ],
-      );
-      const project = (await request(activity)) as { tasks: Array<{ pendingReviews: unknown }> };
-      assert.deepEqual(project.tasks[0]?.pendingReviews, [
-        { stepId: "editor", attempt: 1 },
-        { stepId: "publisher", attempt: 1 },
-      ]);
-      assert.deepEqual(await request("/api/workbench/reviews"), {
-        reviews: [
-          {
-            taskId: "review-task",
-            stepId: "editor",
-            attempt: 1,
-            assignedReviewerId: "former-editor",
-            effectiveReviewerId: currentUserId,
-            executor: "Editor",
-          },
-          {
-            taskId: "review-task",
-            stepId: "publisher",
-            attempt: 1,
-            assignedReviewerId: "former-publisher",
-            effectiveReviewerId: currentUserId,
-            executor: "Publisher",
-          },
-        ],
+      yield* Effect.sync(() => {
+        using database = new NodeSqlite.DatabaseSync(`${baseDir}/userdata/statev2.sqlite`);
+        database
+          .prepare(`INSERT INTO workbench_projects
+        (id, request_id, name, created_at, updated_at, created_by, updated_by)
+        VALUES ('review-project', 'fixture-project', 'Review project', '2026-01-01', '2026-01-01', 'fixture', 'fixture')`)
+          .run();
+        database
+          .prepare(`INSERT INTO workbench_goals (task_id, project_id, request_id, goal, snapshot)
+        VALUES ('review-task', 'review-project', 'fixture-goal', 'Review goal', ?)`)
+          .run(JSON.stringify({ status: "completed", steps: [] }));
+        const reviews = createWorkbenchReviewService({
+          store: createWorkbenchReviewSqliteStore(database),
+        });
+        reviews.createTask({
+          taskId: "review-task",
+          steps: [
+            { stepId: "draft", dependsOn: [], executor: "Research" },
+            ...[
+              ["archived", "Archived reviewer", "historical-reviewer"],
+              ["editor", "Editor", "former-editor"],
+              ["publisher", "Publisher", "former-publisher"],
+            ].map(([stepId, executor, reviewerId]) => ({
+              stepId: stepId!,
+              executor: executor!,
+              reviewerId: reviewerId!,
+              dependsOn: ["draft"],
+              assignedReviewerOnly: true,
+            })),
+          ],
+        });
+        reviews.completeStep({ taskId: "review-task", stepId: "draft" });
+        reviews.decideReview(
+          { taskId: "review-task", stepId: "archived", attempt: 1, decision: "approve" },
+          { actorId: "historical-reviewer" },
+        );
       });
-      const editor = await request("/api/workbench/reviews/decide", decision("editor"));
-      return { currentUserId, editor };
-    });
-    yield* withBrowser(async (request) => {
-      const before = (await request(snapshot)) as ReviewSnapshot;
-      assert.equal(before.currentUserId, first.currentUserId);
-      assert.deepEqual(
-        await request("/api/workbench/reviews/decide", decision("editor")),
-        first.editor,
-      );
-      await request("/api/workbench/reviews/decide", decision("publisher"));
-      assert.deepEqual(await request("/api/workbench/reviews"), { reviews: [] });
-      const after = (await request(snapshot)) as ReviewSnapshot;
-      assert.deepEqual(
-        after.task.reviews.map(({ stepId, status, assignedReviewerId, decidedByActorId }) => [
-          stepId,
-          status,
-          assignedReviewerId,
-          decidedByActorId,
-        ]),
-        [
-          ["archived", "approved", "historical-reviewer", "historical-reviewer"],
-          ["editor", "approved", "former-editor", first.currentUserId],
-          ["publisher", "approved", "former-publisher", first.currentUserId],
-        ],
-      );
-    });
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+
+      const withBrowser = <A>(
+        check: (request: (path: string, body?: unknown) => Promise<unknown>) => Promise<A>,
+      ) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const child = yield* start("--no-browser");
+            const url = yield* awaitWorkbenchUrl(child.all);
+            return yield* Effect.promise(async () => {
+              // @effect-diagnostics-next-line globalFetch:off -- Exercise the public standalone listener.
+              const send = (path: string, init: RequestInit) => fetch(new URL(path, url), init);
+              const login = await send("/api/auth/local-workbench-session", {
+                method: "POST",
+                headers: { origin: url.origin },
+              });
+              assert.equal(login.status, 204);
+              const cookie = login.headers.getSetCookie()[0]?.split(";", 1)[0];
+              assert(cookie);
+              return check(async (path, body) => {
+                const response = await send(path, {
+                  headers: { cookie, "content-type": "application/json" },
+                  ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }),
+                });
+                const result: unknown = await response.json();
+                assert.equal(response.status, 200, JSON.stringify(result));
+                return result;
+              });
+            });
+          }),
+        );
+      const snapshot = "/api/workbench/tasks/review-task/review";
+      const activity = "/api/workbench/projects/review-project/activity";
+      type ReviewSnapshot = {
+        currentUserId: string;
+        task: {
+          reviews: Array<{
+            stepId: string;
+            status: string;
+            assignedReviewerId: string;
+            effectiveReviewerId?: string;
+            decidedByActorId?: string;
+          }>;
+        };
+      };
+      const decision = (stepId: string) => ({
+        taskId: "review-task",
+        stepId,
+        attempt: 1,
+        decision: "approve",
+        requestId: `approve-${stepId}`,
+      });
+      const first = yield* withBrowser(async (request) => {
+        const { currentUserId, task } = (await request(snapshot)) as ReviewSnapshot;
+        assert.deepEqual(
+          task.reviews
+            .filter((review) => review.status === "open")
+            .map(({ stepId, assignedReviewerId, effectiveReviewerId }) => [
+              stepId,
+              assignedReviewerId,
+              effectiveReviewerId,
+            ]),
+          [
+            ["editor", "former-editor", currentUserId],
+            ["publisher", "former-publisher", currentUserId],
+          ],
+        );
+        const project = (await request(activity)) as { tasks: Array<{ pendingReviews: unknown }> };
+        assert.deepEqual(project.tasks[0]?.pendingReviews, [
+          { stepId: "editor", attempt: 1 },
+          { stepId: "publisher", attempt: 1 },
+        ]);
+        assert.deepEqual(await request("/api/workbench/reviews"), {
+          reviews: [
+            {
+              taskId: "review-task",
+              stepId: "editor",
+              attempt: 1,
+              assignedReviewerId: "former-editor",
+              effectiveReviewerId: currentUserId,
+              executor: "Editor",
+            },
+            {
+              taskId: "review-task",
+              stepId: "publisher",
+              attempt: 1,
+              assignedReviewerId: "former-publisher",
+              effectiveReviewerId: currentUserId,
+              executor: "Publisher",
+            },
+          ],
+        });
+        const editor = await request("/api/workbench/reviews/decide", decision("editor"));
+        return { currentUserId, editor };
+      });
+      yield* withBrowser(async (request) => {
+        const before = (await request(snapshot)) as ReviewSnapshot;
+        assert.equal(before.currentUserId, first.currentUserId);
+        assert.deepEqual(
+          await request("/api/workbench/reviews/decide", decision("editor")),
+          first.editor,
+        );
+        await request("/api/workbench/reviews/decide", decision("publisher"));
+        assert.deepEqual(await request("/api/workbench/reviews"), { reviews: [] });
+        const after = (await request(snapshot)) as ReviewSnapshot;
+        assert.deepEqual(
+          after.task.reviews.map(({ stepId, status, assignedReviewerId, decidedByActorId }) => [
+            stepId,
+            status,
+            assignedReviewerId,
+            decidedByActorId,
+          ]),
+          [
+            ["archived", "approved", "historical-reviewer", "historical-reviewer"],
+            ["editor", "approved", "former-editor", first.currentUserId],
+            ["publisher", "approved", "former-publisher", first.currentUserId],
+          ],
+        );
+      });
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
