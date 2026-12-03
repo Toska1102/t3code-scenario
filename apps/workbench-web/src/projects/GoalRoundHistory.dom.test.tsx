@@ -238,6 +238,13 @@ it("keeps a selected round's load pending/error scoped and retryable", async () 
     </ProjectChatScope>,
   );
   await vi.waitFor(() => expect(getByText(screen.container, "正在读取历史执行轮…")).toBeTruthy());
+  // Only the option list falls back to the live snapshot while the history read settles.
+  const pendingSelector = getByRole(screen.container, "combobox", {
+    name: "运行版本",
+  }) as HTMLSelectElement;
+  expect([...pendingSelector.querySelectorAll("option")].map((option) => option.value)).toContain(
+    "round-1",
+  );
   // The live graph never stands in for the selected round while it loads.
   expect(queryByText(screen.container, "当前步骤")).toBeNull();
   await act(async () => {
@@ -857,7 +864,7 @@ it("does not leave a stored-evidence step permanently retrying", async () => {
   window.history.replaceState({}, "", "/");
 });
 
-it("keeps the frozen step content when a deep link names a different attempt", async () => {
+it("does not render another attempt's body for a mismatched deep link", async () => {
   window.history.replaceState(
     {},
     "",
@@ -877,8 +884,11 @@ it("keeps the frozen step content when a deep link names a different attempt", a
           result: { id: "historic-result", text: "历史结果" },
         }),
       );
+    // The frozen round only owns attempt 1 for this step; attempt 5 is refused.
     if (path.includes("/steps/research/messages"))
-      return Response.json({ messages: [], nextCursor: null });
+      return path.includes("historicalAttempt=5")
+        ? Response.json({ error: { message: "not_found" } }, { status: 404 })
+        : Response.json({ messages: [], nextCursor: null });
     if (path.endsWith("/goals/goal-1"))
       return Response.json(
         snapshot({ title: "当前步骤", status: "waiting_input", message: "待补充信息", attempt: 2 }),
@@ -899,6 +909,7 @@ it("keeps the frozen step content when a deep link names a different attempt", a
   );
   await vi.waitFor(() => expect(getByText(screen.container, "历史步骤")).toBeTruthy());
   const step = getByRole(screen.container, "region", { name: /历史步骤 · 第 5 次尝试/ });
-  expect(getByText(step, "核实来源")).toBeTruthy();
+  // The archived attempt-1 body is not relabelled as attempt 5.
+  expect(queryByText(step, "核实来源")).toBeNull();
   window.history.replaceState({}, "", "/");
 });

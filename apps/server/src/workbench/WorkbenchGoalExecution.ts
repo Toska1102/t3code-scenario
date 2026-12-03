@@ -139,6 +139,7 @@ import {
   sameGoalReviewRequirements,
   type GoalActivity,
   type GoalState,
+  type WorkbenchGoalRoundSnapshot,
 } from "./WorkbenchGoalStore.ts";
 
 interface AgentActivityOptions {
@@ -3398,8 +3399,9 @@ const make = Effect.gen(function* () {
         if (round) byId.set(round.roundId, round);
         return [...byId.values()];
       })();
+      const { leafKeys: _leafKeys, ...publicSnapshot } = snapshot as WorkbenchGoalRoundSnapshot;
       return {
-        ...snapshot,
+        ...publicSnapshot,
         rounds: roundList,
         ...(signOffs.length > 0 && { roundSignOffs: [...signOffs] }),
       };
@@ -3894,7 +3896,12 @@ const make = Effect.gen(function* () {
         reviewRequirements: current.reviewRequirements,
         scheduled: Boolean(current.startConfirmation),
       });
-      const frozenPayload: WorkbenchGoalDetail = {
+      const leafKeys: Record<string, { attempt: number; key: string }> = {};
+      for (const step of current.steps) {
+        const saved = store.leafActivity(taskId, step.id, step.attempt);
+        if (saved) leafKeys[step.id] = { attempt: step.attempt, key: saved.key };
+      }
+      const frozenPayload: WorkbenchGoalRoundSnapshot = {
         taskId,
         goal: current.goal,
         status: frozenStatus,
@@ -3905,6 +3912,7 @@ const make = Effect.gen(function* () {
         steps: projectGoalSteps(frozenView.steps, reviewState),
         detail: frozenView.detail,
         rounds: [roundEntry, ...existingRounds],
+        ...(Object.keys(leafKeys).length > 0 && { leafKeys }),
       };
       const steps = preview.steps.map((step) => {
         const previous = reviewState?.stepRuns[step.id]?.attempt;
