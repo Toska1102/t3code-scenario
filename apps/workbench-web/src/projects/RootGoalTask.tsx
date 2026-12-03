@@ -1,4 +1,5 @@
 import { GoalMarkdown } from "./GoalMarkdown";
+import { useWorkbenchIdentity } from "../WorkbenchSession";
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as Effect from "effect/Effect";
 
@@ -8,6 +9,9 @@ import { ProductModal } from "../product-shell/ProductModal";
 import { createWorkbenchFilesClient } from "../files/filesClient";
 import { productClient, type Project } from "./productClient";
 import { RootGoalComposer } from "./RootGoalComposer";
+import { TaskMessageComposer } from "./TaskMessageComposer";
+import { taskMessagePort } from "./taskMessagePort";
+import { taskComposerContext } from "./taskComposerContext";
 import { GoalDraftPanel } from "./GoalDraftPanel";
 import { ProjectChat, usePinnedStepScope, useRefreshProjectChat } from "./ProjectChat";
 import { RootGoalAdjustment } from "./RootGoalAdjustment";
@@ -257,19 +261,47 @@ export function RootGoalTask({
   const team = teamResource.status === "ready" ? teamResource.value : undefined;
   const reviewRead = useTaskReview(snapshot);
   const detail = snapshot ? (snapshot.detail ?? legacyGoalDetail(snapshot, t)) : undefined;
-  const loadRootRole = useCallback(
-    async (signal: AbortSignal) => {
-      if (!teamId || snapshot?.rootRoleName) return undefined;
-      const { organization } = await productClient.organization(teamId, signal);
-      return organization.nodes.find((node) => node.id === organization.rootNodeId)?.name;
-    },
-    [teamId, snapshot?.rootRoleName],
+  // One team read serves both the root role name and the roles offered under `@`.
+  const loadOrganization = useCallback(
+    async (signal: AbortSignal) =>
+      teamId ? (await productClient.organization(teamId, signal)).organization : undefined,
+    [teamId],
   );
-  const { resource: rootRoleResource } = useResource(loadRootRole);
+  const { resource: organizationResource } = useResource(loadOrganization);
+  const organization =
+    organizationResource.status === "ready" ? organizationResource.value : undefined;
   const roleName =
     snapshot?.rootRoleName ??
-    (rootRoleResource.status === "ready" ? rootRoleResource.value : undefined);
+    organization?.nodes.find((node) => node.id === organization.rootNodeId)?.name;
   const conversationLabel = t("任务会话记录", "Task conversation history");
+  const composerContext = taskComposerContext({
+    taskId,
+    title: snapshot?.goal ?? taskId,
+    steps: snapshot?.steps ?? [],
+    organization,
+    rootName: roleName,
+    planVersionId: snapshot?.execution?.workflowVersionId,
+  });
+  const composerPort = taskMessagePort({
+    taskId,
+    readGoal: (signal) => rootGoalClient.read(project.id, taskId, signal),
+    clients: {
+      message: (input) =>
+        rootGoalClient.message(project.id, taskId, input, new AbortController().signal),
+      submitRoleChat: (input) => productClient.submitRoleChat(project.id, input),
+      adjust: (input) => rootGoalClient.adjust(project.id, taskId, input),
+      upload: async (item) => {
+        const material = await createWorkbenchFilesClient(project.id, taskId).upload({
+          localId: item.localId,
+          name: item.name,
+          file: item.file,
+          status: "ready",
+          ...(item.previousMaterialId && { previousMaterialId: item.previousMaterialId }),
+        });
+        return { materialId: material.materialId, name: item.name };
+      },
+    },
+  });
   const tasks = projectTasks.map((task) => ({
     taskId: task.id,
     title: task.title,
@@ -283,6 +315,13 @@ export function RootGoalTask({
       : destination?.section === "step"
         ? { stepId: destination.stepId, attempt: destination.attempt }
         : undefined;
+  const identity = useWorkbenchIdentity();
+  const storageKey = `workbench:root-draft:${JSON.stringify([
+    identity.sessionId ?? "browser",
+    project.id,
+    taskId,
+    ...(composerStep ? [composerStep.stepId, composerStep.attempt] : []),
+  ])}`;
   const stepScopes = snapshot?.steps
     .filter(
       (step) =>
@@ -545,19 +584,43 @@ export function RootGoalTask({
                       <RootGoalContent value={snapshot.message} />
                     </div>
                   )}
-                {!error && snapshot.status !== "cancelled" && snapshot.status !== "draft" && (
-                  <RootGoalComposer
-                    project={project}
-                    taskId={taskId}
-                    {...(composerStep && { step: composerStep })}
-                    firstPlan={Boolean(snapshot.draft && !snapshot.startConfirmation)}
-                    onSent={() => {
-                      refresh();
-                      refreshChat();
-                    }}
-                    {...(roleName && { rootRoleName: roleName })}
-                  />
-                )}
+                {!error &&
+                  snapshot.status !== "cancelled" &&
+                  snapshot.status !== "draft" &&
+                  // The whole first plan (generating through its clarification) keeps the legacy
+                  // composer, so the shared scoped draft never switches shape mid-plan; the
+                  // unified box owns every task whose plan is saved.
+                  (snapshot.canEditReviewRequirements === true ||
+                  (snapshot.draft !== undefined && snapshot.startConfirmation === undefined) ||
+                  (snapshot.execution?.workflowVersionId === undefined &&
+                    (snapshot.status === "queued" ||
+                      snapshot.status === "planning" ||
+                      snapshot.status === "failed")) ? (
+                    <RootGoalComposer
+                      project={project}
+                      taskId={taskId}
+                      {...(composerStep && { step: composerStep })}
+                      firstPlan={Boolean(snapshot.draft && !snapshot.startConfirmation)}
+                      onSent={() => {
+                        refresh();
+                        refreshChat();
+                      }}
+                      {...(roleName && { rootRoleName: roleName })}
+                    />
+                  ) : (
+                    <TaskMessageComposer
+                      // A scope change must remount so its draft and files follow the new key.
+                      key={storageKey}
+                      context={composerContext}
+                      port={composerPort}
+                      storageKey={storageKey}
+                      {...(composerStep && { step: composerStep })}
+                      onSent={() => {
+                        refresh();
+                        refreshChat();
+                      }}
+                    />
+                  ))}
               </>
             )}
           </ProjectChat>

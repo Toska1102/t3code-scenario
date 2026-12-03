@@ -42,7 +42,7 @@ export function taskListStatus(task: ProjectTask): TaskDetailStatus {
 export const goalStepId = (step: Record<string, unknown>, index: number) =>
   String(step.stepId ?? step.id ?? index);
 
-const goalStepStatus = (status: unknown): TaskDetailStepStatus => {
+export const goalStepStatus = (status: unknown): TaskDetailStepStatus => {
   switch (status) {
     case "succeeded":
       return "done";
