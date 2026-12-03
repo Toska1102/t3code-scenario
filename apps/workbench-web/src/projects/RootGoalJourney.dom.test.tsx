@@ -288,6 +288,49 @@ it("keeps the first-plan review requirement control on the active task", async (
   await vi.waitFor(() => expect(screen.container.textContent).toContain("更改评审要求"));
 });
 
+it("keeps a typed first-plan draft across planning and its clarification", async () => {
+  window.history.replaceState({}, "", "/#/projects/project-a/goals/task-a");
+  let status = "planning";
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const path = String(input);
+    if (path.includes("/goals/")) {
+      return Response.json({
+        taskId: "task-a",
+        goal: "补充招聘地区",
+        status,
+        message: "",
+        result: null,
+        steps: [],
+        ...(status === "waiting_input" ? { canEditReviewRequirements: true } : {}),
+      });
+    }
+    return Response.json({
+      id: "project-a",
+      name: "研究项目",
+      teamId: "team-a",
+      workDirectory: null,
+    });
+  });
+  {
+    await using screen = await renderDom(<ProductApp />);
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector('[aria-label="发给根节点"]')).not.toBeNull(),
+    );
+    await fillText(screen.container, "发给根节点", "计划中的草稿");
+  }
+  // The same task now awaits its first-plan clarification; the draft must still be there.
+  status = "waiting_input";
+  {
+    await using screen = await renderDom(<ProductApp />);
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector('[aria-label="发给根节点"]')).not.toBeNull(),
+    );
+    expect(
+      (screen.container.querySelector('[aria-label="发给根节点"]') as HTMLTextAreaElement).value,
+    ).toBe("计划中的草稿");
+  }
+});
+
 it("uses the unified composer once review requirements are no longer editable", async () => {
   window.history.replaceState({}, "", "/#/projects/project-a/goals/task-a");
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {

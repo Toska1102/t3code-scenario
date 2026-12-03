@@ -583,10 +583,12 @@ export function RootGoalTask({
                 {!error &&
                   snapshot.status !== "cancelled" &&
                   snapshot.status !== "draft" &&
-                  // A first-plan clarification still allows the existing review-requirement
-                  // control, so that state keeps the legacy composer; the unified box owns
-                  // every other active task.
-                  (snapshot.canEditReviewRequirements === true ? (
+                  // The whole first plan (generating through its clarification) keeps the legacy
+                  // composer, so the shared scoped draft never switches shape mid-plan; the
+                  // unified box owns every task whose plan is saved.
+                  (snapshot.status === "queued" ||
+                  snapshot.status === "planning" ||
+                  snapshot.canEditReviewRequirements === true ? (
                     <RootGoalComposer
                       project={project}
                       taskId={taskId}

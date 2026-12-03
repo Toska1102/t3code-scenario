@@ -226,7 +226,7 @@ describe("task message composer", () => {
 
   it("closes a stranded action menu when a refresh removes the pending step", async () => {
     sessionStorage.clear();
-    const { element, port } = setup();
+    const { element, port, sent } = setup();
     await using screen = await renderDom(element("task-1"));
     await type(screen.container, "/审");
     await press(screen.container, "Enter");
@@ -242,6 +242,8 @@ describe("task message composer", () => {
     await act(() => sendButton(screen.container).click());
     await act(async () => {});
     expect(port.send).toHaveBeenCalledTimes(1);
+    // The recovered send is ordinary chat with no step, never the vanished one.
+    expect(sent[0]).toMatchObject({ mode: "message", step: null });
   });
 
   it("labels the step action candidates in the active language", async () => {
