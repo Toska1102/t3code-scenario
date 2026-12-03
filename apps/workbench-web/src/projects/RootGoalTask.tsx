@@ -1,4 +1,5 @@
 import { GoalMarkdown } from "./GoalMarkdown";
+import { useWorkbenchIdentity } from "../WorkbenchSession";
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as Effect from "effect/Effect";
 
@@ -7,7 +8,9 @@ import { useCopy } from "../i18n/LanguageProvider";
 import { ProductModal } from "../product-shell/ProductModal";
 import { createWorkbenchFilesClient } from "../files/filesClient";
 import { productClient, type Project } from "./productClient";
-import { RootGoalComposer } from "./RootGoalComposer";
+import { TaskMessageComposer } from "./TaskMessageComposer";
+import { taskMessagePort } from "./taskMessagePort";
+import { taskComposerContext } from "./taskComposerContext";
 import { GoalDraftPanel } from "./GoalDraftPanel";
 import { ProjectChat, usePinnedStepScope, useRefreshProjectChat } from "./ProjectChat";
 import { RootGoalAdjustment } from "./RootGoalAdjustment";
@@ -270,10 +273,44 @@ export function RootGoalTask({
     [teamId, snapshot?.rootRoleName],
   );
   const { resource: rootRoleResource } = useResource(loadRootRole);
+  const loadOrganization = useCallback(
+    async (signal: AbortSignal) =>
+      teamId ? (await productClient.organization(teamId, signal)).organization : undefined,
+    [teamId],
+  );
+  const { resource: organizationResource } = useResource(loadOrganization);
   const roleName =
     snapshot?.rootRoleName ??
     (rootRoleResource.status === "ready" ? rootRoleResource.value : undefined);
   const conversationLabel = t("任务会话记录", "Task conversation history");
+  const composerContext = taskComposerContext({
+    taskId,
+    title: snapshot?.goal ?? taskId,
+    steps: snapshot?.steps ?? [],
+    organization: organizationResource.status === "ready" ? organizationResource.value : undefined,
+    rootName: roleName,
+  });
+  const composerPort = taskMessagePort({
+    projectId: project.id,
+    taskId,
+    readGoal: (signal) => rootGoalClient.read(project.id, taskId, signal),
+    clients: {
+      message: (input) =>
+        rootGoalClient.message(project.id, taskId, input, new AbortController().signal),
+      submitRoleChat: (input) =>
+        productClient.submitRoleChat(project.id, { kind: "feedback", ...input }),
+      adjust: (input) => rootGoalClient.adjust(project.id, taskId, input),
+      upload: async (file, localId) => {
+        const material = await createWorkbenchFilesClient(project.id, taskId).upload({
+          localId,
+          name: file.name,
+          file,
+          status: "ready",
+        });
+        return { materialId: material.materialId, name: file.name };
+      },
+    },
+  });
   const tasks = projectTasks.map((task) => ({
     taskId: task.id,
     title: task.title,
@@ -287,6 +324,13 @@ export function RootGoalTask({
       : destination?.section === "step"
         ? { stepId: destination.stepId, attempt: destination.attempt }
         : undefined;
+  const identity = useWorkbenchIdentity();
+  const storageKey = `workbench:root-draft:${JSON.stringify([
+    identity.sessionId ?? "browser",
+    project.id,
+    taskId,
+    ...(composerStep ? [composerStep.stepId, composerStep.attempt] : []),
+  ])}`;
   const stepScopes = snapshot?.steps
     .filter(
       (step) =>
@@ -542,15 +586,15 @@ export function RootGoalTask({
                     </div>
                   )}
                 {!error && snapshot.status !== "cancelled" && snapshot.status !== "draft" && (
-                  <RootGoalComposer
-                    project={project}
-                    taskId={taskId}
+                  <TaskMessageComposer
+                    context={composerContext}
+                    port={composerPort}
+                    storageKey={storageKey}
                     {...(composerStep && { step: composerStep })}
                     onSent={() => {
                       refresh();
                       refreshChat();
                     }}
-                    {...(roleName && { rootRoleName: roleName })}
                   />
                 )}
               </>

@@ -1,0 +1,218 @@
+/**
+ * Parsing for the task's single message box. `@` picks the recipient, `/` a step
+ * and action, `=` the whole task; recipient and scope never move each other.
+ * Only steps of the current run are offered, never an old or foreign step.
+ */
+
+export interface ComposerRole {
+  readonly id: string;
+  readonly name: string;
+}
+
+export interface ComposerStep {
+  readonly id: string;
+  readonly title: string;
+  readonly attempt: number;
+  readonly status: "pending" | "running" | "done" | "failed" | "blocked" | "waiting-review";
+}
+
+export interface ComposerTask {
+  readonly taskId: string;
+  readonly title: string;
+}
+
+export interface ComposerContext {
+  /** The real root role's name; the root is the default recipient of anything unaddressed. */
+  readonly rootRole: { readonly name: string } | undefined;
+  /** Roles an agent answers for, other than the root. */
+  readonly roles: readonly ComposerRole[];
+  readonly steps: readonly ComposerStep[];
+  readonly task: ComposerTask;
+}
+
+export type ComposerAction = "retry" | "redo" | "adjust";
+
+/** What a step accepts, so the menu never offers an action that cannot run. */
+export function actionsForStep(status: ComposerStep["status"]): readonly ComposerAction[] {
+  switch (status) {
+    case "failed":
+      return ["retry", "redo", "adjust"];
+    case "done":
+      return ["redo", "adjust"];
+    case "waiting-review":
+      return ["adjust"];
+    case "blocked":
+      return ["retry", "adjust"];
+    case "running":
+      return ["adjust"];
+    default:
+      return [];
+  }
+}
+
+export type Trigger =
+  | { readonly kind: "role" | "step" | "task"; readonly query: string; readonly start: number }
+  | {
+      readonly kind: "action";
+      readonly stepId: string;
+      readonly query: string;
+      readonly start: number;
+    };
+
+const triggerKinds = { "@": "role", "/": "step", "=": "task" } as const;
+
+/**
+ * The open candidate list, if the caret sits inside a trigger word. A trigger
+ * only starts a word, so an `@` inside an address stays ordinary text.
+ */
+export function detectTrigger(text: string, caret: number): Trigger | null {
+  const before = text.slice(0, caret);
+  const word = /(^|\s)([@/=-])([^\s@/=-]*)$/.exec(before);
+  if (!word) return null;
+  const kind = triggerKinds[word[2] as keyof typeof triggerKinds];
+  if (!kind) return null;
+  const start = before.length - word[3]!.length - 1;
+  return { kind, query: word[3]!, start };
+}
+
+export interface StepTarget {
+  readonly stepId: string;
+  readonly action: ComposerAction;
+}
+
+export interface TaskDraft {
+  readonly text: string;
+  readonly roleId: string | null;
+  readonly step: StepTarget | null;
+  readonly taskScope: boolean;
+  /** A submitted-but-unconfirmed request: retrying reuses this exact request id. */
+  readonly pending?: string | undefined;
+}
+
+const emptyTaskDraft: TaskDraft = {
+  text: "",
+  roleId: null,
+  step: null,
+  taskScope: false,
+};
+
+const isAction = (value: unknown): value is ComposerAction =>
+  value === "retry" || value === "redo" || value === "adjust";
+
+export function decodeTaskDraft(value: string | null): TaskDraft {
+  if (value === null) return emptyTaskDraft;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (parsed === null || typeof parsed !== "object") return emptyTaskDraft;
+    const { text, roleId, step, taskScope, pending } = parsed as Record<string, unknown>;
+    if (typeof text !== "string") return emptyTaskDraft;
+    const target = step !== null && typeof step === "object" ? (step as Record<string, unknown>) : null;
+    return {
+      text,
+      roleId: typeof roleId === "string" ? roleId : null,
+      taskScope: taskScope === true,
+      step:
+        target !== null && typeof target.stepId === "string" && isAction(target.action)
+          ? { stepId: target.stepId, action: target.action }
+          : null,
+      ...(typeof pending === "string" && pending !== "" && { pending }),
+    };
+  } catch {
+    return emptyTaskDraft;
+  }
+}
+
+export const encodeTaskDraft = (draft: TaskDraft): string => JSON.stringify(draft);
+
+
+/** The server resolves the real root role; its name is shown once known. */
+type ComposerRecipient =
+  | { readonly kind: "root"; readonly name: string | undefined }
+  | { readonly kind: "role"; readonly roleId: string; readonly name: string };
+
+interface TaskDraftReading {
+  /** The root role that actually receives an unaddressed message. */
+  readonly recipient: ComposerRecipient;
+  readonly scope: { readonly kind: "message" | "feedback" | "step" | "task" };
+  readonly step: {
+    readonly stepId: string;
+    readonly title: string;
+    readonly attempt: number;
+    readonly action: ComposerAction;
+  } | null;
+  /** Set while `=` and another recipient are combined: the send waits for a correction. */
+  readonly correction: "replan-needs-root" | null;
+}
+
+export function readTaskDraft(draft: TaskDraft, context: ComposerContext): TaskDraftReading {
+  const root = context.rootRole;
+  const selected = context.roles.find((role) => role.id === draft.roleId);
+  const recipient: ComposerRecipient =
+    selected !== undefined
+      ? { kind: "role", roleId: selected.id, name: selected.name }
+      : { kind: "root", name: root?.name };
+  const step =
+    draft.step === null
+      ? null
+      : (() => {
+          const found = context.steps.find((entry) => entry.id === draft.step!.stepId);
+          return found === undefined
+            ? null
+            : {
+                stepId: found.id,
+                title: found.title,
+                attempt: found.attempt,
+                action: draft.step!.action,
+              };
+        })();
+  const correction =
+    draft.taskScope && recipient.kind === "role" ? ("replan-needs-root" as const) : null;
+  const scope = step !== null
+    ? ("step" as const)
+    : draft.taskScope
+      ? ("task" as const)
+      : recipient.kind === "role"
+        ? ("feedback" as const)
+        : ("message" as const);
+  return { recipient, scope: { kind: scope }, step, correction };
+}
+
+interface ComposerCandidate {
+  readonly key: string;
+  readonly label: string;
+  readonly hint?: string;
+}
+
+/** The rows the open candidate list shows, in the order the keyboard walks them. */
+export function candidatesFor(trigger: Trigger, context: ComposerContext): ComposerCandidate[] {
+  const matches = (label: string) => label.toLowerCase().includes(trigger.query.toLowerCase());
+  switch (trigger.kind) {
+    case "role":
+      return context.roles.filter((role) => matches(role.name)).map((role) => ({
+        key: role.id,
+        label: role.name,
+      }));
+    case "step":
+      return context.steps
+        .filter((step) => matches(step.title) || matches(step.id))
+        .map((step) => ({
+          key: step.id,
+          label: step.title,
+          hint: step.id,
+        }));
+    case "task":
+      return [{ key: context.task.taskId, label: context.task.title }];
+    case "action":
+      return context.steps
+        .filter((step) => step.id === trigger.stepId)
+        .flatMap((step) => actionsForStep(step.status))
+        .map((action) => ({ key: action, label: action }));
+  }
+}
+
+/** The next highlight for Up/Down, wrapping at both ends. */
+export function moveHighlight(index: number, delta: number, count: number): number {
+  if (count === 0) return -1;
+  if (index < 0) return delta > 0 ? 0 : count - 1;
+  return (index + delta + count) % count;
+}

@@ -1,0 +1,135 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  actionsForStep,
+  candidatesFor,
+  detectTrigger,
+  moveHighlight,
+  readTaskDraft,
+  type ComposerContext,
+} from "./taskComposer.logic";
+
+const context: ComposerContext = {
+  rootRole: { name: "项目总监" },
+  roles: [{ id: "research", name: "研究员" }],
+  steps: [
+    { id: "draft", title: "写初稿", attempt: 2, status: "done" },
+    { id: "review", title: "初审", attempt: 1, status: "failed" },
+  ],
+  task: { taskId: "task-1", title: "招聘运营 #1" },
+};
+
+describe("task composer triggers", () => {
+  it("opens the role list on @ and keeps the query after the caret", () => {
+    expect(detectTrigger("@研", 2)).toEqual({ kind: "role", query: "研", start: 0 });
+    expect(detectTrigger("请看 @研", 5)).toEqual({ kind: "role", query: "研", start: 3 });
+  });
+
+  it("opens step, action and task lists on their own characters", () => {
+    expect(detectTrigger("/初", 2)).toEqual({ kind: "step", query: "初", start: 0 });
+    expect(detectTrigger("=", 1)).toEqual({ kind: "task", query: "", start: 0 });
+  });
+
+  it("leaves an address or a closed word as plain text", () => {
+    expect(detectTrigger("mail me at a@b", 14)).toBeNull();
+    expect(detectTrigger("共 3 / 4", 6)).toBeNull();
+    expect(detectTrigger("@研究员 你好", 8)).toBeNull();
+  });
+});
+
+describe("task composer reading", () => {
+  it("shows the real root role and message scope when nothing was mentioned", () => {
+    expect(readTaskDraft({ text: "进度如何", roleId: null, step: null, taskScope: false }, context))
+      .toEqual({
+        recipient: { kind: "root", name: "项目总监" },
+        scope: { kind: "message" },
+        step: null,
+        correction: null,
+      });
+  });
+
+  it("moves only the recipient when a role is chosen", () => {
+    expect(
+      readTaskDraft({ text: "这是谁负责", roleId: "research", step: null, taskScope: false }, context),
+    ).toMatchObject({
+      recipient: { kind: "role", roleId: "research", name: "研究员" },
+      scope: { kind: "feedback" },
+      step: null,
+    });
+  });
+
+  it("targets exactly the chosen step and its current attempt", () => {
+    expect(
+      readTaskDraft(
+        { text: "按原要求再跑一次", roleId: null, step: { stepId: "review", action: "retry" }, taskScope: false },
+        context,
+      ),
+    ).toMatchObject({
+      recipient: { kind: "root", name: "项目总监" },
+      scope: { kind: "step" },
+      step: { stepId: "review", title: "初审", attempt: 1, action: "retry" },
+    });
+  });
+
+  it("drops a step that is not in the current run instead of guessing", () => {
+    expect(
+      readTaskDraft(
+        { text: "重做", roleId: null, step: { stepId: "gone", action: "redo" }, taskScope: false },
+        context,
+      ),
+    ).toMatchObject({ scope: { kind: "message" }, step: null });
+  });
+
+  it("requires the root role once the message is task-level", () => {
+    expect(
+      readTaskDraft({ text: "改流程", roleId: "research", step: null, taskScope: true }, context),
+    ).toMatchObject({ correction: "replan-needs-root", scope: { kind: "task" } });
+    expect(
+      readTaskDraft({ text: "改流程", roleId: null, step: null, taskScope: true }, context),
+    ).toMatchObject({ correction: null, scope: { kind: "task" } });
+  });
+
+  it("still addresses the root role before its name is known", () => {
+    expect(
+      readTaskDraft({ text: "在吗", roleId: null, step: null, taskScope: false }, {
+        ...context,
+        rootRole: undefined,
+      }),
+    ).toMatchObject({ recipient: { kind: "root", name: undefined } });
+  });
+});
+
+describe("task composer candidates", () => {
+  it("offers only the steps of this run, filtered by the query", () => {
+    expect(candidatesFor({ kind: "step", query: "审", start: 0 }, context)).toEqual([
+      { key: "review", label: "初审", hint: "review" },
+    ]);
+    expect(candidatesFor({ kind: "step", query: "已删除的步骤", start: 0 }, context)).toEqual([]);
+  });
+
+  it("offers actions that the chosen step actually accepts", () => {
+    expect(actionsForStep("failed")).toEqual(["retry", "redo", "adjust"]);
+    expect(actionsForStep("waiting-review")).toEqual(["adjust"]);
+    expect(actionsForStep("pending")).toEqual([]);
+    expect(candidatesFor({ kind: "action", stepId: "review", query: "", start: 0 }, context)).toEqual(
+      [
+        { key: "retry", label: "retry" },
+        { key: "redo", label: "redo" },
+        { key: "adjust", label: "adjust" },
+      ],
+    );
+  });
+
+  it("offers only the current task for =", () => {
+    expect(candidatesFor({ kind: "task", query: "", start: 0 }, context)).toEqual([
+      { key: "task-1", label: "招聘运营 #1" },
+    ]);
+  });
+
+  it("walks the highlight and wraps at both ends", () => {
+    expect(moveHighlight(-1, 1, 3)).toBe(0);
+    expect(moveHighlight(2, 1, 3)).toBe(0);
+    expect(moveHighlight(0, -1, 3)).toBe(2);
+    expect(moveHighlight(0, 1, 0)).toBe(-1);
+  });
+});
