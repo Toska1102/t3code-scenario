@@ -434,6 +434,18 @@ export function RootGoalTask({
               </button>
             )}
             {saveError && <p role="alert">{saveError}</p>}
+            {snapshot?.launchProgress && (
+              <p role="status">
+                {
+                  {
+                    confirmed: t("已确认，等待启动执行", "Confirmed. Waiting to start"),
+                    started: t("执行已启动", "Execution started"),
+                    dispatched: t("步骤已派发", "Steps dispatched"),
+                    running: t("Agent 正在执行", "Agent is working"),
+                  }[snapshot.launchProgress]
+                }
+              </p>
+            )}
             {error ? (
               <p role="alert">{error}</p>
             ) : (
@@ -546,6 +558,7 @@ export function RootGoalTask({
                     project={project}
                     taskId={taskId}
                     {...(composerStep && { step: composerStep })}
+                    firstPlan={Boolean(snapshot.draft && !snapshot.startConfirmation)}
                     onSent={() => {
                       refresh();
                       refreshChat();

@@ -325,7 +325,7 @@ export const WorkbenchGoalMessage = Schema.Struct({
   materialIds,
   reviewRequirements,
   step: Schema.optional(Schema.Struct({ id: Schema.String, attempt: Schema.Number })),
-  // Awaiting-start preview card: natural-language confirmation must reply to this exact card.
+  // Awaiting-start preview card: names the exact plan version it previewed.
   preview: Schema.optional(Schema.Struct({ planVersionId: Schema.String })),
 });
 export type WorkbenchGoalMessage = typeof WorkbenchGoalMessage.Type;
@@ -373,6 +373,10 @@ export const WorkbenchGoalSnapshot = Schema.Struct({
       attempt: Schema.Int,
       status: Schema.Literals(["queued", "confirmed", "dispatched", "running"]),
     }),
+  ),
+  // First-plan launch after confirmation, until any step settles.
+  launchProgress: Schema.optional(
+    Schema.Literals(["confirmed", "started", "dispatched", "running"]),
   ),
   originalPlanVersionId: Schema.optional(Schema.String),
   adjustmentQuestion: Schema.optional(

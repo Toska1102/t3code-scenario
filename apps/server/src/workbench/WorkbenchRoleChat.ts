@@ -12,11 +12,9 @@ import * as Stream from "effect/Stream";
 import { openProjectRoleChatStore } from "../../../../packages/workbench-adapters/src/sqlite/projectRoleChatStore.ts";
 import {
   createProjectRoleChat,
-  roleChatReceiptConflicts,
   ProjectRoleChatError,
   RoleChatAnswerFailed,
   RoleChatNotFound,
-  RoleChatRequestConflict,
   RoleChatStorageFailed,
   RoleChatUnavailable,
   type RoleQuestion,
@@ -46,32 +44,6 @@ export class WorkbenchRoleChat extends Context.Service<
 
 const isGoalError = Schema.is(WorkbenchGoalStore.GoalError);
 const isRoleChatError = Schema.is(ProjectRoleChatError);
-
-/** The exact confirmation commands a preview card accepts; anything else stays ordinary discussion. */
-const startCommands = new Set(["按这一版启动", "确认启动", "start this version"]);
-
-/** Only a reply to an exact current preview card anchors a start; other replies stay discussion. */
-const parsePreviewCard = (
-  replyTo: string,
-): { taskId: string; planVersionId: string } | undefined => {
-  try {
-    const parsed: unknown = JSON.parse(replyTo);
-    if (
-      !Array.isArray(parsed) ||
-      parsed.length !== 3 ||
-      typeof parsed[0] !== "string" ||
-      parsed[1] !== "conversation" ||
-      typeof parsed[2] !== "string"
-    )
-      return undefined;
-    const id = parsed[2];
-    return id.startsWith("preview/")
-      ? { taskId: parsed[0], planVersionId: id.slice("preview/".length) }
-      : undefined;
-  } catch {
-    return undefined;
-  }
-};
 
 const workbenchDraftActions = [
   "工作台约定：回复必须是 JSON 对象，包含 answer 字符串，可选 action 对象。",
@@ -483,102 +455,11 @@ const make = Effect.gen(function* () {
     ),
     Effect.forkScoped,
   );
-  const confirmCardStart = Effect.fn("WorkbenchRoleChat.confirmCardStart")(function* (
-    projectId: string,
-    actorId: string,
-    input: Extract<ProjectRoleChatInput, { kind: "question" }>,
-    card: { taskId: string; planVersionId: string },
-  ) {
-    const context = yield* readContext(projectId);
-    const role = context?.organization.nodes.find(
-      (node) => node.id === input.roleId && node.type === "role" && node.assignee?.kind === "agent",
-    );
-    // Only the current root role (Router) may confirm a card; for anyone else the
-    // caller falls through to the ordinary submit/run path.
-    if (!context || !role || context.organization.rootNodeId !== role.id) return undefined;
-    const id = chatMessageId(projectId, input.requestId);
-    const previous = yield* chat.receipt(projectId, input.requestId);
-    if (previous) {
-      if (roleChatReceiptConflicts(previous, actorId, input))
-        return yield* new RoleChatRequestConflict({
-          message: "This request ID already belongs to another chat message.",
-        });
-      // Fall through: the same start command and reply recording are both idempotent,
-      // so a crash before the reply was written finishes on this replay.
-    }
-    const message: RoleChatMessage = {
-      id,
-      projectId,
-      actorId,
-      roleId: role.id,
-      roleName: role.name,
-      text: input.text,
-      kind: "role_question",
-      taskId: card.taskId,
-    };
-    yield* retryWrite(
-      chat.accept({
-        receipt: { actorId, input, messageId: id },
-        message,
-        teamId: context.teamId,
-        revision: context.revision,
-      }),
-    );
-    const confirmed = yield* goalsService
-      .start(projectId, card.taskId, actorId, {
-        requestId: `${input.requestId}/start`,
-        planVersionId: card.planVersionId,
-      })
-      .pipe(Effect.result);
-    const action: RoleChatReplyAction = {
-      kind: "start",
-      planVersionId: card.planVersionId,
-    };
-    yield* retryWrite(
-      chat.record(
-        confirmed._tag === "Success"
-          ? {
-              ...message,
-              id: `${id}/answer`,
-              questionId: id,
-              actorId: role.id,
-              kind: "role_reply",
-              text: "已确认启动。任务在等待调度后将按这一版派发。",
-              taskId: card.taskId,
-              action,
-            }
-          : {
-              ...message,
-              id: `${id}/answer`,
-              questionId: id,
-              actorId: "workbench",
-              kind: "role_failed",
-              text: `${confirmed.failure.message}${
-                confirmed.failure.currentPlanVersionId
-                  ? ` 当前预览版本是 ${confirmed.failure.currentPlanVersionId}，请回复最新的预览卡。`
-                  : ""
-              }`,
-            },
-      ),
-    );
-    return { actorId, input, messageId: id };
-  });
   const submit = Effect.fn("WorkbenchRoleChat.submit")(function* (
     projectId: string,
     actorId: string,
     input: ProjectRoleChatInput,
   ) {
-    if (
-      input.kind === "question" &&
-      input.replyTo &&
-      startCommands.has(input.text.trim().toLowerCase())
-    ) {
-      const card = parsePreviewCard(input.replyTo);
-      if (card) {
-        const confirmed = yield* confirmCardStart(projectId, actorId, input, card);
-        if (confirmed) return confirmed;
-      }
-    }
     const receipt = yield* chat.submit(projectId, actorId, input);
     if (input.kind === "question") yield* run(receipt.messageId);
     else yield* runMemory(receipt.messageId);

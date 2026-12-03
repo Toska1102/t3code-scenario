@@ -119,18 +119,19 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
 }
 
 /**
- * The awaiting-start preview card: the only object a natural-language start
- * confirmation anchors to. The button sends the exact application start command
- * through the same root role queue, carrying the card's supplied version.
+ * The awaiting-start preview card. Replies are ordinary discussion; only the
+ * full-plan dialog on the task can authorize a start.
  */
 function PreviewCardActions({
   projectId,
   teamId,
+  taskId,
   replyTo,
   onSent,
 }: {
   projectId: string;
   teamId: string | null;
+  taskId: string | undefined;
   replyTo: string;
   onSent: () => void;
 }) {
@@ -170,14 +171,14 @@ function PreviewCardActions({
   }
   return (
     <div>
-      <button
-        type="button"
-        className="product-button product-primary"
-        disabled={busy || !role}
-        onClick={() => void send(t("按这一版启动", "Start this version"))}
-      >
-        {t("确认启动", "Start")}
-      </button>{" "}
+      {taskId && (
+        <a
+          className="product-button product-primary"
+          href={routeHref({ page: "goal-task", projectId, taskId })}
+        >
+          {t("查看完整计划", "View full plan")}
+        </a>
+      )}{" "}
       <button
         type="button"
         className="product-button"
@@ -425,6 +426,23 @@ function storeStoredDraft(key: string, text: string) {
  * actual root node through the existing project-role question queue. No goal
  * or task is created; replies keep their project anchors.
  */
+/** First-plan drafts have no run to replan; `=` is refused so the text stays put. */
+export function startsReplan(text: string) {
+  return text.trimStart().startsWith("=");
+}
+
+export function FirstPlanReplanHint() {
+  const t = useCopy();
+  return (
+    <p className="product-error" role="alert">
+      {t(
+        "首版计划尚未确认，无需使用 =。请直接描述要修改的内容。",
+        "The first plan is not confirmed yet, so = is not needed. Describe the change directly.",
+      )}
+    </p>
+  );
+}
+
 function RouterOrdinaryComposer({
   projectId,
   teamId,
@@ -449,7 +467,7 @@ function RouterOrdinaryComposer({
   const root = resource.status === "ready" ? resource.value : undefined;
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || !root || !text.trim()) return;
+    if (busy || !root || !text.trim() || (task && startsReplan(text))) return;
     const pending = requestId ?? SecureRandom.uuidV4Unsafe();
     setRequestId(pending);
     setBusy(true);
@@ -517,6 +535,7 @@ function RouterOrdinaryComposer({
           }}
         />
       </label>
+      {task && startsReplan(text) && <FirstPlanReplanHint />}
       {error && (
         <p className="product-error" role="alert">
           {error}
@@ -766,6 +785,7 @@ export function ProjectChat({
                       <PreviewCardActions
                         projectId={message.projectId}
                         teamId={project.teamId}
+                        taskId={message.taskId}
                         replyTo={message.id}
                         onSent={refresh}
                       />

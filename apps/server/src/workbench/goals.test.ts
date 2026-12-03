@@ -4528,7 +4528,7 @@ it.effect(
 const previewCardId = (taskId: string, planVersionId: string) =>
   JSON.stringify([taskId, "conversation", `preview/${planVersionId}`]);
 
-it.effect("confirms a draft start only from a reply to the current preview card", () => {
+it.effect("never starts a draft from chat text, even the old command on the current card", () => {
   return withServer(
     (handler, calls, awaitIdle, _store, _before, _token, roleChat) =>
       Effect.gen(function* () {
@@ -4545,121 +4545,48 @@ it.effect("confirms a draft start only from a reply to the current preview card"
           Effect.promise(async () =>
             decodeGoal(await (await send(handler, "GET", taskPath, admin)).json()),
           );
-        expect(
-          (yield* Effect.promise(() => send(handler, "POST", `${taskPath}/preview`, admin, {})))
-            .status,
-        ).toBe(202);
+        yield* Effect.promise(() => send(handler, "POST", `${taskPath}/preview`, admin, {}));
         yield* awaitIdle(taskId);
         const version = (yield* read()).execution!.workflowVersionId!;
-        expect(calls).toEqual(["plan"]);
+        for (const text of ["按这一版启动", "就按这个来"]) {
+          const response = yield* Effect.promise(() =>
+            send(handler, "POST", chatPath, admin, {
+              kind: "question",
+              requestId: `chat-${text}`,
+              roleId: "root",
+              text,
+              replyTo: previewCardId(taskId, version),
+            }),
+          );
+          expect(response.status).toBe(202);
+          yield* roleChat().awaitIdle;
+        }
+        yield* awaitIdle(taskId);
+        const after = yield* read();
+        expect(after.status).toBe("awaiting_start");
+        expect(after.startConfirmation).toBeUndefined();
+        expect(calls).toEqual(["plan", "role-question", "role-question"]);
+        const messages = yield* Effect.promise(() => readProjectChat(handler, admin));
+        expect(
+          messages.some((message) => "action" in message && message.action?.kind === "start"),
+        ).toBe(false);
 
-        // An ordinary reply to the card is discussion: no start, no worker.
-        yield* Effect.promise(() =>
-          send(handler, "POST", chatPath, admin, {
-            kind: "question",
-            requestId: "discuss-card",
-            roleId: "root",
-            text: "再说说这一版的思路？",
-            replyTo: previewCardId(taskId, version),
-          }),
-        );
-        yield* roleChat().awaitIdle;
-        expect(yield* read()).toMatchObject({ status: "awaiting_start" });
-        expect(calls).toEqual(["plan", "role-question"]);
-
-        // The exact confirmation command on the current card runs the same start use case.
-        const confirm = {
-          kind: "question",
-          requestId: "confirm-card",
-          roleId: "root",
-          text: "按这一版启动",
-          replyTo: previewCardId(taskId, version),
-        };
+        // Only the full-plan confirmation (the start route) authorizes; replays build one run.
+        const confirm = { requestId: "confirm-plan", planVersionId: version };
         const [first, duplicate] = yield* Effect.promise(async () =>
           Promise.all([
-            send(handler, "POST", chatPath, admin, confirm),
-            send(handler, "POST", chatPath, admin, confirm),
+            send(handler, "POST", `${taskPath}/start`, admin, confirm),
+            send(handler, "POST", `${taskPath}/start`, admin, confirm),
           ]),
         );
-        expect(first.status).toBe(202);
         expect(yield* Effect.promise(() => duplicate.json())).toEqual(
           yield* Effect.promise(() => first.json()),
         );
         yield* awaitIdle(taskId);
         const done = yield* read();
         expect(done.status).toBe("completed");
-        expect(done.execution!.workflowVersionId).toBe(version);
         expect(done.startConfirmation).toMatchObject({ planVersionId: version });
-        expect(calls).toEqual(["plan", "role-question", "leaf", "synthesis"]);
-        const messages = yield* Effect.promise(() => readProjectChat(handler, admin));
-        expect(messages).toEqual(
-          expect.arrayContaining([
-            expect.objectContaining({
-              kind: "role_question",
-              text: "按这一版启动",
-              taskId,
-            }),
-            expect.objectContaining({
-              kind: "role_reply",
-              taskId,
-              action: { kind: "start", planVersionId: version },
-            }),
-          ]),
-        );
-      }),
-    { roleChat: true },
-  );
-});
-
-it.effect("rejects a stale preview card and keeps the draft awaiting start", () => {
-  return withServer(
-    (handler, calls, awaitIdle) =>
-      Effect.gen(function* () {
-        const admin = yield* Effect.promise(() => signIn(handler));
-        const created = yield* Effect.promise(() =>
-          send(handler, "POST", `${path}/drafts`, admin, {
-            requestId: "stale-card-draft",
-            goal: "Assess the outage",
-          }),
-        );
-        const { taskId } = (yield* Effect.promise(() => created.json())) as { taskId: string };
-        const taskPath = `${path}/${taskId}`;
-        const read = () =>
-          Effect.promise(async () =>
-            decodeGoal(await (await send(handler, "GET", taskPath, admin)).json()),
-          );
-        yield* Effect.promise(() => send(handler, "POST", `${taskPath}/preview`, admin, {}));
-        yield* awaitIdle(taskId);
-        const staleVersion = (yield* read()).execution!.workflowVersionId!;
-        yield* Effect.promise(() =>
-          send(handler, "POST", `${taskPath}/draft`, admin, {
-            goal: "Assess the outage",
-            deliverable: "One-page brief",
-          }),
-        );
-        yield* Effect.promise(() => send(handler, "POST", `${taskPath}/preview`, admin, {}));
-        yield* awaitIdle(taskId);
-        const current = (yield* read()).execution!.workflowVersionId!;
-        expect(current).not.toBe(staleVersion);
-        const staleResponse = yield* Effect.promise(() =>
-          send(handler, "POST", chatPath, admin, {
-            kind: "question",
-            requestId: "confirm-stale-card",
-            roleId: "root",
-            text: "按这一版启动",
-            replyTo: previewCardId(taskId, staleVersion),
-          }),
-        );
-        expect(staleResponse.status).toBe(202);
-        const after = yield* read();
-        expect(after.status).toBe("awaiting_start");
-        expect(after.startConfirmation).toBeUndefined();
-        expect(calls).toEqual(["plan", "plan"]);
-        const messages = yield* Effect.promise(() => readProjectChat(handler, admin));
-        expect(messages.find((message) => message.kind === "role_failed")).toMatchObject({
-          taskId,
-          text: expect.stringContaining(current),
-        });
+        expect(calls).toEqual(["plan", "role-question", "role-question", "leaf", "synthesis"]);
       }),
     { roleChat: true },
   );
@@ -5720,3 +5647,91 @@ it.effect("accepts a project-scope question addressed to the organization's root
     { roleChat: true },
   ),
 );
+
+it.effect("keeps each explicit draft separate and abandoning one leaves the other intact", () =>
+  withServer((handler, calls, awaitIdle) =>
+    Effect.gen(function* () {
+      const admin = yield* Effect.promise(() => signIn(handler));
+      const create = (requestId: string) =>
+        Effect.promise(
+          async () =>
+            (await (
+              await send(handler, "POST", `${path}/drafts`, admin, { requestId, goal: "" })
+            ).json()) as { taskId: string },
+        );
+      const read = (taskId: string) =>
+        Effect.promise(async () =>
+          decodeGoal(await (await send(handler, "GET", `${path}/${taskId}`, admin)).json()),
+        );
+      const a = yield* create("new-task-a");
+      yield* Effect.promise(() =>
+        send(handler, "POST", `${path}/${a.taskId}/draft`, admin, { goal: "Assess the outage" }),
+      );
+      yield* Effect.promise(() => send(handler, "POST", `${path}/${a.taskId}/preview`, admin, {}));
+      yield* awaitIdle(a.taskId);
+      const before = yield* read(a.taskId);
+      const b = yield* create("new-task-b");
+      expect(b.taskId).not.toBe(a.taskId);
+      expect(yield* read(b.taskId)).toMatchObject({ status: "draft", steps: [] });
+      expect(
+        (yield* Effect.promise(() => send(handler, "DELETE", `${path}/${b.taskId}`, admin))).status,
+      ).toBe(204);
+      const after = yield* read(a.taskId);
+      expect(after).toMatchObject({
+        status: "awaiting_start",
+        execution: { workflowVersionId: before.execution!.workflowVersionId },
+        draft: { goal: "Assess the outage" },
+      });
+      expect(after.conversation).toEqual(before.conversation);
+      expect(after.steps).toEqual(before.steps);
+      expect(after.startConfirmation).toBeUndefined();
+      expect(calls).toEqual(["plan"]);
+    }),
+  ),
+);
+
+it.effect("projects first-plan launch progress from confirmation to a running agent", () => {
+  return Effect.gen(function* () {
+    const leafStarted = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    yield* withServer(
+      (handler, _calls, awaitIdle) =>
+        Effect.gen(function* () {
+          const admin = yield* Effect.promise(() => signIn(handler));
+          const created = yield* Effect.promise(() =>
+            send(handler, "POST", `${path}/drafts`, admin, {
+              requestId: "launch-draft",
+              goal: "Assess the outage",
+            }),
+          );
+          const { taskId } = (yield* Effect.promise(() => created.json())) as { taskId: string };
+          const taskPath = `${path}/${taskId}`;
+          const read = () =>
+            Effect.promise(async () =>
+              decodeGoal(await (await send(handler, "GET", taskPath, admin)).json()),
+            );
+          yield* Effect.promise(() => send(handler, "POST", `${taskPath}/preview`, admin, {}));
+          yield* awaitIdle(taskId);
+          const preview = yield* read();
+          expect(preview.launchProgress).toBeUndefined();
+          yield* Effect.promise(() =>
+            send(handler, "POST", `${taskPath}/start`, admin, {
+              requestId: "launch-start",
+              planVersionId: preview.execution!.workflowVersionId!,
+            }),
+          );
+          yield* Deferred.await(leafStarted);
+          expect((yield* read()).launchProgress).toBe("running");
+          yield* Deferred.succeed(release, undefined);
+          yield* awaitIdle(taskId);
+          const done = yield* read();
+          expect(done.status).toBe("completed");
+          expect(done.launchProgress).toBeUndefined();
+        }),
+      {
+        beforeLeafResult: () =>
+          Deferred.succeed(leafStarted, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      },
+    );
+  });
+});

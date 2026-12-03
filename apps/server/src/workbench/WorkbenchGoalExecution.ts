@@ -1588,7 +1588,7 @@ const make = Effect.gen(function* () {
           role: "assistant",
           text: summary,
           actorId: "workbench",
-          // The awaiting-start card is the only anchor a natural-language start confirmation accepts.
+          // The awaiting-start card names the plan version it previewed.
           ...(state.draft && { preview: { planVersionId: versionId } }),
         });
         state.planSaved = true;
@@ -2443,6 +2443,30 @@ const make = Effect.gen(function* () {
               progressStep!.clarifications?.length ?? 0,
             )?.activity.turn,
         ));
+      const runningSteps = steps.filter((step) => step.status === "running");
+      const launchProgress =
+        !task.draft || !task.startConfirmation
+          ? undefined
+          : task.status === "queued" || task.status === "planning"
+            ? ("confirmed" as const)
+            : task.status !== "running" ||
+                steps.some((step) => step.status !== "pending" && step.status !== "running")
+              ? undefined
+              : !runningSteps.length
+                ? ("started" as const)
+                : (yield* io(() =>
+                      runningSteps.some(
+                        (step) =>
+                          store.leafActivity(
+                            taskId,
+                            step.id,
+                            step.attempt,
+                            step.clarifications?.length ?? 0,
+                          )?.activity.turn,
+                      ),
+                    ))
+                  ? ("running" as const)
+                  : ("dispatched" as const);
       const firstReplan = task.messages.find(
         (entry) => entry.adjustment?.outcome?.resultingPlanVersionId,
       )?.adjustment;
@@ -2638,6 +2662,7 @@ const make = Effect.gen(function* () {
             ...(started && { status: "running" as const }),
           },
         }),
+        ...(launchProgress && { launchProgress }),
         ...(firstReplan && { originalPlanVersionId: firstReplan.request.planVersionId }),
         ...(question && { adjustmentQuestion: question }),
       };

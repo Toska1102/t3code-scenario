@@ -367,6 +367,47 @@ async function fillText(container: HTMLElement, label: string, value: string) {
   });
 }
 
+it("shows each first-plan launch step from confirmation to a working agent", async () => {
+  vi.useFakeTimers();
+  window.history.replaceState({}, "", "/#/projects/project-a/goals/task-a");
+  const phases = ["confirmed", "started", "dispatched", "running", undefined];
+  let reads = 0;
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    if (String(input).includes("/goals/")) {
+      const launchProgress = phases[Math.min(reads++, phases.length - 1)];
+      return Response.json({
+        taskId: "task-a",
+        goal: "实时目标",
+        status: launchProgress ? "running" : "completed",
+        message: null,
+        result: null,
+        ...(launchProgress && { launchProgress }),
+        execution: { executorName: "workbench-root-goal", executorVersion: 1 },
+        steps: [],
+      });
+    }
+    return Response.json({
+      id: "project-a",
+      name: "研究项目",
+      teamId: "team-a",
+      workDirectory: null,
+    });
+  });
+  await using screen = await renderDom(<ProductApp />);
+  const launch = () =>
+    [...screen.container.querySelectorAll('[role="status"]')]
+      .map((node) => node.textContent)
+      .find((text) => /^(已确认|执行已启动|步骤已派发|Agent)/.test(text ?? ""));
+  expect(launch()).toBe("已确认，等待启动执行");
+  for (const [index, label] of ["执行已启动", "步骤已派发", "Agent 正在执行"].entries()) {
+    await act(() => vi.advanceTimersByTimeAsync(4_000));
+    expect(launch()).toBe(label);
+    expect(reads).toBe(index + 2);
+  }
+  await act(() => vi.advanceTimersByTimeAsync(4_000));
+  expect(screen.container.textContent).not.toContain("Agent 正在执行");
+});
+
 it("keeps an uncertain goal submission across remounts and retries the same scoped request", async () => {
   window.history.replaceState({}, "", "/#/projects/project-a/assistant");
   const attempts: unknown[] = [];

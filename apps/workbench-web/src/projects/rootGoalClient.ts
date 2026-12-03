@@ -25,6 +25,7 @@ import type { ChatMessage } from "../workbench/task-detail/conversations";
 const isExecution = Schema.is(WorkbenchGoalExecution);
 const isReviewRequirements = Schema.is(WorkbenchGoalReviewRequirements);
 const isAdjustmentQuestion = Schema.is(WorkbenchGoalSnapshot.fields.adjustmentQuestion);
+const isLaunchProgress = Schema.is(WorkbenchGoalSnapshot.fields.launchProgress);
 const isAdjustmentProgress = Schema.is(WorkbenchGoalSnapshot.fields.adjustmentProgress);
 const isDraft = Schema.is(WorkbenchGoalDraft);
 const isStartConfirmation = Schema.is(WorkbenchGoalSnapshot.fields.startConfirmation);
@@ -48,6 +49,7 @@ export interface RootGoalSnapshot {
   replyPending?: boolean;
   adjustmentPending?: boolean;
   adjustmentProgress?: typeof WorkbenchGoalSnapshot.Type.adjustmentProgress;
+  launchProgress?: typeof WorkbenchGoalSnapshot.Type.launchProgress;
   originalPlanVersionId?: string;
   adjustmentQuestion?: typeof WorkbenchGoalSnapshot.Type.adjustmentQuestion;
   directAnswer?: true;
@@ -216,6 +218,8 @@ export const rootGoalClient = {
       }),
       ...(result.replyPending === true && { replyPending: true }),
       ...(result.adjustmentPending === true && { adjustmentPending: true }),
+      ...(result.launchProgress !== undefined &&
+        isLaunchProgress(result.launchProgress) && { launchProgress: result.launchProgress }),
       ...(result.adjustmentProgress !== undefined &&
         isAdjustmentProgress(result.adjustmentProgress) && {
           adjustmentProgress: result.adjustmentProgress,
