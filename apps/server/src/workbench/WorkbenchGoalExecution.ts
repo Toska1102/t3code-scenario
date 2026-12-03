@@ -579,8 +579,18 @@ const make = Effect.gen(function* () {
     }
     if (activity.failed) activity = { attempt: activity.attempt + 1 };
     const savedTurn = activity.turn;
+    // A message-scoped turn reads the task's materials plus that message's own files,
+    // without those files ever joining the task's shared list.
+    const messageScoped = messages.flatMap((message) =>
+      message.messageScopedMaterials === true ? (message.materialIds ?? []) : [],
+    );
     const materialIds =
-      activity.materialIds ?? (stage === "synthesis-extract" ? [] : (task.materialIds ?? []));
+      activity.materialIds ??
+      (messageScoped.length > 0
+        ? [...new Set([...(task.materialIds ?? []), ...messageScoped])]
+        : stage === "synthesis-extract"
+          ? []
+          : (task.materialIds ?? []));
     const planningContext = options?.planningContext;
     const continuityStage =
       stage === "message" || stage === "clarification" || stage === "clarification-answer"
@@ -2686,9 +2696,10 @@ const make = Effect.gen(function* () {
             return yield* invalid(
               "Review requirements can only change while the root goal awaits planning clarification.",
             );
-          const materialIds = [
-            ...new Set([...(task.materialIds ?? []), ...(input.materialIds ?? [])]),
-          ];
+          const materialIds =
+            input.messageScopedMaterials === true
+              ? (input.materialIds ?? [])
+              : [...new Set([...(task.materialIds ?? []), ...(input.materialIds ?? [])])];
           if (!isMaterialIds(materialIds))
             return yield* invalid("Attach at most 20 files to a goal conversation.");
           yield* reserve(projectId, taskId, actor, materialIds);
@@ -2707,6 +2718,7 @@ const make = Effect.gen(function* () {
               existing.text !== input.text ||
               JSON.stringify(existing.materialIds ?? []) !==
                 JSON.stringify(input.materialIds ?? []) ||
+              existing.messageScopedMaterials !== input.messageScopedMaterials ||
               !sameGoalReviewRequirements(existing.reviewRequirements, input.reviewRequirements) ||
               JSON.stringify(existing.focus ?? null) !== JSON.stringify(input.focus ?? null) ||
               (existing.actorId !== undefined && existing.actorId !== actor))
@@ -2721,16 +2733,24 @@ const make = Effect.gen(function* () {
               throw invalid(
                 "Review requirements can only change while the root goal awaits planning clarification.",
               );
-            const materialIds = [
-              ...new Set([...(state.materialIds ?? []), ...(input.materialIds ?? [])]),
-            ];
-            if (!isMaterialIds(materialIds))
-              throw invalid("Attach at most 20 files to a goal conversation.");
-            if (materialIds.length) state.materialIds = materialIds;
+            const messageMaterialIds = input.materialIds ?? [];
+            if (input.messageScopedMaterials === true) {
+              // The file is readable for this turn only; the task's shared list is untouched.
+              if (!isMaterialIds(messageMaterialIds))
+                throw invalid("Attach at most 20 files to a goal conversation.");
+            } else {
+              const materialIds = [
+                ...new Set([...(state.materialIds ?? []), ...messageMaterialIds]),
+              ];
+              if (!isMaterialIds(materialIds))
+                throw invalid("Attach at most 20 files to a goal conversation.");
+              if (materialIds.length) state.materialIds = materialIds;
+            }
             state.messages.push({
               text: input.text,
               requestId: input.requestId,
-              materialIds: input.materialIds ?? [],
+              materialIds: messageMaterialIds,
+              ...(input.messageScopedMaterials === true && { messageScopedMaterials: true }),
               allowMaterials: access?.allowMaterials === true,
               handled: false,
               actorId: actor,

@@ -42,6 +42,8 @@ export interface TaskMessageClients {
     text: string;
     requestId: string;
     materialIds?: readonly string[];
+    /** The composer asks for message-only attachments; the task's shared list stays untouched. */
+    messageScopedMaterials?: true;
     focus?: { readonly stepId: string; readonly attempt: number };
   }): Promise<unknown>;
   submitRoleChat(input: {
@@ -111,7 +113,11 @@ export function taskMessagePort(input: {
         await clients.message({
           text: request.text,
           requestId: request.requestId,
-          ...(request.materialIds.length > 0 && { materialIds: request.materialIds }),
+          // Only an attached message asks for message-only semantics; a plain one is unchanged.
+          ...(request.materialIds.length > 0 && {
+            materialIds: request.materialIds,
+            messageScopedMaterials: true as const,
+          }),
           ...(request.focus !== undefined && { focus: request.focus }),
         });
         return;

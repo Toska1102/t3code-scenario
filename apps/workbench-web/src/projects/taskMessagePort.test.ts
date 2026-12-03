@@ -62,6 +62,7 @@ describe("task message routing", () => {
       text: "看看这个",
       requestId: "req-1",
       materialIds: ["m-1"],
+      messageScopedMaterials: true,
       focus: { stepId: "review", attempt: 1 },
     });
     expect(submitRoleChat).not.toHaveBeenCalled();

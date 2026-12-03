@@ -1031,6 +1031,87 @@ it.effect("pins goal and clarification files immutably across retries and restar
 );
 
 it.effect(
+  "keeps a message-scoped attachment out of the task materials while the root turn reads it",
+  () =>
+    Effect.gen(function* () {
+      const db = database();
+      const agents = scriptedAgents((input) =>
+        Effect.succeed(
+          input.origin.step === "plan"
+            ? { message: "Please attach the budget", needsInput: true, steps: [] }
+            : "evidence",
+        ),
+      );
+      yield* withGoals(
+        db,
+        agents.service,
+        Effect.gen(function* () {
+          const goals = yield* WorkbenchGoals;
+          const files = yield* Files.WorkbenchFiles;
+          const actor = { kind: "workbench-admin", userId: "admin" } as const;
+          const brief = yield* files.stage({
+            scope: { kind: "project", projectId: "project-1" },
+            actor,
+            file: {
+              name: "brief.txt",
+              mimeType: "text/plain",
+              bytes: new TextEncoder().encode("original brief bytes"),
+            },
+          });
+          const { taskId } = yield* goals.submit(
+            "project-1",
+            "admin",
+            { goal: "Use the attached brief", requestId: "scoped", materialIds: [brief.materialId] },
+            { allowMaterials: true },
+          );
+          yield* goals.awaitIdle(taskId);
+          const budget = yield* files.stage({
+            scope: { kind: "project", projectId: "project-1" },
+            actor,
+            file: {
+              name: "budget.txt",
+              mimeType: "text/plain",
+              bytes: new TextEncoder().encode("budget is 42"),
+            },
+          });
+          const answer = {
+            text: "Budget attached to this message",
+            requestId: "message-scoped",
+            materialIds: [budget.materialId],
+            messageScopedMaterials: true as const,
+          };
+          yield* goals.message("project-1", taskId, "admin", answer, { allowMaterials: true });
+          yield* goals.awaitIdle(taskId);
+          const snapshot = yield* goals.get("project-1", taskId);
+          // The task keeps only its own brief; the message attachment never joins it.
+          expect(snapshot.materialIds).toEqual([brief.materialId]);
+          const stored = JSON.parse(
+            (
+              db.prepare("SELECT snapshot FROM workbench_goals WHERE task_id=?").get(taskId) as {
+                snapshot: string;
+              }
+            ).snapshot,
+          ) as { messages: Array<Record<string, unknown>> };
+          expect(
+            stored.messages.find((message) => message.requestId === "message-scoped"),
+          ).toMatchObject({ messageScopedMaterials: true, materialIds: [budget.materialId] });
+          // The root turn still reads both the task brief and this message's budget.
+          expect(agents.calls.at(-1)?.materials?.materialIds).toEqual([
+            brief.materialId,
+            budget.materialId,
+          ]);
+          const callCount = agents.calls.length;
+          // Replaying the same request is idempotent: no second turn and no task material change.
+          yield* goals.message("project-1", taskId, "admin", answer, { allowMaterials: true });
+          yield* goals.awaitIdle(taskId);
+          expect(agents.calls).toHaveLength(callCount);
+          expect((yield* goals.get("project-1", taskId)).materialIds).toEqual([brief.materialId]);
+        }),
+      ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
+    }),
+);
+
+it.effect(
   "requires explicit material access for attached submissions, replays and text followups",
   () =>
     Effect.gen(function* () {

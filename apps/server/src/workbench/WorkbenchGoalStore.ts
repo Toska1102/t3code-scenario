@@ -136,6 +136,8 @@ export interface GoalState extends Omit<Mutable<WorkbenchGoalSnapshot>, "steps">
     adjustment?: GoalAdjustment;
     actorId?: string;
     materialIds?: readonly string[];
+    /** Message-scoped attachments stay out of the task's shared material list. */
+    messageScopedMaterials?: true;
     allowMaterials?: boolean;
     reviewRequirements?: WorkbenchGoalReviewRequirements;
     focus?: { readonly stepId: string; readonly attempt: number } | undefined;

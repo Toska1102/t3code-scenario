@@ -185,3 +185,40 @@ it("targets exactly one step of this run from the same input box", async () => {
   );
   window.history.replaceState({}, "", "/");
 });
+
+it("keeps a message attachment out of the task materials while the root role reads it", async () => {
+  await page.viewport(1440, 900);
+  await using fixture = await rootGoalUploadBrowser();
+  window.history.replaceState({}, "", "/");
+  const created = await startGoal(fixture.project);
+  const read = () =>
+    rootGoalClient.read(fixture.project.id, created, new AbortController().signal);
+  expect((await read()).materialIds ?? []).toEqual([]);
+
+  await using screen = await render(
+    <ProjectChatScope projectId={fixture.project.id}>
+      <RootGoalTask project={fixture.project} taskId={created} />
+    </ProjectChatScope>,
+  );
+  const box = screen.getByRole("textbox", { name: "发给root", exact: true });
+  await expect.element(box).toBeVisible();
+  const bytesText = "仅本条消息的附件";
+  await userEvent.upload(
+    screen.getByLabelText("补充材料（可选）"),
+    new File([new TextEncoder().encode(bytesText)], "追补.txt", { type: "text/plain" }),
+  );
+  await expect.element(screen.getByText("已附上", { exact: true })).toBeVisible();
+
+  const before = (await fixture.readAgentBytes()).length;
+  await userEvent.type(box, "请读这份追补");
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .poll(async () => (await fixture.readAgentBytes()).length, { timeout: 10_000 })
+    .toBeGreaterThan(before);
+  const delivered = (await fixture.readAgentBytes()).slice(before);
+  expect(delivered.some((delivery) => delivery.bytes.includes(bytesText))).toBe(true);
+
+  // The file was read for this turn only; the task's shared material list stays empty.
+  expect((await read()).materialIds ?? []).toEqual([]);
+  window.history.replaceState({}, "", "/");
+});

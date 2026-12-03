@@ -76,6 +76,8 @@ const startConfirmation = Schema.Struct({ ...StartWorkbenchGoal.fields, actorId:
 export const SendWorkbenchGoalMessage = Schema.Struct({ text, requestId, materialIds });
 export const SendWorkbenchDirectGoalMessage = Schema.Struct({
   ...SendWorkbenchGoalMessage.fields,
+  // Opt-in: these files belong to this message's turn only and never become task materials.
+  messageScopedMaterials: Schema.optional(Schema.Literal(true)),
   reviewRequirements,
   focus: Schema.optional(Schema.Struct({ stepId: Schema.String, attempt: Schema.Int })),
 });
