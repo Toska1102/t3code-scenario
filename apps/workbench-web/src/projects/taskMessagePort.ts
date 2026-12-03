@@ -11,11 +11,15 @@ export interface TaskMessageRequest {
   readonly requestId: string;
   readonly text: string;
   /** The root role receives the task's own queue; another role receives a question or feedback. */
-  readonly recipient: { readonly kind: "root" } | { readonly kind: "role"; readonly roleId: string };
+  readonly recipient:
+    | { readonly kind: "root" }
+    | { readonly kind: "role"; readonly roleId: string };
   readonly mode: TaskMessageMode;
-  readonly step:
-    | { readonly stepId: string; readonly attempt: number; readonly action: ComposerAction }
-    | null;
+  readonly step: {
+    readonly stepId: string;
+    readonly attempt: number;
+    readonly action: ComposerAction;
+  } | null;
   /** Files the sender attached to an ordinary message. */
   readonly materialIds: readonly string[];
   /** A pinned or linked step a plain message answers about. */
@@ -100,14 +104,35 @@ export function taskMessagePort(input: {
   taskId: string;
   readGoal(signal: AbortSignal): Promise<RootGoalSnapshot>;
   clients: TaskMessageClients;
+  /** The real root role id, used to keep ordinary Q&A alive while a replan pauses. */
+  rootRoleId?: string | undefined;
+  /** True while a task-level replan has paused the current round. */
+  paused?: boolean | undefined;
 }): TaskMessagePort {
-  const { taskId, clients } = input;
+  const { taskId, clients, rootRoleId, paused } = input;
   const structural = clients.changeTask;
   return {
     supportsTaskChange: structural !== undefined,
     upload: (file, localId) => clients.upload(file, localId),
     async send(request, signal) {
       if (request.mode === "message") {
+        // While the round is paused, ordinary Q&A still answers through the
+        // project role-chat path and writes nothing to the goal workflow.
+        if (
+          paused === true &&
+          rootRoleId !== undefined &&
+          request.focus === undefined &&
+          request.materialIds.length === 0
+        ) {
+          await clients.submitRoleChat({
+            requestId: request.requestId,
+            roleId: rootRoleId,
+            text: request.text,
+            kind: "question",
+            task: { taskId },
+          });
+          return;
+        }
         await clients.message({
           text: request.text,
           requestId: request.requestId,

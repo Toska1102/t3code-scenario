@@ -307,6 +307,8 @@ export function RootGoalTask({
   const composerPort = taskMessagePort({
     taskId,
     readGoal: (signal) => rootGoalClient.read(project.id, taskId, signal),
+    rootRoleId: composerContext.rootRole?.id,
+    paused: snapshot?.taskReplan !== undefined,
     clients: {
       message: (input) =>
         rootGoalClient.message(project.id, taskId, input, new AbortController().signal),

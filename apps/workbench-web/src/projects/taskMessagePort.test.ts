@@ -22,6 +22,8 @@ const goal = {
 function setup(overrides?: {
   goal?: RootGoalSnapshot;
   changeTask?: TaskMessageClients["changeTask"];
+  paused?: boolean;
+  rootRoleId?: string;
 }) {
   const message = vi.fn(async () => ({}));
   const submitRoleChat = vi.fn(async () => ({}));
@@ -30,6 +32,8 @@ function setup(overrides?: {
   const port = taskMessagePort({
     taskId: "task-1",
     readGoal: async () => overrides?.goal ?? goal,
+    ...(overrides?.rootRoleId !== undefined && { rootRoleId: overrides.rootRoleId }),
+    ...(overrides?.paused !== undefined && { paused: overrides.paused }),
     clients: {
       message,
       submitRoleChat,
@@ -99,13 +103,9 @@ describe("task message routing", () => {
         recipient: { kind: "role", roleId: "writer" },
         materialIds: ["m-1"],
       }),
-    ).rejects.toSatisfy((cause: unknown) =>
-      isComposerError(cause, "attachment_mode_unsupported"),
-    );
+    ).rejects.toSatisfy((cause: unknown) => isComposerError(cause, "attachment_mode_unsupported"));
     expect(submitRoleChat).not.toHaveBeenCalled();
-    expect((attachmentModeError() as { code?: string }).code).toBe(
-      "attachment_mode_unsupported",
-    );
+    expect((attachmentModeError() as { code?: string }).code).toBe("attachment_mode_unsupported");
   });
 
   it("targets exactly the chosen step and attempt, with the pinned node and plan version", async () => {
@@ -161,5 +161,26 @@ describe("task message routing", () => {
       text: "看看这个",
       materialIds: ["m-2"],
     });
+  });
+
+  it("answers an ordinary question through the root role-chat while a replan pauses the round", async () => {
+    const { port, message, submitRoleChat } = setup({ paused: true, rootRoleId: "root" });
+    await port.send({ ...base, text: "进度如何" });
+    expect(submitRoleChat).toHaveBeenCalledWith({
+      requestId: "req-1",
+      roleId: "root",
+      text: "进度如何",
+      kind: "question",
+      task: { taskId: "task-1" },
+    });
+    // No workflow message: the paused round takes no writes.
+    expect(message).not.toHaveBeenCalled();
+  });
+
+  it("keeps the workflow message for a focused or attached pause-time message", async () => {
+    const { port, message, submitRoleChat } = setup({ paused: true, rootRoleId: "root" });
+    await port.send({ ...base, focus: { stepId: "review", attempt: 1 } });
+    expect(message).toHaveBeenCalledTimes(1);
+    expect(submitRoleChat).not.toHaveBeenCalled();
   });
 });

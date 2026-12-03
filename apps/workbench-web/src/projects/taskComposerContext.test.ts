@@ -20,7 +20,7 @@ describe("task composer context", () => {
       steps: [],
       organization: organization as never,
     });
-    expect(context.rootRole).toEqual({ name: "项目总监" });
+    expect(context.rootRole).toEqual({ id: "lead", name: "项目总监" });
     // The root keeps its own queue; `@` lists the other roles an agent answers for.
     expect(context.roles).toEqual([{ id: "research", name: "研究员" }]);
     expect(context.task).toEqual({ taskId: "task-1", title: "招聘运营 #1" });
