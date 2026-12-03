@@ -1218,28 +1218,30 @@ export function RootGoalTask({
           : {})}
         {...(runNotice && { runNotice })}
       />
-      {replanPlanOpen && snapshot?.taskReplan?.preview?.planVersionId && (
-        <ReplanPlanDialog
-          key={snapshot.taskReplan.preview.planVersionId}
-          projectId={project.id}
-          taskId={taskId}
-          title={t("{task} · 新版完整计划", "{task} · New full plan", {
-            task: snapshot.goal || detail?.title || "",
-          })}
-          versionId={snapshot.taskReplan.preview.planVersionId}
-          stale={snapshot.taskReplan.preview.revision !== snapshot.taskReplan.revisions}
-          changes={snapshot.taskReplan.preview.changes}
-          onViewLatest={() => {
-            setReplanPlanOpen(false);
-            refresh();
-          }}
-          onConfirm={() => confirmReplan(snapshot.taskReplan!.preview!.planVersionId!)}
-          onClose={() => {
-            setReplanPlanOpen(false);
-            queueMicrotask(() => replanOpener.current?.focus());
-          }}
-        />
-      )}
+      {replanPlanOpen &&
+        !snapshot?.taskReplan?.restore &&
+        snapshot?.taskReplan?.preview?.planVersionId && (
+          <ReplanPlanDialog
+            key={snapshot.taskReplan.preview.planVersionId}
+            projectId={project.id}
+            taskId={taskId}
+            title={t("{task} · 新版完整计划", "{task} · New full plan", {
+              task: snapshot.goal || detail?.title || "",
+            })}
+            versionId={snapshot.taskReplan.preview.planVersionId}
+            stale={snapshot.taskReplan.preview.revision !== snapshot.taskReplan.revisions}
+            changes={snapshot.taskReplan.preview.changes}
+            onViewLatest={() => {
+              setReplanPlanOpen(false);
+              refresh();
+            }}
+            onConfirm={() => confirmReplan(snapshot.taskReplan!.preview!.planVersionId!)}
+            onClose={() => {
+              setReplanPlanOpen(false);
+              queueMicrotask(() => replanOpener.current?.focus());
+            }}
+          />
+        )}
       {planOpen && selectedPlanVersionId && (
         <PinnedGoalPlan
           key={selectedPlanVersionId}

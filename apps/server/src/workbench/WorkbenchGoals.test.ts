@@ -1555,6 +1555,17 @@ it.effect("cancels while pausing: projects restoring, holds the old attempt, the
           requestId: "cancel-restoring",
         });
         expect(cancel).toMatchObject({ restored: false, restoring: true });
+        const confirm = yield* goals
+          .confirmTaskChange("project-1", taskId, "admin", {
+            requestId: "confirm-after-restore",
+            planVersionId: "goal-plan/preview",
+          })
+          .pipe(Effect.flip);
+        expect(confirm).toMatchObject({
+          status: 409,
+          code: "not_ready",
+          message: "正在恢复旧轮，不能确认新版。",
+        });
         expect(yield* goals.get("project-1", taskId)).toMatchObject({
           status: "replanning",
           taskReplan: { pause: "pausing", restore: { requestId: "cancel-restoring" } },
@@ -7066,7 +7077,7 @@ it.live("turns a starting-branch repair failure into a retryable launch failure"
         requestId: "repair-confirm",
         planVersionId: versionId,
       });
-      expect(retry.launch).toBe("stopping");
+      expect(retry.launch).toBe("starting");
     }),
   ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
 });

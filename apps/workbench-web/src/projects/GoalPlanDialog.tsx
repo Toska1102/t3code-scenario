@@ -1,5 +1,7 @@
 import { useState } from "react";
 import type { WorkbenchTaskReplanChanges } from "@t3tools/contracts";
+import { useCopy } from "../i18n/LanguageProvider";
+import { ProductModal } from "../product-shell/ProductModal";
 
 /** Localized names for the plan fields the replan diff can change. */
 export function planChangeFieldLabel(field: string, t: (zh: string, en: string) => string) {
@@ -22,9 +24,6 @@ export function planChangeFieldLabel(field: string, t: (zh: string, en: string) 
   }
 }
 
-import { useCopy } from "../i18n/LanguageProvider";
-import { ProductModal } from "../product-shell/ProductModal";
-
 export interface GoalPlanStep {
   readonly id: string;
   readonly taskType: string;
@@ -35,10 +34,6 @@ export interface GoalPlanStep {
   readonly reviews: readonly string[];
 }
 
-/**
- * The full plan for one exact version. Its confirm button is the only control that
- * authorizes execution; replanning reuses it with its own confirm label and consequence.
- */
 export function PlanChangeSummary({ changes }: { changes: WorkbenchTaskReplanChanges }) {
   const t = useCopy();
   return (
@@ -69,6 +64,7 @@ export function PlanChangeSummary({ changes }: { changes: WorkbenchTaskReplanCha
   );
 }
 
+/** The full plan for the exact version bound to the confirm button. */
 export function GoalPlanDialog({
   title,
   versionId,

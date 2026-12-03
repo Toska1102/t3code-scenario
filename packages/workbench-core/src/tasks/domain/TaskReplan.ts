@@ -198,6 +198,7 @@ export function confirmTaskReplan(
       currentPlanVersionId: existing.planVersionId,
     };
   }
+  if (replan.restore) return { code: "not_ready", message: "正在恢复旧轮，不能确认新版。" };
   const preview = replan.preview;
   if (preview?.status !== "ready" || preview.planVersionId === undefined)
     return {

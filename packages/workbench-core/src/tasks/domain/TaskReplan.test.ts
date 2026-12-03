@@ -193,6 +193,14 @@ describe("task-level replan confirmation", () => {
     });
   });
 
+  it("does not lock a ready version after accepting restore", () => {
+    const restoring = requestTaskReplanRestore(ready, {
+      requestId: "cancel-1",
+      requestedAt: "2024-01-01T00:00:25.000Z",
+    });
+    expect(confirm(restoring)).toMatchObject({ code: "not_ready" });
+  });
+
   it("replays the same confirmation without forking the launch intent", () => {
     const first = confirm(ready);
     if ("code" in first) throw new Error("expected a confirmation");

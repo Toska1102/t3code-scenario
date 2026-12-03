@@ -976,8 +976,9 @@ const make = Effect.gen(function* () {
     const replan = state.taskReplan;
     if (!replan) return false;
     const restore = cancelTaskReplan(replan);
+    if (!restore) return false;
     delete state.taskReplan;
-    if (restore && state.status === "replanning") state.status = restore;
+    if (state.status === "replanning") state.status = restore;
     const key = followupKey(state.taskId, `replan-cancel/${requestId}`);
     (state.runIntents ??= {})[key] = {
       taskId: state.taskId,
@@ -3801,6 +3802,31 @@ const make = Effect.gen(function* () {
         (confirmation.launch !== "stopping" && confirmation.launch !== "starting")
       )
         return undefined;
+      const nodes = current.executionContext?.organization.nodes;
+      if (!nodes)
+        return yield* new GoalError({
+          status: 409,
+          code: "plan_version_mismatch",
+          message: "The organization pinned to the execution round is unavailable.",
+        });
+      const replaceReviewGraph = Effect.fnUntraced(function* (
+        steps: readonly GoalState["steps"][number][],
+        reviewSteps: Parameters<typeof review.startRound>[1],
+      ) {
+        yield* io(() =>
+          review.startRound(taskId, [
+            ...steps.map((step) => ({
+              stepId: step.id,
+              dependsOn: step.dependsOn,
+              executor: nodes.find((node) => node.id === step.nodeId)?.name ?? step.nodeId,
+            })),
+            ...reviewSteps,
+          ]),
+        );
+        yield* change(taskId, (state) => {
+          state.reviewVersion = review.get(taskId)?.version ?? 0;
+        });
+      });
       if (confirmation.roundKey) {
         // A restart may land after the round was recorded but before its review
         // graph was replaced. Repair that once; an already-applied round is left alone.
@@ -3809,7 +3835,6 @@ const make = Effect.gen(function* () {
           (step) => reviewState?.stepRuns[step.id]?.attempt !== step.attempt,
         );
         if (missingReview) {
-          const nodes = current.executionContext?.organization.nodes ?? [];
           const policy = goalReviewGates(
             current.steps,
             nodes,
@@ -3822,19 +3847,7 @@ const make = Effect.gen(function* () {
               code: "plan_version_mismatch",
               message: policy,
             });
-          yield* io(() =>
-            review.startRound(taskId, [
-              ...current.steps.map((step) => ({
-                stepId: step.id,
-                dependsOn: step.dependsOn,
-                executor: nodes.find((node) => node.id === step.nodeId)?.name ?? step.nodeId,
-              })),
-              ...policy.reviewSteps,
-            ]),
-          );
-          yield* change(taskId, (state) => {
-            state.reviewVersion = review.get(taskId)?.version ?? 0;
-          });
+          yield* replaceReviewGraph(current.steps, policy.reviewSteps);
         }
         return { key: confirmation.roundKey };
       }
@@ -3861,7 +3874,7 @@ const make = Effect.gen(function* () {
       const key = replanRoundKey(taskId, replan.replanId);
       const policy = goalReviewGates(
         preview.steps,
-        current.executionContext!.organization.nodes,
+        nodes,
         current.reviewRequirements,
         localReviewerId,
       );
@@ -3896,7 +3909,7 @@ const make = Effect.gen(function* () {
         workflowVersion: oldPlanVersionId,
         steps: current.steps,
         reviewState,
-        roles: current.executionContext!.organization.nodes,
+        roles: nodes,
         reviewRequirements: current.reviewRequirements,
         scheduled: Boolean(current.startConfirmation),
       });
@@ -3933,6 +3946,7 @@ const make = Effect.gen(function* () {
           attempt: (previous ?? 0) + 1,
         };
       });
+      let allocated = false;
       const saved = yield* change(taskId, (state) => {
         const locked = state.taskReplan;
         if (!locked?.confirmation || locked.confirmation.launch !== "stopping") return false;
@@ -3982,27 +3996,11 @@ const make = Effect.gen(function* () {
           actorId: "workbench",
           preview: { planVersionId: locked.confirmation.planVersionId },
         });
+        allocated = true;
         return true;
       });
       if (!saved.taskReplan?.confirmation?.roundKey) return undefined;
-      yield* io(() =>
-        review.startRound(taskId, [
-          ...steps.map((step) => {
-            const node = current.executionContext!.organization.nodes.find(
-              (candidate) => candidate.id === step.nodeId,
-            );
-            return {
-              stepId: step.id,
-              dependsOn: step.dependsOn,
-              executor: node?.name ?? step.nodeId,
-            };
-          }),
-          ...policy.reviewSteps,
-        ]),
-      );
-      yield* change(taskId, (state) => {
-        state.reviewVersion = review.get(taskId)?.version ?? 0;
-      });
+      if (allocated) yield* replaceReviewGraph(steps, policy.reviewSteps);
       return { key };
     }),
     markReplannedRoundStarted: Effect.fn("GoalExecution.markReplannedRoundStarted")(
