@@ -4775,39 +4775,46 @@ it.effect("a non-root role replying to a preview card is still answered as ordin
   );
 });
 
-it.effect(
-  "a non-root project role cannot create tasks even when its output proposes an action",
-  () => {
-    return withServer(
-      (handler, calls, _idle, _store, _before, _token, roleChat) =>
-        Effect.gen(function* () {
-          const admin = yield* Effect.promise(() => signIn(handler));
-          yield* Effect.promise(() =>
-            send(handler, "POST", chatPath, admin, {
-              kind: "question",
-              requestId: "non-root-delegate",
-              roleId: "independent",
-              text: "把年报要点整理成一份清单。",
-            }),
-          );
-          yield* roleChat().awaitIdle;
-          const messages = yield* Effect.promise(() => readProjectChat(handler, admin));
-          expect(messages.map(({ kind }) => kind)).toEqual(["role_question", "role_reply"]);
-          const reply = messages.at(-1)!;
-          expect("action" in reply && reply.action).toBeFalsy();
-          expect(reply.taskId).toBeUndefined();
-          expect(calls).toEqual(["role-question"]);
-        }),
-      {
-        roleChat: true,
-        roleAnswer: () => ({
-          answer: "我可以帮忙整理。",
-          action: { kind: "draft", goal: "整理年报要点" },
-        }),
-      },
-    );
-  },
-);
+it.effect("a non-root project role points at New task without creating anything", () => {
+  return withServer(
+    (handler, calls, _idle, _store, _before, _token, roleChat) =>
+      Effect.gen(function* () {
+        const admin = yield* Effect.promise(() => signIn(handler));
+        yield* Effect.promise(() =>
+          send(handler, "POST", chatPath, admin, {
+            kind: "question",
+            requestId: "non-root-delegate",
+            roleId: "independent",
+            text: "把年报要点整理成一份清单。",
+          }),
+        );
+        yield* roleChat().awaitIdle;
+        const messages = yield* Effect.promise(() => readProjectChat(handler, admin));
+        expect(messages.map(({ kind }) => kind)).toEqual(["role_question", "role_reply"]);
+        const reply = messages.at(-1)!;
+        // A non-root role answering project-level chat still surfaces the same
+        // non-mutating New task guidance marker, never a draft or an adjustment.
+        expect(reply).toMatchObject({ action: { kind: "new_task" } });
+        expect(reply.text).toBe("我可以帮忙整理。");
+        expect(reply.taskId).toBeUndefined();
+        expect(calls).toEqual(["role-question"]);
+        const activity = yield* Effect.promise(
+          async () =>
+            (await (
+              await send(handler, "GET", "/api/workbench/projects/project-1/activity", admin)
+            ).json()) as { tasks: unknown[] },
+        );
+        expect(activity.tasks).toEqual([]);
+      }),
+    {
+      roleChat: true,
+      roleAnswer: () => ({
+        answer: "我可以帮忙整理。",
+        action: { kind: "draft", goal: "整理年报要点" },
+      }),
+    },
+  );
+});
 
 it.effect("an anchored router follow-up only edits draft tasks", () => {
   return withServer(

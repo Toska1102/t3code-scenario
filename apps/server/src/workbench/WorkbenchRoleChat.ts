@@ -221,18 +221,21 @@ const make = Effect.gen(function* () {
       const anchored = yield* goalsService.get(message.projectId, draftAnchor).pipe(Effect.option);
       if (anchored._tag === "Some" && anchored.value.status === "draft") draftTarget = draftAnchor;
     }
-    const router =
-      (message.taskId === undefined && routerRole === true) || draftTarget !== undefined;
+    const projectScope = message.taskId === undefined;
+    // Only the configured root may act on a draft; every project-level answer, root or
+    // not, gets the same delegation guidance so a @ role still points at New task.
+    const router = (projectScope && routerRole === true) || draftTarget !== undefined;
+    const guidance = router || projectScope;
     const instructions = [
       rolePrompt,
       `Answer the user's project chat question as ${message.roleName}. Reply in the user's language. Only answer the question. Do not start work, change plans or files, or record decisions.`,
-      ...(router ? [draftTarget ? workbenchDraftActions : workbenchRouterActions] : []),
+      ...(guidance ? [draftTarget ? workbenchDraftActions : workbenchRouterActions] : []),
       taskContext,
     ]
       .filter(Boolean)
       .join("\n\n");
     const question = `Question: ${message.text}`;
-    const format = router
+    const format = guidance
       ? 'Return a JSON object with an "answer" string and, only when the workbench rules above apply, an optional "action" object.'
       : 'Return a JSON object with a single "answer" string containing your reply.';
     const heading = "Recent project chat:\n";
@@ -271,7 +274,14 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
-    if (!router) return { text: outcome.answer };
+    if (!router) {
+      // A non-root project answer may still signal a delegation; keep it to the
+      // non-mutating New task marker and ignore anything else it proposed.
+      const kind = (outcome.action as { kind?: unknown } | undefined)?.kind;
+      return projectScope && kind === "draft"
+        ? { text: outcome.answer, action: { kind: "new_task" } satisfies RoleChatReplyAction }
+        : { text: outcome.answer };
+    }
     return yield* applyRouterAction(message, outcome, draftTarget);
   });
 

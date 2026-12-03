@@ -36,6 +36,20 @@ const activity: ProjectActivity = {
       workflow: { id: "flow-a", version: "1", name: "招聘流程" },
       plan: { stepCount: 1 },
     },
+    {
+      // A draft counts as a visible project task; it is not a historical round.
+      kind: "goal",
+      id: "draft-a",
+      title: "薪酬汇总草稿",
+      status: "draft",
+      statusLabel: "草稿",
+      hasOpenReview: false,
+      pendingReviews: [],
+      clarifications: [],
+      teamBlocked: false,
+      workflow: null,
+      plan: null,
+    },
   ],
   workflows: [
     { id: "flow-a", version: "draft", state: "draft", name: "招聘草稿", description: "下一版" },
@@ -252,9 +266,14 @@ it("the normal project route loads durable activity without workflow controls an
   expect(screen.container.querySelector(".product-route-breadcrumb")?.textContent).toBe(
     "招聘团队 / 招聘项目",
   );
+  // Drafts are visible entries in the project task list, so they are counted.
   expect(screen.container.querySelector(".product-project-task-count")?.textContent).toBe(
-    "2 个任务",
+    "3 个任务",
   );
+  expect(
+    screen.container.querySelector('a[href="#/projects/project-a/goals/draft-a"]'),
+  ).not.toBeNull();
+  expect(screen.container.textContent).toContain("草稿");
   expect(
     screen.container.querySelector('a[href="#/projects/project-a/goals/goal-a"]'),
   ).not.toBeNull();
@@ -264,13 +283,14 @@ it("the normal project route loads durable activity without workflow controls an
   expect(screen.container.textContent).toContain("已锁定执行计划 · 2 步");
   expect(screen.container.querySelectorAll('a[href*="/workflows/"]')).toHaveLength(0);
   expect(screen.container.textContent).not.toContain("任务工作流");
-  await userEvent.click(screen.getByRole("button", { name: "2 个任务" }));
+  await userEvent.click(screen.getByRole("button", { name: "3 个任务" }));
   expect(document.activeElement?.getAttribute("aria-label")).toBe("项目任务");
+  const row = (title: string) => screen.getByRole("listitem").filter({ hasText: title });
   await expect
-    .element(screen.getByRole("link", { name: /处理评审/ }))
+    .element(row("招聘流程").getByRole("link", { name: /处理评审/ }))
     .toHaveAttribute("href", "#/projects/project-a/tasks/manual-a?section=review");
   await expect
-    .element(screen.getByRole("link", { name: /查看结果/ }))
+    .element(row("完成招聘目标").getByRole("link", { name: /查看结果/ }))
     .toHaveAttribute("href", "#/projects/project-a/goals/goal-a?section=results");
   expect(screen.container.querySelectorAll('a[href*="/workflows/goal-a/"]')).toHaveLength(0);
   await userEvent.click(screen.getByRole("button", { name: "待我处理 · 2 条" }));
@@ -287,7 +307,7 @@ it("the normal project route loads durable activity without workflow controls an
       "href",
       "#/projects/project-a/tasks/manual-a?section=review&step=approval&attempt=2",
     );
-  await userEvent.click(screen.getByRole("link", { name: /查看结果/ }));
+  await userEvent.click(row("完成招聘目标").getByRole("link", { name: /查看结果/ }));
   await expect.element(screen.getByText("Goal result destination")).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "返回项目" }));
   await userEvent.click(screen.getByRole("link", { name: /招聘流程 执行中/ }));
