@@ -43,9 +43,9 @@ function setup(
     }),
     upload: vi.fn(async (item) => ({ materialId: `material-${item.name}`, name: item.name })),
   };
-  const element = (taskId: string) => (
+  const element = (taskId: string, override?: ComposerContext) => (
     <TaskMessageComposer
-      context={context}
+      context={override ?? context}
       port={port}
       storageKey={`workbench:root-draft:${taskId}`}
       onSent={vi.fn()}
@@ -328,6 +328,65 @@ describe("task message composer", () => {
     expect(port.send).toHaveBeenCalledTimes(2);
     expect(sent[0]!.requestId).not.toBe(vi.mocked(port.send).mock.calls[0]![0].requestId);
     expect(sent[0]!.mode).toBe("message");
+  });
+
+  it("replays the pinned attempt on retry after the step moved, instead of retargeting it", async () => {
+    sessionStorage.clear();
+    const moved: ComposerContext = {
+      ...context,
+      steps: [{ id: "review", title: "初审", attempt: 2, status: "failed" }],
+    };
+    const key = "workbench:root-draft:task-1";
+    sessionStorage.setItem(
+      key,
+      JSON.stringify({
+        text: "按原要求再跑一次",
+        roleId: null,
+        step: { stepId: "review", attempt: 1, action: "retry" },
+        taskScope: false,
+        intent: "question",
+        pending: "req-1",
+      }),
+    );
+    const { element, port, sent } = setup();
+    await using screen = await renderDom(element("task-1", moved));
+    // A submitted request still replays; its pinned attempt is not blocked.
+    expect(sendButton(screen.container).disabled).toBe(false);
+    await act(() => sendButton(screen.container).click());
+    await act(async () => {});
+
+    expect(port.send).toHaveBeenCalledTimes(1);
+    expect(sent[0]).toMatchObject({
+      requestId: "req-1",
+      mode: "step",
+      retry: true,
+      step: { stepId: "review", attempt: 1, action: "retry" },
+    });
+  });
+
+  it("blocks a fresh draft whose pinned attempt moved, without sending it", async () => {
+    sessionStorage.clear();
+    const moved: ComposerContext = {
+      ...context,
+      steps: [{ id: "review", title: "初审", attempt: 2, status: "failed" }],
+    };
+    const key = "workbench:root-draft:task-1";
+    sessionStorage.setItem(
+      key,
+      JSON.stringify({
+        text: "按原要求再跑一次",
+        roleId: null,
+        step: { stepId: "review", attempt: 1, action: "retry" },
+        taskScope: false,
+        intent: "question",
+      }),
+    );
+    const { element, port } = setup();
+    await using screen = await renderDom(element("task-1", moved));
+    expect(alertOf(screen.container)?.textContent).toContain("重新选择");
+    expect(sendButton(screen.container).disabled).toBe(true);
+    await act(() => sendButton(screen.container).click());
+    expect(port.send).not.toHaveBeenCalled();
   });
 
   it("keeps the text, recipient and request id when a send fails, then retries the same request", async () => {

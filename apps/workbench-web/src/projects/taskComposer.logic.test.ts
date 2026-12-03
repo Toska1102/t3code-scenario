@@ -74,7 +74,7 @@ describe("task composer reading", () => {
         {
           text: "按原要求再跑一次",
           roleId: null,
-          step: { stepId: "review", action: "retry" },
+          step: { stepId: "review", attempt: 1, action: "retry" },
           taskScope: false,
           intent: "question",
         },
@@ -93,7 +93,7 @@ describe("task composer reading", () => {
         {
           text: "重做",
           roleId: null,
-          step: { stepId: "gone", action: "redo" },
+          step: { stepId: "gone", attempt: 1, action: "redo" },
           taskScope: false,
           intent: "question",
         },
@@ -108,7 +108,7 @@ describe("task composer reading", () => {
         {
           text: "重试",
           roleId: "research",
-          step: { stepId: "review", action: "retry" },
+          step: { stepId: "review", attempt: 1, action: "retry" },
           taskScope: false,
           intent: "question",
         },
@@ -120,7 +120,7 @@ describe("task composer reading", () => {
         {
           text: "重试",
           roleId: null,
-          step: { stepId: "review", action: "retry" },
+          step: { stepId: "review", attempt: 1, action: "retry" },
           taskScope: false,
           intent: "question",
         },
@@ -144,13 +144,59 @@ describe("task composer reading", () => {
     ).toMatchObject({ correction: null, scope: { kind: "task" } });
   });
 
+  it("keeps the pinned step attempt and marks a moved one stale", () => {
+    expect(
+      readTaskDraft(
+        {
+          text: "重试",
+          roleId: null,
+          step: { stepId: "review", attempt: 1, action: "retry" },
+          taskScope: false,
+          intent: "question",
+        },
+        context,
+      ),
+    ).toMatchObject({ step: { stepId: "review", attempt: 1 }, staleStep: false });
+    const moved = {
+      ...context,
+      steps: [{ id: "review", title: "初审", attempt: 2, status: "failed" as const }],
+    };
+    expect(
+      readTaskDraft(
+        {
+          text: "重试",
+          roleId: null,
+          step: { stepId: "review", attempt: 1, action: "retry" },
+          taskScope: false,
+          intent: "question",
+        },
+        moved,
+      ),
+    ).toMatchObject({ step: { attempt: 1 }, staleStep: true });
+  });
+
+  it("adopts the current attempt for a legacy draft stored without one", () => {
+    expect(
+      readTaskDraft(
+        {
+          text: "重试",
+          roleId: null,
+          step: { stepId: "review", attempt: 0, action: "retry" },
+          taskScope: false,
+          intent: "question",
+        },
+        context,
+      ),
+    ).toMatchObject({ step: { attempt: 1 }, staleStep: false });
+  });
+
   it("flags a stored step that is no longer in the run", () => {
     expect(
       readTaskDraft(
         {
           text: "重做",
           roleId: null,
-          step: { stepId: "gone", action: "redo" },
+          step: { stepId: "gone", attempt: 1, action: "redo" },
           taskScope: false,
           intent: "question",
         },
@@ -162,7 +208,7 @@ describe("task composer reading", () => {
         {
           text: "重做",
           roleId: null,
-          step: { stepId: "review", action: "redo" },
+          step: { stepId: "review", attempt: 1, action: "redo" },
           taskScope: false,
           intent: "question",
         },

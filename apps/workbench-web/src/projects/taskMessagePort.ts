@@ -26,6 +26,8 @@ export interface TaskMessageRequest {
   readonly materialIds: readonly string[];
   /** A pinned or linked step a plain message answers about. */
   readonly focus?: { readonly stepId: string; readonly attempt: number } | undefined;
+  /** A replay of a submitted-but-unconfirmed request: the server resolves it idempotently. */
+  readonly retry: boolean;
 }
 
 export interface UploadedAttachment {
@@ -167,7 +169,9 @@ export function taskMessagePort(input: {
       const nodeId = step?.nodeId;
       if (
         step === undefined ||
-        step.attempt !== request.step.attempt ||
+        // A replay keeps its pinned attempt so the server receipt can resolve; a fresh
+        // selection whose attempt moved must be refused instead of retargeted.
+        (!request.retry && step.attempt !== request.step.attempt) ||
         !planVersionId ||
         typeof nodeId !== "string"
       )

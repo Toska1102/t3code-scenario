@@ -173,6 +173,19 @@ it("targets exactly one step of this run from the same input box", async () => {
     wire.restore();
   }
 
+  // A tampered attempt gets no execution over the real HTTP boundary.
+  await expect(
+    rootGoalClient.adjust(fixture.project.id, created, {
+      requestId: "tampered-attempt",
+      action: "redo",
+      stepId: String(step.id),
+      attempt: Number(step.attempt) + 99,
+      nodeId: String(step.nodeId),
+      planVersionId: String(before.execution?.workflowVersionId),
+      text: "tampered",
+    }),
+  ).rejects.toThrow();
+
   // Every other branch keeps its status and attempt.
   const after = await read();
   expect(

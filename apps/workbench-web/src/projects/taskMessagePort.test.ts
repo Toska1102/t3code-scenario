@@ -51,6 +51,7 @@ const base: TaskMessageRequest = {
   mode: "message",
   step: null,
   materialIds: [],
+  retry: false,
 };
 
 describe("task message routing", () => {
@@ -148,6 +149,34 @@ describe("task message routing", () => {
     expect(upload).toHaveBeenCalledWith(
       expect.objectContaining({ previousMaterialId: "wbmat-old", localId: "wblocal-1" }),
     );
+  });
+
+  it("replays a pinned attempt for a retry but refuses a fresh moved attempt", async () => {
+    const movedGoal = {
+      ...goal,
+      steps: [
+        { id: "draft", attempt: 3, nodeId: "writer", status: "succeeded" },
+        { id: "review", attempt: 2, nodeId: "checker", status: "failed" },
+      ],
+    } as unknown as RootGoalSnapshot;
+    const fresh = setup({ goal: movedGoal });
+    await expect(
+      fresh.port.send({
+        ...base,
+        mode: "step",
+        step: { stepId: "review", attempt: 1, action: "retry" },
+      }),
+    ).rejects.toSatisfy((cause: unknown) => isComposerError(cause, "stale_step"));
+    expect(fresh.adjust).not.toHaveBeenCalled();
+
+    const replay = setup({ goal: movedGoal });
+    await replay.port.send({
+      ...base,
+      mode: "step",
+      step: { stepId: "review", attempt: 1, action: "retry" },
+      retry: true,
+    });
+    expect(replay.adjust).toHaveBeenCalledWith(expect.objectContaining({ attempt: 1 }));
   });
 
   it("reports a moved step as a stale rejection instead of redirecting it", async () => {

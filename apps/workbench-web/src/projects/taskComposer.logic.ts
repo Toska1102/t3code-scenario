@@ -75,6 +75,8 @@ export function detectTrigger(text: string, caret: number): Trigger | null {
 
 export interface StepTarget {
   readonly stepId: string;
+  /** The attempt the user picked; 0 means a legacy draft stored before attempts were pinned. */
+  readonly attempt: number;
   readonly action: ComposerAction;
 }
 
@@ -118,7 +120,14 @@ export function decodeTaskDraft(value: string | null): TaskDraft {
       intent: intent === "feedback" ? "feedback" : "question",
       step:
         target !== null && typeof target.stepId === "string" && isAction(target.action)
-          ? { stepId: target.stepId, action: target.action }
+          ? {
+              stepId: target.stepId,
+              attempt:
+                Number.isSafeInteger(target.attempt) && (target.attempt as number) > 0
+                  ? (target.attempt as number)
+                  : 0,
+              action: target.action,
+            }
           : null,
       ...(typeof pending === "string" && pending !== "" && { pending }),
     };
@@ -161,13 +170,16 @@ export function readTaskDraft(draft: TaskDraft, context: ComposerContext): TaskD
     draft.step === null
       ? undefined
       : context.steps.find((entry) => entry.id === draft.step!.stepId);
+  // Keep the attempt the user picked; a legacy draft without one adopts the current attempt.
+  const pinnedAttempt =
+    draft.step === null || draft.step.attempt === 0 ? found?.attempt : draft.step.attempt;
   const step =
-    found === undefined || draft.step === null
+    found === undefined || draft.step === null || pinnedAttempt === undefined
       ? null
       : {
           stepId: found.id,
           title: found.title,
-          attempt: found.attempt,
+          attempt: pinnedAttempt,
           action: draft.step.action,
         };
   const correction =
@@ -191,7 +203,9 @@ export function readTaskDraft(draft: TaskDraft, context: ComposerContext): TaskD
     scope: { kind: scope },
     step,
     correction,
-    staleStep: draft.step !== null && step === null,
+    staleStep:
+      draft.step !== null &&
+      (found === undefined || (draft.step.attempt > 0 && found.attempt !== draft.step.attempt)),
   };
 }
 

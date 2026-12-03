@@ -125,7 +125,8 @@ export function TaskMessageComposer({
   const attachmentsPresent = materials.length > 0;
   const attachmentsUnsupported = attachmentsPresent && mode !== "message";
   const structuralBlocked = mode === "task" && !port.supportsTaskChange;
-  const staleStep = reading.staleStep;
+  // A submitted-but-unconfirmed request replays its pinned attempt; a fresh stale step reselects.
+  const staleStepBlocked = reading.staleStep && draft.pending === undefined;
   const filesBusy = busy || unsettledMaterials || tooManyMaterials;
   const recipientName = reading.recipient.name ?? t("根节点", "Root agent");
   const messageLabel = t("发给{role}", "Message to {role}", { role: recipientName });
@@ -141,7 +142,7 @@ export function TaskMessageComposer({
     draft.text.trim() === "" ||
     reading.correction !== null ||
     structuralBlocked ||
-    staleStep ||
+    staleStepBlocked ||
     attachmentsUnsupported ||
     candidateOpen;
 
@@ -173,8 +174,14 @@ export function TaskMessageComposer({
       if (action === undefined) return;
       const text =
         draft.text.slice(0, pendingStepWord.start) + draft.text.slice(pendingStepWord.end);
-      // A step action is a task operation, so it replaces any task-wide scope.
-      update({ ...draft, text, taskScope: false, step: { stepId: pendingStep.id, action } });
+      // A step action is a task operation, so it replaces any task-wide scope. Pin the
+      // attempt the user saw, so a later retry cannot silently move to a newer one.
+      update({
+        ...draft,
+        text,
+        taskScope: false,
+        step: { stepId: pendingStep.id, attempt: pendingStep.attempt, action },
+      });
       setCaret(pendingStepWord.start);
       return;
     }
@@ -214,6 +221,7 @@ export function TaskMessageComposer({
     if (submitDisabled) return;
     const text = draft.text.trim();
     if (text === "") return;
+    const replay = request.current !== undefined || pending !== undefined;
     const requestId = request.current ?? pending ?? SecureRandom.uuidV4Unsafe();
     request.current = requestId;
     stored({ ...draft, pending: requestId });
@@ -235,6 +243,7 @@ export function TaskMessageComposer({
             },
       materialIds: mode === "message" ? materials.map((item) => item.materialId) : [],
       ...(step !== undefined && reading.step === null && { focus: step }),
+      retry: replay,
     };
     const controller = new AbortController();
     inFlight.current = controller;
@@ -306,9 +315,8 @@ export function TaskMessageComposer({
     }
   };
 
-  const scopeLabel = staleStep
-    ? t("步骤已失效", "Step no longer in this run")
-    : reading.step !== null
+  const scopeLabel =
+    reading.step !== null
       ? t(
           "步骤 · {step} · 第 {attempt} 次 · {action}",
           "Step · {step} · attempt {attempt} · {action}",
@@ -391,7 +399,7 @@ export function TaskMessageComposer({
           </span>
         )}
       </div>
-      {staleStep && (
+      {staleStepBlocked && (
         <p className="product-error" role="alert">
           {t(
             "所选步骤已不在当前执行轮。请移除步骤范围，再从当前步骤中重新选择。",
