@@ -219,9 +219,10 @@ function PreviewCardActions({
 }
 
 /**
- * Project-level suggestions list per-task, per-step proposals. Each item is
- * confirmed individually through the task's existing adjustment endpoint; the
- * anchor comes from the task's current read, never from the card text.
+ * Legacy project-level suggestion cards, still readable/actionable after the
+ * router stopped emitting them: per-task proposals confirmed individually
+ * through the task's existing adjustment endpoint. The anchor comes from the
+ * task's current read, never from the card text.
  */
 function SuggestionCard({
   projectId,
