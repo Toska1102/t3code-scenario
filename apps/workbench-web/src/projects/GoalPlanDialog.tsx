@@ -95,6 +95,14 @@ export function GoalPlanDialog({
         {materials.length ? materials.join(", ") : t("无", "None")}
       </p>
       {consequence && <p>{consequence}</p>}
+      {stale && (
+        <p role="alert">
+          {t(
+            "已有更新的一版计划，这一版不能确认。返回最新计划后再确认。",
+            "A newer plan version exists, so this one cannot be confirmed. Open the latest plan and confirm that.",
+          )}
+        </p>
+      )}
       {error && <p role="alert">{error}</p>}
       <footer className="goal-result-actions">
         <button

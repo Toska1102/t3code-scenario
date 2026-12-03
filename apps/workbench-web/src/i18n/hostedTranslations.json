@@ -816,7 +816,12 @@
     "The first plan is not confirmed yet, so = is not needed. Describe the change directly.": "Der erste Plan ist noch nicht bestätigt, = wird nicht benötigt. Beschreiben Sie die Änderung direkt.",
     "View full plan": "Vollständigen Plan ansehen",
     "A newer plan version exists, so this one cannot be confirmed. Open the latest plan and confirm that.": "Es gibt eine neuere Planversion, diese kann nicht bestätigt werden. Öffnen Sie den neuesten Plan und bestätigen Sie ihn.",
-    "View latest plan": "Neuesten Plan ansehen"
+    "View latest plan": "Neuesten Plan ansehen",
+    "Confirmed. Waiting to start": "Bestätigt. Warten auf den Start",
+    "Execution started": "Ausführung gestartet",
+    "Steps dispatched": "Schritte verteilt",
+    "Agent is working": "Agent arbeitet",
+    "{type} (Reviewer: {reviewer})": "{type} (Prüfer: {reviewer})"
   },
   "es": {
     "Cancel editing": "Cancelar edición",
@@ -1635,7 +1640,12 @@
     "The first plan is not confirmed yet, so = is not needed. Describe the change directly.": "El primer plan aún no está confirmado, así que = no es necesario. Describe el cambio directamente.",
     "View full plan": "Ver plan completo",
     "A newer plan version exists, so this one cannot be confirmed. Open the latest plan and confirm that.": "Existe una versión más reciente del plan, así que esta no puede confirmarse. Abre el plan más reciente y confírmalo.",
-    "View latest plan": "Ver el plan más reciente"
+    "View latest plan": "Ver el plan más reciente",
+    "Confirmed. Waiting to start": "Confirmado. Esperando el inicio",
+    "Execution started": "Ejecución iniciada",
+    "Steps dispatched": "Pasos enviados",
+    "Agent is working": "El agente está trabajando",
+    "{type} (Reviewer: {reviewer})": "{type} (Revisor: {reviewer})"
   },
   "fr": {
     "Cancel editing": "Annuler la modification",
@@ -2454,7 +2464,12 @@
     "The first plan is not confirmed yet, so = is not needed. Describe the change directly.": "Le premier plan n’est pas encore confirmé, = n’est donc pas nécessaire. Décrivez directement la modification.",
     "View full plan": "Voir le plan complet",
     "A newer plan version exists, so this one cannot be confirmed. Open the latest plan and confirm that.": "Une version plus récente du plan existe, celle-ci ne peut pas être confirmée. Ouvrez le plan le plus récent et confirmez-le.",
-    "View latest plan": "Voir le plan le plus récent"
+    "View latest plan": "Voir le plan le plus récent",
+    "Confirmed. Waiting to start": "Confirmé. En attente du démarrage",
+    "Execution started": "Exécution démarrée",
+    "Steps dispatched": "Étapes envoyées",
+    "Agent is working": "L’agent travaille",
+    "{type} (Reviewer: {reviewer})": "{type} (Réviseur : {reviewer})"
   },
   "ja": {
     "Cancel editing": "編集をキャンセル",
@@ -3273,7 +3288,12 @@
     "The first plan is not confirmed yet, so = is not needed. Describe the change directly.": "最初の計画はまだ確認されていないため、= は不要です。変更内容をそのまま書いてください。",
     "View full plan": "完全な計画を見る",
     "A newer plan version exists, so this one cannot be confirmed. Open the latest plan and confirm that.": "より新しい計画バージョンがあるため、このバージョンは確認できません。最新の計画を開いて確認してください。",
-    "View latest plan": "最新の計画を見る"
+    "View latest plan": "最新の計画を見る",
+    "Confirmed. Waiting to start": "確認済み。開始を待っています",
+    "Execution started": "実行を開始しました",
+    "Steps dispatched": "ステップを配布しました",
+    "Agent is working": "Agent が実行中です",
+    "{type} (Reviewer: {reviewer})": "{type}（レビュアー：{reviewer}）"
   },
   "ko": {
     "Cancel editing": "편집 취소",
@@ -4092,7 +4112,12 @@
     "The first plan is not confirmed yet, so = is not needed. Describe the change directly.": "첫 계획이 아직 확정되지 않아 =는 필요 없습니다. 변경 내용을 바로 설명하세요.",
     "View full plan": "전체 계획 보기",
     "A newer plan version exists, so this one cannot be confirmed. Open the latest plan and confirm that.": "더 새로운 계획 버전이 있어 이 버전은 확인할 수 없습니다. 최신 계획을 열어 확인하세요.",
-    "View latest plan": "최신 계획 보기"
+    "View latest plan": "최신 계획 보기",
+    "Confirmed. Waiting to start": "확인됨. 시작 대기 중",
+    "Execution started": "실행이 시작되었습니다",
+    "Steps dispatched": "단계가 배포되었습니다",
+    "Agent is working": "에이전트가 작업 중입니다",
+    "{type} (Reviewer: {reviewer})": "{type} (검토자: {reviewer})"
   },
   "pt-BR": {
     "Cancel editing": "Cancelar edição",
@@ -4911,7 +4936,12 @@
     "The first plan is not confirmed yet, so = is not needed. Describe the change directly.": "O primeiro plano ainda não foi confirmado, então = não é necessário. Descreva a alteração diretamente.",
     "View full plan": "Ver plano completo",
     "A newer plan version exists, so this one cannot be confirmed. Open the latest plan and confirm that.": "Existe uma versão mais recente do plano, então esta não pode ser confirmada. Abra o plano mais recente e confirme-o.",
-    "View latest plan": "Ver o plano mais recente"
+    "View latest plan": "Ver o plano mais recente",
+    "Confirmed. Waiting to start": "Confirmado. Aguardando o início",
+    "Execution started": "Execução iniciada",
+    "Steps dispatched": "Etapas despachadas",
+    "Agent is working": "O agente está trabalhando",
+    "{type} (Reviewer: {reviewer})": "{type} (Revisor: {reviewer})"
   },
   "ru": {
     "Cancel editing": "Отменить редактирование",
@@ -5730,7 +5760,12 @@
     "The first plan is not confirmed yet, so = is not needed. Describe the change directly.": "Первый план ещё не подтверждён, поэтому = не нужен. Опишите изменение напрямую.",
     "View full plan": "Открыть полный план",
     "A newer plan version exists, so this one cannot be confirmed. Open the latest plan and confirm that.": "Есть более новая версия плана, эту подтвердить нельзя. Откройте последний план и подтвердите его.",
-    "View latest plan": "Открыть последний план"
+    "View latest plan": "Открыть последний план",
+    "Confirmed. Waiting to start": "Подтверждено. Ожидание запуска",
+    "Execution started": "Выполнение запущено",
+    "Steps dispatched": "Шаги отправлены",
+    "Agent is working": "Агент работает",
+    "{type} (Reviewer: {reviewer})": "{type} (Проверяющий: {reviewer})"
   },
   "sv": {
     "Cancel editing": "Avbryt redigering",
@@ -6549,6 +6584,11 @@
     "The first plan is not confirmed yet, so = is not needed. Describe the change directly.": "Den första planen är inte bekräftad än, så = behövs inte. Beskriv ändringen direkt.",
     "View full plan": "Visa fullständig plan",
     "A newer plan version exists, so this one cannot be confirmed. Open the latest plan and confirm that.": "Det finns en nyare planversion, så den här kan inte bekräftas. Öppna den senaste planen och bekräfta den.",
-    "View latest plan": "Visa senaste planen"
+    "View latest plan": "Visa senaste planen",
+    "Confirmed. Waiting to start": "Bekräftat. Väntar på start",
+    "Execution started": "Körning startad",
+    "Steps dispatched": "Steg skickade",
+    "Agent is working": "Agenten arbetar",
+    "{type} (Reviewer: {reviewer})": "{type} (Granskare: {reviewer})"
   }
 }

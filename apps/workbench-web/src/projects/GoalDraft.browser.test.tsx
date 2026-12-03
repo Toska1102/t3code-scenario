@@ -239,6 +239,9 @@ it("locks an open full plan to its version when a newer preview arrives", async 
   await expect.element(dialog.getByText("旧产出")).toBeVisible();
   expect(dialog.getByText("新产出").elements()).toHaveLength(0);
   expect(dialog.getByRole("button", { name: "确认并开始执行" }).elements()).toHaveLength(0);
+  await expect
+    .poll(() => dialog.getByRole("alert").elements()[0]?.textContent)
+    .toContain("已有更新的一版计划");
   await userEvent.click(dialog.getByRole("button", { name: "查看最新计划" }));
   await expect.element(dialog.getByText("计划版本 v2")).toBeVisible();
   await expect.element(dialog.getByText("新产出")).toBeVisible();

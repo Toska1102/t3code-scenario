@@ -1588,7 +1588,7 @@ const make = Effect.gen(function* () {
           role: "assistant",
           text: summary,
           actorId: "workbench",
-          // The awaiting-start card is the only anchor a natural-language start confirmation accepts.
+          // The awaiting-start card names the plan version it previewed.
           ...(state.draft && { preview: { planVersionId: versionId } }),
         });
         state.planSaved = true;

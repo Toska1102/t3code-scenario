@@ -325,7 +325,7 @@ export const WorkbenchGoalMessage = Schema.Struct({
   materialIds,
   reviewRequirements,
   step: Schema.optional(Schema.Struct({ id: Schema.String, attempt: Schema.Number })),
-  // Awaiting-start preview card: natural-language confirmation must reply to this exact card.
+  // Awaiting-start preview card: names the exact plan version it previewed.
   preview: Schema.optional(Schema.Struct({ planVersionId: Schema.String })),
 });
 export type WorkbenchGoalMessage = typeof WorkbenchGoalMessage.Type;
