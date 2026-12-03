@@ -374,6 +374,10 @@ export const WorkbenchGoalSnapshot = Schema.Struct({
       status: Schema.Literals(["queued", "confirmed", "dispatched", "running"]),
     }),
   ),
+  // First-plan launch after confirmation, until any step settles.
+  launchProgress: Schema.optional(
+    Schema.Literals(["confirmed", "started", "dispatched", "running"]),
+  ),
   originalPlanVersionId: Schema.optional(Schema.String),
   adjustmentQuestion: Schema.optional(
     Schema.Struct({
