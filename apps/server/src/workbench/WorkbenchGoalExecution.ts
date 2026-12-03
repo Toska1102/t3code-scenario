@@ -1922,6 +1922,13 @@ const make = Effect.gen(function* () {
               if (execution && delivery) store.saveLeafDelivery(taskId, delivery);
               if (!execution) return;
               const { item } = execution;
+              if (state.roundKey)
+                recordGoalMessage(state, {
+                  id: `replan-dispatch/${state.roundKey}/${item.id}/${item.attempt}`,
+                  role: "assistant",
+                  text: `已派发新版步骤 ${item.id}。`,
+                  actorId: "workbench",
+                });
               delete item.handoff;
               delete item.blocks;
               const sourceAttempt = state.evidenceRecoveryAttempts?.[item.id] ?? item.attempt - 1;
@@ -1988,6 +1995,19 @@ const make = Effect.gen(function* () {
               Effect.gen(function* () {
                 const reviewed = yield* readReviewed;
                 yield* evidence.verify(current, reviewed, dependencies);
+                const recordProviderStart = Effect.suspend(() =>
+                  change(taskId, (state) => {
+                    if (!state.roundKey) return;
+                    const activity = store.leafActivity(taskId, item.id, attempt, round);
+                    if (!activity?.activity.turn) return;
+                    recordGoalMessage(state, {
+                      id: `replan-running/${state.roundKey}/${item.id}/${attempt}`,
+                      role: "assistant",
+                      text: `新版步骤 ${item.id} 的 Agent 已实际开始。`,
+                      actorId: "workbench",
+                    });
+                  }),
+                );
                 let result = yield* call(
                   leafKey,
                   item.id,
@@ -2000,7 +2020,7 @@ const make = Effect.gen(function* () {
                     context: leaf,
                     evidence: evidenceContext,
                   },
-                );
+                ).pipe(Effect.onExit(() => recordProviderStart));
                 if ("evidenceRequests" in result && result.evidenceRequests) {
                   if (("handoff" in result && result.handoff) || result.needsInput)
                     return yield* invalidEvidence();
@@ -3132,6 +3152,12 @@ const make = Effect.gen(function* () {
             state.status = "replanning";
             return;
           }
+          const promotedMaterialIds = [
+            ...new Set([
+              ...(decision.revised ? (state.taskReplan?.materialIds ?? []) : []),
+              ...materialIds,
+            ]),
+          ];
           const replan = {
             ...decision.replan,
             ...(!decision.revised &&
@@ -3139,12 +3165,13 @@ const make = Effect.gen(function* () {
             ...(!decision.revised && {
               pausedMaterialIds: [...(state.materialIds ?? [])],
             }),
-            ...(materialIds.length && { materialIds }),
-            ...(planningMaterialIds.length && { planningMaterialIds }),
-            // A continued `=` invalidates the earlier preview immediately; the new
-            // planning run is the only one that may become the confirmable version.
+            // Explicit promotions accumulate across revisions; planning-only files
+            // belong only to the preview/message that supplied them.
+            ...(promotedMaterialIds.length && { materialIds: promotedMaterialIds }),
             preview: { revision: decision.replan.revisions, status: "planning" as const },
           };
+          if (planningMaterialIds.length) replan.planningMaterialIds = planningMaterialIds;
+          else delete replan.planningMaterialIds;
           state.taskReplan = replan;
           delete state.replanPreview;
           delete state.replanPlanRunKey;

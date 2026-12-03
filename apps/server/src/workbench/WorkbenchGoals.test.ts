@@ -5406,6 +5406,12 @@ it.effect("locks the latest replanned version and hands off exactly one new roun
         expect(after.taskReplan).toBeUndefined();
         const research = after.steps.find((step) => step.id === "research")!;
         expect(research).toMatchObject({ attempt: 2, status: "succeeded" });
+        const eventIds = (after.conversation ?? []).map((entry) => entry.id);
+        const dispatched = eventIds.find((id) => id.startsWith("replan-dispatch/"));
+        const started = eventIds.find((id) => id.startsWith("replan-running/"));
+        expect(dispatched).toMatch(/^replan-dispatch\/.+\/research\/2$/u);
+        expect(started).toMatch(/^replan-running\/.+\/research\/2$/u);
+        expect(dispatched!.split("/")[1]).toBe(started!.split("/")[1]);
         expect(after.steps.map((step) => step.id)).toEqual(["research"]);
         expect(after.steps.some((step) => step.id === "draft")).toBe(false);
         expect(after.replanProgress).toBeUndefined();
@@ -6103,4 +6109,85 @@ it.live("resumes persisted preview planning without a new = after restart", () =
       }),
     ),
   );
+});
+it.live("recovers an offline provider on the new round's step without another round", () => {
+  const db = database();
+  const base = scriptedAgents((input) =>
+    Effect.succeed(
+      input.origin.step === "plan"
+        ? {
+            message: "Research and draft",
+            needsInput: false,
+            steps: [plannedStep("research"), plannedStep("draft", ["research"])],
+          }
+        : input.origin.step === "replan"
+          ? { message: "Research only", needsInput: false, steps: [plannedStep("research")] }
+          : input.origin.step === "draft"
+            ? { needsInput: true, text: "What is the budget?" }
+            : input.origin.step === "research"
+              ? "Verified research"
+              : "Formal conclusion",
+    ),
+  );
+  let researchStarts = 0;
+  const agents = WorkflowAgents.of({
+    ...base.service,
+    start: (input) =>
+      input.origin.step === "research" && researchStarts++ === 1
+        ? Effect.fail(new WorkflowAgentError({ reason: "Agent offline" }))
+        : base.service.start(input),
+  });
+  return withGoals(
+    db,
+    agents,
+    Effect.gen(function* () {
+      const goals = yield* WorkbenchGoals;
+      const { taskId } = yield* goals.submit("project-1", "admin", {
+        goal: "Budget report",
+        requestId: "offline-after-handoff",
+      });
+      yield* goals.awaitIdle(taskId);
+      yield* goals.changeTask("project-1", taskId, "admin", {
+        requestId: "offline-change",
+        text: "只做研究",
+        materialIds: [],
+      });
+      yield* goals.awaitIdle(taskId);
+      const versionId = (yield* goals.get("project-1", taskId)).taskReplan!.preview!.planVersionId!;
+      yield* goals.confirmTaskChange("project-1", taskId, "admin", {
+        requestId: "offline-confirm",
+        planVersionId: versionId,
+      });
+      yield* goals.awaitIdle(taskId);
+      const failed = yield* goals.get("project-1", taskId);
+      expect(failed.taskReplan).toBeUndefined();
+      expect(failed.rounds).toHaveLength(1);
+      expect(failed.execution!.workflowVersionId).toBe(versionId);
+      expect(failed.steps).toMatchObject([{ id: "research", status: "failed" }]);
+
+      yield* goals.adjust(
+        "project-1",
+        taskId,
+        "admin",
+        {
+          requestId: "offline-retry",
+          action: "retry",
+          stepId: "research",
+          attempt: failed.steps[0]!.attempt,
+          nodeId: "research",
+          planVersionId: versionId,
+          text: "retry the offline step",
+        },
+        { allowMaterials: false },
+      );
+      yield* goals.awaitIdle(taskId);
+      const recovered = yield* goals.get("project-1", taskId);
+      expect(recovered.status).not.toBe("failed");
+      expect(recovered.rounds).toHaveLength(1);
+      expect(recovered.execution!.workflowVersionId).toBe(versionId);
+      expect(recovered.steps).toMatchObject([
+        { id: "research", status: "succeeded", attempt: failed.steps[0]!.attempt + 1 },
+      ]);
+    }),
+  ).pipe(Effect.ensuring(Effect.sync(() => db.close())));
 });

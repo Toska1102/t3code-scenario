@@ -5980,9 +5980,11 @@ it.effect(
                 .materialId;
             });
           const oldMaterial = yield* upload("replan-old", "old brief");
-          const promoted = yield* upload("replan-promoted", "promoted brief");
+          const promotedA = yield* upload("replan-promoted-a", "promoted A brief");
+          const promotedB = yield* upload("replan-promoted-b", "promoted B brief");
+          const planningOnlyA = yield* upload("replan-planning-a", "planning only A");
+          const planningOnlyB = yield* upload("replan-planning-b", "planning only B");
           const unselected = yield* upload("replan-unselected", "unselected brief");
-          const planningOnly = yield* upload("replan-planning-only", "planning only brief");
           const created = yield* Effect.promise(async () => {
             const response = await send(handler, "POST", path, admin, {
               goal: "Prepare a budget review",
@@ -6004,10 +6006,21 @@ it.effect(
           expect(
             yield* Effect.promise(() =>
               send(handler, "POST", `${path}/${taskId}/task-changes`, admin, {
-                requestId: "replan-materials-change",
+                requestId: "replan-materials-change-a",
+                text: "先做人审",
+                materialIds: [promotedA],
+                planningMaterialIds: [planningOnlyA],
+              }),
+            ),
+          ).toMatchObject({ status: 202 });
+          yield* awaitIdle(taskId);
+          expect(
+            yield* Effect.promise(() =>
+              send(handler, "POST", `${path}/${taskId}/task-changes`, admin, {
+                requestId: "replan-materials-change-b",
                 text: "只做研究",
-                materialIds: [promoted],
-                planningMaterialIds: [planningOnly],
+                materialIds: [promotedB],
+                planningMaterialIds: [planningOnlyB],
               }),
             ),
           ).toMatchObject({ status: 202 });
@@ -6044,7 +6057,9 @@ it.effect(
           });
           yield* awaitIdle(taskId);
           const after = yield* read();
-          expect([...(after.materialIds ?? [])].sort()).toEqual([oldMaterial, promoted].sort());
+          expect([...(after.materialIds ?? [])].sort()).toEqual(
+            [oldMaterial, promotedA, promotedB].sort(),
+          );
           expect(after.materialIds).not.toContain(unselected);
           yield* Effect.promise(async () => {
             const plan = await send(
@@ -6055,17 +6070,25 @@ it.effect(
             );
             expect(plan.status).toBe(200);
             const planBody = (await plan.json()) as { materialIds: string[] };
-            expect(planBody.materialIds.sort()).toEqual([oldMaterial, promoted].sort());
+            expect(planBody.materialIds.sort()).toEqual([oldMaterial, promotedA, promotedB].sort());
           });
           expect(
             [
               ...(persisted().leafActivity(taskId, "research", 2)?.activity.materialIds ?? []),
             ].sort(),
-          ).toEqual([oldMaterial, promoted].sort());
-          const planningPrompt = taskPrompts.findLast(({ stage }) => stage === "replan")?.prompt;
-          expect(planningPrompt).toContain(promoted);
-          expect(planningPrompt).toContain(planningOnly);
-          expect(planningPrompt).not.toContain(unselected);
+          ).toEqual([oldMaterial, promotedA, promotedB].sort());
+          const planningPrompts = taskPrompts
+            .filter(({ stage }) => stage === "replan")
+            .map(({ prompt }) => prompt);
+          expect(planningPrompts).toHaveLength(2);
+          expect(planningPrompts[0]).toContain(promotedA);
+          expect(planningPrompts[0]).toContain(planningOnlyA);
+          const latestPlanningPrompt = planningPrompts.at(-1)!;
+          expect(latestPlanningPrompt).toContain(promotedA);
+          expect(latestPlanningPrompt).toContain(promotedB);
+          expect(latestPlanningPrompt).toContain(planningOnlyB);
+          expect(latestPlanningPrompt).not.toContain(planningOnlyA);
+          expect(latestPlanningPrompt).not.toContain(unselected);
         }),
       {
         taskPrompts,
