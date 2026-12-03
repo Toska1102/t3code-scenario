@@ -574,7 +574,11 @@ export function RootGoalTask({
           "This ended round predates the full archive. Only the original plan and formal result are readable; run outputs and signatures are unavailable.",
         )}
       </p>
-    ) : undefined
+    ) : (
+      <p role="status" className="product-muted">
+        {t("此历史执行轮已结束，仅供查看。", "This historical round has ended and is read-only.")}
+      </p>
+    )
   ) : replanPaused && (replanLaunch === undefined || replanStopping) ? (
     <p role="status">
       {replanStopping
