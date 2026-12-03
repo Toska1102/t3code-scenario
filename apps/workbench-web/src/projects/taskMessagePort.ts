@@ -1,5 +1,6 @@
 import type { RequestWorkbenchGoalAdjustment } from "@t3tools/contracts";
 
+import { LocalizedError, type Translate } from "../i18n/copy.ts";
 import type { RootGoalSnapshot } from "./rootGoalClient";
 import type { ComposerAction } from "./taskComposer.logic";
 
@@ -11,11 +12,15 @@ export interface TaskMessageRequest {
   readonly requestId: string;
   readonly text: string;
   /** The root role receives the task's own queue; another role receives a question or feedback. */
-  readonly recipient: { readonly kind: "root" } | { readonly kind: "role"; readonly roleId: string };
+  readonly recipient:
+    | { readonly kind: "root" }
+    | { readonly kind: "role"; readonly roleId: string };
   readonly mode: TaskMessageMode;
-  readonly step:
-    | { readonly stepId: string; readonly attempt: number; readonly action: ComposerAction }
-    | null;
+  readonly step: {
+    readonly stepId: string;
+    readonly attempt: number;
+    readonly action: ComposerAction;
+  } | null;
   /** Files the sender attached to an ordinary message. */
   readonly materialIds: readonly string[];
   /** A pinned or linked step a plain message answers about. */
@@ -75,15 +80,25 @@ export const isComposerError = (cause: unknown, code: ComposerErrorCode): boolea
   "code" in cause &&
   (cause as { code?: unknown }).code === code;
 
-/** The selected step is no longer at that attempt; the caller must reselect. */
-const rejected = (code: ComposerErrorCode, message: string): Error =>
-  Object.assign(new Error(message), { name: "ComposerRejection", code, status: 409 });
+/** A refusal that carries both a code the composer acts on and localizable copy. */
+const rejected = (code: ComposerErrorCode, messageFor: (t: Translate) => string) =>
+  Object.assign(LocalizedError.make(messageFor), { name: "ComposerRejection", code, status: 409 });
 
-export const staleStepError = () => rejected("stale_step", "任务步骤已变化，请重新选择当前步骤。");
+export const staleStepError = () =>
+  rejected("stale_step", (t) =>
+    t("任务步骤已变化，请重新选择当前步骤。", "That step changed. Choose the current step again."),
+  );
 export const unsupportedTaskChangeError = () =>
-  rejected("task_change_unsupported", "结构性调整将在下一版提供，暂不能发送。");
+  rejected("task_change_unsupported", (t) =>
+    t("结构性调整将在下一版提供，暂不能发送。", "Structural changes arrive in a later slice."),
+  );
 export const attachmentModeError = () =>
-  rejected("attachment_mode_unsupported", "附件只随普通问答发送，请切回普通问答或移除附件。");
+  rejected("attachment_mode_unsupported", (t) =>
+    t(
+      "附件只随普通问答发送，请切回普通问答或移除附件。",
+      "Attachments only travel with an ordinary message. Switch back to a question, or remove them.",
+    ),
+  );
 
 /** `adjust` keeps the step's role, dependencies and reviews pinned; only its work changes. */
 const adjustmentActions: Record<ComposerAction, RequestWorkbenchGoalAdjustment["action"]> = {

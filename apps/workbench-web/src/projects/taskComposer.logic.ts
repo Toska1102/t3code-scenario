@@ -42,7 +42,8 @@ export function actionsForStep(status: ComposerStep["status"]): readonly Compose
     case "waiting-review":
       return ["adjust"];
     case "blocked":
-      return ["retry", "adjust"];
+      // Waiting for input is not failed, so retry would be refused; only redo or change it.
+      return ["redo", "adjust"];
     case "running":
       return ["adjust"];
     default:
@@ -108,7 +109,8 @@ export function decodeTaskDraft(value: string | null): TaskDraft {
     if (parsed === null || typeof parsed !== "object") return emptyTaskDraft;
     const { text, roleId, step, taskScope, intent, pending } = parsed as Record<string, unknown>;
     if (typeof text !== "string") return emptyTaskDraft;
-    const target = step !== null && typeof step === "object" ? (step as Record<string, unknown>) : null;
+    const target =
+      step !== null && typeof step === "object" ? (step as Record<string, unknown>) : null;
     return {
       text,
       roleId: typeof roleId === "string" ? roleId : null,
@@ -126,7 +128,6 @@ export function decodeTaskDraft(value: string | null): TaskDraft {
 }
 
 export const encodeTaskDraft = (draft: TaskDraft): string => JSON.stringify(draft);
-
 
 /** The server resolves the real root role; its name is shown once known. */
 type ComposerRecipient =
@@ -171,15 +172,16 @@ export function readTaskDraft(draft: TaskDraft, context: ComposerContext): TaskD
         };
   const correction =
     draft.taskScope && recipient.kind === "role" ? ("replan-needs-root" as const) : null;
-  const scope = step !== null
-    ? ("step" as const)
-    : draft.taskScope
-      ? ("task" as const)
-      : recipient.kind === "role"
-        ? draft.intent === "feedback"
-          ? ("feedback" as const)
-          : ("question" as const)
-        : ("message" as const);
+  const scope =
+    step !== null
+      ? ("step" as const)
+      : draft.taskScope
+        ? ("task" as const)
+        : recipient.kind === "role"
+          ? draft.intent === "feedback"
+            ? ("feedback" as const)
+            : ("question" as const)
+          : ("message" as const);
   return {
     recipient,
     scope: { kind: scope },
@@ -199,10 +201,12 @@ export function candidatesFor(trigger: Trigger, context: ComposerContext): Compo
   const matches = (label: string) => label.toLowerCase().includes(trigger.query.toLowerCase());
   switch (trigger.kind) {
     case "role":
-      return context.roles.filter((role) => matches(role.name)).map((role) => ({
-        key: role.id,
-        label: role.name,
-      }));
+      return context.roles
+        .filter((role) => matches(role.name))
+        .map((role) => ({
+          key: role.id,
+          label: role.name,
+        }));
     case "step":
       // A step that accepts no action is not offered, so `/` cannot become a stray message.
       return context.steps

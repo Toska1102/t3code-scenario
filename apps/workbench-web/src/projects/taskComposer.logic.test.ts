@@ -56,14 +56,16 @@ describe("task composer reading", () => {
 
   it("keeps an addressed role on a question or explicit feedback", () => {
     const addressed = { roleId: "research", step: null, taskScope: false } as const;
-    expect(readTaskDraft({ ...addressed, text: "这是谁负责", intent: "question" }, context))
-      .toMatchObject({
-        recipient: { kind: "role", roleId: "research", name: "研究员" },
-        scope: { kind: "question" },
-        step: null,
-      });
-    expect(readTaskDraft({ ...addressed, text: "这个岗位要更细", intent: "feedback" }, context))
-      .toMatchObject({ scope: { kind: "feedback" }, step: null });
+    expect(
+      readTaskDraft({ ...addressed, text: "这是谁负责", intent: "question" }, context),
+    ).toMatchObject({
+      recipient: { kind: "role", roleId: "research", name: "研究员" },
+      scope: { kind: "question" },
+      step: null,
+    });
+    expect(
+      readTaskDraft({ ...addressed, text: "这个岗位要更细", intent: "feedback" }, context),
+    ).toMatchObject({ scope: { kind: "feedback" }, step: null });
   });
 
   it("targets exactly the chosen step and its current attempt", () => {
@@ -165,6 +167,7 @@ describe("task composer candidates", () => {
   it("reports the actions that a chosen step actually accepts", () => {
     expect(actionsForStep("failed")).toEqual(["retry", "redo", "adjust"]);
     expect(actionsForStep("waiting-review")).toEqual(["adjust"]);
+    expect(actionsForStep("blocked")).toEqual(["redo", "adjust"]);
     expect(actionsForStep("pending")).toEqual([]);
   });
 

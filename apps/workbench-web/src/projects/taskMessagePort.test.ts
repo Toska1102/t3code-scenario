@@ -100,13 +100,9 @@ describe("task message routing", () => {
         recipient: { kind: "role", roleId: "writer" },
         materialIds: ["m-1"],
       }),
-    ).rejects.toSatisfy((cause: unknown) =>
-      isComposerError(cause, "attachment_mode_unsupported"),
-    );
+    ).rejects.toSatisfy((cause: unknown) => isComposerError(cause, "attachment_mode_unsupported"));
     expect(submitRoleChat).not.toHaveBeenCalled();
-    expect((attachmentModeError() as { code?: string }).code).toBe(
-      "attachment_mode_unsupported",
-    );
+    expect((attachmentModeError() as { code?: string }).code).toBe("attachment_mode_unsupported");
   });
 
   it("targets exactly the chosen step and attempt, with the pinned node and plan version", async () => {

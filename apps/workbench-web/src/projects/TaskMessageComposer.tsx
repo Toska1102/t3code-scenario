@@ -10,6 +10,7 @@ import {
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import { useCopy } from "../i18n/LanguageProvider";
+import { LocalizedError } from "../i18n/copy.ts";
 import { MaterialsPanel } from "../files/MaterialsPanel";
 import {
   createMaterialsDraftController,
@@ -68,7 +69,7 @@ export function TaskMessageComposer({
   // An explicitly dismissed trigger stays closed until the text changes again.
   const [dismissed, setDismissed] = useState<{ kind: string; start: number } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<string | LocalizedError>();
   const [sent, setSent] = useState(false);
   const request = useRef<string | undefined>(undefined);
   const mounted = useRef(true);
@@ -115,7 +116,8 @@ export function TaskMessageComposer({
         : candidatesFor(trigger, context);
   const materials = uploadedOf(materialsState.items);
   const unsettledMaterials = materialsState.items.some((item) => item.status !== "uploaded");
-  const tooManyMaterials = materialsState.items.length > materialsController.limits.maxMaterialsPerScope;
+  const tooManyMaterials =
+    materialsState.items.length > materialsController.limits.maxMaterialsPerScope;
   // The same resolved scope the marks show, so the routed mode cannot drift from it.
   const mode: TaskMessageMode = reading.scope.kind;
   // While a trigger or its menu is open, Enter picks a row and never sends the raw word.
@@ -253,9 +255,11 @@ export function TaskMessageComposer({
         request.current = undefined;
       }
       setError(
-        cause instanceof Error && cause.message
-          ? cause.message
-          : t("发送失败，请重试。", "Could not send. Try again."),
+        LocalizedError.is(cause)
+          ? cause
+          : cause instanceof Error && cause.message
+            ? cause.message
+            : t("发送失败，请重试。", "Could not send. Try again."),
       );
     } finally {
       if (inFlight.current === controller) inFlight.current = undefined;
@@ -300,10 +304,9 @@ export function TaskMessageComposer({
     }
   };
 
-  const scopeLabel =
-    staleStep
-      ? t("步骤已失效", "Step no longer in this run")
-      : reading.step !== null
+  const scopeLabel = staleStep
+    ? t("步骤已失效", "Step no longer in this run")
+    : reading.step !== null
       ? t(
           "步骤 · {step} · 第 {attempt} 次 · {action}",
           "Step · {step} · attempt {attempt} · {action}",
@@ -321,7 +324,9 @@ export function TaskMessageComposer({
             ? t("岗位问答", "Role question")
             : t("普通问答", "Question");
   const activeDescendant =
-    highlight >= 0 && highlight < candidates.length ? `${listboxId}-option-${highlight}` : undefined;
+    highlight >= 0 && highlight < candidates.length
+      ? `${listboxId}-option-${highlight}`
+      : undefined;
 
   return (
     <form
@@ -372,9 +377,7 @@ export function TaskMessageComposer({
             {t("消息类型", "Message type")}
             <select
               value={draft.intent}
-              onChange={(event) =>
-                update({ ...draft, intent: event.target.value as RoleIntent })
-              }
+              onChange={(event) => update({ ...draft, intent: event.target.value as RoleIntent })}
             >
               <option value="question">{t("普通问答", "Question")}</option>
               <option value="feedback">{t("岗位反馈", "Role feedback")}</option>
@@ -476,7 +479,7 @@ export function TaskMessageComposer({
       )}
       {error !== undefined && (
         <p className="product-error" role="alert">
-          {error}
+          {LocalizedError.is(error) ? error.messageFor(t) : error}
         </p>
       )}
       {pending !== undefined && !busy && (

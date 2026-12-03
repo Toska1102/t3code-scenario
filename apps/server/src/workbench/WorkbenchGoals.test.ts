@@ -1061,7 +1061,11 @@ it.effect(
           const { taskId } = yield* goals.submit(
             "project-1",
             "admin",
-            { goal: "Use the attached brief", requestId: "scoped", materialIds: [brief.materialId] },
+            {
+              goal: "Use the attached brief",
+              requestId: "scoped",
+              materialIds: [brief.materialId],
+            },
             { allowMaterials: true },
           );
           yield* goals.awaitIdle(taskId);

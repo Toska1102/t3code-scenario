@@ -91,17 +91,22 @@ it("sends an unaddressed question to the root role, and an input method cannot s
   try {
     await userEvent.type(box, "预算核对到哪一步了");
     const bytesBefore = (await fixture.readAgentBytes()).length;
-    await box.element().dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }),
-    );
+    await box
+      .element()
+      .dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }),
+      );
     expect((await fixture.readAgentBytes()).length).toBe(bytesBefore);
     expect(wire.posts).toEqual([]);
 
     await userEvent.keyboard("{Enter}");
     await expect
-      .poll(() => wire.posts.map((request) => new URL(request.url, window.location.href).pathname), {
-        timeout: 10_000,
-      })
+      .poll(
+        () => wire.posts.map((request) => new URL(request.url, window.location.href).pathname),
+        {
+          timeout: 10_000,
+        },
+      )
       .toContain(`/api/workbench/projects/${fixture.project.id}/goals/${created}/messages`);
     expect(JSON.parse(wire.posts[0]!.body)).toMatchObject({ text: "预算核对到哪一步了" });
   } finally {
@@ -119,8 +124,7 @@ it("targets exactly one step of this run from the same input box", async () => {
   await using fixture = await rootGoalUploadBrowser();
   window.history.replaceState({}, "", "/");
   const created = await startGoal(fixture.project);
-  const read = () =>
-    rootGoalClient.read(fixture.project.id, created, new AbortController().signal);
+  const read = () => rootGoalClient.read(fixture.project.id, created, new AbortController().signal);
   const before = await read();
   const step = before.steps[0]!;
 
@@ -139,9 +143,7 @@ it("targets exactly one step of this run from the same input box", async () => {
     // `/` offers only the steps of this run.
     await userEvent.type(box, "/");
     await expect
-      .element(
-        screen.getByRole("option", { name: String(step.title ?? step.name ?? step.id) }),
-      )
+      .element(screen.getByRole("option", { name: String(step.title ?? step.name ?? step.id) }))
       .toBeVisible();
     await userEvent.keyboard("{Enter}");
     // Then exactly the actions that step accepts, with the step's current attempt.
@@ -152,9 +154,12 @@ it("targets exactly one step of this run from the same input box", async () => {
     await userEvent.keyboard("{Enter}");
 
     await expect
-      .poll(() => wire.posts.map((request) => new URL(request.url, window.location.href).pathname), {
-        timeout: 10_000,
-      })
+      .poll(
+        () => wire.posts.map((request) => new URL(request.url, window.location.href).pathname),
+        {
+          timeout: 10_000,
+        },
+      )
       .toContain(`/api/workbench/projects/${fixture.project.id}/goals/${created}/adjustments`);
     expect(JSON.parse(wire.posts[0]!.body)).toMatchObject({
       action: "redo",
@@ -191,8 +196,7 @@ it("keeps a message attachment out of the task materials while the root role rea
   await using fixture = await rootGoalUploadBrowser();
   window.history.replaceState({}, "", "/");
   const created = await startGoal(fixture.project);
-  const read = () =>
-    rootGoalClient.read(fixture.project.id, created, new AbortController().signal);
+  const read = () => rootGoalClient.read(fixture.project.id, created, new AbortController().signal);
   expect((await read()).materialIds ?? []).toEqual([]);
 
   await using screen = await render(

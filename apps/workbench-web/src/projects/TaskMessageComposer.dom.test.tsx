@@ -17,11 +17,13 @@ const context: ComposerContext = {
   task: { taskId: "task-1", title: "招聘运营 #1" },
 };
 
-function setup(options: {
-  failSends?: number;
-  rejectNext?: Error;
-  supportsTaskChange?: boolean;
-} = {}) {
+function setup(
+  options: {
+    failSends?: number;
+    rejectNext?: Error;
+    supportsTaskChange?: boolean;
+  } = {},
+) {
   const sent: TaskMessageRequest[] = [];
   let remainingFailures = options.failSends ?? 0;
   let rejection = options.rejectNext;
