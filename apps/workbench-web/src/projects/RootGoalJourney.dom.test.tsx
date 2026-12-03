@@ -262,6 +262,60 @@ it("isolates task drafts and late message responses, retrying only the original 
   });
 });
 
+it("keeps the first-plan review requirement control on the active task", async () => {
+  window.history.replaceState({}, "", "/#/projects/project-a/goals/task-a");
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const path = String(input);
+    if (path.includes("/goals/")) {
+      return Response.json({
+        taskId: "task-a",
+        goal: "补充招聘地区",
+        status: "waiting_input",
+        message: "请补充招聘地区。",
+        result: null,
+        steps: [],
+        canEditReviewRequirements: true,
+      });
+    }
+    return Response.json({
+      id: "project-a",
+      name: "研究项目",
+      teamId: "team-a",
+      workDirectory: null,
+    });
+  });
+  await using screen = await renderDom(<ProductApp />);
+  await vi.waitFor(() => expect(screen.container.textContent).toContain("更改评审要求"));
+});
+
+it("uses the unified composer once review requirements are no longer editable", async () => {
+  window.history.replaceState({}, "", "/#/projects/project-a/goals/task-a");
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const path = String(input);
+    if (path.includes("/goals/")) {
+      return Response.json({
+        taskId: "task-a",
+        goal: "补充招聘地区",
+        status: "waiting_input",
+        message: "请补充招聘地区。",
+        result: null,
+        steps: [],
+      });
+    }
+    return Response.json({
+      id: "project-a",
+      name: "研究项目",
+      teamId: "team-a",
+      workDirectory: null,
+    });
+  });
+  await using screen = await renderDom(<ProductApp />);
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector('[aria-label="发给根节点"]')).not.toBeNull(),
+  );
+  expect(screen.container.textContent).not.toContain("更改评审要求");
+});
+
 it("does not let a late goal receipt navigate away from a different project", async () => {
   window.history.replaceState({}, "", "/#/projects/project-a/assistant");
   const late = Promise.withResolvers<Response>();

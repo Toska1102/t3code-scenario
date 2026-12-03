@@ -141,7 +141,8 @@ export const encodeTaskDraft = (draft: TaskDraft): string => JSON.stringify(draf
 /** The server resolves the real root role; its name is shown once known. */
 type ComposerRecipient =
   | { readonly kind: "root"; readonly name: string | undefined }
-  | { readonly kind: "role"; readonly roleId: string; readonly name: string };
+  | { readonly kind: "role"; readonly roleId: string; readonly name: string }
+  | { readonly kind: "unresolved"; readonly roleId: string };
 
 interface TaskDraftReading {
   /** The root role that actually receives an unaddressed message. */
@@ -153,8 +154,8 @@ interface TaskDraftReading {
     readonly attempt: number;
     readonly action: ComposerAction;
   } | null;
-  /** Set while a recipient and an operation object disagree: the send waits for a correction. */
-  readonly correction: "replan-needs-root" | "step-needs-root" | null;
+  /** Set while the send needs a correction before it can be routed. */
+  readonly correction: "replan-needs-root" | "step-needs-root" | "role-unavailable" | null;
   /** A stored step that is no longer in this run: it must be reselected, never sent as chat. */
   readonly staleStep: boolean;
 }
@@ -162,10 +163,14 @@ interface TaskDraftReading {
 export function readTaskDraft(draft: TaskDraft, context: ComposerContext): TaskDraftReading {
   const root = context.rootRole;
   const selected = context.roles.find((role) => role.id === draft.roleId);
+  // An explicit role never silently falls back to the root: while the team is still
+  // loading, or after the role is removed, the send waits for the user to correct it.
   const recipient: ComposerRecipient =
-    selected !== undefined
-      ? { kind: "role", roleId: selected.id, name: selected.name }
-      : { kind: "root", name: root?.name };
+    draft.roleId === null
+      ? { kind: "root", name: root?.name }
+      : selected !== undefined
+        ? { kind: "role", roleId: selected.id, name: selected.name }
+        : { kind: "unresolved", roleId: draft.roleId };
   const found =
     draft.step === null
       ? undefined
@@ -183,11 +188,13 @@ export function readTaskDraft(draft: TaskDraft, context: ComposerContext): TaskD
           action: draft.step.action,
         };
   const correction =
-    recipient.kind === "role" && step !== null
-      ? ("step-needs-root" as const)
-      : draft.taskScope && recipient.kind === "role"
-        ? ("replan-needs-root" as const)
-        : null;
+    recipient.kind === "unresolved"
+      ? ("role-unavailable" as const)
+      : recipient.kind === "role" && step !== null
+        ? ("step-needs-root" as const)
+        : draft.taskScope && recipient.kind === "role"
+          ? ("replan-needs-root" as const)
+          : null;
   const scope =
     step !== null
       ? ("step" as const)
@@ -205,7 +212,9 @@ export function readTaskDraft(draft: TaskDraft, context: ComposerContext): TaskD
     correction,
     staleStep:
       draft.step !== null &&
-      (found === undefined || (draft.step.attempt > 0 && found.attempt !== draft.step.attempt)),
+      (found === undefined ||
+        (draft.step.attempt > 0 && found.attempt !== draft.step.attempt) ||
+        !actionsForStep(found.status).includes(draft.step.action)),
   };
 }
 

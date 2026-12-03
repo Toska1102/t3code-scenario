@@ -188,6 +188,47 @@ describe("task message composer", () => {
     expect(textarea(screen.container).value).toBe("/没有这个步骤");
   });
 
+  it("blocks an unavailable explicit role instead of re-targeting the root", async () => {
+    sessionStorage.clear();
+    sessionStorage.setItem(
+      "workbench:root-draft:task-1",
+      JSON.stringify({
+        text: "这是谁负责",
+        roleId: "gone",
+        step: null,
+        taskScope: false,
+        intent: "question",
+      }),
+    );
+    const { element, port, sent } = setup();
+    await using screen = await renderDom(element("task-1"));
+    expect(alertOf(screen.container)?.textContent).toContain("不可用");
+    expect(sendButton(screen.container).disabled).toBe(true);
+    await act(() => sendButton(screen.container).click());
+    expect(port.send).not.toHaveBeenCalled();
+
+    const removeRecipient = screen.container.querySelector<HTMLButtonElement>(
+      'button[aria-label="移除收件岗位"]',
+    )!;
+    await act(() => removeRecipient.click());
+    expect(alertOf(screen.container)).toBeNull();
+    await act(() => sendButton(screen.container).click());
+    await act(async () => {});
+    expect(sent[0]).toMatchObject({ mode: "message", recipient: { kind: "root" } });
+  });
+
+  it("labels the step action candidates in the active language", async () => {
+    sessionStorage.clear();
+    const { element } = setup();
+    await using screen = await renderDom(element("task-1"));
+    await type(screen.container, "/审");
+    await press(screen.container, "Enter");
+    const options = [...screen.container.querySelectorAll('[role="option"]')].map(
+      (option) => option.textContent,
+    );
+    expect(options).toEqual(["按原要求重试", "重做", "调整这一步"]);
+  });
+
   it("blocks a step action with a recipient instead of showing a false recipient", async () => {
     sessionStorage.clear();
     const { element, port } = setup();

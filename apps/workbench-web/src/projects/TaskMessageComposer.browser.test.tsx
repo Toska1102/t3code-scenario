@@ -147,7 +147,7 @@ it("targets exactly one step of this run from the same input box", async () => {
       .toBeVisible();
     await userEvent.keyboard("{Enter}");
     // Then exactly the actions that step accepts, with the step's current attempt.
-    await expect.element(screen.getByRole("option", { name: "redo" })).toBeVisible();
+    await expect.element(screen.getByRole("option", { name: "重做" })).toBeVisible();
     await userEvent.keyboard("{Enter}");
     await expect.poll(composerText, { timeout: 10_000 }).toContain("第 1 次");
     await userEvent.type(box, "只把这步重做一次");

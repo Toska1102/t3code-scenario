@@ -175,6 +175,43 @@ describe("task composer reading", () => {
     ).toMatchObject({ step: { attempt: 1 }, staleStep: true });
   });
 
+  it("never falls back to the root for an unavailable explicit role", () => {
+    expect(
+      readTaskDraft(
+        {
+          text: "这是谁负责",
+          roleId: "gone",
+          step: null,
+          taskScope: false,
+          intent: "question",
+        },
+        context,
+      ),
+    ).toMatchObject({
+      recipient: { kind: "unresolved", roleId: "gone" },
+      correction: "role-unavailable",
+    });
+  });
+
+  it("marks a stored action the step no longer accepts as stale", () => {
+    const doneStep = {
+      ...context,
+      steps: [{ id: "review", title: "初审", attempt: 1, status: "done" as const }],
+    };
+    expect(
+      readTaskDraft(
+        {
+          text: "重试",
+          roleId: null,
+          step: { stepId: "review", attempt: 1, action: "retry" },
+          taskScope: false,
+          intent: "question",
+        },
+        doneStep,
+      ),
+    ).toMatchObject({ staleStep: true });
+  });
+
   it("adopts the current attempt for a legacy draft stored without one", () => {
     expect(
       readTaskDraft(

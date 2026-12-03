@@ -822,7 +822,6 @@
     "Role feedback": "Rollenfeedback",
     "Role question": "Rollenfrage",
     "Send to {role}": "An {role} senden",
-    "Step no longer in this run": "Schritt nicht mehr in diesem Lauf",
     "Step · {step} · attempt {attempt} · {action}": "Schritt · {step} · Versuch {attempt} · {action}",
     "Structural changes arrive in a later slice.": "Strukturelle Änderungen folgen in einem späteren Schritt.",
     "Structural changes arrive in the next slice; “this task” stays selected and cannot send yet.": "Strukturelle Änderungen folgen im nächsten Schritt; „diese Aufgabe“ bleibt ausgewählt und kann noch nicht gesendet werden.",
@@ -830,7 +829,12 @@
     "The chosen step is no longer in this run. Remove the step scope and pick a current step.": "Der gewählte Schritt ist nicht mehr in diesem Lauf. Entferne den Schrittbereich und wähle einen aktuellen Schritt.",
     "This task": "Diese Aufgabe",
     "To": "An",
-    "Step actions run through the root role. Remove the recipient, or remove the step scope.": "Schrittaktionen laufen über die Wurzelrolle. Entferne den Empfänger oder den Schrittbereich."
+    "Step actions run through the root role. Remove the recipient, or remove the step scope.": "Schrittaktionen laufen über die Wurzelrolle. Entferne den Empfänger oder den Schrittbereich.",
+    "Retry with the original request": "Mit der ursprünglichen Anfrage erneut versuchen",
+    "Redo": "Erneut ausführen",
+    "Change this step": "Diesen Schritt ändern",
+    "Unavailable role": "Nicht verfügbare Rolle",
+    "This role is no longer available. Remove the recipient and try again.": "Diese Rolle ist nicht mehr verfügbar. Entferne den Empfänger und versuche es erneut."
   },
   "es": {
     "Cancel editing": "Cancelar edición",
@@ -1655,7 +1659,6 @@
     "Role feedback": "Comentarios para el rol",
     "Role question": "Pregunta al rol",
     "Send to {role}": "Enviar a {role}",
-    "Step no longer in this run": "El paso ya no está en esta ejecución",
     "Step · {step} · attempt {attempt} · {action}": "Paso · {step} · intento {attempt} · {action}",
     "Structural changes arrive in a later slice.": "Los cambios estructurales llegan más adelante.",
     "Structural changes arrive in the next slice; “this task” stays selected and cannot send yet.": "Los cambios estructurales llegan en la próxima entrega; «esta tarea» sigue seleccionada y aún no se puede enviar.",
@@ -1663,7 +1666,12 @@
     "The chosen step is no longer in this run. Remove the step scope and pick a current step.": "El paso elegido ya no está en esta ejecución. Quita el ámbito del paso y elige un paso actual.",
     "This task": "Esta tarea",
     "To": "Para",
-    "Step actions run through the root role. Remove the recipient, or remove the step scope.": "Las acciones de paso pasan por el rol raíz. Quita el destinatario o el ámbito del paso."
+    "Step actions run through the root role. Remove the recipient, or remove the step scope.": "Las acciones de paso pasan por el rol raíz. Quita el destinatario o el ámbito del paso.",
+    "Retry with the original request": "Reintentar con la solicitud original",
+    "Redo": "Rehacer",
+    "Change this step": "Cambiar este paso",
+    "Unavailable role": "Rol no disponible",
+    "This role is no longer available. Remove the recipient and try again.": "Este rol ya no está disponible. Quita el destinatario e inténtalo de nuevo."
   },
   "fr": {
     "Cancel editing": "Annuler la modification",
@@ -2488,7 +2496,6 @@
     "Role feedback": "Retour au rôle",
     "Role question": "Question au rôle",
     "Send to {role}": "Envoyer à {role}",
-    "Step no longer in this run": "Étape absente de cette exécution",
     "Step · {step} · attempt {attempt} · {action}": "Étape · {step} · tentative {attempt} · {action}",
     "Structural changes arrive in a later slice.": "Les changements structurels arriveront plus tard.",
     "Structural changes arrive in the next slice; “this task” stays selected and cannot send yet.": "Les changements structurels arrivent dans la prochaine tranche ; « cette tâche » reste sélectionnée et ne peut pas encore être envoyée.",
@@ -2496,7 +2503,12 @@
     "The chosen step is no longer in this run. Remove the step scope and pick a current step.": "L'étape choisie n'est plus dans cette exécution. Retirez la portée de l'étape et choisissez une étape actuelle.",
     "This task": "Cette tâche",
     "To": "À",
-    "Step actions run through the root role. Remove the recipient, or remove the step scope.": "Les actions d'étape passent par le rôle racine. Retirez le destinataire ou la portée de l'étape."
+    "Step actions run through the root role. Remove the recipient, or remove the step scope.": "Les actions d'étape passent par le rôle racine. Retirez le destinataire ou la portée de l'étape.",
+    "Retry with the original request": "Réessayer avec la demande d'origine",
+    "Redo": "Refaire",
+    "Change this step": "Modifier cette étape",
+    "Unavailable role": "Rôle indisponible",
+    "This role is no longer available. Remove the recipient and try again.": "Ce rôle n'est plus disponible. Retirez le destinataire et réessayez."
   },
   "ja": {
     "Cancel editing": "編集をキャンセル",
@@ -3321,7 +3333,6 @@
     "Role feedback": "役割へのフィードバック",
     "Role question": "役割への質問",
     "Send to {role}": "{role} に送信",
-    "Step no longer in this run": "この実行にステップがありません",
     "Step · {step} · attempt {attempt} · {action}": "ステップ · {step} · 第 {attempt} 回 · {action}",
     "Structural changes arrive in a later slice.": "構造変更は後続のスライスで提供されます。",
     "Structural changes arrive in the next slice; “this task” stays selected and cannot send yet.": "構造変更は次のスライスで提供されます。「このタスク」は選択されたままで、まだ送信できません。",
@@ -3329,7 +3340,12 @@
     "The chosen step is no longer in this run. Remove the step scope and pick a current step.": "選択したステップはこの実行にありません。ステップ範囲を削除し、現在のステップを選び直してください。",
     "This task": "このタスク",
     "To": "宛先",
-    "Step actions run through the root role. Remove the recipient, or remove the step scope.": "ステップ操作はルート役割を通じて実行されます。受信者またはステップ範囲を削除してください。"
+    "Step actions run through the root role. Remove the recipient, or remove the step scope.": "ステップ操作はルート役割を通じて実行されます。受信者またはステップ範囲を削除してください。",
+    "Retry with the original request": "元の要求で再試行",
+    "Redo": "やり直す",
+    "Change this step": "このステップを変更",
+    "Unavailable role": "利用できない役割",
+    "This role is no longer available. Remove the recipient and try again.": "この役割は利用できなくなりました。受信者を削除して再試行してください。"
   },
   "ko": {
     "Cancel editing": "편집 취소",
@@ -4154,7 +4170,6 @@
     "Role feedback": "역할 피드백",
     "Role question": "역할 질문",
     "Send to {role}": "{role}에게 보내기",
-    "Step no longer in this run": "이 실행에 없는 단계",
     "Step · {step} · attempt {attempt} · {action}": "단계 · {step} · {attempt}번째 시도 · {action}",
     "Structural changes arrive in a later slice.": "구조 변경은 이후 슬라이스에서 제공됩니다.",
     "Structural changes arrive in the next slice; “this task” stays selected and cannot send yet.": "구조 변경은 다음 슬라이스에서 제공됩니다. “이 작업”은 선택된 상태로 남으며 아직 보낼 수 없습니다.",
@@ -4162,7 +4177,12 @@
     "The chosen step is no longer in this run. Remove the step scope and pick a current step.": "선택한 단계가 이 실행에 없습니다. 단계 범위를 제거하고 현재 단계를 다시 선택하세요.",
     "This task": "이 작업",
     "To": "받는 사람",
-    "Step actions run through the root role. Remove the recipient, or remove the step scope.": "단계 작업은 루트 역할을 통해 실행됩니다. 수신자 또는 단계 범위를 제거하세요."
+    "Step actions run through the root role. Remove the recipient, or remove the step scope.": "단계 작업은 루트 역할을 통해 실행됩니다. 수신자 또는 단계 범위를 제거하세요.",
+    "Retry with the original request": "원래 요청으로 다시 시도",
+    "Redo": "다시 실행",
+    "Change this step": "이 단계 변경",
+    "Unavailable role": "사용할 수 없는 역할",
+    "This role is no longer available. Remove the recipient and try again.": "이 역할은 더 이상 사용할 수 없습니다. 수신자를 제거하고 다시 시도하세요."
   },
   "pt-BR": {
     "Cancel editing": "Cancelar edição",
@@ -4987,7 +5007,6 @@
     "Role feedback": "Feedback para a função",
     "Role question": "Pergunta para a função",
     "Send to {role}": "Enviar para {role}",
-    "Step no longer in this run": "Etapa não está mais nesta execução",
     "Step · {step} · attempt {attempt} · {action}": "Etapa · {step} · tentativa {attempt} · {action}",
     "Structural changes arrive in a later slice.": "Mudanças estruturais chegam em uma entrega posterior.",
     "Structural changes arrive in the next slice; “this task” stays selected and cannot send yet.": "Mudanças estruturais chegam na próxima entrega; “esta tarefa” permanece selecionada e ainda não pode ser enviada.",
@@ -4995,7 +5014,12 @@
     "The chosen step is no longer in this run. Remove the step scope and pick a current step.": "A etapa escolhida não está mais nesta execução. Remova o escopo da etapa e escolha uma etapa atual.",
     "This task": "Esta tarefa",
     "To": "Para",
-    "Step actions run through the root role. Remove the recipient, or remove the step scope.": "As ações de etapa passam pela função raiz. Remova o destinatário ou o escopo da etapa."
+    "Step actions run through the root role. Remove the recipient, or remove the step scope.": "As ações de etapa passam pela função raiz. Remova o destinatário ou o escopo da etapa.",
+    "Retry with the original request": "Tentar novamente com a solicitação original",
+    "Redo": "Refazer",
+    "Change this step": "Alterar esta etapa",
+    "Unavailable role": "Função indisponível",
+    "This role is no longer available. Remove the recipient and try again.": "Esta função não está mais disponível. Remova o destinatário e tente novamente."
   },
   "ru": {
     "Cancel editing": "Отменить редактирование",
@@ -5820,7 +5844,6 @@
     "Role feedback": "Отзыв роли",
     "Role question": "Вопрос роли",
     "Send to {role}": "Отправить {role}",
-    "Step no longer in this run": "Шага больше нет в этом запуске",
     "Step · {step} · attempt {attempt} · {action}": "Шаг · {step} · попытка {attempt} · {action}",
     "Structural changes arrive in a later slice.": "Структурные изменения появятся в следующем релизе.",
     "Structural changes arrive in the next slice; “this task” stays selected and cannot send yet.": "Структурные изменения появятся в следующем релизе; «эта задача» остаётся выбранной, но отправить пока нельзя.",
@@ -5828,7 +5851,12 @@
     "The chosen step is no longer in this run. Remove the step scope and pick a current step.": "Выбранного шага больше нет в этом запуске. Удалите область шага и выберите текущий шаг.",
     "This task": "Эта задача",
     "To": "Кому",
-    "Step actions run through the root role. Remove the recipient, or remove the step scope.": "Действия шага выполняет корневая роль. Удалите получателя или область шага."
+    "Step actions run through the root role. Remove the recipient, or remove the step scope.": "Действия шага выполняет корневая роль. Удалите получателя или область шага.",
+    "Retry with the original request": "Повторить с исходным запросом",
+    "Redo": "Повторить заново",
+    "Change this step": "Изменить этот шаг",
+    "Unavailable role": "Недоступная роль",
+    "This role is no longer available. Remove the recipient and try again.": "Эта роль больше недоступна. Удалите получателя и повторите попытку."
   },
   "sv": {
     "Cancel editing": "Avbryt redigering",
@@ -6653,7 +6681,6 @@
     "Role feedback": "Rollåterkoppling",
     "Role question": "Rollfråga",
     "Send to {role}": "Skicka till {role}",
-    "Step no longer in this run": "Steget finns inte i denna körning",
     "Step · {step} · attempt {attempt} · {action}": "Steg · {step} · försök {attempt} · {action}",
     "Structural changes arrive in a later slice.": "Strukturella ändringar kommer i ett senare steg.",
     "Structural changes arrive in the next slice; “this task” stays selected and cannot send yet.": "Strukturella ändringar kommer i nästa steg; ”denna uppgift” är fortfarande vald och kan inte skickas än.",
@@ -6661,6 +6688,11 @@
     "The chosen step is no longer in this run. Remove the step scope and pick a current step.": "Det valda steget finns inte i denna körning. Ta bort stegomfånget och välj ett aktuellt steg.",
     "This task": "Denna uppgift",
     "To": "Till",
-    "Step actions run through the root role. Remove the recipient, or remove the step scope.": "Stegåtgärder går via rotrollen. Ta bort mottagaren eller stegomfånget."
+    "Step actions run through the root role. Remove the recipient, or remove the step scope.": "Stegåtgärder går via rotrollen. Ta bort mottagaren eller stegomfånget.",
+    "Retry with the original request": "Försök igen med den ursprungliga begäran",
+    "Redo": "Gör om",
+    "Change this step": "Ändra detta steg",
+    "Unavailable role": "Otillgänglig roll",
+    "This role is no longer available. Remove the recipient and try again.": "Denna roll är inte längre tillgänglig. Ta bort mottagaren och försök igen."
   }
 }

@@ -110,7 +110,10 @@ export function TaskMessageComposer({
     pendingStepId === null ? undefined : context.steps.find((entry) => entry.id === pendingStepId);
   const candidates =
     pendingStep !== undefined
-      ? actionsForStep(pendingStep.status).map((action) => ({ key: action, label: action }))
+      ? actionsForStep(pendingStep.status).map((action) => ({
+          key: action,
+          label: t(...actionCopy(action)),
+        }))
       : trigger === null
         ? []
         : candidatesFor(trigger, context);
@@ -128,7 +131,10 @@ export function TaskMessageComposer({
   // A submitted-but-unconfirmed request replays its pinned attempt; a fresh stale step reselects.
   const staleStepBlocked = reading.staleStep && draft.pending === undefined;
   const filesBusy = busy || unsettledMaterials || tooManyMaterials;
-  const recipientName = reading.recipient.name ?? t("根节点", "Root agent");
+  const recipientName =
+    reading.recipient.kind === "unresolved"
+      ? t("已失效岗位", "Unavailable role")
+      : (reading.recipient.name ?? t("根节点", "Root agent"));
   const messageLabel = t("发给{role}", "Message to {role}", { role: recipientName });
   const sendLabel = busy
     ? t("发送中…", "Sending…")
@@ -399,6 +405,14 @@ export function TaskMessageComposer({
           </span>
         )}
       </div>
+      {reading.correction === "role-unavailable" && (
+        <p className="product-error" role="alert">
+          {t(
+            "该岗位已不可用，请移除收件岗位后重试。",
+            "This role is no longer available. Remove the recipient and try again.",
+          )}
+        </p>
+      )}
       {staleStepBlocked && (
         <p className="product-error" role="alert">
           {t(

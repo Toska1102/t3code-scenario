@@ -8,6 +8,7 @@ import { useCopy } from "../i18n/LanguageProvider";
 import { ProductModal } from "../product-shell/ProductModal";
 import { createWorkbenchFilesClient } from "../files/filesClient";
 import { productClient, type Project } from "./productClient";
+import { RootGoalComposer } from "./RootGoalComposer";
 import { TaskMessageComposer } from "./TaskMessageComposer";
 import { taskMessagePort } from "./taskMessagePort";
 import { taskComposerContext } from "./taskComposerContext";
@@ -578,20 +579,37 @@ export function RootGoalTask({
                       <RootGoalContent value={snapshot.message} />
                     </div>
                   )}
-                {!error && snapshot.status !== "cancelled" && snapshot.status !== "draft" && (
-                  <TaskMessageComposer
-                    // A scope change must remount so its draft and files follow the new key.
-                    key={storageKey}
-                    context={composerContext}
-                    port={composerPort}
-                    storageKey={storageKey}
-                    {...(composerStep && { step: composerStep })}
-                    onSent={() => {
-                      refresh();
-                      refreshChat();
-                    }}
-                  />
-                )}
+                {!error &&
+                  snapshot.status !== "cancelled" &&
+                  snapshot.status !== "draft" &&
+                  // A first-plan clarification still allows the existing review-requirement
+                  // control, so that state keeps the legacy composer; the unified box owns
+                  // every other active task.
+                  (snapshot.canEditReviewRequirements === true ? (
+                    <RootGoalComposer
+                      project={project}
+                      taskId={taskId}
+                      {...(composerStep && { step: composerStep })}
+                      onSent={() => {
+                        refresh();
+                        refreshChat();
+                      }}
+                      {...(roleName && { rootRoleName: roleName })}
+                    />
+                  ) : (
+                    <TaskMessageComposer
+                      // A scope change must remount so its draft and files follow the new key.
+                      key={storageKey}
+                      context={composerContext}
+                      port={composerPort}
+                      storageKey={storageKey}
+                      {...(composerStep && { step: composerStep })}
+                      onSent={() => {
+                        refresh();
+                        refreshChat();
+                      }}
+                    />
+                  ))}
               </>
             )}
           </ProjectChat>
