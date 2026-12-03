@@ -828,7 +828,7 @@ export function legacyRoundHistory(
  */
 export function archivedSignOffs(
   reviews: WorkbenchTaskReviewState | undefined,
-  snapshot: WorkbenchGoalDetail,
+  snapshot: Pick<WorkbenchGoalDetail, "detail">,
 ): readonly WorkbenchGoalRoundSignOff[] {
   const gateAttempts = new Map(
     (snapshot.detail?.attemptEvidence ?? []).map((evidence) => [evidence.stepId, evidence.attempt]),

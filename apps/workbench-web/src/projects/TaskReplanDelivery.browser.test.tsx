@@ -1,3 +1,5 @@
+import { WorkbenchGoalSnapshot } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -54,9 +56,11 @@ it("requires a new review and downloads the confirmed round's formal delivery", 
     const blob = artifact.mock.calls[0]?.[0];
     if (!(blob instanceof Blob)) throw new Error("Expected a downloadable result.");
     expect(await blob.text()).toContain("Verified team conclusion");
-    const delivered = await read();
-    expect(delivered.result?.planVersionId).toBe(awaiting.execution?.workflowVersionId);
-    expect(delivered.result?.attempts).toContainEqual(
+    const result = Schema.decodeUnknownSync(WorkbenchGoalSnapshot.fields.result)(
+      (await read()).result,
+    );
+    expect(result?.planVersionId).toBe(awaiting.execution?.workflowVersionId);
+    expect(result?.attempts).toContainEqual(
       expect.objectContaining({ stepId: "leaf", attempt: 2 }),
     );
   } finally {

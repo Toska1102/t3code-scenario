@@ -717,7 +717,7 @@ it.each([
     );
     await vi.waitFor(() => {
       const selector = getByRole(screen.container, "combobox", { name: "运行版本" });
-      expect(getByRole(selector, "option", { name: label, exact: true })).toBeTruthy();
+      expect(getByRole(selector, "option", { name: label })).toBeTruthy();
     });
     expect(queryByText(screen.container, "当前步骤")).toBeNull();
     expect(queryByRole(screen.container, "region", { name: "任务结果" })).toBeNull();

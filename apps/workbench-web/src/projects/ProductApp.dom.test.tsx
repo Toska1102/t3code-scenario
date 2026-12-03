@@ -3,7 +3,6 @@ import { act } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { fillInput, renderDom } from "../../test/renderDom";
-import { WorkbenchSession, getInitialSession } from "../WorkbenchSession";
 import { ProductApp } from "./ProductApp";
 
 it("returns a project opened from the team overview to the unassigned list and keeps working empty-state actions", async () => {

@@ -3513,9 +3513,7 @@ it("keeps archived sign-offs bound to the frozen gate attempt", () => {
       decidedAt: "2026-01-01T00:00:00.000Z",
     },
   ]);
-  expect(
-    GoalExecution.archivedSignOffs(reviews, { detail: undefined } as WorkbenchGoalDetail),
-  ).toEqual([]);
+  expect(GoalExecution.archivedSignOffs(reviews, {})).toEqual([]);
 });
 
 it("keeps the first frozen round snapshot when an archive is replayed", () => {

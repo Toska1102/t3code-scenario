@@ -39,11 +39,7 @@ export interface GoalPlanStep {
  * The full plan for one exact version. Its confirm button is the only control that
  * authorizes execution; replanning reuses it with its own confirm label and consequence.
  */
-export function PlanChangeSummary({
-  changes,
-}: {
-  changes: WorkbenchTaskReplanChanges;
-}) {
+export function PlanChangeSummary({ changes }: { changes: WorkbenchTaskReplanChanges }) {
   const t = useCopy();
   return (
     <dl className="goal-replan-diff" aria-label={t("新版计划差异", "New plan changes")}>
