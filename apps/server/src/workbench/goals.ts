@@ -157,7 +157,10 @@ const changeTask = Effect.gen(function* () {
   const { subject } = yield* WorkbenchActor.WorkbenchActor;
   const { projectId, taskId } = yield* HttpRouter.params;
   const input = yield* body(RequestWorkbenchTaskChange);
-  const access = yield* authorizeMaterials(input.materialIds);
+  const access = yield* authorizeMaterials([
+    ...(input.materialIds ?? []),
+    ...(input.planningMaterialIds ?? []),
+  ]);
   return json(
     yield* (yield* WorkbenchGoals).changeTask(projectId!, taskId!, subject, input, access),
     202,

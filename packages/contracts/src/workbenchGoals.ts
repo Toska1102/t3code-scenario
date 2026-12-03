@@ -99,8 +99,10 @@ export type RequestWorkbenchGoalAdjustment = typeof RequestWorkbenchGoalAdjustme
 export const RequestWorkbenchTaskChange = Schema.Struct({
   requestId,
   text,
-  // Attachments stay on this planning message only; they are not task materials.
+  // Explicitly promoted attachments become task materials for the new version.
   materialIds,
+  // Message-only attachments the root may read while planning this change.
+  planningMaterialIds: materialIds,
 });
 export type RequestWorkbenchTaskChange = typeof RequestWorkbenchTaskChange.Type;
 
@@ -161,6 +163,7 @@ export const WorkbenchTaskReplan = Schema.Struct({
   preview: Schema.optional(WorkbenchTaskReplanPreview),
   confirmation: Schema.optional(WorkbenchTaskReplanConfirmation),
   materialIds,
+  planningMaterialIds: Schema.optional(WorkbenchGoalMaterialIds),
   pausedRunId: Schema.optional(Schema.String),
   pausedMaterialIds: Schema.optional(WorkbenchGoalMaterialIds),
 });

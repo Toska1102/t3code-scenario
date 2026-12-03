@@ -1316,13 +1316,16 @@ const make = Effect.gen(function* () {
         const lockedMaterials = [
           ...new Set([...(replan.pausedMaterialIds ?? []), ...(replan.materialIds ?? [])]),
         ];
+        const planningMaterials = [
+          ...new Set([...lockedMaterials, ...(replan.planningMaterialIds ?? [])]),
+        ];
         const planningContext = assemblePlanningContext({
           root,
           nodes: context.organization.nodes,
           goal: task.goal,
           reviews: requirements.rules,
           feedback: feedback ?? replan.text,
-          ...(lockedMaterials.length && { materialIds: lockedMaterials }),
+          ...(planningMaterials.length && { materialIds: planningMaterials }),
           answers: [],
           organizationRevision: context.revision,
           planningRound: task.round,
@@ -1339,6 +1342,18 @@ const make = Effect.gen(function* () {
           text,
           WorkbenchGoalPlan,
           true,
+          planningMaterials.length
+            ? [
+                {
+                  requestId: `replan-plan/${replan.revisions}`,
+                  text: replan.text,
+                  handled: true,
+                  actorId: task.actor,
+                  materialIds: planningMaterials,
+                  allowMaterials: true,
+                },
+              ]
+            : [],
         );
         if (plan.needsInput) return yield* invalid(plan.message);
         if (!plan.steps.length) return yield* invalid("新版计划没有可执行步骤，请继续修改。");
@@ -3074,6 +3089,7 @@ const make = Effect.gen(function* () {
           });
         if (!input.text.trim()) return yield* invalid("Enter the intended task change.");
         const materialIds = [...new Set(input.materialIds ?? [])];
+        const planningMaterialIds = [...new Set(input.planningMaterialIds ?? [])];
         const acceptedAt = DateTime.formatIso(yield* DateTime.now);
         const state = yield* change(taskId, (state) => {
           if (state.taskReplan?.confirmation)
@@ -3095,7 +3111,12 @@ const make = Effect.gen(function* () {
               code: "replan_restoring",
               message: "正在恢复旧轮。请等待恢复完成后再发起重规划。",
             });
-          authorizeMessageMaterials(state, actor, materialIds, access.allowMaterials);
+          authorizeMessageMaterials(
+            state,
+            actor,
+            [...materialIds, ...planningMaterialIds],
+            access.allowMaterials,
+          );
           const decision = acceptTaskReplan({
             current: state.taskReplan as TaskReplan | undefined,
             status: state.status,
@@ -3119,6 +3140,7 @@ const make = Effect.gen(function* () {
               pausedMaterialIds: [...(state.materialIds ?? [])],
             }),
             ...(materialIds.length && { materialIds }),
+            ...(planningMaterialIds.length && { planningMaterialIds }),
             // A continued `=` invalidates the earlier preview immediately; the new
             // planning run is the only one that may become the confirmable version.
             preview: { revision: decision.replan.revisions, status: "planning" as const },

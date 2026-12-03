@@ -5953,130 +5953,143 @@ it.effect("confirms the locked replanned version over authenticated HTTP exactly
   ),
 );
 
-it.effect("carries the locked old and promoted replan materials into the first new dispatch", () =>
-  withServer(
-    (handler, _calls, awaitIdle, persisted) =>
-      Effect.gen(function* () {
-        const admin = yield* Effect.promise(() => signIn(handler));
-        const upload = (key: string, body: string) =>
-          Effect.promise(async () => {
-            const response = await handler(
-              new Request("http://127.0.0.1/api/workbench/projects/project-1/materials", {
-                method: "POST",
-                headers: {
-                  cookie: admin,
-                  "content-type": "text/plain",
-                  "x-workbench-filename": `${key}.txt`,
-                  "idempotency-key": key,
-                },
-                body,
-              }),
-            );
-            expect(response.status).toBe(201);
-            return ((await response.json()) as { material: { materialId: string } }).material
-              .materialId;
-          });
-        const oldMaterial = yield* upload("replan-old", "old brief");
-        const promoted = yield* upload("replan-promoted", "promoted brief");
-        const unselected = yield* upload("replan-unselected", "unselected brief");
-        const created = yield* Effect.promise(async () => {
-          const response = await send(handler, "POST", path, admin, {
-            goal: "Prepare a budget review",
-            requestId: "replan-materials",
-            materialIds: [oldMaterial],
-          });
-          expect(response.status).toBe(200);
-          return (await response.json()) as { taskId: string };
-        });
-        const { taskId } = created;
-        yield* awaitIdle(taskId);
-        const read = () =>
-          Effect.promise(async () =>
-            decodeGoal(await (await send(handler, "GET", `${path}/${taskId}`, admin)).json()),
-          );
-        const beforeChange = yield* read();
-        expect(beforeChange.materialIds).toEqual([oldMaterial]);
-        expect(beforeChange.status).toBe("waiting_review");
-        expect(
-          yield* Effect.promise(() =>
-            send(handler, "POST", `${path}/${taskId}/task-changes`, admin, {
-              requestId: "replan-materials-change",
-              text: "只做研究",
-              materialIds: [promoted],
-            }),
-          ),
-        ).toMatchObject({ status: 202 });
-        yield* awaitIdle(taskId);
-        const planned = yield* read();
-        const versionId = planned.taskReplan!.preview!.planVersionId!;
-        const other = yield* Effect.promise(async () => {
-          const paired = await send(handler, "POST", "/api/auth/pairing-token", admin, {
-            scopes: ["settings:write", "orchestration:operate"],
-          });
-          expect(paired.status).toBe(200);
-          return signIn(handler, ((await paired.json()) as { credential: string }).credential);
-        });
-        const denied = yield* Effect.promise(() =>
-          send(handler, "POST", `${path}/${taskId}/task-changes/confirm`, other, {
-            requestId: "replan-other-confirm",
-            planVersionId: versionId,
-          }),
-        );
-        expect(denied.status).toBe(404);
-        const unchanged = yield* read();
-        expect(unchanged.taskReplan?.confirmation).toBeUndefined();
-        expect(unchanged.rounds).toBeUndefined();
-
-        yield* Effect.promise(async () => {
-          const response = await send(
-            handler,
-            "POST",
-            `${path}/${taskId}/task-changes/confirm`,
-            admin,
-            { requestId: "replan-materials-confirm", planVersionId: versionId },
-          );
-          expect(response.status).toBe(202);
-        });
-        yield* awaitIdle(taskId);
-        const after = yield* read();
-        expect([...(after.materialIds ?? [])].sort()).toEqual([oldMaterial, promoted].sort());
-        expect(after.materialIds).not.toContain(unselected);
-        yield* Effect.promise(async () => {
-          const plan = await send(
-            handler,
-            "GET",
-            `${path}/${taskId}/plan?versionId=${encodeURIComponent(versionId)}`,
-            admin,
-          );
-          expect(plan.status).toBe(200);
-          const planBody = (await plan.json()) as { materialIds: string[] };
-          expect(planBody.materialIds.sort()).toEqual([oldMaterial, promoted].sort());
-        });
-        expect(
-          [...(persisted().leafActivity(taskId, "research", 2)?.activity.materialIds ?? [])].sort(),
-        ).toEqual([oldMaterial, promoted].sort());
-      }),
-    {
-      review: true,
-      goalOutput: (stage) =>
-        stage === "leaf" || stage === "research"
-          ? { needsInput: false, text: "Leaf evidence" }
-          : stage === "plan" || stage === "replan"
-            ? {
-                message: "Leaf work",
-                needsInput: false,
-                steps: [
-                  {
-                    id: "research",
-                    nodeId: explicitReview.ownerNodeId,
-                    input: stage === "replan" ? "Audit the leaf" : "Work on the leaf",
-                    dependsOn: [],
-                    expectedOutput: "leaf output",
-                    taskType: "research",
+it.effect(
+  "carries the locked old and promoted replan materials into the first new dispatch",
+  () => {
+    const taskPrompts: { stage: string; prompt: string }[] = [];
+    return withServer(
+      (handler, _calls, awaitIdle, persisted) =>
+        Effect.gen(function* () {
+          const admin = yield* Effect.promise(() => signIn(handler));
+          const upload = (key: string, body: string) =>
+            Effect.promise(async () => {
+              const response = await handler(
+                new Request("http://127.0.0.1/api/workbench/projects/project-1/materials", {
+                  method: "POST",
+                  headers: {
+                    cookie: admin,
+                    "content-type": "text/plain",
+                    "x-workbench-filename": `${key}.txt`,
+                    "idempotency-key": key,
                   },
-                ],
-              }
-            : undefined,
-    },
-  ),
+                  body,
+                }),
+              );
+              expect(response.status).toBe(201);
+              return ((await response.json()) as { material: { materialId: string } }).material
+                .materialId;
+            });
+          const oldMaterial = yield* upload("replan-old", "old brief");
+          const promoted = yield* upload("replan-promoted", "promoted brief");
+          const unselected = yield* upload("replan-unselected", "unselected brief");
+          const planningOnly = yield* upload("replan-planning-only", "planning only brief");
+          const created = yield* Effect.promise(async () => {
+            const response = await send(handler, "POST", path, admin, {
+              goal: "Prepare a budget review",
+              requestId: "replan-materials",
+              materialIds: [oldMaterial],
+            });
+            expect(response.status).toBe(200);
+            return (await response.json()) as { taskId: string };
+          });
+          const { taskId } = created;
+          yield* awaitIdle(taskId);
+          const read = () =>
+            Effect.promise(async () =>
+              decodeGoal(await (await send(handler, "GET", `${path}/${taskId}`, admin)).json()),
+            );
+          const beforeChange = yield* read();
+          expect(beforeChange.materialIds).toEqual([oldMaterial]);
+          expect(beforeChange.status).toBe("waiting_review");
+          expect(
+            yield* Effect.promise(() =>
+              send(handler, "POST", `${path}/${taskId}/task-changes`, admin, {
+                requestId: "replan-materials-change",
+                text: "只做研究",
+                materialIds: [promoted],
+                planningMaterialIds: [planningOnly],
+              }),
+            ),
+          ).toMatchObject({ status: 202 });
+          yield* awaitIdle(taskId);
+          const planned = yield* read();
+          const versionId = planned.taskReplan!.preview!.planVersionId!;
+          const other = yield* Effect.promise(async () => {
+            const paired = await send(handler, "POST", "/api/auth/pairing-token", admin, {
+              scopes: ["settings:write", "orchestration:operate"],
+            });
+            expect(paired.status).toBe(200);
+            return signIn(handler, ((await paired.json()) as { credential: string }).credential);
+          });
+          const denied = yield* Effect.promise(() =>
+            send(handler, "POST", `${path}/${taskId}/task-changes/confirm`, other, {
+              requestId: "replan-other-confirm",
+              planVersionId: versionId,
+            }),
+          );
+          expect(denied.status).toBe(404);
+          const unchanged = yield* read();
+          expect(unchanged.taskReplan?.confirmation).toBeUndefined();
+          expect(unchanged.rounds).toBeUndefined();
+
+          yield* Effect.promise(async () => {
+            const response = await send(
+              handler,
+              "POST",
+              `${path}/${taskId}/task-changes/confirm`,
+              admin,
+              { requestId: "replan-materials-confirm", planVersionId: versionId },
+            );
+            expect(response.status).toBe(202);
+          });
+          yield* awaitIdle(taskId);
+          const after = yield* read();
+          expect([...(after.materialIds ?? [])].sort()).toEqual([oldMaterial, promoted].sort());
+          expect(after.materialIds).not.toContain(unselected);
+          yield* Effect.promise(async () => {
+            const plan = await send(
+              handler,
+              "GET",
+              `${path}/${taskId}/plan?versionId=${encodeURIComponent(versionId)}`,
+              admin,
+            );
+            expect(plan.status).toBe(200);
+            const planBody = (await plan.json()) as { materialIds: string[] };
+            expect(planBody.materialIds.sort()).toEqual([oldMaterial, promoted].sort());
+          });
+          expect(
+            [
+              ...(persisted().leafActivity(taskId, "research", 2)?.activity.materialIds ?? []),
+            ].sort(),
+          ).toEqual([oldMaterial, promoted].sort());
+          const planningPrompt = taskPrompts.findLast(({ stage }) => stage === "replan")?.prompt;
+          expect(planningPrompt).toContain(promoted);
+          expect(planningPrompt).toContain(planningOnly);
+          expect(planningPrompt).not.toContain(unselected);
+        }),
+      {
+        taskPrompts,
+        review: true,
+        goalOutput: (stage) =>
+          stage === "leaf" || stage === "research"
+            ? { needsInput: false, text: "Leaf evidence" }
+            : stage === "plan" || stage === "replan"
+              ? {
+                  message: "Leaf work",
+                  needsInput: false,
+                  steps: [
+                    {
+                      id: "research",
+                      nodeId: explicitReview.ownerNodeId,
+                      input: stage === "replan" ? "Audit the leaf" : "Work on the leaf",
+                      dependsOn: [],
+                      expectedOutput: "leaf output",
+                      taskType: "research",
+                    },
+                  ],
+                }
+              : undefined,
+      },
+    );
+  },
 );

@@ -623,7 +623,10 @@ describe("task message attachments", () => {
       await upload(screen.container, "附件.txt");
       await type(screen.container, "=");
       await press(screen.container, "Enter");
-      expect(alertOf(screen.container)?.textContent).toContain("任务范围");
+      expect(alertOf(screen.container)).toBeNull();
+      const promotion = screen.container.querySelector<HTMLInputElement>('input[type="checkbox"]');
+      expect(promotion).not.toBeNull();
+      expect(promotion!.checked).toBe(false);
     }
     sessionStorage.clear();
     const role = setup();

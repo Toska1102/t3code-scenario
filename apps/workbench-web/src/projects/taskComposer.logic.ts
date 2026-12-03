@@ -95,6 +95,8 @@ export interface TaskDraft {
   readonly intent: RoleIntent;
   /** A submitted-but-unconfirmed request: retrying reuses this exact request id. */
   readonly pending?: string | undefined;
+  /** Uploaded materials explicitly promoted into the replanned version. */
+  readonly promotedMaterialIds?: readonly string[] | undefined;
 }
 
 const emptyTaskDraft: TaskDraft = {
@@ -103,6 +105,7 @@ const emptyTaskDraft: TaskDraft = {
   step: null,
   taskScope: false,
   intent: "question",
+  promotedMaterialIds: [],
 };
 
 const isAction = (value: unknown): value is ComposerAction =>
@@ -113,7 +116,8 @@ export function decodeTaskDraft(value: string | null): TaskDraft {
   try {
     const parsed: unknown = JSON.parse(value);
     if (parsed === null || typeof parsed !== "object") return emptyTaskDraft;
-    const { text, roleId, step, taskScope, intent, pending } = parsed as Record<string, unknown>;
+    const { text, roleId, step, taskScope, intent, pending, promotedMaterialIds } =
+      parsed as Record<string, unknown>;
     if (typeof text !== "string") return emptyTaskDraft;
     const target =
       step !== null && typeof step === "object" ? (step as Record<string, unknown>) : null;
@@ -122,6 +126,9 @@ export function decodeTaskDraft(value: string | null): TaskDraft {
       roleId: typeof roleId === "string" ? roleId : null,
       taskScope: taskScope === true,
       intent: intent === "feedback" ? "feedback" : "question",
+      promotedMaterialIds: Array.isArray(promotedMaterialIds)
+        ? promotedMaterialIds.filter((id): id is string => typeof id === "string")
+        : [],
       step:
         target !== null && typeof target.stepId === "string" && isAction(target.action)
           ? {

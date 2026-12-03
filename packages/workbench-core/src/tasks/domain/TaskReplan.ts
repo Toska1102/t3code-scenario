@@ -25,9 +25,9 @@ export interface TaskReplanChanges {
 export interface TaskReplanPreview {
   readonly revision: number;
   readonly status: "planning" | "ready" | "failed";
-  readonly planVersionId?: string;
-  readonly message?: string;
-  readonly changes?: TaskReplanChanges;
+  readonly planVersionId?: string | undefined;
+  readonly message?: string | undefined;
+  readonly changes?: TaskReplanChanges | undefined;
 }
 
 /**
@@ -41,10 +41,10 @@ export interface TaskReplanConfirmation {
   readonly confirmedAt: string;
   readonly launch: "stopping" | "starting" | "started" | "failed";
   /** The one new execution round this confirmation may create. */
-  readonly roundKey?: string;
+  readonly roundKey?: string | undefined;
   /** The old round's run at lock time, so a retry can never stop the new one. */
-  readonly oldRunId?: string;
-  readonly failure?: string;
+  readonly oldRunId?: string | undefined;
+  readonly failure?: string | undefined;
 }
 export interface TaskReplan {
   /** Stable across continued `=` revisions; the same replan throughout. */
@@ -70,6 +70,8 @@ export interface TaskReplan {
   readonly pausedRunId?: string | undefined;
   /** The original authorized task materials locked when the replan opened. */
   readonly pausedMaterialIds?: readonly string[] | undefined;
+  /** Message-only attachments the root may read while planning this change. */
+  readonly planningMaterialIds?: readonly string[] | undefined;
 }
 
 export type TaskReplanRejectionCode = "ineligible" | "idempotency_conflict";
