@@ -6471,7 +6471,7 @@ it.effect("marks a pre-snapshot round irrecoverable when it has no persisted pro
   }),
 );
 
-it.live("fails before allocation and reuses the same round on retry", () => {
+it.live("reuses the round when the workflow could not be allocated on first handoff", () => {
   const db = database();
   const agents = scriptedAgents((input) =>
     Effect.succeed(
@@ -6531,7 +6531,7 @@ it.live("fails before allocation and reuses the same round on retry", () => {
         requestId: "before-confirm",
         planVersionId: versionId,
       });
-      expect(retry.launch).toBe("stopping");
+      expect(retry.launch).toBe("starting");
       yield* goals.awaitIdle(taskId);
       const after = yield* goals.get("project-1", taskId);
       expect(after.status).not.toBe("cancelled");
