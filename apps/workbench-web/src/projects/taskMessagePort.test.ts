@@ -177,10 +177,15 @@ describe("task message routing", () => {
     expect(message).not.toHaveBeenCalled();
   });
 
-  it("keeps the workflow message for a focused or attached pause-time message", async () => {
+  it("refuses a focused or attached pause-time message instead of queueing it", async () => {
     const { port, message, submitRoleChat } = setup({ paused: true, rootRoleId: "root" });
-    await port.send({ ...base, focus: { stepId: "review", attempt: 1 } });
-    expect(message).toHaveBeenCalledTimes(1);
+    await expect(port.send({ ...base, focus: { stepId: "review", attempt: 1 } })).rejects.toSatisfy(
+      (cause: unknown) => isComposerError(cause, "replan_message_unsupported"),
+    );
+    await expect(port.send({ ...base, materialIds: ["m-1"] })).rejects.toSatisfy((cause: unknown) =>
+      isComposerError(cause, "replan_message_unsupported"),
+    );
+    expect(message).not.toHaveBeenCalled();
     expect(submitRoleChat).not.toHaveBeenCalled();
   });
 });

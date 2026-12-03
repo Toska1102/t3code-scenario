@@ -27,6 +27,8 @@ export interface TaskReplan {
   readonly pausedFrom: TaskReplanRoundStatus;
   /** `pausing` until the old round's run proves it ended, then `paused`. */
   readonly pause: "pausing" | "paused";
+  /** Set once a cancel is accepted while the stop is still outstanding. */
+  readonly restore?: { readonly requestId: string; readonly requestedAt: string } | undefined;
 }
 
 export type TaskReplanRejectionCode = "ineligible" | "idempotency_conflict";
@@ -126,6 +128,14 @@ export function taskReplanStopProven({ run, steps, endStep }: TaskReplanStopEvid
   if (run === undefined) return false;
   if (run.status !== "cancelled" && run.endedAt === null) return false;
   return !steps.some((step) => step.status === "running" && step.name !== endStep);
+}
+
+/** Record the accepted restore request; one restore per replan, replays keep the first receipt. */
+export function requestTaskReplanRestore(
+  replan: TaskReplan,
+  restore: { readonly requestId: string; readonly requestedAt: string },
+): TaskReplan {
+  return replan.restore === undefined ? { ...replan, restore } : replan;
 }
 
 /** Cancel is only meaningful while a replan is open; it restores the round. */

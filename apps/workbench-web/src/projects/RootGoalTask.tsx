@@ -614,20 +614,26 @@ export function RootGoalTask({
                   )}
                 {snapshot.taskReplan && (
                   <div className="goal-thread-status px-3 py-2" role="status">
-                    <p>
-                      {snapshot.taskReplan.pause === "paused"
-                        ? t("旧轮已停妥", "Paused")
-                        : t("正在暂停旧轮…", "Pausing the old round…")}
-                    </p>
-                    <button
-                      type="button"
-                      className="product-button"
-                      disabled={cancellingReplan}
-                      onClick={() => void cancelReplan()}
-                    >
-                      {t("取消重规划并恢复执行", "Cancel replan and resume execution")}
-                    </button>
-                    {replanError && <p role="alert">{replanError}</p>}
+                    {snapshot.taskReplan.restore ? (
+                      <p>{t("正在恢复旧轮…", "Restoring the old round…")}</p>
+                    ) : (
+                      <>
+                        <p>
+                          {snapshot.taskReplan.pause === "paused"
+                            ? t("旧轮已停妥", "Paused")
+                            : t("正在暂停旧轮…", "Pausing the old round…")}
+                        </p>
+                        <button
+                          type="button"
+                          className="product-button"
+                          disabled={cancellingReplan}
+                          onClick={() => void cancelReplan()}
+                        >
+                          {t("取消重规划并恢复执行", "Cancel replan and resume execution")}
+                        </button>
+                        {replanError && <p role="alert">{replanError}</p>}
+                      </>
+                    )}
                   </div>
                 )}
                 {!error && snapshot.status !== "cancelled" && snapshot.status !== "draft" && (

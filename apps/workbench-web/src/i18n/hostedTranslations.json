@@ -823,7 +823,8 @@
     "Agent is working": "Agent arbeitet",
     "{type} (Reviewer: {reviewer})": "{type} (Prüfer: {reviewer})",
     "Pausing the old round…": "Die alte Runde wird angehalten …",
-    "Cancel replan and resume execution": "Neuplanung abbrechen und Ausführung fortsetzen"
+    "Cancel replan and resume execution": "Neuplanung abbrechen und Ausführung fortsetzen",
+    "Restoring the old round…": "Die alte Runde wird wiederhergestellt …"
   },
   "es": {
     "Cancel editing": "Cancelar edición",
@@ -1649,7 +1650,8 @@
     "Agent is working": "El agente está trabajando",
     "{type} (Reviewer: {reviewer})": "{type} (Revisor: {reviewer})",
     "Pausing the old round…": "Pausando la ronda anterior…",
-    "Cancel replan and resume execution": "Cancelar la replanificación y reanudar la ejecución"
+    "Cancel replan and resume execution": "Cancelar la replanificación y reanudar la ejecución",
+    "Restoring the old round…": "Restaurando la ronda anterior…"
   },
   "fr": {
     "Cancel editing": "Annuler la modification",
@@ -2475,7 +2477,8 @@
     "Agent is working": "L’agent travaille",
     "{type} (Reviewer: {reviewer})": "{type} (Réviseur : {reviewer})",
     "Pausing the old round…": "Mise en pause de l’ancienne exécution…",
-    "Cancel replan and resume execution": "Annuler la replanification et reprendre l’exécution"
+    "Cancel replan and resume execution": "Annuler la replanification et reprendre l’exécution",
+    "Restoring the old round…": "Restauration de l’ancienne exécution…"
   },
   "ja": {
     "Cancel editing": "編集をキャンセル",
@@ -3301,7 +3304,8 @@
     "Agent is working": "Agent が実行中です",
     "{type} (Reviewer: {reviewer})": "{type}（レビュアー：{reviewer}）",
     "Pausing the old round…": "前の実行を一時停止しています…",
-    "Cancel replan and resume execution": "再計画をキャンセルして実行を再開"
+    "Cancel replan and resume execution": "再計画をキャンセルして実行を再開",
+    "Restoring the old round…": "前の実行を復元しています…"
   },
   "ko": {
     "Cancel editing": "편집 취소",
@@ -4127,7 +4131,8 @@
     "Agent is working": "에이전트가 작업 중입니다",
     "{type} (Reviewer: {reviewer})": "{type} (검토자: {reviewer})",
     "Pausing the old round…": "이전 라운드를 일시 중지하는 중…",
-    "Cancel replan and resume execution": "재계획을 취소하고 실행 재개"
+    "Cancel replan and resume execution": "재계획을 취소하고 실행 재개",
+    "Restoring the old round…": "이전 라운드를 복원하는 중…"
   },
   "pt-BR": {
     "Cancel editing": "Cancelar edição",
@@ -4953,7 +4958,8 @@
     "Agent is working": "O agente está trabalhando",
     "{type} (Reviewer: {reviewer})": "{type} (Revisor: {reviewer})",
     "Pausing the old round…": "Pausando a rodada anterior…",
-    "Cancel replan and resume execution": "Cancelar o replanejamento e retomar a execução"
+    "Cancel replan and resume execution": "Cancelar o replanejamento e retomar a execução",
+    "Restoring the old round…": "Restaurando a rodada anterior…"
   },
   "ru": {
     "Cancel editing": "Отменить редактирование",
@@ -5779,7 +5785,8 @@
     "Agent is working": "Агент работает",
     "{type} (Reviewer: {reviewer})": "{type} (Проверяющий: {reviewer})",
     "Pausing the old round…": "Приостановка предыдущего раунда…",
-    "Cancel replan and resume execution": "Отменить перепланирование и возобновить выполнение"
+    "Cancel replan and resume execution": "Отменить перепланирование и возобновить выполнение",
+    "Restoring the old round…": "Восстановление предыдущего раунда…"
   },
   "sv": {
     "Cancel editing": "Avbryt redigering",
@@ -6605,6 +6612,7 @@
     "Agent is working": "Agenten arbetar",
     "{type} (Reviewer: {reviewer})": "{type} (Granskare: {reviewer})",
     "Pausing the old round…": "Pausar den gamla omgången…",
-    "Cancel replan and resume execution": "Avbryt omplaneringen och återuppta körningen"
+    "Cancel replan and resume execution": "Avbryt omplaneringen och återuppta körningen",
+    "Restoring the old round…": "Återställer den gamla omgången…"
   }
 }

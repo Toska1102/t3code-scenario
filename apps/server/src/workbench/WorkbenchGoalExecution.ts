@@ -69,6 +69,7 @@ import {
 import {
   acceptTaskReplan,
   cancelTaskReplan,
+  requestTaskReplanRestore,
   taskReplanStopped,
 } from "../../../../packages/workbench-core/src/tasks/domain/TaskReplan.ts";
 import { layersOf } from "../../../../packages/workbench-core/src/tasks/domain/ExecutionLayers.ts";
@@ -209,16 +210,17 @@ export class GoalExecution extends Context.Service<
       { taskId: string; requestId: string; pause: "pausing" | "paused" },
       GoalError
     >;
-    readonly markTaskChangePaused: (
-      taskId: string,
-      requestId: string,
-    ) => Effect.Effect<void, GoalError>;
+    readonly markTaskChangePaused: (taskId: string) => Effect.Effect<boolean, GoalError>;
     readonly cancelTaskChange: (
       projectId: string,
       taskId: string,
       actor: string,
       input: CancelWorkbenchTaskChange,
-    ) => Effect.Effect<{ taskId: string; requestId: string; restored: boolean }, GoalError>;
+    ) => Effect.Effect<
+      { taskId: string; requestId: string; restored: boolean; restoring: boolean },
+      GoalError
+    >;
+    readonly restoringTasks: Effect.Effect<readonly string[], GoalError>;
     readonly readEvidence: (
       projectId: string,
       taskId: string,
@@ -234,6 +236,7 @@ export class GoalExecution extends Context.Service<
       key: string,
       runId: string,
     ) => Effect.Effect<void, GoalError>;
+    readonly recordReplanStop: (taskId: string, runId: string) => Effect.Effect<void, GoalError>;
     readonly prepareRun: (
       taskId: string,
       endedRun?: { readonly key: string; readonly runId: string },
@@ -468,6 +471,35 @@ const make = Effect.gen(function* () {
         action(state);
       }),
     );
+  /** Complete an accepted restore: same user-facing round, fresh durable run intent. */
+  const applyTaskRestore = (state: GoalState, requestId: string, at: string) => {
+    const replan = state.taskReplan;
+    if (!replan) return false;
+    const restore = cancelTaskReplan(replan);
+    delete state.taskReplan;
+    if (restore && state.status === "replanning") state.status = restore;
+    const key = followupKey(state.taskId, `replan-cancel/${requestId}`);
+    (state.runIntents ??= {})[key] = {
+      taskId: state.taskId,
+      projectId: state.projectId,
+      ownerId: state.actor,
+      key,
+    };
+    state.recoveryRunKey = key;
+    state.taskRestoreReceipt = { requestId, at };
+    state.message = "已取消重规划，恢复原执行轮。";
+    return true;
+  };
+  const redoUnfinishedSteps = (taskId: string) =>
+    io(() => {
+      const current = store.get(taskId);
+      const reviewed = review.get(taskId);
+      const unfinished = current.steps
+        .filter((step) => step.status !== "succeeded" && step.status !== "failed")
+        .map((step) => step.id)
+        .filter((id) => reviewed?.stepRuns[id] !== undefined);
+      if (unfinished.length) review.redo(taskId, unfinished);
+    });
   const resetPreview = (state: GoalState) => {
     state.planSaved = false;
     state.steps = [];
@@ -2171,7 +2203,7 @@ const make = Effect.gen(function* () {
         if (!state.runIntents?.[key] || (state.runIds?.[key] && state.runIds[key] !== runId))
           throw invalid("The registered goal run identity changed.");
         (state.runIds ??= {})[key] = runId;
-        if (state.taskReplan) {
+        if (state.taskReplan || state.replanStoppedRuns?.[runId]) {
           // A cancelled engine run is never reused: record the pinned run id and
           // leave the paused round's status and step history alone.
           if (state.execution) state.execution = { ...state.execution, runId };
@@ -2868,16 +2900,21 @@ const make = Effect.gen(function* () {
         return { taskId, requestId: input.requestId, pause: replan.pause };
       },
     ),
-    markTaskChangePaused: Effect.fn("GoalExecution.markTaskChangePaused")(
-      function* (taskId, requestId) {
-        yield* change(taskId, (state) => {
-          const replan = state.taskReplan;
-          if (!replan || replan.requestId !== requestId) return;
-          state.taskReplan = taskReplanStopped(replan);
-          if (state.status === "replanning") state.message = "旧轮已停妥，可继续修改或取消恢复。";
-        });
-      },
-    ),
+    markTaskChangePaused: Effect.fn("GoalExecution.markTaskChangePaused")(function* (taskId) {
+      const at = DateTime.formatIso(yield* DateTime.now);
+      let restored = false;
+      yield* change(taskId, (state) => {
+        const replan = state.taskReplan;
+        if (!replan) return;
+        state.taskReplan = taskReplanStopped(replan);
+        const pending = state.taskReplan.restore;
+        if (pending) restored = applyTaskRestore(state, pending.requestId, at);
+        else if (state.status === "replanning")
+          state.message = "旧轮已停妥，可继续修改或取消恢复。";
+      });
+      if (restored) yield* redoUnfinishedSteps(taskId);
+      return restored;
+    }),
     cancelTaskChange: Effect.fn("GoalExecution.cancelTaskChange")(
       function* (projectId, taskId, actor, input) {
         const task = yield* scopedTask(projectId, taskId);
@@ -2887,47 +2924,34 @@ const make = Effect.gen(function* () {
             code: "not_found",
             message: "The goal was not found for this actor.",
           });
+        const at = DateTime.formatIso(yield* DateTime.now);
         let restored = false;
+        let restoring = false;
         yield* change(taskId, (state) => {
+          if (state.taskRestoreReceipt?.requestId === input.requestId) {
+            restored = true;
+            return;
+          }
           const replan = state.taskReplan;
-          if (!replan) return false;
-          if (input.requestId && replan.requestId !== input.requestId) return false;
-          if (replan.pause !== "paused")
-            throw new GoalError({
-              status: 409,
-              code: "replan_stopping",
-              message: "旧轮仍在停止，停妥后才能恢复。",
-            });
-          const restore = cancelTaskReplan(replan);
-          delete state.taskReplan;
-          if (restore && state.status === "replanning") state.status = restore;
-          // The stop cancelled the old engine run, so resuming needs a fresh
-          // durable intent key; the user-facing execution round is unchanged.
-          const key = followupKey(state.taskId, `replan-cancel/${input.requestId}`);
-          (state.runIntents ??= {})[key] = {
-            taskId: state.taskId,
-            projectId: state.projectId,
-            ownerId: state.actor,
-            key,
-          };
-          state.recoveryRunKey = key;
-          state.message = "已取消重规划，恢复原执行轮。";
-          restored = true;
-          return true;
+          if (!replan) return;
+          if (replan.pause === "paused") {
+            restored = applyTaskRestore(state, input.requestId, at);
+            return;
+          }
+          // The stop is still outstanding: accept one restore request and hold
+          // the old attempt; the settle path completes it after stop proof.
+          state.taskReplan = requestTaskReplanRestore(replan, {
+            requestId: input.requestId,
+            requestedAt: at,
+          });
+          restoring = true;
+          state.message = "正在恢复旧轮，等待旧尝试停妥。";
         });
-        if (restored) {
-          // Unfinished steps resume on a new attempt; saved siblings keep theirs.
-          const current = yield* io(() => store.get(taskId));
-          const reviewed = review.get(taskId);
-          const unfinished = current.steps
-            .filter((step) => step.status !== "succeeded" && step.status !== "failed")
-            .map((step) => step.id)
-            .filter((id) => reviewed?.stepRuns[id] !== undefined);
-          if (unfinished.length) yield* io(() => review.redo(taskId, unfinished));
-        }
-        return { taskId, requestId: input.requestId, restored };
+        if (restored) yield* redoUnfinishedSteps(taskId);
+        return { taskId, requestId: input.requestId, restored, restoring };
       },
     ),
+    restoringTasks: io(() => store.restoringTasks()),
     retryDelivery: Effect.fn("WorkbenchGoals.retryDelivery")(function* (projectId, taskId) {
       yield* scopedTask(projectId, taskId);
       yield* change(taskId, (state) => {
@@ -3045,9 +3069,16 @@ const make = Effect.gen(function* () {
         if (state.runIds?.[key] && state.runIds[key] !== runId)
           throw invalid("The registered goal run identity changed.");
         (state.runIds ??= {})[key] = runId;
+        // The restored round's fresh run is attaching; the old replan-cancelled
+        // run no longer needs its task-cancel exemption.
+        delete state.replanStoppedRuns;
         if (state.execution) state.execution = { ...state.execution, runId };
       }).pipe(Effect.asVoid),
     ),
+    recordReplanStop: (taskId: string, runId: string) =>
+      change(taskId, (state) => {
+        state.replanStoppedRuns = { [runId]: true };
+      }).pipe(Effect.asVoid),
     cancel: cancelGoal,
     fail: Effect.fn("GoalExecution.fail")((taskId: string, message: string) =>
       change(taskId, (state) => {

@@ -506,7 +506,11 @@ const make = Effect.gen(function* () {
           timeoutMs: STOP_SETTLE_TIMEOUT_MS,
         })
         .pipe(Effect.mapError(failed("Could not wait for the stopped thread")));
-      if (waited.run !== null && ThreadManagement.isTerminalRunStatus(waited.run.status))
+      if (
+        !waited.timedOut &&
+        waited.run !== null &&
+        ThreadManagement.isTerminalRunStatus(waited.run.status)
+      )
         return "stopped" as const;
       return yield* new WorkflowAgentError({
         reason: "The provider turn did not reach a terminal state after the stop request.",

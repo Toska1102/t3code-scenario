@@ -69,7 +69,8 @@ export interface TaskMessageClients {
 export type ComposerErrorCode =
   | "stale_step"
   | "task_change_unsupported"
-  | "attachment_mode_unsupported";
+  | "attachment_mode_unsupported"
+  | "replan_message_unsupported";
 
 export const isComposerError = (cause: unknown, code: ComposerErrorCode): boolean =>
   cause !== null &&
@@ -86,6 +87,11 @@ export const unsupportedTaskChangeError = () =>
   rejected("task_change_unsupported", "结构性调整将在下一版提供，暂不能发送。");
 export const attachmentModeError = () =>
   rejected("attachment_mode_unsupported", "附件只随普通问答发送，请切回普通问答或移除附件。");
+export const replanMessageError = () =>
+  rejected(
+    "replan_message_unsupported",
+    "重规划暂停期间只能发普通问答；请移除定向步骤或附件，停妥恢复后再试。",
+  );
 
 /** `adjust` keeps the step's role, dependencies and reviews pinned; only its work changes. */
 const adjustmentActions: Record<ComposerAction, RequestWorkbenchGoalAdjustment["action"]> = {
@@ -133,6 +139,10 @@ export function taskMessagePort(input: {
           });
           return;
         }
+        // A paused round has no read-only path for a focused or attached message
+        // yet, so refuse it instead of queueing a request that never runs.
+        if (paused === true && (request.focus !== undefined || request.materialIds.length > 0))
+          throw replanMessageError();
         await clients.message({
           text: request.text,
           requestId: request.requestId,

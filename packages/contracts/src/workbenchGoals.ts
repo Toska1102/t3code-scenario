@@ -121,6 +121,8 @@ export const WorkbenchTaskReplan = Schema.Struct({
     "waiting_review",
   ]),
   pause: Schema.Literals(["pausing", "paused"]),
+  /** The accepted restore request, while the pause still waits for stop proof. */
+  restore: Schema.optional(Schema.Struct({ requestId, requestedAt: Schema.String })),
 });
 export type WorkbenchTaskReplan = typeof WorkbenchTaskReplan.Type;
 

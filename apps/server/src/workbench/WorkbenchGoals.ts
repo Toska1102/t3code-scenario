@@ -69,7 +69,10 @@ export class WorkbenchGoals extends Context.Service<
       taskId: string,
       actor: string,
       input: CancelWorkbenchTaskChange,
-    ) => Effect.Effect<{ taskId: string; requestId: string; restored: boolean }, GoalError>;
+    ) => Effect.Effect<
+      { taskId: string; requestId: string; restored: boolean; restoring: boolean },
+      GoalError
+    >;
     readonly readEvidence: (
       projectId: string,
       taskId: string,
@@ -158,8 +161,20 @@ const make = Effect.gen(function* () {
           details && (yield* execution.state(taskId)).status === "failed"
             ? yield* settleFailedCheckpoint(details, intent.payload.ownerId)
             : details?.run;
-        if (previous?.status === "cancelled")
+        if (previous?.status === "cancelled") {
+          const state = yield* execution.state(taskId);
+          // A run cancelled for a replan pause (or a completed restore) is not a
+          // task cancel: keep driving so the restored round's fresh run starts.
+          if (
+            state.taskReplan !== undefined ||
+            state.recoveryRunKey !== undefined ||
+            state.replanStoppedRuns?.[previous.runId] !== undefined
+          ) {
+            dirty.add(taskId);
+            continue;
+          }
           return yield* execution.cancel(taskId, intent.payload.key, previous.runId);
+        }
         if (previous && previous.endedAt !== null) {
           const endedKey = intent.payload.key;
           intent = yield* execution.prepareRun(taskId, { key: endedKey, runId: previous.runId });
@@ -210,8 +225,18 @@ const make = Effect.gen(function* () {
           );
           continues += 1;
         }
-        if (settled.status === "cancelled")
+        if (settled.status === "cancelled") {
+          const state = yield* execution.state(taskId);
+          if (
+            state.taskReplan !== undefined ||
+            state.recoveryRunKey !== undefined ||
+            state.replanStoppedRuns?.[runId] !== undefined
+          ) {
+            dirty.add(taskId);
+            continue;
+          }
           return yield* execution.cancel(taskId, intent.payload.key, runId);
+        }
         if (settled.retired)
           return yield* execution.fail(
             taskId,
@@ -237,11 +262,58 @@ const make = Effect.gen(function* () {
     );
     yield* Effect.forkIn(drive, scope);
   });
+  const wakeAfterIdle = Effect.fn("WorkbenchGoals.wakeAfterIdle")(function* (taskId: string) {
+    const idle = active.get(taskId);
+    if (idle) yield* Deferred.await(idle);
+    yield* wake(taskId);
+  });
+  const settleTaskReplanStop = Effect.fn("WorkbenchGoals.settleTaskReplanStop")(function* (
+    taskId: string,
+  ) {
+    const oldRun = (yield* execution.state(taskId)).execution?.runId;
+    if (oldRun === undefined) {
+      const restored = yield* execution.markTaskChangePaused(taskId);
+      return { stopped: true, restored };
+    }
+    yield* execution.recordReplanStop(taskId, oldRun);
+    yield* workflows
+      .cancel(oldRun, "A task-level replan pauses the old round.")
+      .pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Could not stop the old goal run", { taskId, error }),
+        ),
+      );
+    const after = yield* workflows.get(oldRun).pipe(Effect.option);
+    const stopped = taskReplanStopProven({
+      run: Option.isSome(after) ? after.value.run : undefined,
+      steps: Option.isSome(after) ? after.value.steps : [],
+      endStep: END_STEP,
+    });
+    const restored = stopped ? yield* execution.markTaskChangePaused(taskId) : false;
+    return { stopped, restored };
+  });
   const wakePending = execution.pending.pipe(
     Effect.flatMap((ids) => Effect.forEach(ids, wake, { discard: true })),
     Effect.catch((error) => Effect.logError("Could not recover pending goals", error)),
   );
+  const restorePending = execution.restoringTasks.pipe(
+    Effect.flatMap((ids) =>
+      Effect.forEach(
+        ids,
+        (taskId) =>
+          settleTaskReplanStop(taskId).pipe(
+            Effect.flatMap(({ stopped, restored }) =>
+              stopped || restored ? wakeAfterIdle(taskId) : Effect.void,
+            ),
+            Effect.catch((error) => Effect.logError("Could not recover a restoring goal", error)),
+          ),
+        { discard: true },
+      ),
+    ),
+    Effect.catch((error) => Effect.logError("Could not read restoring goals", error)),
+  );
   yield* wakePending;
+  yield* restorePending;
   return WorkbenchGoals.of({
     get: execution.get,
     taskReplan: Effect.fn("WorkbenchGoals.taskReplan")((taskId: string) =>
@@ -349,24 +421,8 @@ const make = Effect.gen(function* () {
         // `cancel` waits for the pinned provider turns to reach a terminal status,
         // and only a successful run read with no live provider step proves it. A
         // failed, missing or unregistered run is never taken for stopped.
-        const oldRun = (yield* execution.state(taskId)).execution?.runId;
-        let stopped = false;
-        if (oldRun !== undefined) {
-          yield* workflows
-            .cancel(oldRun, "A task-level replan pauses the old round.")
-            .pipe(
-              Effect.catch((error) =>
-                Effect.logWarning("Could not stop the old goal run", { taskId, error }),
-              ),
-            );
-          const after = yield* workflows.get(oldRun).pipe(Effect.option);
-          stopped = taskReplanStopProven({
-            run: Option.isSome(after) ? after.value.run : undefined,
-            steps: Option.isSome(after) ? after.value.steps : [],
-            endStep: END_STEP,
-          });
-        }
-        if (stopped) yield* execution.markTaskChangePaused(taskId, input.requestId);
+        const { stopped, restored } = yield* settleTaskReplanStop(taskId);
+        if (restored) yield* wakeAfterIdle(taskId);
         return { ...receipt, pause: stopped ? ("paused" as const) : ("pausing" as const) };
       },
     ),
@@ -376,9 +432,20 @@ const make = Effect.gen(function* () {
         if (receipt.restored) {
           // Let the old cancelled run's driver finish before starting the restored
           // round, so its wake is not lost to a loop that is already exiting.
-          const idle = active.get(taskId);
-          if (idle) yield* Deferred.await(idle);
-          yield* wake(taskId);
+          yield* wakeAfterIdle(taskId);
+          return receipt;
+        }
+        if (receipt.restoring) {
+          // The stop is still outstanding. The restore request is persisted and
+          // projected now; drive the settle in the background so the same round
+          // resumes once stop is proven, without blocking the receipt.
+          yield* settleTaskReplanStop(taskId).pipe(
+            Effect.flatMap(({ stopped, restored }) =>
+              stopped || restored ? wakeAfterIdle(taskId) : Effect.void,
+            ),
+            Effect.catch((error) => Effect.logError("Could not settle a restoring goal", error)),
+            Effect.forkIn(scope),
+          );
         }
         return receipt;
       },

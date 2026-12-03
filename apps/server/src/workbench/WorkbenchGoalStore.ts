@@ -121,6 +121,10 @@ export interface GoalState extends Omit<Mutable<WorkbenchGoalSnapshot>, "steps">
   runIntents?: Record<string, typeof WorkbenchGoalRunPayload.Type>;
   adjustmentRunKey?: string;
   recoveryRunKey?: string;
+  /** Engine runs cancelled for a replan pause, so the driver does not read them as a task cancel. */
+  replanStoppedRuns?: Record<string, true>;
+  /** The last completed restore, so an exact cancel replay returns the same receipt. */
+  taskRestoreReceipt?: { readonly requestId: string; readonly at: string };
   failedRun?: { readonly runId: string; readonly messageCount: number };
   goalBlocker?: {
     readonly runId: string;
@@ -595,6 +599,18 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
                               AND message.key >= CASE WHEN json_extract(snapshot, '$.status') = 'failed'
                                 THEN COALESCE(json_extract(snapshot, '$.failedRun.messageCount'), 0)
                                 ELSE 0 END))`,
+          )
+          .all() as Array<{ task_id: string }>
+      ).map((row) => row.task_id);
+    },
+    restoringTasks() {
+      return (
+        database
+          .prepare(
+            `SELECT g.task_id FROM workbench_goals g
+             WHERE NOT EXISTS (SELECT 1 FROM workbench_tombstones d
+               WHERE (d.kind = 'goal' AND d.id = g.task_id) OR (d.kind = 'project' AND d.id = g.project_id))
+               AND json_type(snapshot, '$.taskReplan.restore') IS NOT NULL`,
           )
           .all() as Array<{ task_id: string }>
       ).map((row) => row.task_id);

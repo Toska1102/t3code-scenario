@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   acceptTaskReplan,
   cancelTaskReplan,
+  requestTaskReplanRestore,
   taskReplanEligible,
   taskReplanStopped,
   taskReplanStopProven,
@@ -132,5 +133,19 @@ describe("task-level replan", () => {
       acceptedAt: "2024-01-01T00:01:00.000Z",
     });
     expect(result).toEqual({ replan: openReplan, revised: false });
+  });
+
+  it("keeps one restore request per replan", () => {
+    const requestedAt = "2024-01-01T00:00:30.000Z";
+    const restored = requestTaskReplanRestore(openReplan, {
+      requestId: "cancel-1",
+      requestedAt,
+    });
+    expect(restored.restore).toEqual({ requestId: "cancel-1", requestedAt });
+    // A second cancel request does not replace the one already accepted.
+    expect(requestTaskReplanRestore(restored, { requestId: "cancel-2", requestedAt })).toEqual(
+      restored,
+    );
+    expect(cancelTaskReplan(restored)).toBe("running");
   });
 });
