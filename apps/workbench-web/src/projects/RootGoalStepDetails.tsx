@@ -386,14 +386,15 @@ function RootGoalStepActivity({
   const [earlierAttempt, setEarlierAttempt] = useState<number>();
   const loadEarlier = useCallback(
     (signal: AbortSignal) =>
-      earlierAttempt === undefined
+      earlierAttempt === undefined || round !== undefined
         ? Promise.resolve(undefined)
         : readActivity(projectId, taskId, stepId, expectedAttempt, signal, earlierAttempt),
-    [projectId, taskId, stepId, expectedAttempt, earlierAttempt, readActivity],
+    [projectId, taskId, stepId, expectedAttempt, earlierAttempt, readActivity, round],
   );
   const { resource: earlier, retry: retryEarlier } = useResource(loadEarlier);
   const currentEvidence = activity ?? storedEvidence;
-  const selectedEarlier = earlier.status === "ready" ? earlier.value : undefined;
+  const selectedEarlier =
+    round === undefined && earlier.status === "ready" ? earlier.value : undefined;
   const earlierEvidence = selectedEarlier
     ? [
         selectedEarlier,
@@ -427,6 +428,7 @@ function RootGoalStepActivity({
       }
       attemptDetails={{ ...attemptDetails, current: currentEvidence, history: earlierEvidence }}
       attemptPicker={
+        round === undefined &&
         attempt > 1 && (
           <form
             className="mx-5 mb-3 flex flex-wrap items-end gap-2"

@@ -452,6 +452,7 @@ it("binds each selected round's activity to its own attempt when switching round
   step = getByRole(screen.container, "region", { name: /步骤B · 第 2 次尝试/ });
   await act(() => getByText(step, "步骤活动").click());
   await vi.waitFor(() => expect(getByText(step, "活动B")).toBeTruthy());
+  expect(queryByRole(step, "button", { name: "查看历史活动" })).toBeNull();
   expect(activityReads).toEqual([
     expect.stringMatching(/round=round-1&historicalAttempt=1$/),
     expect.stringMatching(/round=round-2&historicalAttempt=2$/),

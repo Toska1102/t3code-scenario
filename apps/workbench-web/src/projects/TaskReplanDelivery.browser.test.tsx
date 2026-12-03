@@ -9,6 +9,8 @@ import { ProjectChatScope } from "./ProjectChat";
 import { RootGoalTask } from "./RootGoalTask";
 import { rootGoalClient } from "./rootGoalClient";
 
+const decodeResult = Schema.decodeUnknownSync(WorkbenchGoalSnapshot.fields.result);
+
 it("requires a new review and downloads the confirmed round's formal delivery", async () => {
   await page.viewport(1440, 900);
   await using fixture = await rootGoalUploadBrowser(true, true);
@@ -56,9 +58,7 @@ it("requires a new review and downloads the confirmed round's formal delivery", 
     const blob = artifact.mock.calls[0]?.[0];
     if (!(blob instanceof Blob)) throw new Error("Expected a downloadable result.");
     expect(await blob.text()).toContain("Verified team conclusion");
-    const result = Schema.decodeUnknownSync(WorkbenchGoalSnapshot.fields.result)(
-      (await read()).result,
-    );
+    const result = decodeResult((await read()).result);
     expect(result?.planVersionId).toBe(awaiting.execution?.workflowVersionId);
     expect(result?.attempts).toContainEqual(
       expect.objectContaining({ stepId: "leaf", attempt: 2 }),
