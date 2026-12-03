@@ -812,7 +812,7 @@ export function ProjectChat({
       </div>
       {roleComposerOpen && (
         <RoleChatComposer
-          key={task?.taskId ?? projectId}
+          key={`role:${task?.taskId ?? projectId}`}
           projectId={projectId}
           task={task}
           onSent={refresh}
@@ -821,7 +821,7 @@ export function ProjectChat({
       {projectScope ? null : children}
       {project && (projectScope || !task || routerComposer) && (
         <RouterOrdinaryComposer
-          key={projectScope ? project.id : (task?.taskId ?? project.id)}
+          key={`router:${projectScope ? project.id : (task?.taskId ?? project.id)}`}
           projectId={project.id}
           teamId={project.teamId}
           {...(!projectScope && task && { task })}
