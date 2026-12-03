@@ -1,4 +1,4 @@
-import { getAllByRole, getByRole } from "@testing-library/dom";
+import { getByRole } from "@testing-library/dom";
 import { act } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -207,32 +207,22 @@ it("mounts the real task detail with scoped reads, read-only history and event r
       ),
     ).toContain("afterPosition=99");
     expect(transport.mock.calls.some(([path]) => String(path).includes("/goals/"))).toBe(false);
-    const organization = getByRole(screen.container.querySelector(".task-sidebar")!, "button", {
-      name: "组织架构",
-    });
-    organization.focus();
-    await act(() => organization.click());
-    await vi.waitFor(() =>
-      expect(getByRole(screen.container, "textbox", { name: "团队名称" })).toHaveProperty(
-        "value",
-        "原团队",
+    // Organization and project settings leave the task rails; both stay reachable
+    // from their own management pages.
+    expect(
+      Array.from(screen.container.querySelectorAll("button")).some(
+        (button) => button.textContent?.trim() === "组织架构",
       ),
-    );
-    await act(() => getByRole(screen.container, "button", { name: "取消" }).click());
-    expect(document.activeElement).toBe(organization);
+    ).toBe(false);
+    expect(
+      Array.from(screen.container.querySelectorAll("button")).some(
+        (button) => button.textContent?.trim() === "项目设置",
+      ),
+    ).toBe(false);
     await act(() =>
       screen.container.querySelector<HTMLButtonElement>('[data-task-id="goal-other"]')!.click(),
     );
     await vi.waitFor(() => expect(screen.container.textContent).toContain("预览结果"));
-    const goalOrganization = getAllByRole(screen.container, "button", { name: "组织架构" })[0]!;
-    await act(() => goalOrganization.click());
-    await vi.waitFor(() =>
-      expect(getByRole(screen.container, "textbox", { name: "团队名称" })).toHaveProperty(
-        "value",
-        "原团队",
-      ),
-    );
-    await act(() => getByRole(screen.container, "button", { name: "取消" }).click());
     await act(() =>
       screen.container.querySelector<HTMLButtonElement>('[data-task-id="manual-2"]')!.click(),
     );

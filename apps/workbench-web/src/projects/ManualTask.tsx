@@ -32,11 +32,9 @@ export function ManualTask({
   onClose,
   destination,
   openAgents,
-  openOrganization,
   loadProjectActivity,
 }: TaskMountContext & {
   openAgents: () => void;
-  openOrganization: (teamId: string) => void;
   loadProjectActivity?: ProductMounts["loadProjectActivity"];
 }) {
   const t = useCopy();
@@ -84,7 +82,6 @@ export function ManualTask({
         destination={destination}
         openAgents={openAgents}
         navigate={navigate}
-        openOrganization={openOrganization}
         projectActivity={activity}
       />
     );
@@ -135,7 +132,6 @@ export function ManualTask({
         onBackToProject={onClose}
         onOpenAgentConnections={openAgents}
         onOpenProjectSettings={() => navigate({ page: "settings", projectId: project.id })}
-        {...(version.teamId ? { onOpenOrganization: () => openOrganization(version.teamId) } : {})}
         projectChat={
           <ProjectChat
             task={{ taskId, taskKind: "manual" }}

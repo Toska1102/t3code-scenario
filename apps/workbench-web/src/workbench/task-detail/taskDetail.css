@@ -583,21 +583,29 @@
 .product-shell:has(.goal-task-workspace) > .product-nav {
   flex-shrink: 0;
 }
-.task-side-controls {
+.task-rail-heading {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  flex-shrink: 0;
+  align-items: center;
   justify-content: space-between;
-  padding: 8px 12px;
-  border-block-end: 1px solid var(--product-border);
-}
-.task-side-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
   gap: 8px;
-  margin-inline-start: auto;
+}
+.task-rail-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 2px 8px;
+  border: 1px solid var(--product-border);
+  border-radius: 8px;
+  background: var(--product-background);
+  color: var(--product-muted);
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.task-rail-toggle:enabled:hover {
+  color: var(--product-foreground);
+  border-color: var(--product-control-border);
 }
 .task-detail-side-layout {
   position: relative;
@@ -623,6 +631,40 @@
 .task-followup[hidden] {
   display: none;
 }
+.task-detail-side-layout > .task-sidebar.task-rail-collapsed {
+  width: 40px;
+  padding: 8px 0;
+  align-items: center;
+}
+.task-rail-reopen {
+  width: 100%;
+  justify-content: center;
+  padding: 8px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--product-muted);
+}
+.task-rail-reopen .task-rail-toggle-label,
+.task-followup .task-rail-reopen .task-rail-toggle-label {
+  /* A collapsed rail is a 40px strip; the glyph carries the label for assistive tech. */
+  display: none;
+}
+.task-followup.task-rail-collapsed {
+  width: 40px;
+  align-items: flex-start;
+}
+.task-followup-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  width: 100%;
+  min-height: 0;
+}
+.task-followup-toggle {
+  align-self: flex-end;
+  margin: 8px 12px 0;
+}
 .task-followup {
   min-width: 0;
   width: clamp(330px, 31vw, 500px);
@@ -634,10 +676,6 @@
   background: var(--product-surface);
 }
 @media (max-width: 1023px) {
-  .task-side-controls > .product-button {
-    max-width: calc(50% - 4px);
-    white-space: normal;
-  }
   .task-followup,
   .task-detail-side-layout > .task-sidebar {
     position: absolute;
@@ -683,8 +721,7 @@
   margin-inline-start: auto;
 }
 .goal-result-bar .product-button,
-.goal-thread .product-button,
-.task-side-controls .product-button {
+.goal-thread .product-button {
   min-height: 34px;
   padding: 6px 10px;
   font-size: 13px;

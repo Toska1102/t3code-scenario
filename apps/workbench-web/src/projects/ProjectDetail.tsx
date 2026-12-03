@@ -180,24 +180,6 @@ export function ProjectDetail({
             </div>
           </div>
           <TaskExecutionSetup />
-          <div className="product-counts">
-            {activity.resource.status === "ready" ? (
-              <button
-                type="button"
-                className="product-badge"
-                onClick={() => {
-                  setReviewsOnly(false);
-                  taskSection.current?.focus();
-                }}
-              >
-                {t("{count} 个任务", "Tasks: {count}", { count: tasks.length })}
-              </button>
-            ) : (
-              <span className="product-muted">
-                {t("任务数量暂不可用", "Task counts are unavailable")}
-              </span>
-            )}
-          </div>
           <div className="product-detail-grid">
             <section
               ref={taskSection}
@@ -208,6 +190,20 @@ export function ProjectDetail({
               <div className="product-title-row product-project-task-heading">
                 <div className="product-project-task-label">
                   <h2>{t("项目任务", "Project tasks")}</h2>
+                  {activity.resource.status === "ready" && (
+                    <button
+                      type="button"
+                      className="product-badge product-project-task-count"
+                      onClick={() => {
+                        setReviewsOnly(false);
+                        taskSection.current?.focus();
+                      }}
+                    >
+                      {t("{count} 个任务", "Tasks: {count}", { count: tasks.length })}
+                    </button>
+                  )}
+                </div>
+                <div className="product-project-task-actions">
                   {activity.resource.status === "ready" &&
                     (pending.length === 1 ? (
                       <a
@@ -231,15 +227,15 @@ export function ProjectDetail({
                             })}
                       </button>
                     ))}
+                  <button
+                    type="button"
+                    className="product-button product-project-new-task"
+                    disabled={creating || !resource.value.project.teamId}
+                    onClick={() => void createDraft()}
+                  >
+                    {t("新建任务", "New task")}
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  className="product-button product-project-new-task"
-                  disabled={creating || !resource.value.project.teamId}
-                  onClick={() => void createDraft()}
-                >
-                  {t("新建任务", "New task")}
-                </button>
               </div>
               {createError && <p role="alert">{createError}</p>}
               <ResourceMessage resource={activity.resource} retry={activity.retry} />
@@ -364,7 +360,7 @@ export function ProjectDetail({
               className="product-project-chat min-w-0"
               label={t("项目群聊", "Project chat")}
             >
-              <ProjectChat project={resource.value.project} />
+              <ProjectChat project={resource.value.project} onNewTask={() => void createDraft()} />
             </TaskDestinationSection>
           </div>
         </>

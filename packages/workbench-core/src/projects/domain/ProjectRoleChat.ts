@@ -45,7 +45,7 @@ export type RoleChatMessage = RoleChatMessageFields &
 
 /** Structured outcome of a role reply: a card the UI can act on without re-reading the text. */
 export interface RoleChatReplyAction {
-  readonly kind: "draft" | "start" | "preview" | "suggestions";
+  readonly kind: "draft" | "new_task" | "start" | "preview" | "suggestions";
   readonly planVersionId?: string;
   readonly items?:
     | readonly {

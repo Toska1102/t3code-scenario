@@ -85,7 +85,6 @@ export function ProductApp({
         key={JSON.stringify([context.project.id, context.taskId])}
         {...context}
         openAgents={openAgents}
-        openOrganization={organization}
         loadProjectActivity={overrides.loadProjectActivity}
       />
     ),
@@ -94,7 +93,6 @@ export function ProductApp({
         key={JSON.stringify([context.project.id, context.taskId])}
         {...context}
         openAgents={openAgents}
-        openOrganization={organization}
         loadProjectActivity={overrides.loadProjectActivity}
       />
     ),

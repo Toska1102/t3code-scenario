@@ -310,8 +310,19 @@
 .product-project-task-label > h2 {
   margin: 0;
 }
-.product-project-task-heading > .product-project-new-task {
+.product-project-task-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
   margin-inline-start: auto;
+}
+.product-project-task-count {
+  cursor: pointer;
+}
+.product-project-task-count:hover {
+  border-color: var(--product-control-border);
+  color: var(--product-foreground);
 }
 .product-project-chat {
   position: sticky;

@@ -80,7 +80,7 @@ const workbenchDraftActions = [
 ].join("\n");
 const workbenchRouterActions = [
   "工作台约定：回复必须是 JSON 对象，包含 answer 字符串，可选 action 对象。",
-  '只有当用户明确提出新的正式委托（有明确目标和交付）时，才加 action：{"kind":"draft","goal":"…","deliverable":"…","acceptance":"…"}，工作台会建立任务草稿；确认拆分预览前不会派发任何岗位。',
+  '只有当用户明确提出新的正式委托（有明确目标和交付）时，才加 action：{"kind":"draft","goal":"…","deliverable":"…","acceptance":"…"}。这只是一个意图标记：工作台不会建立草稿，只会把用户引导到「新建任务」入口；确认拆分预览前不会派发任何岗位。',
   '当用户要求调整多个现有任务的步骤时，才加 action：{"kind":"suggestions","items":[{"taskId":"…","stepId":"…","target":"…","source":"…"}]}，逐任务列出目标与待核查来源，来源不明写“待核查”；每项由用户单独确认后才会执行。',
   "探索性讨论、进度问答不加 action，也不会启动任何执行。",
 ].join("\n");
@@ -338,30 +338,12 @@ const make = Effect.gen(function* () {
           action: { kind: "draft" } satisfies RoleChatReplyAction,
         };
       }
-      if (typeof draft.goal !== "string") return { text: outcome.answer };
-      const created = yield* goalsService
-        .createDraft(
-          message.projectId,
-          message.actorId,
-          {
-            requestId: `${message.id}/draft`,
-            goal: draft.goal,
-            ...(field(draft.audience) && { audience: field(draft.audience) }),
-            ...(field(draft.materialScope) && { materialScope: field(draft.materialScope) }),
-            ...(field(draft.deliverable) && { deliverable: field(draft.deliverable) }),
-            ...(field(draft.acceptance) && { acceptance: field(draft.acceptance) }),
-          },
-          { allowMaterials: false },
-        )
-        .pipe(Effect.result);
-      if (created._tag === "Failure")
-        return {
-          text: `${outcome.answer}\n\n任务草稿未能建立：${created.failure.message}`,
-        };
+      // Project chat is ordinary question and answer: a delegation intent only
+      // points at the New task entry. Creating the draft is the user's explicit
+      // click, never a side effect of a chat message.
       return {
-        text: `${outcome.answer}\n\n已建立任务草稿。继续讨论会更新草稿；确认拆分预览前不会派发任何岗位。`,
-        taskId: created.success.taskId,
-        action: { kind: "draft" } satisfies RoleChatReplyAction,
+        text: `${outcome.answer}\n\n如需开始这项工作，请点「新建任务」建立草稿。`,
+        action: { kind: "new_task" } satisfies RoleChatReplyAction,
       };
     }
     if (kind === "suggestions" && Array.isArray((action as { items?: unknown }).items)) {

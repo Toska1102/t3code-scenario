@@ -1052,9 +1052,139 @@ it("sends project-level ordinary chat through the root role queue without creati
   );
   const projectScope = screen.getByRole("link", { name: "项目群聊" });
   expect((projectScope.element() as HTMLAnchorElement).hash).toBe("#/projects/project-a");
-  await userEvent.click(screen.getByRole("button", { name: "新建任务" }));
+  await userEvent.click(
+    screen.getByRole("region", { name: "项目任务" }).getByRole("button", { name: "新建任务" }),
+  );
   await expect.poll(() => window.location.hash).toBe("#/projects/project-a/goals/surprise");
   expect(goalWrites).toEqual(["/api/workbench/projects/project-a/goals/drafts"]);
+  window.history.replaceState({}, "", "/");
+  sessionStorage.clear();
+});
+
+it("answers project chat as ordinary Q&A and points delegation at New task", async () => {
+  window.history.replaceState({}, "", "/#/projects/project-a");
+  const chatWrites: Record<string, unknown>[] = [];
+  const otherWrites: string[] = [];
+  const chat = {
+    version: 1 as const,
+    after: 2,
+    messages: [
+      {
+        id: "delegation-question",
+        projectId: project.id,
+        actorId: "admin",
+        roleId: "root",
+        roleName: "root",
+        createdAt: "2025-12-01T12:00:00.000Z",
+        kind: "role_question",
+        text: "把年报要点整理成一份给管理层的清单。",
+      },
+      {
+        id: "delegation-reply",
+        projectId: project.id,
+        actorId: "root",
+        roleId: "root",
+        roleName: "root",
+        createdAt: "2025-12-01T12:00:01.000Z",
+        kind: "role_reply",
+        questionId: "delegation-question",
+        text: "如需开始这项工作，请点「新建任务」建立草稿。",
+        action: { kind: "new_task" },
+      },
+    ],
+  };
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (init?.method === "POST") {
+      if (path.endsWith("/chat")) {
+        chatWrites.push(JSON.parse(String(init.body)));
+        return Response.json({ messageId: "m1" }, { status: 202 });
+      }
+      otherWrites.push(path);
+      throw new Error(`Unexpected write: ${path}`);
+    }
+    if (path === "/api/workbench/teams/team-a/organization")
+      return Response.json({
+        organization: {
+          rootNodeId: "root",
+          nodes: [
+            {
+              id: "root",
+              name: "root",
+              type: "role",
+              parentIds: [],
+              responsibility: "",
+              assignee: { kind: "agent", instanceId: "instance-1" },
+              prompt: "",
+              tools: null,
+              tokenLimit: null,
+              models: ["model-1"],
+              reviewRules: [],
+            },
+            {
+              id: "analyst",
+              name: "研究岗",
+              type: "role",
+              parentIds: ["root"],
+              responsibility: "",
+              assignee: { kind: "agent", instanceId: "instance-2" },
+              prompt: "",
+              tools: null,
+              tokenLimit: null,
+              models: ["model-1"],
+              reviewRules: [],
+            },
+          ],
+        },
+      });
+    if (path === "/api/workbench/projects/project-a/chat") return Response.json(chat);
+    if (path === "/api/workbench/projects/project-a/chat?after=0")
+      return Response.json({ version: 1, messages: [] });
+    if (path === "/api/workbench/projects/project-a/chat/roles")
+      return Response.json([
+        { id: "root", name: "root" },
+        { id: "analyst", name: "研究岗" },
+      ]);
+    if (path === "/api/workbench/projects/project-a/activity")
+      return Response.json({ tasks: [], workflows: [] });
+    if (path === "/api/workbench/projects/project-a") return Response.json(project);
+    if (path === "/api/workbench/projects") return Response.json({ projects: [project] });
+    if (path === "/api/workbench/summary")
+      return Response.json({ teams: 1, projects: 1, tasks: 0 });
+    if (path === "/api/workbench/teams")
+      return Response.json({ teams: [{ id: "team-a", name: "研究团队" }] });
+    throw new Error(`Unexpected request ${path}`);
+  });
+  await using screen = await render(<ProductApp />);
+  const composer = screen.getByRole("textbox", { name: "发给root" });
+  await expect.element(composer).toBeVisible();
+  await userEvent.fill(composer, "项目整体进度如何？");
+  await userEvent.click(screen.getByRole("button", { name: "发送给root" }));
+  await expect.poll(() => chatWrites).toHaveLength(1);
+  // Ordinary project Q&A stays a root question with no task anchor.
+  expect(chatWrites[0]).toMatchObject({
+    kind: "question",
+    roleId: "root",
+    text: "项目整体进度如何？",
+  });
+  expect(chatWrites[0]!.task).toBeUndefined();
+  // Delegation guidance is the New task entry itself: nothing is created until it is clicked.
+  expect(screen.container.textContent).toContain("如需开始这项工作，请点「新建任务」建立草稿。");
+  expect(otherWrites).toEqual([]);
+  expect(screen.container.querySelectorAll(".goal-thread-guidance button")).toHaveLength(1);
+  // @ still routes a question to the named role through the same project queue.
+  await userEvent.click(screen.getByRole("button", { name: "@ AI 岗位" }));
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "AI 岗位" }), "analyst");
+  await userEvent.fill(screen.getByRole("textbox", { name: "给岗位的问题" }), "谁在核实来源？");
+  await userEvent.click(screen.getByRole("button", { name: "发送问题" }));
+  await expect.poll(() => chatWrites).toHaveLength(2);
+  expect(chatWrites[1]).toMatchObject({
+    kind: "question",
+    roleId: "analyst",
+    text: "谁在核实来源？",
+  });
+  expect(chatWrites[1]!.task).toBeUndefined();
+  expect(otherWrites).toEqual([]);
   window.history.replaceState({}, "", "/");
   sessionStorage.clear();
 });

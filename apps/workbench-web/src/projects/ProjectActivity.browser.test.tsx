@@ -220,12 +220,17 @@ it("the normal project route loads durable activity without workflow controls an
     const fontSize = (selector: string) =>
       getComputedStyle(screen.container.querySelector(selector)!).fontSize;
     expect(fontSize(".goal-thread-header h2")).toBe(fontSize(".product-project-task-heading h2"));
+    // One toolbar: title and task total on the left, todos and New task on the right.
+    const heading = region(".product-project-task-heading");
+    const title = region(".product-project-task-heading h2");
+    const count = region(".product-project-task-count");
     const status = region(".product-project-task-heading .product-pending");
-    expect(status.left).toBeGreaterThan(region(".product-project-task-heading h2").right);
-    expect(region(".product-project-new-task").right).toBeCloseTo(
-      region(".product-project-task-heading").right,
-      0,
-    );
+    const newTask = region(".product-project-new-task");
+    expect(count.left).toBeGreaterThan(title.right);
+    expect(status.left).toBeGreaterThan(count.right);
+    expect(newTask.left).toBeGreaterThan(status.right);
+    expect(newTask.right).toBeCloseTo(heading.right, 0);
+    expect(count.right).toBeLessThan(status.left);
     const field = getComputedStyle(
       screen.container.querySelector(".product-project-chat textarea")!,
     );
@@ -240,7 +245,9 @@ it("the normal project route loads durable activity without workflow controls an
   expect(screen.container.querySelector(".product-route-breadcrumb")?.textContent).toBe(
     "招聘团队 / 招聘项目",
   );
-  expect(screen.container.querySelector(".product-counts")?.textContent).toBe("2 个任务");
+  expect(screen.container.querySelector(".product-project-task-count")?.textContent).toBe(
+    "2 个任务",
+  );
   expect(
     screen.container.querySelector('a[href="#/projects/project-a/goals/goal-a"]'),
   ).not.toBeNull();

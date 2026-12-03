@@ -523,4 +523,105 @@ describe("TaskDetailPage (04.01)", () => {
     node = screen.container.querySelector('[data-step-id="step-review"]');
     expect(node?.getAttribute("data-selected")).toBe("true");
   });
+
+  it("collapses each side rail from its own section title and reopens from the same side", async () => {
+    await browserPage.viewport(1440, 900);
+    const demo = buildDemoProject();
+    const ports = createDemoPorts(demo);
+    const page = (props: Partial<TaskDetailPageProps> = {}) => (
+      <TaskDetailPage
+        projectName={demo.projectName}
+        team={demo.team}
+        tasks={demo.tasks}
+        selectedTaskId="t25"
+        onSelectTask={vi.fn()}
+        ports={ports}
+        onBackToProject={vi.fn()}
+        renderGoalStepDetails={(step) => <p>{step.title}</p>}
+        projectChat={
+          <div className="goal-thread">
+            <div className="goal-thread-header">
+              <h2>项目群聊</h2>
+            </div>
+            <textarea aria-label="发给root" defaultValue="" />
+          </div>
+        }
+        {...props}
+      />
+    );
+    await using screen = await render(page());
+    await expect.element(screen.getByText("已完成 · 4 / 4 步完成")).toBeInTheDocument();
+    const main = () => screen.container.querySelector(".task-main")!.getBoundingClientRect();
+    const expanded = main().width;
+    // The old horizontal collapse bar is gone; each control lives in its own rail title.
+    expect(screen.container.querySelector(".task-side-controls")).toBeNull();
+    expect(
+      Array.from(screen.container.querySelectorAll("button")).some(
+        (button) => button.textContent?.trim() === "组织架构",
+      ),
+    ).toBe(false);
+    expect(
+      Array.from(screen.container.querySelectorAll("button")).some(
+        (button) => button.textContent?.trim() === "项目设置",
+      ),
+    ).toBe(false);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "收起左栏" }));
+    await expect.element(screen.getByRole("heading", { name: "团队管理" })).not.toBeInTheDocument();
+    await expect.element(screen.getByRole("button", { name: "展开左栏" })).toBeVisible();
+    expect(main().width).toBeGreaterThan(expanded);
+    expect(main().left).toBeLessThan(expanded);
+    await user.click(screen.getByRole("button", { name: "展开左栏" }));
+    await expect.element(screen.getByRole("heading", { name: "团队管理" })).toBeVisible();
+    expect(main().width).toBeCloseTo(expanded, 0);
+    await user.click(screen.getByRole("button", { name: "收起右栏" }));
+    await expect.element(screen.getByRole("heading", { name: "项目群聊" })).not.toBeInTheDocument();
+    await expect.element(screen.getByRole("button", { name: "展开右栏" })).toBeVisible();
+    expect(main().width).toBeGreaterThan(expanded);
+    await user.click(screen.getByRole("button", { name: "展开右栏" }));
+    await expect.element(screen.getByRole("heading", { name: "项目群聊" })).toBeVisible();
+    expect(main().width).toBeCloseTo(expanded, 0);
+    // Reopening restores the panel the collapse hid, on the same side it came from.
+    await expect.element(screen.getByRole("textbox", { name: "发给root" })).toBeVisible();
+  });
+
+  it("keeps both rail toggles reachable on a narrow screen", async () => {
+    await browserPage.viewport(390, 844);
+    try {
+      const demo = buildDemoProject();
+      const ports = createDemoPorts(demo);
+      await using screen = await render(
+        <TaskDetailPage
+          projectName={demo.projectName}
+          team={demo.team}
+          tasks={demo.tasks}
+          selectedTaskId="t25"
+          onSelectTask={vi.fn()}
+          ports={ports}
+          onBackToProject={vi.fn()}
+          renderGoalStepDetails={(step) => <p>{step.title}</p>}
+          projectChat={
+            <div className="goal-thread">
+              <div className="goal-thread-header">
+                <h2>项目群聊</h2>
+              </div>
+            </div>
+          }
+        />,
+      );
+      await expect.element(screen.getByText("已完成 · 4 / 4 步完成")).toBeInTheDocument();
+      const user = userEvent.setup();
+      const left = screen.getByRole("button", { name: "展开左栏" });
+      await user.click(left);
+      await expect.element(screen.getByRole("heading", { name: "团队管理" })).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "收起左栏" }));
+      const right = screen.getByRole("button", { name: "展开右栏" });
+      await user.click(right);
+      await expect.element(screen.getByRole("heading", { name: "项目群聊" })).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "收起右栏" }));
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
+    } finally {
+      await browserPage.viewport(1440, 900);
+    }
+  });
 });
