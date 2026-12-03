@@ -1,0 +1,164 @@
+import type { RequestWorkbenchGoalAdjustment } from "@t3tools/contracts";
+
+import type { RootGoalSnapshot } from "./rootGoalClient";
+import type { ComposerAction } from "./taskComposer.logic";
+
+/** How one task message is classified before it is routed. */
+export type TaskMessageMode = "message" | "question" | "feedback" | "step" | "task";
+
+/** One classified task message, addressed by recipient and scope, not by text alone. */
+export interface TaskMessageRequest {
+  readonly requestId: string;
+  readonly text: string;
+  /** The root role receives the task's own queue; another role receives a question or feedback. */
+  readonly recipient: { readonly kind: "root" } | { readonly kind: "role"; readonly roleId: string };
+  readonly mode: TaskMessageMode;
+  readonly step:
+    | { readonly stepId: string; readonly attempt: number; readonly action: ComposerAction }
+    | null;
+  /** Files the sender attached to an ordinary message. */
+  readonly materialIds: readonly string[];
+  /** A pinned or linked step a plain message answers about. */
+  readonly focus?: { readonly stepId: string; readonly attempt: number } | undefined;
+}
+
+export interface UploadedAttachment {
+  readonly materialId: string;
+  readonly name: string;
+}
+
+/** Sends exactly one classified request; a rejection leaves the draft untouched. */
+export interface TaskMessagePort {
+  /** True only when a real structural sender is supplied; `=` stays blocked otherwise. */
+  readonly supportsTaskChange: boolean;
+  send(request: TaskMessageRequest, signal?: AbortSignal): Promise<void>;
+  /** Uploads one file for this message and returns the stored material identity. */
+  upload(file: File, localId: string): Promise<UploadedAttachment>;
+}
+
+/** The existing task endpoints the unified box sends through. */
+export interface TaskMessageClients {
+  message(input: {
+    text: string;
+    requestId: string;
+    materialIds?: readonly string[];
+    focus?: { readonly stepId: string; readonly attempt: number };
+  }): Promise<unknown>;
+  submitRoleChat(input: {
+    requestId: string;
+    roleId: string;
+    text: string;
+    kind: "question" | "feedback";
+    task: { taskId: string };
+  }): Promise<unknown>;
+  adjust(input: RequestWorkbenchGoalAdjustment): Promise<unknown>;
+  /** A real structural sender, owned by the replan slice; absent until then. */
+  changeTask?(input: {
+    requestId: string;
+    text: string;
+    materialIds: readonly string[];
+  }): Promise<unknown>;
+  upload(file: File, localId: string): Promise<UploadedAttachment>;
+}
+
+/** A refused send that the composer can act on. */
+export type ComposerErrorCode =
+  | "stale_step"
+  | "task_change_unsupported"
+  | "attachment_mode_unsupported";
+
+export const isComposerError = (cause: unknown, code: ComposerErrorCode): boolean =>
+  cause !== null &&
+  typeof cause === "object" &&
+  "code" in cause &&
+  (cause as { code?: unknown }).code === code;
+
+/** The selected step is no longer at that attempt; the caller must reselect. */
+const rejected = (code: ComposerErrorCode, message: string): Error =>
+  Object.assign(new Error(message), { name: "ComposerRejection", code, status: 409 });
+
+export const staleStepError = () => rejected("stale_step", "任务步骤已变化，请重新选择当前步骤。");
+export const unsupportedTaskChangeError = () =>
+  rejected("task_change_unsupported", "结构性调整将在下一版提供，暂不能发送。");
+export const attachmentModeError = () =>
+  rejected("attachment_mode_unsupported", "附件只随普通问答发送，请切回普通问答或移除附件。");
+
+/** `adjust` keeps the step's role, dependencies and reviews pinned; only its work changes. */
+const adjustmentActions: Record<ComposerAction, RequestWorkbenchGoalAdjustment["action"]> = {
+  retry: "retry",
+  redo: "redo",
+  adjust: "replan",
+};
+
+/**
+ * Routes one classified task message to the endpoint that already owns that
+ * mode. A step message reads the task first: the node and plan version come
+ * from the server's current state, never from the composer, and a step that no
+ * longer matches the selected attempt is refused instead of redirected.
+ */
+export function taskMessagePort(input: {
+  taskId: string;
+  readGoal(signal: AbortSignal): Promise<RootGoalSnapshot>;
+  clients: TaskMessageClients;
+}): TaskMessagePort {
+  const { taskId, clients } = input;
+  const structural = clients.changeTask;
+  return {
+    supportsTaskChange: structural !== undefined,
+    upload: (file, localId) => clients.upload(file, localId),
+    async send(request, signal) {
+      if (request.mode === "message") {
+        await clients.message({
+          text: request.text,
+          requestId: request.requestId,
+          ...(request.materialIds.length > 0 && { materialIds: request.materialIds }),
+          ...(request.focus !== undefined && { focus: request.focus }),
+        });
+        return;
+      }
+      if (request.mode === "question" || request.mode === "feedback") {
+        if (request.recipient.kind !== "role") throw unsupportedTaskChangeError();
+        if (request.materialIds.length > 0) throw attachmentModeError();
+        await clients.submitRoleChat({
+          requestId: request.requestId,
+          roleId: request.recipient.roleId,
+          text: request.text,
+          kind: request.mode,
+          task: { taskId },
+        });
+        return;
+      }
+      if (request.mode === "task") {
+        if (structural === undefined) throw unsupportedTaskChangeError();
+        await structural({
+          requestId: request.requestId,
+          text: request.text,
+          materialIds: request.materialIds,
+        });
+        return;
+      }
+      if (request.step === null) throw staleStepError();
+      if (request.materialIds.length > 0) throw attachmentModeError();
+      const goal = await input.readGoal(signal ?? new AbortController().signal);
+      const step = goal.steps.find((entry) => entry.id === request.step!.stepId);
+      const planVersionId = goal.execution?.workflowVersionId;
+      const nodeId = step?.nodeId;
+      if (
+        step === undefined ||
+        step.attempt !== request.step.attempt ||
+        !planVersionId ||
+        typeof nodeId !== "string"
+      )
+        throw staleStepError();
+      await clients.adjust({
+        requestId: request.requestId,
+        action: adjustmentActions[request.step.action],
+        stepId: request.step.stepId,
+        attempt: request.step.attempt,
+        nodeId,
+        planVersionId,
+        text: request.text,
+      });
+    },
+  };
+}
