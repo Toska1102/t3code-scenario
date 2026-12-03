@@ -65,7 +65,11 @@ const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodePlan = Schema.decodeEffect(WorkbenchGoalPlan);
 const decodeRun = Schema.decodeEffect(OrchestrationV2Run);
 const decodeJson = Schema.decodeUnknownEffect(Schema.Json);
-export async function createRootGoalUploadHarness(reviewMeter = false, reviewable = false) {
+export async function createRootGoalUploadHarness(
+  reviewMeter = false,
+  reviewable = false,
+  parkLeaf = false,
+) {
   const project = {
     id: "upload-project",
     teamId: "upload-team",
@@ -73,6 +77,7 @@ export async function createRootGoalUploadHarness(reviewMeter = false, reviewabl
     workDirectory: null,
   };
   const received: Array<{ stage: string; bytes: string[]; threadId: string }> = [];
+  let planCalls = 0;
   const runs = new Map<string, OrchestrationV2Run>();
   const taskIds = new Set<string>();
   let goals: Goals.WorkbenchGoals["Service"] | undefined;
@@ -188,48 +193,80 @@ export async function createRootGoalUploadHarness(reviewMeter = false, reviewabl
         });
         received.push({ stage, bytes, threadId });
         const output =
-          stage === "plan"
+          stage === "plan" && parkLeaf && ++planCalls > 1
             ? yield* decodePlan({
-                message: "Delegate research",
+                message: "Audit the leaf",
                 needsInput: false,
                 steps: [
                   {
                     id: "leaf",
                     nodeId: "leaf",
-                    input: "Research",
+                    input: "Audit the leaf output",
                     dependsOn: [],
-                    expectedOutput: "Evidence",
-                    taskType: reviewMeter ? "meter-review" : "research",
-                    ...(reviewMeter && { reviewRuleIds: ["meter"] }),
+                    expectedOutput: "Audit result",
+                    taskType: "audit",
                   },
                 ],
               })
-            : stage === "leaf"
-              ? {
-                  version: 2,
+            : stage === "plan"
+              ? yield* decodePlan({
+                  message: "Delegate research",
                   needsInput: false,
-                  blocks: [
-                    { id: "reading", markdown: "Verified leaf evidence" },
+                  steps: [
                     {
-                      id: "meter",
-                      markdown: reviewMeter
-                        ? `The meter was overdue for calibration.\n\n${"A calibration entry was recorded. ".repeat(70)}End of log.`
-                        : "The meter was overdue for calibration.",
+                      id: "leaf",
+                      nodeId: "leaf",
+                      input: "Research",
+                      dependsOn: [],
+                      expectedOutput: "Evidence",
+                      taskType: reviewMeter ? "meter-review" : "research",
+                      ...(reviewMeter && { reviewRuleIds: ["meter"] }),
                     },
                   ],
-                  handoff: {
-                    conclusions: ["Review the reading"],
-                    measurements: [],
-                    unresolved: [],
-                    evidence: [
-                      { kind: "paragraph", blockId: "reading", stance: "supports" },
-                      { kind: "paragraph", blockId: "meter", stance: "opposes" },
+                })
+              : stage === "replan"
+                ? yield* decodePlan({
+                    message: "Audit the leaf",
+                    needsInput: false,
+                    steps: [
+                      {
+                        id: "leaf",
+                        nodeId: "leaf",
+                        input: "Audit the leaf output",
+                        dependsOn: [],
+                        expectedOutput: "Audit result",
+                        taskType: "audit",
+                      },
                     ],
-                  },
-                }
-              : stage === "message"
-                ? "Clarification received"
-                : "Verified team conclusion";
+                  })
+                : stage === "leaf" && parkLeaf
+                  ? { needsInput: true, text: "预算多少？" }
+                  : stage === "leaf"
+                    ? {
+                        version: 2,
+                        needsInput: false,
+                        blocks: [
+                          { id: "reading", markdown: "Verified leaf evidence" },
+                          {
+                            id: "meter",
+                            markdown: reviewMeter
+                              ? `The meter was overdue for calibration.\n\n${"A calibration entry was recorded. ".repeat(70)}End of log.`
+                              : "The meter was overdue for calibration.",
+                          },
+                        ],
+                        handoff: {
+                          conclusions: ["Review the reading"],
+                          measurements: [],
+                          unresolved: [],
+                          evidence: [
+                            { kind: "paragraph", blockId: "reading", stance: "supports" },
+                            { kind: "paragraph", blockId: "meter", stance: "opposes" },
+                          ],
+                        },
+                      }
+                    : stage === "message"
+                      ? "Clarification received"
+                      : "Verified team conclusion";
         const now = DateTime.makeUnsafe("2026-11-29T00:00:00.000Z");
         const run = yield* decodeRun({
           id: messageId,
@@ -283,7 +320,8 @@ export async function createRootGoalUploadHarness(reviewMeter = false, reviewabl
             accept(
               input.threadId,
               input.messageId,
-              input.text.startsWith("Act as the team's root planner")
+              input.text.startsWith("Act as the team's root planner") ||
+                input.text.includes("Use these exact Agent role IDs")
                 ? "plan"
                 : input.text.startsWith("Write the team's formal conclusion")
                   ? "synthesis"
@@ -388,7 +426,9 @@ export async function createRootGoalUploadHarness(reviewMeter = false, reviewabl
     if (
       request.method === "POST" &&
       response.ok &&
-      /\/goals(?:\/[^/]+\/(?:messages|preview|start))?$/.test(new URL(request.url).pathname)
+      /\/goals(?:\/[^/]+\/(?:messages|preview|start|task-changes|task-changes\/confirm))?$/.test(
+        new URL(request.url).pathname,
+      )
     ) {
       const { taskId } = (await response.clone().json()) as { taskId: string };
       taskIds.add(taskId);

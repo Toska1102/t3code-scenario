@@ -211,6 +211,32 @@ export function createWorkbenchReviewService(options: CreateWorkbenchReviewServi
       for (const event of events) options.onEvent?.(event);
     },
 
+    /**
+     * Replace the reviewable graph with another execution round. Earlier rounds and
+     * their signatures stay in history; every step gets a fresh attempt so an old
+     * approval can never sign the same-named step of the new round.
+     */
+    startRound(input: {
+      taskId: string;
+      steps: WorkbenchReviewTask["steps"];
+    }): WorkbenchTaskReviewState {
+      const current = requireTask(input.taskId);
+      return mutateTask(input.taskId, (state) => {
+        const nextRuns: Record<string, WorkbenchStepRun> = {};
+        for (const step of input.steps) {
+          const previous = current.stepRuns[step.stepId];
+          nextRuns[step.stepId] = {
+            stepId: step.stepId,
+            attempt: step.reviewerId ? 1 : (previous?.attempt ?? 0) + 1,
+            status: "pending",
+          };
+        }
+        state.task = buildReviewTask(input);
+        state.stepRuns = nextRuns;
+        return state;
+      });
+    },
+
     /** Execution engine reports a step output; opens the review once the join is satisfied. */
     completeStep(input: { taskId: string; stepId: string; attempt?: number }): void {
       requireTask(input.taskId);

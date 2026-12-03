@@ -1,4 +1,7 @@
+import type { WorkbenchTaskReplanChanges } from "@t3tools/contracts";
+import { RootGoalComposer } from "./RootGoalComposer";
 import { GoalMarkdown } from "./GoalMarkdown";
+import { GoalPlanDialog, PlanChangeSummary, type GoalPlanStep } from "./GoalPlanDialog";
 import { useWorkbenchIdentity } from "../WorkbenchSession";
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as Effect from "effect/Effect";
@@ -8,7 +11,6 @@ import { useCopy } from "../i18n/LanguageProvider";
 import { ProductModal } from "../product-shell/ProductModal";
 import { createWorkbenchFilesClient } from "../files/filesClient";
 import { productClient, type Project } from "./productClient";
-import { RootGoalComposer } from "./RootGoalComposer";
 import { TaskMessageComposer } from "./TaskMessageComposer";
 import { taskMessagePort } from "./taskMessagePort";
 import { taskComposerContext } from "./taskComposerContext";
@@ -139,20 +141,86 @@ function PinnedGoalPlan({
   );
 }
 
+function ReplanPlanDialog({
+  projectId,
+  taskId,
+  title,
+  versionId,
+  stale,
+  onViewLatest,
+  onConfirm,
+  onClose,
+  changes,
+}: {
+  projectId: string;
+  taskId: string;
+  title: string;
+  versionId: string;
+  stale: boolean;
+  onViewLatest: () => void;
+  onConfirm: () => Promise<void>;
+  onClose: () => void;
+  changes?: WorkbenchTaskReplanChanges | undefined;
+}) {
+  const t = useCopy();
+  const load = useCallback(
+    (signal: AbortSignal) => rootGoalClient.pinnedPlan(projectId, taskId, versionId, signal),
+    [projectId, taskId, versionId],
+  );
+  const { resource, retry } = useResource(load);
+  if (resource.status !== "ready")
+    return (
+      <ProductModal title={title} onClose={onClose}>
+        <ResourceMessage resource={resource} retry={retry} />
+      </ProductModal>
+    );
+  const steps: GoalPlanStep[] = resource.value.steps.map((step) => ({
+    id: step.id,
+    taskType: step.taskType,
+    role: step.nodeId,
+    input: step.input,
+    expectedOutput: step.expectedOutput,
+    dependsOn: step.dependsOn,
+    reviews: step.reviewRules?.map((rule) => rule.ruleId) ?? step.reviewRuleIds ?? [],
+  }));
+  return (
+    <GoalPlanDialog
+      title={title}
+      versionId={resource.value.versionId}
+      steps={steps}
+      materials={resource.value.materialIds ?? []}
+      stale={stale}
+      changes={changes}
+      confirmLabel={t("结束旧轮并开始新版", "End old round and start new version")}
+      consequence={t(
+        "确认后旧轮结束并进入只读历史。新版从头执行，所有步骤和评审重新开始，不继承旧产出或签批。",
+        "Confirming ends the old round into read-only history. The new version starts from zero and redoes every step and review without old outputs or signatures.",
+      )}
+      onViewLatest={onViewLatest}
+      onConfirm={onConfirm}
+      onClose={onClose}
+    />
+  );
+}
+
 export function RootGoalTask({
   project,
   taskId,
   destination,
+  openOrganization,
   loadProjectActivity,
   projectActivity,
   openAgents,
+  navigate,
 }: {
   project: Project;
   taskId: string;
   destination?: TaskDestination | undefined;
+  openOrganization?: (teamId: string) => void;
   loadProjectActivity?: ProductMounts["loadProjectActivity"];
   projectActivity?: ReturnType<typeof useProjectTasks>;
   openAgents?: () => void;
+  navigate?: import("./productMounts").TaskMountContext["navigate"];
 }) {
   const t = useCopy();
   const refreshChat = useRefreshProjectChat();
@@ -173,6 +241,9 @@ export function RootGoalTask({
   const [saveError, setSaveError] = useState<string>();
   const [cancellingReplan, setCancellingReplan] = useState(false);
   const [replanError, setReplanError] = useState<string>();
+  const [replanPlanOpen, setReplanPlanOpen] = useState(false);
+  const replanOpener = useRef<HTMLButtonElement>(null);
+  const [confirmingReplan, setConfirmingReplan] = useState(false);
   const saving = useRef(false);
   const versionId = snapshot?.execution?.workflowVersionId;
   const originalPlanVersionId = snapshot?.originalPlanVersionId ?? versionId;
@@ -196,6 +267,29 @@ export function RootGoalTask({
       );
     } finally {
       setCancellingReplan(false);
+    }
+  }
+  async function confirmReplan(planVersionId: string) {
+    if (confirmingReplan) return;
+    setConfirmingReplan(true);
+    setReplanError(undefined);
+    try {
+      await rootGoalClient.confirmTaskChange(project.id, taskId, {
+        // One intent per locked version: repeats and lost receipts replay it.
+        requestId: `replan-confirm/${planVersionId}`,
+        planVersionId,
+      });
+      setReplanPlanOpen(false);
+      refresh();
+    } catch (cause) {
+      setReplanError(
+        cause instanceof Error
+          ? cause.message
+          : t("无法确认新版计划，请返回最新计划。", "Could not confirm the new plan."),
+      );
+      throw cause;
+    } finally {
+      setConfirmingReplan(false);
     }
   }
   async function retrySave() {
@@ -300,13 +394,10 @@ export function RootGoalTask({
     steps: snapshot?.steps ?? [],
     organization,
     rootName: roleName,
-    planVersionId: snapshot?.execution?.workflowVersionId,
   });
   const composerPort = taskMessagePort({
     taskId,
     readGoal: (signal) => rootGoalClient.read(project.id, taskId, signal),
-    rootRoleId: composerContext.rootRole?.id,
-    paused: snapshot?.taskReplan !== undefined,
     clients: {
       message: (input) =>
         rootGoalClient.message(project.id, taskId, input, new AbortController().signal),
@@ -432,6 +523,10 @@ export function RootGoalTask({
           });
         }}
         {...(openAgents && { onOpenAgentConnections: openAgents })}
+        {...(navigate && {
+          onOpenProjectSettings: () => navigate({ page: "settings", projectId: project.id }),
+        })}
+        {...(teamId && openOrganization && { onOpenOrganization: () => openOrganization(teamId) })}
         readOnly
         showNavigation={false}
         goalSnapshot={detail}
@@ -577,6 +672,21 @@ export function RootGoalTask({
                                     : (roleName ?? t("项目助手", "Project assistant"))}
                               </p>
                               <GoalMarkdown text={entry.text} />
+                              {entry.preview?.planVersionId !== undefined &&
+                                !snapshot.taskReplan?.confirmation &&
+                                snapshot.taskReplan?.preview?.planVersionId ===
+                                  entry.preview.planVersionId && (
+                                  <button
+                                    type="button"
+                                    className="product-button"
+                                    onClick={(event) => {
+                                      replanOpener.current = event.currentTarget;
+                                      setReplanPlanOpen(true);
+                                    }}
+                                  >
+                                    {t("查看完整计划", "View full plan")}
+                                  </button>
+                                )}
                               <GoalMaterialLinks
                                 projectId={project.id}
                                 taskId={taskId}
@@ -613,24 +723,97 @@ export function RootGoalTask({
                       <p>{t("正在恢复旧轮…", "Restoring the old round…")}</p>
                     ) : (
                       <>
-                        <p>
-                          {snapshot.taskReplan.pause === "paused"
-                            ? t("旧轮已停妥", "Paused")
-                            : t("正在暂停旧轮…", "Pausing the old round…")}
+                    <p>
+                      {snapshot.taskReplan.confirmation
+                        ? {
+                            confirmed: t("已锁定新版计划", "New plan locked"),
+                            stopping: t("正在结束旧轮…", "Ending the old round…"),
+                            starting: t("正在启动新版…", "Starting the new version…"),
+                            started: t("新版已启动", "New version started"),
+                            dispatched: t("新版步骤已派发", "New version steps dispatched"),
+                            running: t("新版 Agent 正在执行", "New version agent is working"),
+                            failed: t("新版启动失败", "New version failed to start"),
+                          }[snapshot.replanProgress ?? "stopping"]
+                        : snapshot.taskReplan.preview?.status === "ready"
+                          ? t("新版完整计划待确认", "New full plan ready to confirm")
+                          : snapshot.taskReplan.preview?.status === "failed"
+                            ? t("新版计划生成失败", "Could not generate the new plan")
+                            : t("正在生成新版计划…", "Generating the new plan…")}
+                    </p>
+                    {snapshot.taskReplan.confirmation?.launch === "stopping" &&
+                      snapshot.taskReplan.pause !== "paused" && (
+                        <p className="product-muted">
+                          {t(
+                            "旧轮仍有写入或调度能力，正在等待停妥；新版开始前不会派发。",
+                            "The old round can still write or schedule; waiting for it to stop before the new version starts.",
+                          )}
                         </p>
+                      )}
+                    {snapshot.taskReplan.preview?.changes && (
+                      <PlanChangeSummary changes={snapshot.taskReplan.preview.changes} />
+                    )}
+                    {!snapshot.taskReplan.confirmation &&
+                      snapshot.taskReplan.preview?.planVersionId && (
                         <button
                           type="button"
-                          className="product-button"
-                          disabled={cancellingReplan}
-                          onClick={() => void cancelReplan()}
+                          className="product-button product-primary"
+                          disabled={confirmingReplan}
+                          onClick={(event) => {
+                            replanOpener.current = event.currentTarget;
+                            setReplanPlanOpen(true);
+                          }}
                         >
-                          {t("取消重规划并恢复执行", "Cancel replan and resume execution")}
+                          {t("查看完整计划", "View full plan")}
                         </button>
-                        {replanError && <p role="alert">{replanError}</p>}
+                      )}
+                    {!snapshot.taskReplan.confirmation && (
+                      <button
+                        type="button"
+                        className="product-button"
+                        disabled={cancellingReplan}
+                        onClick={() => void cancelReplan()}
+                      >
+                        {t("取消重规划并恢复执行", "Cancel replan and resume execution")}
+                      </button>
+                    )}
+                    {snapshot.taskReplan.confirmation?.launch === "failed" && (
+                      <button
+                        type="button"
+                        className="product-button product-primary"
+                        disabled={confirmingReplan}
+                        onClick={() =>
+                          void confirmReplan(snapshot.taskReplan!.confirmation!.planVersionId)
+                        }
+                      >
+                        {t("重试启动新版", "Retry starting the new version")}
+                      </button>
+                    )}
+                    {snapshot.taskReplan.confirmation?.failure && (
+                      <p role="alert">{snapshot.taskReplan.confirmation.failure}</p>
+                    )}
+                    {replanError && <p role="alert">{replanError}</p>}
                       </>
                     )}
                   </div>
                 )}
+                {!snapshot.taskReplan &&
+                  snapshot.replanProgress &&
+                  ["stopping", "starting", "started", "dispatched", "running", "failed"].includes(
+                    snapshot.replanProgress,
+                  ) && (
+                    <p className="goal-thread-status px-3 py-2" role="status">
+                      {
+                        {
+                          stopping: t("正在结束旧轮…", "Ending the old round…"),
+                          starting: t("正在启动新版…", "Starting the new version…"),
+                          started: t("新版已启动", "New version started"),
+                          dispatched: t("新版步骤已派发", "New version steps dispatched"),
+                          running: t("新版 Agent 正在执行", "New version agent is working"),
+                          failed: t("新版启动失败", "New version failed to start"),
+                        }[snapshot.replanProgress]
+                      }
+                    </p>
+                  )}
                 {!error &&
                   snapshot.status !== "cancelled" &&
                   snapshot.status !== "draft" &&
@@ -740,6 +923,28 @@ export function RootGoalTask({
         reviewHref={routeHref({ ...taskRoute, destination: { section: "review" } })}
         resultsHref={routeHref({ ...taskRoute, destination: { section: "results" } })}
       />
+      {replanPlanOpen && snapshot?.taskReplan?.preview?.planVersionId && (
+        <ReplanPlanDialog
+          key={snapshot.taskReplan.preview.planVersionId}
+          projectId={project.id}
+          taskId={taskId}
+          title={t("{task} · 新版完整计划", "{task} · New full plan", {
+            task: snapshot.goal || detail?.title || "",
+          })}
+          versionId={snapshot.taskReplan.preview.planVersionId}
+          stale={snapshot.taskReplan.preview.revision !== snapshot.taskReplan.revisions}
+          changes={snapshot.taskReplan.preview.changes}
+          onViewLatest={() => {
+            setReplanPlanOpen(false);
+            refresh();
+          }}
+          onConfirm={() => confirmReplan(snapshot.taskReplan!.preview!.planVersionId!)}
+          onClose={() => {
+            setReplanPlanOpen(false);
+            queueMicrotask(() => replanOpener.current?.focus());
+          }}
+        />
+      )}
       {planOpen && selectedPlanVersionId && (
         <PinnedGoalPlan
           key={selectedPlanVersionId}

@@ -61,6 +61,9 @@ export function createGoalReviews(store: WorkbenchReviewStore, localReviewerId?:
       if (!reviews.getTask(taskId))
         reviews.createTask({ taskId, steps, consumptionRecording: true });
     },
+    startRound(taskId: string, steps: readonly WorkbenchReviewStep[]) {
+      return reviews.startRound({ taskId, steps });
+    },
     retryFailed(goal: GoalAttempts<GoalAttempt>) {
       const failed = goal.steps.filter((step) => step.status === "failed");
       if (failed.length === 0) return;

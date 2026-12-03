@@ -24,7 +24,8 @@ export const rootGoalUploadCommands = {
   async startRootGoalUploadHarness(
     context: BrowserCommandContext,
     reviewMeter: boolean,
-    reviewable?: boolean,
+    reviewable = false,
+    parkLeaf = false,
   ) {
     if (harnesses.has(context.sessionId)) throw new Error("Root goal harness already started.");
     // Run the server harness in Node so the browser suite does not transform its backend graph.
@@ -34,9 +35,13 @@ export const rootGoalUploadCommands = {
     const {
       createRootGoalUploadHarness,
     }: {
-      createRootGoalUploadHarness: (reviewMeter: boolean, reviewable?: boolean) => Promise<Harness>;
+      createRootGoalUploadHarness: (
+        reviewMeter: boolean,
+        reviewable?: boolean,
+        parkLeaf?: boolean,
+      ) => Promise<Harness>;
     } = await import(moduleUrl.href);
-    const harness = await createRootGoalUploadHarness(reviewMeter, reviewable);
+    const harness = await createRootGoalUploadHarness(reviewMeter, reviewable, parkLeaf);
     harnesses.set(context.sessionId, harness);
     return harness.project;
   },

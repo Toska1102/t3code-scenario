@@ -107,6 +107,39 @@ export type RequestWorkbenchTaskChange = typeof RequestWorkbenchTaskChange.Type;
 export const CancelWorkbenchTaskChange = Schema.Struct({ requestId });
 export type CancelWorkbenchTaskChange = typeof CancelWorkbenchTaskChange.Type;
 
+const taskReplanStepIds = Schema.Array(Schema.String).check(Schema.isMaxLength(64));
+export const WorkbenchTaskReplanChanges = Schema.Struct({
+  added: taskReplanStepIds,
+  removed: taskReplanStepIds,
+  changed: Schema.Array(
+    Schema.Struct({ stepId: Schema.String, fields: Schema.Array(Schema.String) }),
+  ).check(Schema.isMaxLength(64)),
+  materialsAdded: WorkbenchGoalMaterialIds,
+  materialsRemoved: WorkbenchGoalMaterialIds,
+});
+export type WorkbenchTaskReplanChanges = typeof WorkbenchTaskReplanChanges.Type;
+
+export const WorkbenchTaskReplanPreview = Schema.Struct({
+  revision: Schema.Int,
+  status: Schema.Literals(["planning", "ready", "failed"]),
+  planVersionId: Schema.optional(Schema.String),
+  message: Schema.optional(Schema.String),
+  changes: Schema.optional(WorkbenchTaskReplanChanges),
+});
+export type WorkbenchTaskReplanPreview = typeof WorkbenchTaskReplanPreview.Type;
+
+export const WorkbenchTaskReplanConfirmation = Schema.Struct({
+  requestId,
+  planVersionId: Schema.String,
+  actorId: Schema.String,
+  confirmedAt: Schema.String,
+  launch: Schema.Literals(["stopping", "starting", "started", "failed"]),
+  roundKey: Schema.optional(Schema.String),
+  oldRunId: Schema.optional(Schema.String),
+  failure: Schema.optional(Schema.String),
+});
+export type WorkbenchTaskReplanConfirmation = typeof WorkbenchTaskReplanConfirmation.Type;
+
 export const WorkbenchTaskReplan = Schema.Struct({
   replanId: Schema.String,
   requestId,
@@ -125,8 +158,28 @@ export const WorkbenchTaskReplan = Schema.Struct({
   pause: Schema.Literals(["pausing", "paused"]),
   /** The accepted restore request, while the pause still waits for stop proof. */
   restore: Schema.optional(Schema.Struct({ requestId, requestedAt: Schema.String })),
+  preview: Schema.optional(WorkbenchTaskReplanPreview),
+  confirmation: Schema.optional(WorkbenchTaskReplanConfirmation),
+  materialIds,
+  pausedRunId: Schema.optional(Schema.String),
+  pausedMaterialIds: Schema.optional(WorkbenchGoalMaterialIds),
 });
 export type WorkbenchTaskReplan = typeof WorkbenchTaskReplan.Type;
+
+export const ConfirmWorkbenchTaskChange = Schema.Struct({
+  requestId,
+  planVersionId: Schema.String,
+});
+export type ConfirmWorkbenchTaskChange = typeof ConfirmWorkbenchTaskChange.Type;
+
+export const WorkbenchTaskRound = Schema.Struct({
+  roundId: Schema.String,
+  planVersionId: Schema.String,
+  runId: Schema.optional(Schema.String),
+  endedAt: Schema.String,
+  reason: Schema.Literals(["replanned"]),
+});
+export type WorkbenchTaskRound = typeof WorkbenchTaskRound.Type;
 
 export const WorkbenchGoalAdjustmentScope = Schema.Struct({
   requestId,
@@ -402,6 +455,11 @@ export const WorkbenchGoalSnapshot = Schema.Struct({
   replyPending: Schema.optional(Schema.Boolean),
   adjustmentPending: Schema.optional(Schema.Boolean),
   taskReplan: Schema.optional(WorkbenchTaskReplan),
+  replanProgress: Schema.optional(
+    Schema.Literals(["stopping", "starting", "started", "dispatched", "running", "failed"]),
+  ),
+  // Read-only identity of rounds the current one replaced, newest first.
+  rounds: Schema.optional(Schema.Array(WorkbenchTaskRound)),
   adjustmentProgress: Schema.optional(
     Schema.Struct({
       requestId,

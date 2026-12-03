@@ -131,6 +131,22 @@ export interface GoalState extends Omit<Mutable<WorkbenchGoalSnapshot>, "steps">
     readonly cycle: number;
     notice?: NonNullable<ReturnType<typeof goalBlockerNotice>>;
   };
+  /** The key of the execution round currently running, when it is not the first one. */
+  roundKey?: string;
+  /** The last locked replan receipt, kept so a lost launch receipt reads back its round. */
+  lastReplanConfirmation?: NonNullable<WorkbenchGoalSnapshot["taskReplan"]>["confirmation"];
+  /** Run keys retired by a locked replan; their late cancels must never cancel the task. */
+  retiredRoundKeys?: readonly string[];
+  /** The latest planning-run key while a paused replan is still generating its preview. */
+  replanPlanRunKey?: string;
+  /** Materials a replanned round locked; absent keeps legacy first-plan hashing. */
+  planMaterials?: readonly string[];
+  /** The plan a paused replan would run, kept with the task so a restart can adopt it. */
+  replanPreview?: {
+    readonly planVersionId: string;
+    readonly steps: readonly WorkbenchGoalPlan["steps"][number][];
+    readonly materialIds?: readonly string[];
+  };
   messages: Array<{
     requestId: string;
     text: string;
@@ -315,10 +331,24 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
       )
       .run(taskId, key, JSON.stringify(state));
   }
-  function planSnapshot(state: GoalState, context: GoalContext | undefined) {
+  function planSnapshot(
+    state: GoalState,
+    context: GoalContext | undefined,
+    plannedSteps: readonly WorkbenchGoalPlan["steps"][number][] = state.steps,
+    plannedMaterials?: readonly string[] | undefined,
+  ) {
     const { goal, reviewRequirements } = state;
-    const materials = state.draft && state.materialIds?.length ? state.materialIds : undefined;
-    const steps: WorkbenchGoalPlan["steps"] = state.steps.map(
+    const materials =
+      plannedMaterials === undefined
+        ? state.planMaterials?.length
+          ? state.planMaterials
+          : state.draft && state.materialIds?.length
+            ? state.materialIds
+            : undefined
+        : plannedMaterials.length
+          ? plannedMaterials
+          : undefined;
+    const steps: WorkbenchGoalPlan["steps"] = plannedSteps.map(
       ({ id, nodeId, input, dependsOn, expectedOutput, taskType, reviewRuleIds, reviewRules }) => ({
         id,
         nodeId,
@@ -404,6 +434,21 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
       }
       return undefined;
     },
+    pinPlanCandidate(
+      state: GoalState,
+      context: GoalContext,
+      steps: readonly WorkbenchGoalPlan["steps"][number][],
+      materialIds: readonly string[] | undefined,
+    ) {
+      const snapshot = planSnapshot(state, context, steps, materialIds);
+      const versionId = `goal-plan/${goalKey(snapshot)}`;
+      database
+        .prepare(
+          "INSERT INTO workbench_goal_versions VALUES (?, ?) ON CONFLICT(version_id) DO NOTHING",
+        )
+        .run(versionId, snapshot);
+      return versionId;
+    },
     pinPlan(state: GoalState, context: GoalContext) {
       const snapshot = planSnapshot(state, context);
       const versionId = `goal-plan/${goalKey(snapshot)}`;
@@ -426,6 +471,8 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
       if (!state.planSaved || !versionId) return undefined;
       if (
         versionId !== state.execution?.workflowVersionId &&
+        versionId !== state.taskReplan?.preview?.planVersionId &&
+        !state.rounds?.some((round) => round.planVersionId === versionId) &&
         !state.messages.some(({ adjustment }) => {
           const revised = adjustment?.outcome?.resultingPlanVersionId;
           return (
@@ -595,6 +642,12 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
                AND (json_extract(snapshot, '$.status') NOT IN ('completed', 'failed', 'waiting_input', 'draft', 'awaiting_start', 'replanning')
                  OR (json_extract(snapshot, '$.status') IN ('failed', 'waiting_input')
                      AND r.version > COALESCE(json_extract(snapshot, '$.reviewVersion'), 0))
+                 OR (json_extract(snapshot, '$.status') = 'replanning'
+                     AND json_type(snapshot, '$.taskReplan.confirmation') IS NOT NULL
+                     AND json_extract(snapshot, '$.taskReplan.confirmation.launch') != 'failed')
+                 OR (json_extract(snapshot, '$.status') = 'replanning'
+                     AND json_type(snapshot, '$.taskReplan.confirmation') IS NULL
+                     AND json_extract(snapshot, '$.taskReplan.preview.status') = 'planning')
                  OR json_type(snapshot, '$.goalBlocker.notice') IS NOT NULL
                  OR EXISTS (SELECT 1 FROM json_each(snapshot, '$.messages') AS message
                             WHERE json_extract(message.value, '$.handled') = 0
