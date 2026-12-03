@@ -27,6 +27,8 @@ export function RootGoalStepDetails({
   step,
   currentAttempt,
   snapshot,
+  roundId,
+  legacy = false,
   onClose,
   onSelectStep,
   readActivity,
@@ -38,6 +40,9 @@ export function RootGoalStepDetails({
   step: Record<string, unknown>;
   currentAttempt?: number | undefined;
   snapshot: TaskDetailSnapshot | undefined;
+  roundId?: string | undefined;
+  /** A reconstructed pre-snapshot round has no attributable run evidence; keep it read-only. */
+  legacy?: boolean;
   onClose: () => void;
   onSelectStep: (stepId: string) => void;
   readActivity: ReadStepActivity;
@@ -54,8 +59,9 @@ export function RootGoalStepDetails({
   const [historyError, setHistoryError] = useState<string>();
   const [historyRevision, setHistoryRevision] = useState(0);
   const [settledHistoryRevision, setSettledHistoryRevision] = useState(-1);
-  const historyLoading = settledHistoryRevision !== historyRevision;
+  const historyLoading = !legacy && settledHistoryRevision !== historyRevision;
   useEffect(() => {
+    if (legacy) return;
     const controller = new AbortController();
     void rootGoalClient
       .stepHistory(
@@ -89,15 +95,17 @@ export function RootGoalStepDetails({
         },
       );
     return () => controller.abort();
-  }, [projectId, taskId, stepId, expectedAttempt, historicalAttempt, historyRevision]);
+  }, [projectId, taskId, stepId, expectedAttempt, historicalAttempt, historyRevision, legacy]);
   const handoff = historicalAttempt === undefined ? step.handoff : attemptDetails?.handoff;
   return (
     <StepDetails
       title={title}
       attempt={attempt}
       byline={typeof step.status === "string" ? `${role} · ${rootStatus(step.status, t)}` : role}
-      input={historicalAttempt === undefined ? step.input : attemptDetails?.input}
-      output={historicalAttempt === undefined ? step.output : attemptDetails?.output}
+      input={historicalAttempt === undefined ? step.input : (attemptDetails?.input ?? step.input)}
+      output={
+        historicalAttempt === undefined ? step.output : (attemptDetails?.output ?? step.output)
+      }
       failed={
         historicalAttempt === undefined
           ? step.status === "failed"
@@ -106,19 +114,28 @@ export function RootGoalStepDetails({
       message={historicalAttempt === undefined ? step.message : attemptDetails?.failureSummary}
       onClose={onClose}
       activity={
-        <RootGoalStepActivity
-          projectId={projectId}
-          taskId={taskId}
-          stepId={stepId}
-          attempt={attempt}
-          expectedAttempt={expectedAttempt}
-          historicalAttempt={historicalAttempt}
-          running={step.status === "running"}
-          snapshot={snapshot}
-          onClose={onClose}
-          onSelectStep={onSelectStep}
-          readActivity={readActivity}
-        />
+        legacy ? (
+          <p role="status" className="product-muted p-6">
+            {t(
+              "此历史轮早于完整存档，运行活动不可用。",
+              "This ended round predates the full archive; run activity is unavailable.",
+            )}
+          </p>
+        ) : (
+          <RootGoalStepActivity
+            projectId={projectId}
+            taskId={taskId}
+            stepId={stepId}
+            attempt={attempt}
+            expectedAttempt={expectedAttempt}
+            historicalAttempt={historicalAttempt}
+            running={historicalAttempt === undefined && step.status === "running"}
+            snapshot={snapshot}
+            onClose={onClose}
+            onSelectStep={onSelectStep}
+            readActivity={readActivity}
+          />
+        )
       }
     >
       <div className="root-goal-section min-w-0 p-6">
@@ -135,6 +152,7 @@ export function RootGoalStepDetails({
             stepId={stepId}
             handoff={handoff}
             historicalAttempt={historicalAttempt}
+            roundId={roundId}
             onSelectStep={onSelectStep}
           />
         )}
@@ -167,7 +185,14 @@ export function RootGoalStepDetails({
             </p>
           )}
           {!historyLoading && !historyError && history.length === 0 && (
-            <p>{t("此尝试暂无内部线程记录。", "No internal thread history for this attempt.")}</p>
+            <p>
+              {legacy
+                ? t(
+                    "此历史轮早于完整存档，内部线程记录不可用。",
+                    "This ended round predates the full archive; the internal thread record is unavailable.",
+                  )
+                : t("此尝试暂无内部线程记录。", "No internal thread history for this attempt.")}
+            </p>
           )}
           <ConversationMessages messages={history} collapseExecutionInputs />
         </section>
@@ -284,12 +309,17 @@ function RootGoalStepActivity({
   readActivity: ReadStepActivity;
 }) {
   const t = useCopy();
+  // A stored projection for this exact step attempt is authoritative; never fetch a live
+  // fallback over it.
+  const attemptDetails = stepAttemptEvidence(snapshot, stepId, attempt);
+  const storedEvidence = attemptDetails.current;
   const [activity, setActivity] = useState<WorkbenchGoalStepActivity & AttemptEvidence>();
   const [activityError, setActivityError] = useState<string>();
   const [activityRevision, setActivityRevision] = useState(0);
   const [settledActivityRevision, setSettledActivityRevision] = useState(-1);
   const activityLoading = settledActivityRevision !== activityRevision;
   useEffect(() => {
+    if (storedEvidence) return;
     const controller = new AbortController();
     const read = Effect.promise(async () => {
       if (running && document.visibilityState !== "visible") return;
@@ -325,6 +355,7 @@ function RootGoalStepActivity({
     activityRevision,
     running,
     readActivity,
+    storedEvidence,
   ]);
   const [earlierAttempt, setEarlierAttempt] = useState<number>();
   const loadEarlier = useCallback(
@@ -335,8 +366,7 @@ function RootGoalStepActivity({
     [projectId, taskId, stepId, expectedAttempt, earlierAttempt, readActivity],
   );
   const { resource: earlier, retry: retryEarlier } = useResource(loadEarlier);
-  const attemptDetails = stepAttemptEvidence(snapshot, stepId, attempt);
-  const currentEvidence = activity ?? attemptDetails.current;
+  const currentEvidence = activity ?? storedEvidence;
   const selectedEarlier = earlier.status === "ready" ? earlier.value : undefined;
   const earlierEvidence = selectedEarlier
     ? [

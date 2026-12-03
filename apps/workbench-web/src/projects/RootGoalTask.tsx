@@ -3,7 +3,7 @@ import { RootGoalComposer } from "./RootGoalComposer";
 import { GoalMarkdown } from "./GoalMarkdown";
 import { GoalPlanDialog, PlanChangeSummary, type GoalPlanStep } from "./GoalPlanDialog";
 import { useWorkbenchIdentity } from "../WorkbenchSession";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import * as Effect from "effect/Effect";
 
 import { workbenchFetch } from "../http";
@@ -29,6 +29,7 @@ import { ResourceMessage } from "../product-shell/ProductShell";
 import { TaskDestinationSection } from "./TaskDestinationSection";
 import { TaskDetailPage } from "../workbench/task-detail/TaskDetailPage";
 import { goalStepId, legacyGoalDetail, taskListStatus } from "./taskDetailProjection";
+import { currentRoundOrdinal, roundOrdinalAt } from "./roundIdentity";
 import "./rootGoal.css";
 
 function resultBody(value: unknown) {
@@ -203,10 +204,112 @@ function ReplanPlanDialog({
   );
 }
 
+function ArchivedSignOffs({
+  signOffs,
+  graph,
+}: {
+  signOffs: NonNullable<RootGoalSnapshot["roundSignOffs"]>;
+  graph: NonNullable<RootGoalSnapshot["detail"]>["graph"] | undefined;
+}) {
+  const t = useCopy();
+  const gateTitle = (stepId: string) =>
+    graph?.steps.find((step) => step.id === stepId)?.title ?? stepId;
+  return (
+    <section
+      className="root-goal-section"
+      aria-label={t("历史签批（只读）", "Archived sign-offs (read-only)")}
+    >
+      <h2>{t("历史签批（只读）", "Archived sign-offs (read-only)")}</h2>
+      {signOffs.length === 0 ? (
+        <p className="product-muted">
+          {t("所选轮次没有可读取的签批。", "No readable sign-offs for the selected round.")}
+        </p>
+      ) : (
+        <ul>
+          {signOffs.map((signOff) => (
+            <li key={`${signOff.stepId}/${signOff.attempt}`}>
+              <p>
+                <strong>{gateTitle(signOff.stepId)}</strong>{" "}
+                {signOff.status === "approved"
+                  ? t("已通过", "Approved")
+                  : signOff.status === "returned"
+                    ? t("已退回", "Returned")
+                    : t("已失效", "Invalidated")}
+              </p>
+              <p className="product-muted">
+                {t("签批人 {reviewer}", "Signer {reviewer}", { reviewer: signOff.reviewerId })}
+                {signOff.decidedAt && ` · ${signOff.decidedAt}`}
+              </p>
+              {signOff.reason && <p>{signOff.reason}</p>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+export function GoalRoundSelector({
+  rounds,
+  currentVersion,
+  replanPaused,
+  value,
+  onChange,
+}: {
+  rounds: readonly {
+    readonly roundId: string;
+    readonly planVersionId: string;
+    readonly ordinal?: number | undefined;
+    readonly endedAt: string;
+  }[];
+  currentVersion: number;
+  replanPaused: boolean;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const t = useCopy();
+  const labelId = useId();
+  return (
+    <div className="workbench-language">
+      <label>
+        <span id={labelId}>{t("运行版本", "Run version")}</span>
+        <select
+          className="workbench-language-picker"
+          aria-labelledby={labelId}
+          value={value}
+          onChange={(event) => onChange(event.currentTarget.value)}
+        >
+          <option value="">
+            {t("当前执行轮 · v{version}", "Current round · v{version}", {
+              version: currentVersion,
+            })}
+          </option>
+          {replanPaused && (
+            <option value="__replanning__">
+              {t("重规划中 · v{version} 暂停", "Replanning · v{version} paused", {
+                version: currentVersion + 1,
+              })}
+            </option>
+          )}
+          {rounds.map((round, index) => (
+            <option key={round.roundId} value={round.roundId}>
+              {t("历史执行轮 · v{version} · {time}", "Historical round · v{version} · {time}", {
+                version: roundOrdinalAt(rounds, index),
+                time: round.endedAt,
+              })}
+            </option>
+          ))}
+        </select>
+      </label>
+    </div>
+  );
+}
+
 export function RootGoalTask({
   project,
   taskId,
   destination,
+  roundId,
   openOrganization,
   loadProjectActivity,
   projectActivity,
@@ -216,6 +319,7 @@ export function RootGoalTask({
   project: Project;
   taskId: string;
   destination?: TaskDestination | undefined;
+  roundId?: string | undefined;
   openOrganization?: (teamId: string) => void;
   loadProjectActivity?: ProductMounts["loadProjectActivity"];
   projectActivity?: ReturnType<typeof useProjectTasks>;
@@ -231,6 +335,13 @@ export function RootGoalTask({
   );
   const activity = projectActivity ?? ownActivity;
   const [snapshot, setSnapshot] = useState<RootGoalSnapshot>();
+  const [roundRead, setRoundRead] = useState<{
+    roundId: string;
+    revision: number;
+    snapshot?: RootGoalSnapshot;
+    error?: string;
+  }>();
+  const [roundRevision, setRoundRevision] = useState(0);
   const [error, setError] = useState<string>();
   const [revision, setRevision] = useState(0);
   const [settledRevision, setSettledRevision] = useState(-1);
@@ -361,6 +472,38 @@ export function RootGoalTask({
       window.removeEventListener("online", visible);
     };
   }, [project.id, taskId, revision]);
+  // A selected historical round is read once and aborted on switch, so a late response
+  // can never paint over the round the user is now looking at.
+  useEffect(() => {
+    if (!roundId) return;
+    const controller = new AbortController();
+    void rootGoalClient.round(project.id, taskId, roundId, controller.signal).then(
+      (value) => {
+        if (!controller.signal.aborted)
+          setRoundRead({ roundId, revision: roundRevision, snapshot: value });
+      },
+      (cause: unknown) => {
+        if (!controller.signal.aborted)
+          setRoundRead({
+            roundId,
+            revision: roundRevision,
+            error:
+              cause instanceof Error
+                ? cause.message
+                : t("无法读取历史执行轮，请重试。", "Could not read the historical round."),
+          });
+      },
+    );
+    return () => controller.abort();
+  }, [project.id, taskId, roundId, roundRevision, t]);
+  const roundSnapshot =
+    roundRead && roundRead.roundId === roundId && roundRead.revision === roundRevision
+      ? roundRead.snapshot
+      : undefined;
+  const roundError =
+    roundRead && roundRead.roundId === roundId && roundRead.revision === roundRevision
+      ? roundRead.error
+      : undefined;
   const projectTasks = activity.resource.status === "ready" ? activity.resource.value.tasks : [];
   const teamId = snapshot?.teamId;
   const loadTeam = useCallback(
@@ -373,8 +516,47 @@ export function RootGoalTask({
   );
   const { resource: teamResource } = useResource(loadTeam);
   const team = teamResource.status === "ready" ? teamResource.value : undefined;
-  const reviewRead = useTaskReview(snapshot);
-  const detail = snapshot ? (snapshot.detail ?? legacyGoalDetail(snapshot, t)) : undefined;
+  const historyView = roundId !== undefined;
+  const reviewRead = useTaskReview(historyView ? undefined : snapshot);
+  const replanPaused = Boolean(snapshot?.taskReplan && !snapshot.taskReplan.confirmation);
+  const liveVersion = currentRoundOrdinal(snapshot?.rounds ?? []);
+  const displayedSnapshot = historyView ? roundSnapshot : snapshot;
+  const detail = displayedSnapshot
+    ? (displayedSnapshot.detail ?? legacyGoalDetail(displayedSnapshot, t))
+    : undefined;
+  // A selected historical round owns the run view: until its own read settles we show a
+  // round-scoped status/retry, never the live graph, result or review.
+  const runNotice = historyView ? (
+    roundError ? (
+      <div className="product-error" role="alert">
+        <p>{t("无法读取历史执行轮。", "Could not read the historical round.")}</p>
+        <p className="product-muted">{roundError}</p>
+        <button
+          type="button"
+          className="product-button"
+          onClick={() => setRoundRevision((value) => value + 1)}
+        >
+          {t("重试读取历史轮", "Retry loading the round")}
+        </button>
+      </div>
+    ) : !roundSnapshot ? (
+      <p role="status">{t("正在读取历史执行轮…", "Loading the historical round…")}</p>
+    ) : displayedSnapshot?.roundHistory === "legacy" ? (
+      <p role="status" className="product-muted">
+        {t(
+          "此历史轮早于完整存档，仅可读取原始计划与正式结果；运行产出与签批不可用。",
+          "This ended round predates the full archive. Only the original plan and formal result are readable; run outputs and signatures are unavailable.",
+        )}
+      </p>
+    ) : undefined
+  ) : replanPaused ? (
+    <p role="status">
+      {t(
+        "正在重规划中，当前执行轮已暂停；确认新版或取消后恢复。",
+        "Replanning is in progress; the current round is paused. Confirm the new version or cancel to resume.",
+      )}
+    </p>
+  ) : undefined;
   // One team read serves both the root role name and the roles offered under `@`.
   const loadOrganization = useCallback(
     async (signal: AbortSignal) =>
@@ -451,12 +633,13 @@ export function RootGoalTask({
       attempt: Number(step.attempt),
       label: `${step.id} · #${step.attempt}`,
     }));
-  const taskRoute = { page: "goal-task" as const, projectId: project.id, taskId };
+  const baseTaskRoute = { page: "goal-task" as const, projectId: project.id, taskId };
+  const taskRoute = roundId ? { ...baseTaskRoute, roundId } : baseTaskRoute;
   const resultId = destination?.section === "results" ? destination.resultId : undefined;
-  const currentResult = snapshot?.result;
+  const currentResult = displayedSnapshot?.result;
   const historicalResultMessage =
     resultId !== undefined
-      ? snapshot?.conversation?.find(
+      ? displayedSnapshot?.conversation?.find(
           (message) => message.id === resultId && message.role === "assistant",
         )
       : undefined;
@@ -471,6 +654,8 @@ export function RootGoalTask({
       : historicalResult
         ? { id: historicalResult.id, text: historicalResult.text }
         : null;
+  // A deep link can name a result whose immutable record is gone; say so explicitly.
+  const missingResult = resultId !== undefined && displayedResult === null;
   // Provenance rides the exact result record: the current saved result, or the recorded
   // conversation entry for an older resultId. Legacy records without it stay readable.
   const currentIsDisplayed =
@@ -529,8 +714,24 @@ export function RootGoalTask({
         {...(teamId && openOrganization && { onOpenOrganization: () => openOrganization(teamId) })}
         readOnly
         showNavigation={false}
-        goalSnapshot={detail}
+        goalSnapshot={replanPaused && !historyView ? undefined : detail}
+        runSelector={
+          (snapshot?.rounds?.length ?? 0) > 0 || replanPaused || historyView ? (
+            <GoalRoundSelector
+              rounds={snapshot?.rounds ?? []}
+              currentVersion={liveVersion}
+              replanPaused={replanPaused}
+              value={roundId ?? (replanPaused && !historyView ? "__replanning__" : "")}
+              onChange={(value) => {
+                if (!value || value === "__replanning__")
+                  window.location.hash = routeHref(baseTaskRoute);
+                else window.location.hash = routeHref({ ...baseTaskRoute, roundId: value });
+              }}
+            />
+          ) : undefined
+        }
         draftSlot={
+          !historyView &&
           snapshot?.draft &&
           !snapshot.startConfirmation &&
           snapshot.status !== "cancelled" && (
@@ -544,7 +745,18 @@ export function RootGoalTask({
         taskListNotice={<ResourceMessage resource={activity.resource} retry={activity.retry} />}
         goalHeader={
           <>
-            {snapshot?.originalPlanVersionId && versionId && (
+            {historyView && (
+              <button
+                type="button"
+                className="product-button"
+                onClick={() => {
+                  window.location.hash = routeHref(baseTaskRoute);
+                }}
+              >
+                {t("返回当前执行轮", "Back to current round")}
+              </button>
+            )}
+            {!historyView && snapshot?.originalPlanVersionId && versionId && (
               <button
                 type="button"
                 className="product-button"
@@ -553,7 +765,7 @@ export function RootGoalTask({
                 {t("查看当前计划", "View current plan")}
               </button>
             )}
-            {originalPlanVersionId && (
+            {!historyView && originalPlanVersionId && (
               <button
                 type="button"
                 className="product-button"
@@ -570,7 +782,7 @@ export function RootGoalTask({
             >
               {error ? t("重新读取任务", "Retry loading task") : t("刷新任务", "Refresh task")}
             </button>
-            {snapshot?.status === "pending_delivery" && (
+            {!historyView && snapshot?.status === "pending_delivery" && (
               <button
                 type="button"
                 className="product-button"
@@ -583,7 +795,7 @@ export function RootGoalTask({
               </button>
             )}
             {saveError && <p role="alert">{saveError}</p>}
-            {snapshot?.launchProgress && (
+            {!historyView && snapshot?.launchProgress && (
               <p role="status">
                 {
                   {
@@ -603,8 +815,22 @@ export function RootGoalTask({
           </>
         }
         renderGoalStepDetails={(node, close, select) => {
-          const step = snapshot?.steps.find((entry, index) => goalStepId(entry, index) === node.id);
+          const step = displayedSnapshot?.steps.find(
+            (entry, index) => goalStepId(entry, index) === node.id,
+          );
           if (!step) return null;
+          // In a historical round the live attempt is the identity the server validates
+          // against; the step's own attempt is the historical one it must read.
+          const liveStep = historyView
+            ? snapshot?.steps.find((entry, index) => goalStepId(entry, index) === node.id)
+            : undefined;
+          const currentAttempt = historyView
+            ? typeof liveStep?.attempt === "number"
+              ? liveStep.attempt
+              : undefined
+            : typeof step.attempt === "number"
+              ? step.attempt
+              : undefined;
           return (
             <RootGoalStepDetails
               key={JSON.stringify([project.id, taskId, node.id, node.attempt])}
@@ -617,8 +843,10 @@ export function RootGoalTask({
                   ? { ...step, executor: node.agentName }
                   : { attempt: node.attempt, executor: node.agentName }
               }
-              currentAttempt={typeof step.attempt === "number" ? step.attempt : undefined}
+              currentAttempt={currentAttempt}
               snapshot={detail}
+              roundId={roundId}
+              legacy={displayedSnapshot?.roundHistory === "legacy"}
               onClose={close}
               onSelectStep={select}
               readActivity={rootGoalClient.stepActivity}
@@ -626,237 +854,246 @@ export function RootGoalTask({
           );
         }}
         projectChat={
-          <ProjectChat
-            project={project}
-            task={{ taskId }}
-            {...(stepScopes?.length ? { stepScopes } : {})}
-            {...(detail && { taskTitle: detail.title })}
-            routerComposer={snapshot?.status === "draft"}
-            taskActions={
-              snapshot &&
-              detail && (
-                <RootGoalAdjustment
-                  key={taskId}
-                  projectId={project.id}
-                  snapshot={snapshot}
-                  detail={detail}
-                  onSent={() => {
-                    refresh();
-                    refreshChat();
-                  }}
-                />
-              )
-            }
-          >
-            {snapshot && (
-              <>
-                <details
-                  className="project-chat-legacy"
-                  onToggle={(event) => setHistoryOpen(event.currentTarget.open)}
-                >
-                  <summary>{conversationLabel}</summary>
-                  {historyOpen && (
-                    <div className="goal-thread-history">
-                      {snapshot.conversation?.length ? (
-                        <ol
-                          className="goal-thread-messages"
-                          aria-label={t("任务会话记录", "Task conversation history")}
-                        >
-                          {snapshot.conversation.map((entry) => (
-                            <li key={entry.id} data-role={entry.role}>
-                              <p className="goal-thread-speaker" data-actor-id={entry.actorId}>
-                                {entry.role === "user"
-                                  ? t("用户", "User")
-                                  : entry.actorId === "workbench"
-                                    ? t("工作台", "Workbench")
-                                    : (roleName ?? t("项目助手", "Project assistant"))}
-                              </p>
-                              <GoalMarkdown text={entry.text} />
-                              {entry.preview?.planVersionId !== undefined &&
-                                !snapshot.taskReplan?.confirmation &&
-                                snapshot.taskReplan?.preview?.planVersionId ===
-                                  entry.preview.planVersionId && (
-                                  <button
-                                    type="button"
-                                    className="product-button"
-                                    onClick={(event) => {
-                                      replanOpener.current = event.currentTarget;
-                                      setReplanPlanOpen(true);
-                                    }}
-                                  >
-                                    {t("查看完整计划", "View full plan")}
-                                  </button>
-                                )}
-                              <GoalMaterialLinks
-                                projectId={project.id}
-                                taskId={taskId}
-                                materialIds={entry.materialIds}
-                              />
-                            </li>
-                          ))}
-                        </ol>
-                      ) : snapshot.message ? (
+          historyView ? undefined : (
+            <ProjectChat
+              project={project}
+              task={{ taskId }}
+              {...(stepScopes?.length ? { stepScopes } : {})}
+              {...(detail && { taskTitle: detail.title })}
+              routerComposer={snapshot?.status === "draft"}
+              taskActions={
+                snapshot &&
+                detail && (
+                  <RootGoalAdjustment
+                    key={taskId}
+                    projectId={project.id}
+                    snapshot={snapshot}
+                    detail={detail}
+                    onSent={() => {
+                      refresh();
+                      refreshChat();
+                    }}
+                  />
+                )
+              }
+            >
+              {snapshot && (
+                <>
+                  <details
+                    className="project-chat-legacy"
+                    onToggle={(event) => setHistoryOpen(event.currentTarget.open)}
+                  >
+                    <summary>{conversationLabel}</summary>
+                    {historyOpen && (
+                      <div className="goal-thread-history">
+                        {snapshot.conversation?.length ? (
+                          <ol
+                            className="goal-thread-messages"
+                            aria-label={t("任务会话记录", "Task conversation history")}
+                          >
+                            {snapshot.conversation.map((entry) => (
+                              <li key={entry.id} data-role={entry.role}>
+                                <p className="goal-thread-speaker" data-actor-id={entry.actorId}>
+                                  {entry.role === "user"
+                                    ? t("用户", "User")
+                                    : entry.actorId === "workbench"
+                                      ? t("工作台", "Workbench")
+                                      : (roleName ?? t("项目助手", "Project assistant"))}
+                                </p>
+                                <GoalMarkdown text={entry.text} />
+                                {entry.preview?.planVersionId !== undefined &&
+                                  !snapshot.taskReplan?.confirmation &&
+                                  snapshot.taskReplan?.preview?.planVersionId ===
+                                    entry.preview.planVersionId && (
+                                    <button
+                                      type="button"
+                                      className="product-button"
+                                      onClick={(event) => {
+                                        replanOpener.current = event.currentTarget;
+                                        setReplanPlanOpen(true);
+                                      }}
+                                    >
+                                      {t("查看完整计划", "View full plan")}
+                                    </button>
+                                  )}
+                                <GoalMaterialLinks
+                                  projectId={project.id}
+                                  taskId={taskId}
+                                  materialIds={entry.materialIds}
+                                />
+                              </li>
+                            ))}
+                          </ol>
+                        ) : snapshot.message ? (
+                          <RootGoalContent value={snapshot.message} />
+                        ) : (
+                          <p className="product-muted">{t("暂无消息。", "No messages yet.")}</p>
+                        )}
+                        {!snapshot.conversation?.some((entry) => entry.materialIds?.length) && (
+                          <GoalMaterialLinks
+                            projectId={project.id}
+                            taskId={taskId}
+                            materialIds={snapshot.materialIds}
+                          />
+                        )}
+                      </div>
+                    )}
+                  </details>
+                  {(!historyOpen || snapshot.conversation?.length) &&
+                    snapshot.message &&
+                    snapshot.message !== snapshot.conversation?.at(-1)?.text && (
+                      <div className="goal-thread-status px-3 py-2" role="status">
                         <RootGoalContent value={snapshot.message} />
-                      ) : (
-                        <p className="product-muted">{t("暂无消息。", "No messages yet.")}</p>
-                      )}
-                      {!snapshot.conversation?.some((entry) => entry.materialIds?.length) && (
-                        <GoalMaterialLinks
-                          projectId={project.id}
-                          taskId={taskId}
-                          materialIds={snapshot.materialIds}
-                        />
-                      )}
-                    </div>
-                  )}
-                </details>
-                {(!historyOpen || snapshot.conversation?.length) &&
-                  snapshot.message &&
-                  snapshot.message !== snapshot.conversation?.at(-1)?.text && (
+                      </div>
+                    )}
+                  {snapshot.taskReplan && (
                     <div className="goal-thread-status px-3 py-2" role="status">
-                      <RootGoalContent value={snapshot.message} />
+                      {snapshot.taskReplan.restore ? (
+                        <p>{t("正在恢复旧轮…", "Restoring the old round…")}</p>
+                      ) : (
+                        <>
+                          <p>
+                            {snapshot.taskReplan.confirmation
+                              ? {
+                                  confirmed: t("已锁定新版计划", "New plan locked"),
+                                  stopping: t("正在结束旧轮…", "Ending the old round…"),
+                                  starting: t("正在启动新版…", "Starting the new version…"),
+                                  started: t("新版已启动", "New version started"),
+                                  dispatched: t("新版步骤已派发", "New version steps dispatched"),
+                                  running: t("新版 Agent 正在执行", "New version agent is working"),
+                                  failed: t("新版启动失败", "New version failed to start"),
+                                }[snapshot.replanProgress ?? "stopping"]
+                              : snapshot.taskReplan.preview?.status === "ready"
+                                ? t("新版完整计划待确认", "New full plan ready to confirm")
+                                : snapshot.taskReplan.preview?.status === "failed"
+                                  ? t("新版计划生成失败", "Could not generate the new plan")
+                                  : t("正在生成新版计划…", "Generating the new plan…")}
+                          </p>
+                          {snapshot.taskReplan.confirmation?.launch === "stopping" &&
+                            snapshot.taskReplan.pause !== "paused" && (
+                              <p className="product-muted">
+                                {t(
+                                  "旧轮仍有写入或调度能力，正在等待停妥；新版开始前不会派发。",
+                                  "The old round can still write or schedule; waiting for it to stop before the new version starts.",
+                                )}
+                              </p>
+                            )}
+                          {snapshot.taskReplan.preview?.changes && (
+                            <PlanChangeSummary changes={snapshot.taskReplan.preview.changes} />
+                          )}
+                          {!snapshot.taskReplan.confirmation &&
+                            snapshot.taskReplan.preview?.planVersionId && (
+                              <button
+                                type="button"
+                                className="product-button product-primary"
+                                disabled={confirmingReplan}
+                                onClick={(event) => {
+                                  replanOpener.current = event.currentTarget;
+                                  setReplanPlanOpen(true);
+                                }}
+                              >
+                                {t("查看完整计划", "View full plan")}
+                              </button>
+                            )}
+                          {!snapshot.taskReplan.confirmation && (
+                            <button
+                              type="button"
+                              className="product-button"
+                              disabled={cancellingReplan}
+                              onClick={() => void cancelReplan()}
+                            >
+                              {t("取消重规划并恢复执行", "Cancel replan and resume execution")}
+                            </button>
+                          )}
+                          {snapshot.taskReplan.confirmation?.launch === "failed" && (
+                            <button
+                              type="button"
+                              className="product-button product-primary"
+                              disabled={confirmingReplan}
+                              onClick={() =>
+                                void confirmReplan(snapshot.taskReplan!.confirmation!.planVersionId)
+                              }
+                            >
+                              {t("重试启动新版", "Retry starting the new version")}
+                            </button>
+                          )}
+                          {snapshot.taskReplan.confirmation?.failure && (
+                            <p role="alert">{snapshot.taskReplan.confirmation.failure}</p>
+                          )}
+                          {replanError && <p role="alert">{replanError}</p>}
+                        </>
+                      )}
                     </div>
                   )}
-                {snapshot.taskReplan && (
-                  <div className="goal-thread-status px-3 py-2" role="status">
-                    {snapshot.taskReplan.restore ? (
-                      <p>{t("正在恢复旧轮…", "Restoring the old round…")}</p>
-                    ) : (
-                      <>
-                    <p>
-                      {snapshot.taskReplan.confirmation
-                        ? {
-                            confirmed: t("已锁定新版计划", "New plan locked"),
+                  {!snapshot.taskReplan &&
+                    snapshot.replanProgress &&
+                    ["stopping", "starting", "started", "dispatched", "running", "failed"].includes(
+                      snapshot.replanProgress,
+                    ) && (
+                      <p className="goal-thread-status px-3 py-2" role="status">
+                        {
+                          {
                             stopping: t("正在结束旧轮…", "Ending the old round…"),
                             starting: t("正在启动新版…", "Starting the new version…"),
                             started: t("新版已启动", "New version started"),
                             dispatched: t("新版步骤已派发", "New version steps dispatched"),
                             running: t("新版 Agent 正在执行", "New version agent is working"),
                             failed: t("新版启动失败", "New version failed to start"),
-                          }[snapshot.replanProgress ?? "stopping"]
-                        : snapshot.taskReplan.preview?.status === "ready"
-                          ? t("新版完整计划待确认", "New full plan ready to confirm")
-                          : snapshot.taskReplan.preview?.status === "failed"
-                            ? t("新版计划生成失败", "Could not generate the new plan")
-                            : t("正在生成新版计划…", "Generating the new plan…")}
-                    </p>
-                    {snapshot.taskReplan.confirmation?.launch === "stopping" &&
-                      snapshot.taskReplan.pause !== "paused" && (
-                        <p className="product-muted">
-                          {t(
-                            "旧轮仍有写入或调度能力，正在等待停妥；新版开始前不会派发。",
-                            "The old round can still write or schedule; waiting for it to stop before the new version starts.",
-                          )}
-                        </p>
-                      )}
-                    {snapshot.taskReplan.preview?.changes && (
-                      <PlanChangeSummary changes={snapshot.taskReplan.preview.changes} />
-                    )}
-                    {!snapshot.taskReplan.confirmation &&
-                      snapshot.taskReplan.preview?.planVersionId && (
-                        <button
-                          type="button"
-                          className="product-button product-primary"
-                          disabled={confirmingReplan}
-                          onClick={(event) => {
-                            replanOpener.current = event.currentTarget;
-                            setReplanPlanOpen(true);
-                          }}
-                        >
-                          {t("查看完整计划", "View full plan")}
-                        </button>
-                      )}
-                    {!snapshot.taskReplan.confirmation && (
-                      <button
-                        type="button"
-                        className="product-button"
-                        disabled={cancellingReplan}
-                        onClick={() => void cancelReplan()}
-                      >
-                        {t("取消重规划并恢复执行", "Cancel replan and resume execution")}
-                      </button>
-                    )}
-                    {snapshot.taskReplan.confirmation?.launch === "failed" && (
-                      <button
-                        type="button"
-                        className="product-button product-primary"
-                        disabled={confirmingReplan}
-                        onClick={() =>
-                          void confirmReplan(snapshot.taskReplan!.confirmation!.planVersionId)
+                          }[snapshot.replanProgress]
                         }
-                      >
-                        {t("重试启动新版", "Retry starting the new version")}
-                      </button>
+                      </p>
                     )}
-                    {snapshot.taskReplan.confirmation?.failure && (
-                      <p role="alert">{snapshot.taskReplan.confirmation.failure}</p>
-                    )}
-                    {replanError && <p role="alert">{replanError}</p>}
-                      </>
-                    )}
-                  </div>
-                )}
-                {!snapshot.taskReplan &&
-                  snapshot.replanProgress &&
-                  ["stopping", "starting", "started", "dispatched", "running", "failed"].includes(
-                    snapshot.replanProgress,
-                  ) && (
-                    <p className="goal-thread-status px-3 py-2" role="status">
-                      {
-                        {
-                          stopping: t("正在结束旧轮…", "Ending the old round…"),
-                          starting: t("正在启动新版…", "Starting the new version…"),
-                          started: t("新版已启动", "New version started"),
-                          dispatched: t("新版步骤已派发", "New version steps dispatched"),
-                          running: t("新版 Agent 正在执行", "New version agent is working"),
-                          failed: t("新版启动失败", "New version failed to start"),
-                        }[snapshot.replanProgress]
-                      }
-                    </p>
-                  )}
-                {!error &&
-                  snapshot.status !== "cancelled" &&
-                  snapshot.status !== "draft" &&
-                  // The whole first plan (generating through its clarification) keeps the legacy
-                  // composer, so the shared scoped draft never switches shape mid-plan; the
-                  // unified box owns every task whose plan is saved.
-                  (snapshot.canEditReviewRequirements === true ||
-                  (snapshot.draft !== undefined && snapshot.startConfirmation === undefined) ||
-                  (snapshot.execution?.workflowVersionId === undefined &&
-                    (snapshot.status === "queued" ||
-                      snapshot.status === "planning" ||
-                      snapshot.status === "failed")) ? (
-                    <RootGoalComposer
-                      project={project}
-                      taskId={taskId}
-                      {...(composerStep && { step: composerStep })}
-                      firstPlan={Boolean(snapshot.draft && !snapshot.startConfirmation)}
-                      onSent={() => {
-                        refresh();
-                        refreshChat();
-                      }}
-                      {...(roleName && { rootRoleName: roleName })}
-                    />
-                  ) : (
-                    <TaskMessageComposer
-                      // A scope change must remount so its draft and files follow the new key.
-                      key={storageKey}
-                      context={composerContext}
-                      port={composerPort}
-                      storageKey={storageKey}
-                      {...(composerStep && { step: composerStep })}
-                      onSent={() => {
-                        refresh();
-                        refreshChat();
-                      }}
-                    />
-                  ))}
-              </>
-            )}
-          </ProjectChat>
+                  {!error &&
+                    snapshot.status !== "cancelled" &&
+                    snapshot.status !== "draft" &&
+                    // The whole first plan (generating through its clarification) keeps the legacy
+                    // composer, so the shared scoped draft never switches shape mid-plan; the
+                    // unified box owns every task whose plan is saved.
+                    (snapshot.canEditReviewRequirements === true ||
+                    (snapshot.draft !== undefined && snapshot.startConfirmation === undefined) ||
+                    (snapshot.execution?.workflowVersionId === undefined &&
+                      (snapshot.status === "queued" ||
+                        snapshot.status === "planning" ||
+                        snapshot.status === "failed")) ? (
+                      <RootGoalComposer
+                        project={project}
+                        taskId={taskId}
+                        {...(composerStep && { step: composerStep })}
+                        firstPlan={Boolean(snapshot.draft && !snapshot.startConfirmation)}
+                        onSent={() => {
+                          refresh();
+                          refreshChat();
+                        }}
+                        {...(roleName && { rootRoleName: roleName })}
+                      />
+                    ) : (
+                      <TaskMessageComposer
+                        // A scope change must remount so its draft and files follow the new key.
+                        key={storageKey}
+                        context={composerContext}
+                        port={composerPort}
+                        storageKey={storageKey}
+                        {...(composerStep && { step: composerStep })}
+                        onSent={() => {
+                          refresh();
+                          refreshChat();
+                        }}
+                      />
+                    ))}
+                </>
+              )}
+            </ProjectChat>
+          )
         }
         reviewSlot={
-          snapshot && (
+          historyView ? (
+            displayedSnapshot ? (
+              <ArchivedSignOffs
+                signOffs={displayedSnapshot.roundSignOffs ?? []}
+                graph={displayedSnapshot.detail?.graph}
+              />
+            ) : undefined
+          ) : snapshot && !replanPaused ? (
             <RootGoalReview
               projectId={project.id}
               snapshot={snapshot}
@@ -864,10 +1101,11 @@ export function RootGoalTask({
               onChanged={refresh}
               destination={destination?.section === "review" ? destination : undefined}
             />
-          )
+          ) : undefined
         }
         resultsSlot={
-          snapshot && (
+          displayedSnapshot &&
+          (historyView || !replanPaused) && (
             <TaskDestinationSection
               active={destination?.section === "results"}
               className="goal-result-bar"
@@ -897,19 +1135,24 @@ export function RootGoalTask({
               ) : (
                 <>
                   <span className="product-muted" role="status">
-                    {snapshot.directAnswer
+                    {missingResult
                       ? t(
-                          "直接回答在任务会话中。",
-                          "The direct answer is in the task conversation.",
+                          "找不到请求的历史结果，可能已不可用。",
+                          "The requested historical result is unavailable.",
                         )
-                      : snapshot.status === "pending_delivery"
-                        ? t("结果保存失败", "Could not save the result")
-                        : snapshot.status === "failed" ||
-                            snapshot.status === "cancelled" ||
-                            snapshot.status === "waiting_input" ||
-                            snapshot.status === "waiting_review"
-                          ? rootStatus(snapshot.status, t)
-                          : t("暂无结果", "No result yet")}
+                      : displayedSnapshot.directAnswer
+                        ? t(
+                            "直接回答在任务会话中。",
+                            "The direct answer is in the task conversation.",
+                          )
+                        : displayedSnapshot.status === "pending_delivery"
+                          ? t("结果保存失败", "Could not save the result")
+                          : displayedSnapshot.status === "failed" ||
+                              displayedSnapshot.status === "cancelled" ||
+                              displayedSnapshot.status === "waiting_input" ||
+                              displayedSnapshot.status === "waiting_review"
+                            ? rootStatus(displayedSnapshot.status, t)
+                            : t("暂无结果", "No result yet")}
                   </span>
                 </>
               )}
@@ -919,9 +1162,16 @@ export function RootGoalTask({
             </TaskDestinationSection>
           )
         }
-        actionableReviewCount={reviewRead.review?.actionableReviewCount ?? 0}
-        reviewHref={routeHref({ ...taskRoute, destination: { section: "review" } })}
-        resultsHref={routeHref({ ...taskRoute, destination: { section: "results" } })}
+        actionableReviewCount={
+          historyView || replanPaused ? 0 : (reviewRead.review?.actionableReviewCount ?? 0)
+        }
+        {...(historyView || !replanPaused
+          ? {
+              reviewHref: routeHref({ ...taskRoute, destination: { section: "review" } }),
+              resultsHref: routeHref({ ...taskRoute, destination: { section: "results" } }),
+            }
+          : {})}
+        {...(runNotice && { runNotice })}
       />
       {replanPlanOpen && snapshot?.taskReplan?.preview?.planVersionId && (
         <ReplanPlanDialog

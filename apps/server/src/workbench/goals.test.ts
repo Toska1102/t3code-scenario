@@ -6052,6 +6052,44 @@ it.effect("confirms the locked replanned version over authenticated HTTP exactly
         expect(after.rounds).toHaveLength(1);
         expect(after.execution!.workflowVersionId).toBe(versionId);
         expect(after.steps).toMatchObject([{ id: "leaf", attempt: 2 }]);
+        // The ended round is readable read-only over the same authenticated boundary.
+        const archivedRoundId = after.rounds![0]!.roundId;
+        yield* Effect.promise(async () => {
+          const response = await send(
+            handler,
+            "GET",
+            `${path}/${taskId}/rounds/${archivedRoundId}`,
+            admin,
+          );
+          expect(response.status).toBe(200);
+          const history = await response.json();
+          expect(history).toMatchObject({
+            steps: [{ id: "leaf", attempt: 1 }],
+            detail: { completedSteps: 0, totalSteps: 1 },
+          });
+          // Internal delivery blocks never cross the public boundary.
+          expect(JSON.stringify(history)).not.toContain('"blocks"');
+        });
+        expect(
+          yield* Effect.promise(() =>
+            send(handler, "GET", `${path}/${taskId}/rounds/${archivedRoundId}`, ""),
+          ),
+        ).toMatchObject({ status: 401 });
+        // A round id from this task is refused when probed through another task.
+        const otherTaskId = yield* Effect.promise(async () => {
+          const response = await send(handler, "POST", path, admin, {
+            goal: "Prepare another budget review",
+            requestId: "replan-http-other",
+          });
+          expect(response.status).toBe(200);
+          return ((await response.json()) as { taskId: string }).taskId;
+        });
+        yield* awaitIdle(otherTaskId);
+        expect(
+          yield* Effect.promise(() =>
+            send(handler, "GET", `${path}/${otherTaskId}/rounds/${archivedRoundId}`, admin),
+          ),
+        ).toMatchObject({ status: 404 });
         // Replaying the same authorization returns the started receipt, not a new round.
         yield* Effect.promise(async () => {
           const replay = await send(

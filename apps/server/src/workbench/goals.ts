@@ -102,27 +102,39 @@ const start = Effect.gen(function* () {
   const input = yield* body(StartWorkbenchGoal);
   return json(yield* (yield* WorkbenchGoals).start(projectId!, taskId!, subject, input), 202);
 }).pipe(Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }));
+/** GET goal reads accept no target overrides; only a plan read may name its version. */
+const goalReadQuery = Effect.fn("WorkbenchGoalsHttp.readQuery")(function* (
+  kind: "goal" | "plan" | "round",
+) {
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  const query = new URL(request.url, "http://localhost").searchParams;
+  const versionId = query.get("versionId");
+  if (query.size > 0 && (kind !== "plan" || query.size !== 1 || !versionId))
+    return yield* new GoalError({
+      status: 400,
+      code: "invalid_request",
+      message: "Goal routes do not accept target overrides or query parameters.",
+    });
+  return kind === "plan" ? (versionId ?? undefined) : undefined;
+});
 const read = Effect.fn("WorkbenchGoalsHttp.read")(
   function* (kind: "goal" | "plan") {
-    const request = yield* HttpServerRequest.HttpServerRequest;
-    const query = new URL(request.url, "http://localhost").searchParams;
-    const versionId = query.get("versionId");
-    if (query.size > 0 && (kind !== "plan" || query.size !== 1 || !versionId))
-      return yield* new GoalError({
-        status: 400,
-        code: "invalid_request",
-        message: "Goal routes do not accept target overrides or query parameters.",
-      });
+    const versionId = yield* goalReadQuery(kind);
     const { projectId, taskId } = yield* HttpRouter.params;
     const goals = yield* WorkbenchGoals;
     return json(
       kind === "plan"
-        ? yield* goals.pinnedPlan(projectId!, taskId!, versionId ?? undefined)
+        ? yield* goals.pinnedPlan(projectId!, taskId!, versionId)
         : yield* goals.get(projectId!, taskId!),
     );
   },
   Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }),
 );
+const readRound = Effect.gen(function* () {
+  yield* goalReadQuery("round");
+  const { projectId, taskId, roundId } = yield* HttpRouter.params;
+  return json(yield* (yield* WorkbenchGoals).round(projectId!, taskId!, roundId!));
+}).pipe(Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }));
 const message = Effect.gen(function* () {
   const { subject } = yield* WorkbenchActor.WorkbenchActor;
   const { projectId, taskId } = yield* HttpRouter.params;
@@ -241,6 +253,11 @@ export const layer = Layer.mergeAll(
   HttpRouter.addAll([
     HttpRouter.route("GET", "/api/workbench/projects/:projectId/goals/:taskId", read("goal")),
     HttpRouter.route("GET", "/api/workbench/projects/:projectId/goals/:taskId/plan", read("plan")),
+    HttpRouter.route(
+      "GET",
+      "/api/workbench/projects/:projectId/goals/:taskId/rounds/:roundId",
+      readRound,
+    ),
     HttpRouter.route(
       "POST",
       "/api/workbench/projects/:projectId/goals/:taskId/evidence/read",

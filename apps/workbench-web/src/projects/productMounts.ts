@@ -23,6 +23,7 @@ export interface ProductMountContext {
 export type TaskMountContext = ProductMountContext & {
   taskId: string;
   destination?: TaskDestination;
+  roundId?: string;
 };
 
 export interface ProductMounts {

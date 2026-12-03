@@ -36,6 +36,7 @@ const isAdjustmentProgress = Schema.is(WorkbenchGoalSnapshot.fields.adjustmentPr
 const isDraft = Schema.is(WorkbenchGoalDraft);
 const isStartConfirmation = Schema.is(WorkbenchGoalSnapshot.fields.startConfirmation);
 const isTaskReplan = Schema.is(WorkbenchTaskReplan);
+const isSignOffs = Schema.is(WorkbenchGoalSnapshot.fields.roundSignOffs);
 
 const decodePlan = Schema.decodeUnknownSync(WorkbenchPinnedGoalPlan);
 
@@ -66,6 +67,9 @@ export interface RootGoalSnapshot {
   conversation?: readonly WorkbenchGoalMessage[];
   draft?: WorkbenchGoalDraft;
   startConfirmation?: typeof WorkbenchGoalSnapshot.Type.startConfirmation;
+  /** An ended round that predates the frozen archive; only plan and result are real. */
+  roundHistory?: "legacy";
+  roundSignOffs?: typeof WorkbenchGoalSnapshot.Type.roundSignOffs;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -89,6 +93,81 @@ async function post(path: string, body: object, signal?: AbortSignal) {
     body: JSON.stringify(body),
     ...(signal ? { signal } : {}),
   });
+}
+
+function decodeGoalSnapshot(result: unknown, taskId: string): RootGoalSnapshot {
+  if (
+    !isRecord(result) ||
+    result.taskId !== taskId ||
+    typeof result.goal !== "string" ||
+    typeof result.status !== "string" ||
+    !Array.isArray(result.steps) ||
+    !result.steps.every(isRecord) ||
+    !("message" in result) ||
+    !("result" in result)
+  )
+    throw new Error("任务数据不完整或不属于当前任务，请重新读取。");
+  return {
+    taskId: result.taskId,
+    ...(typeof result.teamId === "string" && { teamId: result.teamId }),
+    ...(typeof result.rootRoleName === "string" && { rootRoleName: result.rootRoleName }),
+    goal: result.goal,
+    ...(result.detail !== undefined && { detail: readTaskDetailSnapshot(result.detail, taskId) }),
+    status: result.status,
+    message: result.message,
+    result: result.result,
+    steps: result.steps,
+    ...(isExecution(result.execution) ? { execution: result.execution } : {}),
+    ...(Array.isArray(result.materialIds) &&
+    result.materialIds.every((id) => typeof id === "string")
+      ? { materialIds: result.materialIds as string[] }
+      : {}),
+    ...(result.canEditReviewRequirements === true && { canEditReviewRequirements: true }),
+    ...(isReviewRequirements(result.reviewRequirements) && {
+      reviewRequirements: result.reviewRequirements,
+    }),
+    ...(result.replyPending === true && { replyPending: true }),
+    ...(result.adjustmentPending === true && { adjustmentPending: true }),
+    ...(result.taskReplan !== undefined &&
+      isTaskReplan(result.taskReplan) && { taskReplan: result.taskReplan }),
+    ...(result.launchProgress !== undefined &&
+      isLaunchProgress(result.launchProgress) && { launchProgress: result.launchProgress }),
+    ...(result.replanProgress !== undefined &&
+      isReplanProgress(result.replanProgress) && { replanProgress: result.replanProgress }),
+    ...(result.rounds !== undefined && isRounds(result.rounds) && { rounds: result.rounds }),
+    ...(result.adjustmentProgress !== undefined &&
+      isAdjustmentProgress(result.adjustmentProgress) && {
+        adjustmentProgress: result.adjustmentProgress,
+      }),
+    ...(typeof result.originalPlanVersionId === "string" && {
+      originalPlanVersionId: result.originalPlanVersionId,
+    }),
+    ...(isAdjustmentQuestion(result.adjustmentQuestion) && {
+      adjustmentQuestion: result.adjustmentQuestion,
+    }),
+    ...(result.directAnswer === true && { directAnswer: true }),
+    ...(isDraft(result.draft) && { draft: result.draft }),
+    ...(isStartConfirmation(result.startConfirmation) && {
+      startConfirmation: result.startConfirmation,
+    }),
+    ...(result.roundHistory === "legacy" && { roundHistory: "legacy" as const }),
+    ...(isSignOffs(result.roundSignOffs) &&
+      result.roundSignOffs !== undefined && { roundSignOffs: result.roundSignOffs }),
+    ...(Array.isArray(result.conversation) &&
+    result.conversation.every(
+      (entry: unknown) =>
+        isRecord(entry) &&
+        typeof entry.id === "string" &&
+        (entry.role === "user" || entry.role === "assistant") &&
+        typeof entry.text === "string" &&
+        typeof entry.actorId === "string" &&
+        (entry.materialIds === undefined ||
+          (Array.isArray(entry.materialIds) &&
+            entry.materialIds.every((id) => typeof id === "string"))),
+    )
+      ? { conversation: result.conversation as WorkbenchGoalMessage[] }
+      : {}),
+  };
 }
 
 export const rootGoalClient = {
@@ -210,75 +289,22 @@ export const rootGoalClient = {
         signal,
       }),
     );
-    if (
-      !isRecord(result) ||
-      result.taskId !== taskId ||
-      typeof result.goal !== "string" ||
-      typeof result.status !== "string" ||
-      !Array.isArray(result.steps) ||
-      !result.steps.every(isRecord) ||
-      !("message" in result) ||
-      !("result" in result)
-    )
-      throw new Error("任务数据不完整或不属于当前任务，请重新读取。");
-    return {
-      taskId: result.taskId,
-      ...(typeof result.teamId === "string" && { teamId: result.teamId }),
-      ...(typeof result.rootRoleName === "string" && { rootRoleName: result.rootRoleName }),
-      goal: result.goal,
-      ...(result.detail !== undefined && { detail: readTaskDetailSnapshot(result.detail, taskId) }),
-      status: result.status,
-      message: result.message,
-      result: result.result,
-      steps: result.steps,
-      ...(isExecution(result.execution) ? { execution: result.execution } : {}),
-      ...(Array.isArray(result.materialIds) &&
-      result.materialIds.every((id) => typeof id === "string")
-        ? { materialIds: result.materialIds as string[] }
-        : {}),
-      ...(result.canEditReviewRequirements === true && { canEditReviewRequirements: true }),
-      ...(isReviewRequirements(result.reviewRequirements) && {
-        reviewRequirements: result.reviewRequirements,
+    return decodeGoalSnapshot(result, taskId);
+  },
+  async round(
+    projectId: string,
+    taskId: string,
+    roundId: string,
+    signal: AbortSignal,
+  ): Promise<RootGoalSnapshot> {
+    const result = await readResponse<unknown>(
+      await workbenchFetch(`${taskPath(projectId, taskId)}/rounds/${encodeURIComponent(roundId)}`, {
+        credentials: "same-origin",
+        cache: "no-store",
+        signal,
       }),
-      ...(result.replyPending === true && { replyPending: true }),
-      ...(result.adjustmentPending === true && { adjustmentPending: true }),
-      ...(result.taskReplan !== undefined &&
-        isTaskReplan(result.taskReplan) && { taskReplan: result.taskReplan }),
-      ...(result.launchProgress !== undefined &&
-        isLaunchProgress(result.launchProgress) && { launchProgress: result.launchProgress }),
-      ...(result.replanProgress !== undefined &&
-        isReplanProgress(result.replanProgress) && { replanProgress: result.replanProgress }),
-      ...(result.rounds !== undefined && isRounds(result.rounds) && { rounds: result.rounds }),
-      ...(result.adjustmentProgress !== undefined &&
-        isAdjustmentProgress(result.adjustmentProgress) && {
-          adjustmentProgress: result.adjustmentProgress,
-        }),
-      ...(typeof result.originalPlanVersionId === "string" && {
-        originalPlanVersionId: result.originalPlanVersionId,
-      }),
-      ...(isAdjustmentQuestion(result.adjustmentQuestion) && {
-        adjustmentQuestion: result.adjustmentQuestion,
-      }),
-      ...(result.directAnswer === true && { directAnswer: true }),
-      ...(isDraft(result.draft) && { draft: result.draft }),
-      ...(isStartConfirmation(result.startConfirmation) && {
-        startConfirmation: result.startConfirmation,
-      }),
-      ...(Array.isArray(result.conversation) &&
-      result.conversation.every(
-        (entry: unknown) =>
-          isRecord(entry) &&
-          typeof entry.id === "string" &&
-          (entry.role === "user" || entry.role === "assistant") &&
-          typeof entry.text === "string" &&
-          typeof entry.actorId === "string" &&
-          (entry.materialIds === undefined ||
-            (Array.isArray(entry.materialIds) &&
-              entry.materialIds.every((id) => typeof id === "string"))),
-      )
-        ? { conversation: result.conversation as WorkbenchGoalMessage[] }
-        : {}),
-    };
+    );
+    return decodeGoalSnapshot(result, taskId);
   },
   async message(
     projectId: string,

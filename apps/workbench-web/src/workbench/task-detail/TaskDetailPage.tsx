@@ -60,6 +60,8 @@ export interface TaskDetailPageProps {
   readonly resultsHref?: string;
   readonly rootConversation?: ReactNode;
   readonly projectChat?: ReactNode;
+  readonly runSelector?: ReactNode;
+  readonly runNotice?: ReactNode;
   readonly taskListNotice?: ReactNode;
   readonly readOnly?: boolean;
   readonly showNavigation?: boolean;
@@ -105,6 +107,8 @@ export function TaskDetailPage({
   resultsHref,
   rootConversation,
   projectChat,
+  runSelector,
+  runNotice,
   taskListNotice,
   readOnly = false,
   showNavigation = true,
@@ -582,9 +586,12 @@ export function TaskDetailPage({
           )}
           {resultsSlot && <div className="task-results-sticky">{resultsSlot}</div>}
           <div className="task-toolbar flex flex-wrap items-center justify-between gap-3 border-b border-border py-4">
-            <h2 className="border-b-2 border-accent pb-4 text-sm font-medium text-accent">
-              {t("运行进度", "Run progress")}
-            </h2>
+            <div className="flex flex-wrap items-center gap-3">
+              <h2 className="border-b-2 border-accent pb-4 text-sm font-medium text-accent">
+                {t("运行进度", "Run progress")}
+              </h2>
+              {runSelector}
+            </div>
             <div className="flex flex-wrap items-center gap-3">
               {snapshot ? (
                 <span className="rounded-full border border-border px-3 py-1.5 text-xs text-muted-foreground">
@@ -602,6 +609,7 @@ export function TaskDetailPage({
               {goalHeader}
             </div>
           </div>
+          {runNotice}
           {runtime.phase === "failed" ? (
             <div className="mt-6 rounded-lg border border-destructive bg-[var(--product-error-surface)] p-4 text-sm">
               <p>

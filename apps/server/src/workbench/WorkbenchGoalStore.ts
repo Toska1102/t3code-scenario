@@ -9,6 +9,7 @@ import {
   type WorkbenchGoalBlock,
   type WorkbenchGoalHandoff,
   type WorkbenchGoalMessage,
+  type WorkbenchGoalDetail,
   type WorkbenchGoalSnapshot,
   type WorkbenchGoalRunPayload,
   type SubmitWorkbenchGoal,
@@ -249,6 +250,10 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
     );
     CREATE TABLE IF NOT EXISTS workbench_goal_versions (
       version_id TEXT PRIMARY KEY, snapshot TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS workbench_goal_rounds (
+      task_id TEXT NOT NULL REFERENCES workbench_goals(task_id), round_id TEXT NOT NULL,
+      snapshot TEXT NOT NULL, PRIMARY KEY(task_id, round_id)
     );`);
 
   const learning = openRoleMemoryLearningStore(database);
@@ -762,6 +767,19 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
       saveActivity(taskId, saved.key, { ...saved.activity, registeredHandoff: step.handoff });
     },
     saveActivity,
+    roundSnapshot(taskId: string, roundId: string): WorkbenchGoalDetail | undefined {
+      const row = database
+        .prepare("SELECT snapshot FROM workbench_goal_rounds WHERE task_id = ? AND round_id = ?")
+        .get(taskId, roundId) as { snapshot: string } | undefined;
+      return row ? (JSON.parse(row.snapshot) as WorkbenchGoalDetail) : undefined;
+    },
+    saveRoundSnapshot(taskId: string, roundId: string, snapshot: WorkbenchGoalDetail) {
+      database
+        .prepare(
+          "INSERT INTO workbench_goal_rounds VALUES (?, ?, ?) ON CONFLICT(task_id, round_id) DO NOTHING",
+        )
+        .run(taskId, roundId, JSON.stringify(snapshot));
+    },
     persistActivity(
       taskId: string,
       key: string,
