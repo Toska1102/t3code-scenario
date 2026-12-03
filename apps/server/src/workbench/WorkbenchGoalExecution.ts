@@ -3711,7 +3711,11 @@ const make = Effect.gen(function* () {
               if (replan.confirmation!.launch === "failed")
                 state.taskReplan = {
                   ...replan,
-                  confirmation: { ...replan.confirmation!, launch: "stopping", failure: undefined },
+                  confirmation: {
+                    ...replan.confirmation!,
+                    launch: replan.confirmation!.roundKey ? "starting" : "stopping",
+                    failure: undefined,
+                  },
                 };
               return;
             }

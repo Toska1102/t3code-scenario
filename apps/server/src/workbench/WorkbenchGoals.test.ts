@@ -6613,10 +6613,11 @@ it.live(
         expect(missingOldReads).toBeGreaterThan(0);
         const oldReadsBeforeRetry = missingOldReads;
 
-        yield* goals.confirmTaskChange("project-1", taskId, "admin", {
+        const retry = yield* goals.confirmTaskChange("project-1", taskId, "admin", {
           requestId: "after-confirm",
           planVersionId: versionId,
         });
+        expect(retry.launch).toBe("starting");
         yield* goals.awaitIdle(taskId);
         const after = yield* goals.get("project-1", taskId);
         expect(after.status).not.toBe("cancelled");

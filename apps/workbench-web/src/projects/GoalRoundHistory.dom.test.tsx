@@ -656,7 +656,11 @@ it("keeps a source-step link inside the selected historical round", async () => 
   window.history.replaceState({}, "", "/");
 });
 
-it("hides the live run view while the locked round is still stopping", async () => {
+it.each([
+  ["stopping", "重规划中 · v2 暂停"],
+  ["starting", "正在启动新版…"],
+  ["failed", "新版启动失败"],
+] as const)("hides the live run view during confirmed handoff state %s", async (launch, label) => {
   const liveStopping = {
     ...snapshot({
       title: "当前步骤",
@@ -665,6 +669,7 @@ it("hides the live run view while the locked round is still stopping", async () 
       attempt: 2,
       result: { id: "live-result", text: "实时结果" },
     }),
+    replanProgress: launch,
     taskReplan: {
       replanId: "replan-1",
       requestId: "change-1",
@@ -679,7 +684,7 @@ it("hides the live run view while the locked round is still stopping", async () 
         planVersionId: "plan-2",
         actorId: "admin",
         confirmedAt: "2026-01-01T00:00:00.000Z",
-        launch: "stopping",
+        launch,
         roundKey: "round-2",
       },
     },
@@ -710,9 +715,10 @@ it("hides the live run view while the locked round is still stopping", async () 
         <RootGoalTask project={project} taskId="goal-1" />
       </ProjectChatScope>,
     );
-    await vi.waitFor(() =>
-      expect(getByText(screen.container, /已锁定新版计划，正在结束旧轮/)).toBeTruthy(),
-    );
+    await vi.waitFor(() => {
+      const selector = getByRole(screen.container, "combobox", { name: "运行版本" });
+      expect(getByRole(selector, "option", { name: label, exact: true })).toBeTruthy();
+    });
     expect(queryByText(screen.container, "当前步骤")).toBeNull();
     expect(queryByRole(screen.container, "region", { name: "任务结果" })).toBeNull();
   }

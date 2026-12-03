@@ -262,6 +262,7 @@ export function GoalRoundSelector({
   rounds,
   currentVersion,
   replanPaused,
+  pendingLabel,
   value,
   onChange,
 }: {
@@ -273,6 +274,7 @@ export function GoalRoundSelector({
   }[];
   currentVersion: number;
   replanPaused: boolean;
+  pendingLabel?: string | undefined;
   value: string;
   onChange: (value: string) => void;
 }) {
@@ -296,9 +298,10 @@ export function GoalRoundSelector({
         >
           {replanPaused ? (
             <option value="__replanning__">
-              {t("重规划中 · v{version} 暂停", "Replanning · v{version} paused", {
-                version: currentVersion,
-              })}
+              {pendingLabel ??
+                t("重规划中 · v{version} 暂停", "Replanning · v{version} paused", {
+                  version: currentVersion,
+                })}
             </option>
           ) : (
             <option value="">
@@ -539,13 +542,9 @@ export function RootGoalTask({
   const team = teamResource.status === "ready" ? teamResource.value : undefined;
   const historyView = roundId !== undefined;
   const reviewRead = useTaskReview(historyView ? undefined : snapshot);
-  const replanStopping = snapshot?.taskReplan?.confirmation?.launch === "stopping";
-  // The live round is paused while a replan is unconfirmed, and locked in place while the
-  // confirmed handoff is still stopping the old round; both hide the live run view.
-  const replanPaused = Boolean(
-    snapshot?.taskReplan &&
-    (!snapshot.taskReplan.confirmation || snapshot.taskReplan.confirmation.launch === "stopping"),
-  );
+  const replanLaunch = snapshot?.taskReplan?.confirmation?.launch;
+  const replanStopping = replanLaunch === "stopping";
+  const replanPaused = snapshot?.taskReplan !== undefined;
   const liveVersion = currentRoundOrdinal(snapshot?.rounds ?? []);
   const displayedSnapshot = historyView ? roundSnapshot : snapshot;
   const detail = displayedSnapshot
@@ -576,7 +575,7 @@ export function RootGoalTask({
         )}
       </p>
     ) : undefined
-  ) : replanPaused ? (
+  ) : replanPaused && (replanLaunch === undefined || replanStopping) ? (
     <p role="status">
       {replanStopping
         ? t(
@@ -756,6 +755,13 @@ export function RootGoalTask({
               rounds={displayedSnapshot?.rounds ?? snapshot?.rounds ?? []}
               currentVersion={liveVersion}
               replanPaused={replanPaused}
+              pendingLabel={
+                replanLaunch === "starting"
+                  ? t("正在启动新版…", "Starting the new version…")
+                  : replanLaunch === "failed"
+                    ? t("新版启动失败", "New version failed to start")
+                    : undefined
+              }
               value={roundId ?? (replanPaused && !historyView ? "__replanning__" : "")}
               onChange={(value) => {
                 if (!value || value === "__replanning__")
