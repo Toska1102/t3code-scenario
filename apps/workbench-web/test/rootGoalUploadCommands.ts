@@ -21,7 +21,11 @@ function harnessFor(context: BrowserCommandContext) {
 }
 
 export const rootGoalUploadCommands = {
-  async startRootGoalUploadHarness(context: BrowserCommandContext, reviewMeter: boolean) {
+  async startRootGoalUploadHarness(
+    context: BrowserCommandContext,
+    reviewMeter: boolean,
+    parkLeaf = false,
+  ) {
     if (harnesses.has(context.sessionId)) throw new Error("Root goal harness already started.");
     // Run the server harness in Node so the browser suite does not transform its backend graph.
     const moduleUrl = NodeURL.pathToFileURL(
@@ -30,9 +34,9 @@ export const rootGoalUploadCommands = {
     const {
       createRootGoalUploadHarness,
     }: {
-      createRootGoalUploadHarness: (reviewMeter: boolean) => Promise<Harness>;
+      createRootGoalUploadHarness: (reviewMeter: boolean, parkLeaf?: boolean) => Promise<Harness>;
     } = await import(moduleUrl.href);
-    const harness = await createRootGoalUploadHarness(reviewMeter);
+    const harness = await createRootGoalUploadHarness(reviewMeter, parkLeaf);
     harnesses.set(context.sessionId, harness);
     return harness.project;
   },

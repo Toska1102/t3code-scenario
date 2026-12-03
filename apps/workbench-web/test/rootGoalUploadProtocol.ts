@@ -21,7 +21,7 @@ export interface RootGoalAgentDelivery {
 
 declare module "vite-plus/test/browser" {
   interface BrowserCommands {
-    startRootGoalUploadHarness: (reviewMeter: boolean) => Promise<Project>;
+    startRootGoalUploadHarness: (reviewMeter: boolean, parkLeaf?: boolean) => Promise<Project>;
     requestRootGoalUploadHarness: (request: RootGoalHttpRequest) => Promise<RootGoalHttpResponse>;
     readRootGoalAgentBytes: () => Promise<RootGoalAgentDelivery[]>;
     stopRootGoalUploadHarness: () => Promise<void>;

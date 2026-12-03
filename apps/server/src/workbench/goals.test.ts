@@ -5822,3 +5822,261 @@ it.effect("projects an authenticated restore receipt before the old provider tur
     );
   }),
 );
+
+it.effect("confirms the locked replanned version over authenticated HTTP exactly once", () =>
+  withServer(
+    (handler, _calls, awaitIdle) =>
+      Effect.gen(function* () {
+        const admin = yield* Effect.promise(() => signIn(handler));
+        const read = () =>
+          Effect.promise(async () => {
+            const response = await send(handler, "GET", `${path}/${taskId}`, admin);
+            expect(response.status).toBe(200);
+            return decodeGoal(await response.json());
+          });
+        const createdAt = yield* Effect.promise(async () => {
+          const response = await send(handler, "POST", path, admin, {
+            goal: "Prepare a budget review",
+            requestId: "replan-http-source",
+          });
+          expect(response.status).toBe(200);
+          return ((await response.json()) as { taskId: string }).taskId;
+        });
+        const taskId = createdAt;
+        yield* awaitIdle(taskId);
+        expect(yield* read()).toMatchObject({ status: "waiting_input" });
+        // An unauthenticated caller cannot lock anything.
+        expect(
+          yield* Effect.promise(() =>
+            send(handler, "POST", `${path}/${taskId}/task-changes/confirm`, "", {
+              requestId: "anonymous",
+              planVersionId: "goal-plan/unknown",
+            }),
+          ),
+        ).toMatchObject({ status: 401 });
+
+        expect(
+          yield* Effect.promise(() =>
+            send(handler, "POST", `${path}/${taskId}/task-changes`, admin, {
+              requestId: "replan-http-change",
+              text: "只做研究",
+              materialIds: [],
+            }),
+          ),
+        ).toMatchObject({ status: 202 });
+        yield* awaitIdle(taskId);
+        const planned = yield* read();
+        expect(planned.taskReplan).toMatchObject({ preview: { status: "ready" } });
+        const versionId = planned.taskReplan!.preview!.planVersionId!;
+
+        yield* Effect.promise(async () => {
+          const confirmed = await send(
+            handler,
+            "POST",
+            `${path}/${taskId}/task-changes/confirm`,
+            admin,
+            {
+              requestId: "replan-http-confirm",
+              planVersionId: versionId,
+            },
+          );
+          expect(confirmed.status).toBe(202);
+          expect(await confirmed.json()).toMatchObject({
+            taskId,
+            planVersionId: versionId,
+            launch: "stopping",
+          });
+        });
+        yield* awaitIdle(taskId);
+        const after = yield* read();
+        expect(after.taskReplan).toBeUndefined();
+        expect(after.rounds).toHaveLength(1);
+        expect(after.execution!.workflowVersionId).toBe(versionId);
+        expect(after.steps).toMatchObject([{ id: "leaf", attempt: 2 }]);
+        // Replaying the same authorization returns the started receipt, not a new round.
+        yield* Effect.promise(async () => {
+          const replay = await send(
+            handler,
+            "POST",
+            `${path}/${taskId}/task-changes/confirm`,
+            admin,
+            {
+              requestId: "replan-http-confirm",
+              planVersionId: versionId,
+            },
+          );
+          expect(replay.status).toBe(202);
+          expect(await replay.json()).toMatchObject({
+            planVersionId: versionId,
+            launch: "started",
+          });
+        });
+        yield* awaitIdle(taskId);
+        expect((yield* read()).rounds).toHaveLength(1);
+      }),
+    {
+      goalOutput: (stage) =>
+        stage === "plan"
+          ? {
+              message: "Leaf work",
+              needsInput: false,
+              steps: [
+                {
+                  id: "leaf",
+                  nodeId: "leaf",
+                  input: "Work on the leaf",
+                  dependsOn: [],
+                  expectedOutput: "leaf output",
+                  taskType: "leaf",
+                },
+              ],
+            }
+          : stage === "replan"
+            ? {
+                message: "Research only",
+                needsInput: false,
+                steps: [
+                  {
+                    id: "leaf",
+                    nodeId: "leaf",
+                    input: "Work on the leaf again",
+                    dependsOn: [],
+                    expectedOutput: "leaf output",
+                    taskType: "leaf",
+                  },
+                ],
+              }
+            : stage === "leaf"
+              ? { needsInput: true, text: "Which budget?" }
+              : undefined,
+    },
+  ),
+);
+
+it.effect("carries the locked old and promoted replan materials into the first new dispatch", () =>
+  withServer(
+    (handler, _calls, awaitIdle, persisted) =>
+      Effect.gen(function* () {
+        const admin = yield* Effect.promise(() => signIn(handler));
+        const upload = (key: string, body: string) =>
+          Effect.promise(async () => {
+            const response = await handler(
+              new Request("http://127.0.0.1/api/workbench/projects/project-1/materials", {
+                method: "POST",
+                headers: {
+                  cookie: admin,
+                  "content-type": "text/plain",
+                  "x-workbench-filename": `${key}.txt`,
+                  "idempotency-key": key,
+                },
+                body,
+              }),
+            );
+            expect(response.status).toBe(201);
+            return ((await response.json()) as { material: { materialId: string } }).material
+              .materialId;
+          });
+        const oldMaterial = yield* upload("replan-old", "old brief");
+        const promoted = yield* upload("replan-promoted", "promoted brief");
+        const unselected = yield* upload("replan-unselected", "unselected brief");
+        const created = yield* Effect.promise(async () => {
+          const response = await send(handler, "POST", path, admin, {
+            goal: "Prepare a budget review",
+            requestId: "replan-materials",
+            materialIds: [oldMaterial],
+          });
+          expect(response.status).toBe(200);
+          return (await response.json()) as { taskId: string };
+        });
+        const { taskId } = created;
+        yield* awaitIdle(taskId);
+        const read = () =>
+          Effect.promise(async () =>
+            decodeGoal(await (await send(handler, "GET", `${path}/${taskId}`, admin)).json()),
+          );
+        const beforeChange = yield* read();
+        expect(beforeChange.materialIds).toEqual([oldMaterial]);
+        expect(beforeChange.status).toBe("waiting_review");
+        expect(
+          yield* Effect.promise(() =>
+            send(handler, "POST", `${path}/${taskId}/task-changes`, admin, {
+              requestId: "replan-materials-change",
+              text: "只做研究",
+              materialIds: [promoted],
+            }),
+          ),
+        ).toMatchObject({ status: 202 });
+        yield* awaitIdle(taskId);
+        const planned = yield* read();
+        const versionId = planned.taskReplan!.preview!.planVersionId!;
+        const other = yield* Effect.promise(async () => {
+          const paired = await send(handler, "POST", "/api/auth/pairing-token", admin, {
+            scopes: ["settings:write", "orchestration:operate"],
+          });
+          expect(paired.status).toBe(200);
+          return signIn(handler, ((await paired.json()) as { credential: string }).credential);
+        });
+        const denied = yield* Effect.promise(() =>
+          send(handler, "POST", `${path}/${taskId}/task-changes/confirm`, other, {
+            requestId: "replan-other-confirm",
+            planVersionId: versionId,
+          }),
+        );
+        expect(denied.status).toBe(404);
+        const unchanged = yield* read();
+        expect(unchanged.taskReplan?.confirmation).toBeUndefined();
+        expect(unchanged.rounds).toBeUndefined();
+
+        yield* Effect.promise(async () => {
+          const response = await send(
+            handler,
+            "POST",
+            `${path}/${taskId}/task-changes/confirm`,
+            admin,
+            { requestId: "replan-materials-confirm", planVersionId: versionId },
+          );
+          expect(response.status).toBe(202);
+        });
+        yield* awaitIdle(taskId);
+        const after = yield* read();
+        expect([...(after.materialIds ?? [])].sort()).toEqual([oldMaterial, promoted].sort());
+        expect(after.materialIds).not.toContain(unselected);
+        yield* Effect.promise(async () => {
+          const plan = await send(
+            handler,
+            "GET",
+            `${path}/${taskId}/plan?versionId=${encodeURIComponent(versionId)}`,
+            admin,
+          );
+          expect(plan.status).toBe(200);
+          const planBody = (await plan.json()) as { materialIds: string[] };
+          expect(planBody.materialIds.sort()).toEqual([oldMaterial, promoted].sort());
+        });
+        expect(
+          [...(persisted().leafActivity(taskId, "research", 2)?.activity.materialIds ?? [])].sort(),
+        ).toEqual([oldMaterial, promoted].sort());
+      }),
+    {
+      review: true,
+      goalOutput: (stage) =>
+        stage === "leaf" || stage === "research"
+          ? { needsInput: false, text: "Leaf evidence" }
+          : stage === "plan" || stage === "replan"
+            ? {
+                message: "Leaf work",
+                needsInput: false,
+                steps: [
+                  {
+                    id: "research",
+                    nodeId: explicitReview.ownerNodeId,
+                    input: stage === "replan" ? "Audit the leaf" : "Work on the leaf",
+                    dependsOn: [],
+                    expectedOutput: "leaf output",
+                    taskType: "research",
+                  },
+                ],
+              }
+            : undefined,
+    },
+  ),
+);

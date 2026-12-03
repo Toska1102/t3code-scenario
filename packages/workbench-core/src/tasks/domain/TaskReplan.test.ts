@@ -4,9 +4,12 @@ import {
   acceptTaskReplan,
   cancelTaskReplan,
   requestTaskReplanRestore,
+  replanCancelSuperseded,
   taskReplanEligible,
+  taskReplanChanges,
   taskReplanStopped,
   taskReplanStopProven,
+  confirmTaskReplan,
   type TaskReplan,
 } from "./TaskReplan.ts";
 
@@ -147,5 +150,152 @@ describe("task-level replan", () => {
       restored,
     );
     expect(cancelTaskReplan(restored)).toBe("running");
+  });
+});
+
+describe("task-level replan confirmation", () => {
+  const ready: TaskReplan = {
+    ...openReplan,
+    preview: {
+      revision: 1,
+      status: "ready",
+      planVersionId: "goal-plan/v2",
+      changes: { added: [], removed: [], changed: [], materialsAdded: [], materialsRemoved: [] },
+    },
+  };
+  const confirm = (replan: TaskReplan, planVersionId = "goal-plan/v2", requestId = "confirm-1") =>
+    confirmTaskReplan(replan, {
+      requestId,
+      planVersionId,
+      actorId: "admin",
+      confirmedAt: "2024-01-01T00:00:30.000Z",
+    });
+
+  it("locks the exact latest preview and refuses an older or unready version", () => {
+    const result = confirm(ready);
+    expect(result).toMatchObject({
+      confirmation: {
+        requestId: "confirm-1",
+        planVersionId: "goal-plan/v2",
+        actorId: "admin",
+        launch: "stopping",
+      },
+    });
+    expect(confirm({ ...ready, preview: { ...ready.preview!, status: "planning" } })).toMatchObject(
+      { code: "not_ready" },
+    );
+    expect(confirm(ready, "goal-plan/v1")).toMatchObject({
+      code: "stale_version",
+      currentPlanVersionId: "goal-plan/v2",
+    });
+    expect(confirm({ ...ready, preview: { ...ready.preview!, revision: 0 } })).toMatchObject({
+      code: "stale_version",
+    });
+  });
+
+  it("replays the same confirmation without forking the launch intent", () => {
+    const first = confirm(ready);
+    if ("code" in first) throw new Error("expected a confirmation");
+    const confirmed = { ...ready, confirmation: first.confirmation };
+    expect(confirm(confirmed)).toEqual({ confirmation: first.confirmation });
+    expect(confirm(confirmed, "goal-plan/v2", "confirm-2")).toMatchObject({
+      code: "already_confirmed",
+    });
+  });
+
+  it("scopes late-cancel ignores to the retired round, not later follow-ups", () => {
+    const lock = {
+      ...ready,
+      confirmation: {
+        requestId: "confirm-1",
+        planVersionId: "goal-plan/v2",
+        actorId: "admin",
+        confirmedAt: "2024-01-01T00:00:30.000Z",
+        launch: "stopping" as const,
+        roundKey: "round/new",
+        oldRunId: "run/old",
+      },
+    };
+    expect(replanCancelSuperseded({ taskReplan: lock }, "round/old", "run/old")).toBe(true);
+    expect(replanCancelSuperseded({ taskReplan: lock }, "round/new", "run/new")).toBe(false);
+    expect(replanCancelSuperseded({ taskReplan: lock }, "message/followup", "run/followup")).toBe(
+      false,
+    );
+    expect(
+      replanCancelSuperseded({ retiredRoundKeys: ["round/old"] }, "round/old", "run/old"),
+    ).toBe(true);
+    expect(replanCancelSuperseded({}, "round/new", "run/new")).toBe(false);
+  });
+
+  it("cannot cancel once the new version is locked", () => {
+    const first = confirm(ready);
+    if ("code" in first) throw new Error("expected a confirmation");
+    expect(cancelTaskReplan({ ...ready, confirmation: first.confirmation })).toBeUndefined();
+    expect(cancelTaskReplan(ready)).toBe("running");
+  });
+
+  it("includes requirement, output, role and review-gate changes in the diff", () => {
+    expect(
+      taskReplanChanges(
+        [
+          {
+            id: "research",
+            nodeId: "research",
+            input: "Research",
+            expectedOutput: "Short note",
+            taskType: "research",
+            dependsOn: [],
+          },
+        ],
+        [
+          {
+            id: "research",
+            nodeId: "draft",
+            input: "Research",
+            expectedOutput: "Long report",
+            taskType: "report",
+            dependsOn: [],
+            reviewRuleIds: ["accept"],
+            reviewRules: [{ ownerNodeId: "draft", ruleId: "accept" }],
+          },
+        ],
+      ),
+    ).toMatchObject({
+      changed: [
+        {
+          stepId: "research",
+          fields: expect.arrayContaining([
+            "nodeId",
+            "expectedOutput",
+            "taskType",
+            "reviewRuleIds",
+            "reviewRules",
+          ]),
+        },
+      ],
+    });
+  });
+
+  it("summarizes what the new version changes", () => {
+    expect(
+      taskReplanChanges(
+        [
+          { id: "research", nodeId: "research", dependsOn: [], input: "Research" },
+          { id: "draft", nodeId: "draft", dependsOn: ["research"], input: "Draft" },
+        ],
+        [
+          { id: "research", nodeId: "research", dependsOn: [], input: "Research again" },
+          { id: "review", nodeId: "draft", dependsOn: ["research"], input: "Review" },
+        ],
+        ["file-a"],
+        ["file-a", "file-b"],
+      ),
+    ).toEqual({
+      added: ["review"],
+      removed: ["draft"],
+      changed: [{ stepId: "research", fields: ["input"] }],
+      materialsAdded: ["file-b"],
+      materialsRemoved: [],
+    });
   });
 });

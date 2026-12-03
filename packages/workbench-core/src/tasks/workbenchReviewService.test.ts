@@ -349,3 +349,51 @@ describe("join and unlock", () => {
     });
   });
 });
+
+describe("startRound", () => {
+  it("keeps old sign-offs as history and requires a fresh review for the new round", () => {
+    const store = createWorkbenchReviewMemoryStore();
+    const service = createWorkbenchReviewService({ store });
+    const steps = [
+      { stepId: "work", dependsOn: [], executor: "worker" },
+      { stepId: "check", dependsOn: ["work"], executor: "reviewer", reviewerId: "reviewer" },
+    ];
+    service.createTask({ taskId: "fresh-round", steps });
+    service.completeStep({ taskId: "fresh-round", stepId: "work" });
+    service.decideReview(
+      { taskId: "fresh-round", stepId: "check", attempt: 1, decision: "approve" },
+      { actorId: "reviewer" },
+    );
+    expect(service.getTask("fresh-round")).toMatchObject({
+      stepRuns: { work: { attempt: 1 }, check: { status: "approved" } },
+    });
+
+    service.startRound({ taskId: "fresh-round", steps });
+    expect(service.getTask("fresh-round")).toMatchObject({
+      stepRuns: { work: { attempt: 2, status: "pending" }, check: { status: "pending" } },
+      reviews: [{ stepId: "check", attempt: 1, status: "approved" }],
+    });
+    expect(service.listOpenReviews()).toEqual([]);
+
+    service.completeStep({ taskId: "fresh-round", stepId: "work" });
+    expect(service.listOpenReviews()).toMatchObject([
+      { taskId: "fresh-round", stepId: "check", attempt: 2 },
+    ]);
+    expect(
+      errorOf(() =>
+        service.decideReview(
+          { taskId: "fresh-round", stepId: "check", attempt: 1, decision: "approve" },
+          { actorId: "reviewer" },
+        ),
+      ),
+    ).toMatchObject({ code: "review_not_open" });
+    service.decideReview(
+      { taskId: "fresh-round", stepId: "check", attempt: 2, decision: "approve" },
+      { actorId: "reviewer" },
+    );
+    expect(service.getReviewHistory({ taskId: "fresh-round", stepId: "check" })).toMatchObject([
+      { attempt: 1, status: "approved" },
+      { attempt: 2, status: "approved" },
+    ]);
+  });
+});

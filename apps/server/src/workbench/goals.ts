@@ -7,6 +7,7 @@ import {
   RequestWorkbenchGoalAdjustment,
   RequestWorkbenchTaskChange,
   CancelWorkbenchTaskChange,
+  ConfirmWorkbenchTaskChange,
   SendWorkbenchDirectGoalMessage,
   SubmitWorkbenchGoal,
   ReadWorkbenchGoalEvidence,
@@ -163,6 +164,16 @@ const changeTask = Effect.gen(function* () {
   );
 }).pipe(Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }));
 
+const confirmTaskChange = Effect.gen(function* () {
+  const { subject } = yield* WorkbenchActor.WorkbenchActor;
+  const { projectId, taskId } = yield* HttpRouter.params;
+  const input = yield* body(ConfirmWorkbenchTaskChange);
+  return json(
+    yield* (yield* WorkbenchGoals).confirmTaskChange(projectId!, taskId!, subject, input),
+    202,
+  );
+}).pipe(Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }));
+
 const cancelTaskChange = Effect.gen(function* () {
   const { subject } = yield* WorkbenchActor.WorkbenchActor;
   const { projectId, taskId } = yield* HttpRouter.params;
@@ -210,6 +221,11 @@ export const layer = Layer.mergeAll(
       "POST",
       "/api/workbench/projects/:projectId/goals/:taskId/task-changes",
       changeTask,
+    ),
+    HttpRouter.route(
+      "POST",
+      "/api/workbench/projects/:projectId/goals/:taskId/task-changes/confirm",
+      confirmTaskChange,
     ),
     HttpRouter.route(
       "POST",

@@ -9,6 +9,7 @@ import {
   type RequestWorkbenchGoalAdjustment,
   type RequestWorkbenchTaskChange,
   type CancelWorkbenchTaskChange,
+  type ConfirmWorkbenchTaskChange,
   type SendWorkbenchDirectGoalMessage,
   type SubmitWorkbenchGoal,
   type StartWorkbenchGoal,
@@ -29,6 +30,8 @@ const isExecution = Schema.is(WorkbenchGoalExecution);
 const isReviewRequirements = Schema.is(WorkbenchGoalReviewRequirements);
 const isAdjustmentQuestion = Schema.is(WorkbenchGoalSnapshot.fields.adjustmentQuestion);
 const isLaunchProgress = Schema.is(WorkbenchGoalSnapshot.fields.launchProgress);
+const isReplanProgress = Schema.is(WorkbenchGoalSnapshot.fields.replanProgress);
+const isRounds = Schema.is(WorkbenchGoalSnapshot.fields.rounds);
 const isAdjustmentProgress = Schema.is(WorkbenchGoalSnapshot.fields.adjustmentProgress);
 const isDraft = Schema.is(WorkbenchGoalDraft);
 const isStartConfirmation = Schema.is(WorkbenchGoalSnapshot.fields.startConfirmation);
@@ -53,6 +56,8 @@ export interface RootGoalSnapshot {
   replyPending?: boolean;
   adjustmentPending?: boolean;
   taskReplan?: typeof WorkbenchGoalSnapshot.Type.taskReplan;
+  replanProgress?: typeof WorkbenchGoalSnapshot.Type.replanProgress;
+  rounds?: typeof WorkbenchGoalSnapshot.Type.rounds;
   adjustmentProgress?: typeof WorkbenchGoalSnapshot.Type.adjustmentProgress;
   launchProgress?: typeof WorkbenchGoalSnapshot.Type.launchProgress;
   originalPlanVersionId?: string;
@@ -103,6 +108,14 @@ export const rootGoalClient = {
   },
   async changeTask(projectId: string, taskId: string, input: RequestWorkbenchTaskChange) {
     await readResponse(await post(`${taskPath(projectId, taskId)}/task-changes`, input));
+  },
+  async confirmTaskChange(projectId: string, taskId: string, input: ConfirmWorkbenchTaskChange) {
+    return readResponse<{
+      taskId: string;
+      requestId: string;
+      planVersionId: string;
+      launch: "stopping" | "starting" | "started" | "failed";
+    }>(await post(`${taskPath(projectId, taskId)}/task-changes/confirm`, input));
   },
   async cancelTaskChange(projectId: string, taskId: string, input: CancelWorkbenchTaskChange) {
     await readResponse(await post(`${taskPath(projectId, taskId)}/task-changes/cancel`, input));
@@ -233,6 +246,9 @@ export const rootGoalClient = {
         isTaskReplan(result.taskReplan) && { taskReplan: result.taskReplan }),
       ...(result.launchProgress !== undefined &&
         isLaunchProgress(result.launchProgress) && { launchProgress: result.launchProgress }),
+      ...(result.replanProgress !== undefined &&
+        isReplanProgress(result.replanProgress) && { replanProgress: result.replanProgress }),
+      ...(result.rounds !== undefined && isRounds(result.rounds) && { rounds: result.rounds }),
       ...(result.adjustmentProgress !== undefined &&
         isAdjustmentProgress(result.adjustmentProgress) && {
           adjustmentProgress: result.adjustmentProgress,

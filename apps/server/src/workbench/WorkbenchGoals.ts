@@ -15,6 +15,7 @@ import type {
   SendWorkbenchDirectGoalMessage,
   RequestWorkbenchTaskChange,
   CancelWorkbenchTaskChange,
+  ConfirmWorkbenchTaskChange,
 } from "@t3tools/contracts";
 import { GoalError } from "./WorkbenchGoalStore.ts";
 import { GoalExecution, GoalExecutionOutcome } from "./WorkbenchGoalExecution.ts";
@@ -63,6 +64,20 @@ export class WorkbenchGoals extends Context.Service<
       access?: { readonly allowMaterials: boolean },
     ) => Effect.Effect<
       { taskId: string; requestId: string; pause: "pausing" | "paused" },
+      GoalError
+    >;
+    readonly confirmTaskChange: (
+      projectId: string,
+      taskId: string,
+      actor: string,
+      input: ConfirmWorkbenchTaskChange,
+    ) => Effect.Effect<
+      {
+        taskId: string;
+        requestId: string;
+        planVersionId: string;
+        launch: "stopping" | "starting" | "started" | "failed";
+      },
       GoalError
     >;
     readonly cancelTaskChange: (
@@ -149,7 +164,17 @@ const make = Effect.gen(function* () {
           );
       do {
         dirty.delete(taskId);
-        if ((yield* execution.state(taskId)).status === "cancelled") return;
+        const beforeDrive = yield* execution.state(taskId);
+        if (beforeDrive.status === "cancelled") return;
+        if (beforeDrive.taskReplan?.confirmation?.launch === "starting") {
+          // A restart between round creation and handoff repairs the review graph
+          // without starting a second stop driver.
+          const repaired = yield* Effect.result(execution.beginReplannedRound(taskId));
+          if (repaired._tag === "Failure") {
+            yield* execution.markReplannedRoundFailed(taskId, repaired.failure.message);
+            return;
+          }
+        }
         let intent = yield* execution.prepareRun(taskId);
         if (!intent) continue;
         const details =
@@ -181,13 +206,30 @@ const make = Effect.gen(function* () {
           intent = yield* execution.prepareRun(taskId, { key: endedKey, runId: previous.runId });
           if (!intent || intent.payload.key === endedKey) continue;
         }
-        const current = previous?.retired ? previous : yield* start(intent);
+        const started = previous?.retired
+          ? { _tag: "Success" as const, success: previous }
+          : yield* Effect.result(start(intent));
+        if (started._tag === "Failure") {
+          const replan = yield* execution.state(taskId).pipe(
+            Effect.map((state) => state.taskReplan),
+            Effect.orElseSucceed(() => undefined),
+          );
+          if (replan?.confirmation?.roundKey === intent.payload.key) {
+            yield* execution.markReplannedRoundFailed(taskId, started.failure.message);
+            return;
+          }
+          return yield* started.failure;
+        }
+        const current = started.success;
         const { runId } = current;
         if (current.retired)
           return yield* execution.fail(
             taskId,
             "The exact pinned executor is no longer registered. Restore that version before resuming.",
           );
+        const roundConfirmation = (yield* execution.state(taskId)).taskReplan?.confirmation;
+        if (roundConfirmation?.roundKey === intent.payload.key)
+          yield* execution.markReplannedRoundStarted(taskId);
         const wait = workflows.waitFor(
           runId,
           (run) => run.status === "waiting" || run.status === "paused" || run.endedAt !== null,
@@ -273,6 +315,42 @@ const make = Effect.gen(function* () {
   ) {
     const current = yield* execution.state(taskId);
     if (!current.taskReplan) return { stopped: true, restored: false };
+    const confirmation = current.taskReplan.confirmation;
+    if (confirmation) {
+      // A retry after round allocation already proved the retired old run; do not
+      // read or cancel it again, and never treat it as the new run.
+      if (confirmation.roundKey !== undefined) {
+        yield* execution.beginReplannedRound(taskId);
+        return { stopped: true, restored: false };
+      }
+      const oldRun = confirmation.oldRunId;
+      // The first handoff needs a pinned old run; missing identity is not proof.
+      if (oldRun === undefined) return { stopped: false, restored: false };
+      yield* execution.recordReplanStop(taskId, oldRun);
+      yield* workflows
+        .cancel(oldRun, "A confirmed task replan ends the old round.")
+        .pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not stop the old goal run", { taskId, error }),
+          ),
+        );
+      const after = yield* workflows.get(oldRun).pipe(Effect.option);
+      if (Option.isNone(after)) {
+        yield* execution.markReplannedRoundFailed(
+          taskId,
+          "旧执行轮没有可核验的运行记录，无法开始新版。请重试启动新版。",
+        );
+        return { stopped: true, restored: false };
+      }
+      const stopped = taskReplanStopProven({
+        run: after.value.run,
+        steps: after.value.steps,
+        endStep: END_STEP,
+      });
+      if (!stopped) return { stopped: false, restored: false };
+      yield* execution.beginReplannedRound(taskId);
+      return { stopped: true, restored: false };
+    }
     const oldRun = current.execution?.runId;
     if (oldRun === undefined) {
       const restored = yield* execution.markTaskChangePaused(taskId);
@@ -306,10 +384,21 @@ const make = Effect.gen(function* () {
     pendingStops.set(taskId, idle);
     yield* Effect.gen(function* () {
       const task = yield* execution.state(taskId);
-      if (task.taskReplan?.pause !== "pausing") return;
-      const runId = task.execution?.runId;
+      const confirmation = task.taskReplan?.confirmation;
+      const confirmedHandoff = confirmation?.launch === "stopping";
+      if (task.taskReplan?.pause !== "pausing" && !confirmedHandoff) return;
+      // Settle once before waiting for engine changes, so a missing/error run is
+      // an observable retryable failure instead of an idle wait.
+      const immediate = yield* settleTaskReplanStop(taskId);
+      if (immediate.stopped) {
+        const settled = yield* execution.state(taskId);
+        if (immediate.restored || settled.taskReplan?.confirmation?.roundKey !== undefined)
+          yield* wakeAfterIdle(taskId);
+        return;
+      }
+      const runId = confirmation?.oldRunId ?? task.execution?.runId;
       const changes =
-        runId === undefined
+        runId === undefined || confirmation?.roundKey !== undefined
           ? Stream.make(null)
           : workflows.runChanges.pipe(
               Stream.filter((changed) => changed === null || changed === runId),
@@ -318,7 +407,17 @@ const make = Effect.gen(function* () {
         Stream.mapEffect(() => settleTaskReplanStop(taskId)),
         Stream.filter(({ stopped }) => stopped),
         Stream.take(1),
-        Stream.runForEach(({ restored }) => (restored ? wakeAfterIdle(taskId) : Effect.void)),
+        Stream.runForEach(({ restored }) => {
+          const confirmation = execution.state(taskId);
+          return confirmation.pipe(
+            Effect.flatMap((state) =>
+              restored || state.taskReplan?.confirmation?.roundKey !== undefined
+                ? wakeAfterIdle(taskId)
+                : Effect.void,
+            ),
+            Effect.ignore,
+          );
+        }),
       );
     }).pipe(
       Effect.catch((error) => Effect.logError("Could not settle a paused goal", error)),
@@ -439,7 +538,16 @@ const make = Effect.gen(function* () {
           input,
           access ?? { allowMaterials: false },
         );
+        yield* wake(taskId);
         yield* watchStop(taskId);
+        return receipt;
+      },
+    ),
+    confirmTaskChange: Effect.fn("WorkbenchGoals.confirmTaskChange")(
+      function* (projectId, taskId, actor, input) {
+        const receipt = yield* execution.confirmTaskChange(projectId, taskId, actor, input);
+        yield* watchStop(taskId);
+        yield* wake(taskId);
         return receipt;
       },
     ),

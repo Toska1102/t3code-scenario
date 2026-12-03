@@ -31,6 +31,8 @@ import {
   type WorkbenchGoalDraft,
   type SendWorkbenchDirectGoalMessage,
   type WorkbenchPinnedGoalPlan,
+  type ConfirmWorkbenchTaskChange,
+  type WorkbenchGoalPlan as WorkbenchGoalPlanType,
 } from "@t3tools/contracts";
 import { answerSelfContainedCalculation } from "../../../../packages/workbench-core/src/tasks/application/DirectAnswer.ts";
 import { assembleContinuityContext } from "../../../../packages/workbench-core/src/tasks/application/ContinuityContext.ts";
@@ -70,7 +72,11 @@ import {
   acceptTaskReplan,
   cancelTaskReplan,
   requestTaskReplanRestore,
+  confirmTaskReplan,
+  replanCancelSuperseded,
+  taskReplanChanges,
   taskReplanStopped,
+  type TaskReplan,
 } from "../../../../packages/workbench-core/src/tasks/domain/TaskReplan.ts";
 import { layersOf } from "../../../../packages/workbench-core/src/tasks/domain/ExecutionLayers.ts";
 import {
@@ -211,6 +217,29 @@ export class GoalExecution extends Context.Service<
       GoalError
     >;
     readonly markTaskChangePaused: (taskId: string) => Effect.Effect<boolean, GoalError>;
+    readonly confirmTaskChange: (
+      projectId: string,
+      taskId: string,
+      actor: string,
+      input: ConfirmWorkbenchTaskChange,
+    ) => Effect.Effect<
+      {
+        taskId: string;
+        requestId: string;
+        planVersionId: string;
+        launch: "stopping" | "starting" | "started" | "failed";
+      },
+      GoalError
+    >;
+    /** Create the one new round this confirmation authorizes, after the old round stopped. */
+    readonly beginReplannedRound: (
+      taskId: string,
+    ) => Effect.Effect<{ readonly key: string } | undefined, GoalError>;
+    readonly markReplannedRoundStarted: (taskId: string) => Effect.Effect<void, GoalError>;
+    readonly markReplannedRoundFailed: (
+      taskId: string,
+      message: string,
+    ) => Effect.Effect<void, GoalError>;
     readonly cancelTaskChange: (
       projectId: string,
       taskId: string,
@@ -325,6 +354,10 @@ const rejectMessage = (state: GoalState, requestId: string) => {
     text: "这条消息提交后任务新增了附件，原权限不足，未交给根节点。请由任务发起者重新发送。",
   });
 };
+const replanPlanKey = (taskId: string, replanId: string, revisions: number) =>
+  `workbench-goal/${taskId}/replan-plan/${replanId}/${revisions}`;
+const replanRoundKey = (taskId: string, replanId: string) =>
+  `workbench-goal/${taskId}/replan-round/${replanId}`;
 const queuedAdjustment = (state: GoalState, stepId?: string) =>
   state.messages.some(
     ({ handled, adjustment }) =>
@@ -946,7 +979,9 @@ const make = Effect.gen(function* () {
       const reply = ended.reply
         .trim()
         .replace(/^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/iu, "$1");
-      output = yield* decodePlanReply(reply).pipe(Effect.catch(() => Effect.undefined));
+      output = (yield* decodePlanReply(reply).pipe(Effect.catch(() => Effect.undefined))) as
+        | Schema.Json
+        | undefined;
     }
     const decodeOutput = Schema.decodeUnknownEffect(returns, { onExcessProperty: "error" });
     const decoded = yield* decodeOutput(output).pipe(
@@ -1249,6 +1284,131 @@ const make = Effect.gen(function* () {
     );
     if (!root)
       return yield* invalid("The project has no root role. Save the organization and retry here.");
+    if (task.taskReplan && !task.taskReplan.confirmation) {
+      const replan = task.taskReplan;
+      const planBase = replanPlanKey(taskId, replan.replanId, replan.revisions);
+      if (key !== planBase && !key.startsWith(`${planBase}/retry/`)) return;
+      if (replan.preview?.status !== "planning") return;
+      const failPreview = (message: string) =>
+        change(taskId, (state) => {
+          const current = state.taskReplan;
+          if (
+            !current ||
+            current.replanId !== replan.replanId ||
+            current.revisions !== replan.revisions ||
+            current.confirmation
+          )
+            return;
+          state.taskReplan = {
+            ...current,
+            preview: { revision: current.revisions, status: "failed", message },
+          };
+          state.message = `新版计划生成失败：${message} 可以继续修改或取消恢复旧轮。`;
+        });
+      yield* Effect.gen(function* () {
+        const feedback = task.conversation
+          ?.filter((entry) => entry.id.startsWith("task-change/"))
+          .map((entry) => entry.text)
+          .join("\n");
+        const requirements = task.reviewRequirements?.rules.length
+          ? task.reviewRequirements
+          : { teamId: context.teamId, rules: [] };
+        const lockedMaterials = [
+          ...new Set([...(replan.pausedMaterialIds ?? []), ...(replan.materialIds ?? [])]),
+        ];
+        const planningContext = assemblePlanningContext({
+          root,
+          nodes: context.organization.nodes,
+          goal: task.goal,
+          reviews: requirements.rules,
+          feedback: feedback ?? replan.text,
+          ...(lockedMaterials.length && { materialIds: lockedMaterials }),
+          answers: [],
+          organizationRevision: context.revision,
+          planningRound: task.round,
+          limit: PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+          reservedChars:
+            4_000 + `\n\n${outputInstructions(goalOutputSchema(WorkbenchGoalPlan))}`.length,
+          expand: (text) => projectComposerContextForProvider({ text, records: [] }),
+        });
+        const { agentIds, text } = planningContext;
+        const plan: WorkbenchGoalPlanType = yield* call(
+          `replan-plan/${replan.revisions}`,
+          "replan",
+          root,
+          text,
+          WorkbenchGoalPlan,
+          true,
+        );
+        if (plan.needsInput) return yield* invalid(plan.message);
+        if (!plan.steps.length) return yield* invalid("新版计划没有可执行步骤，请继续修改。");
+        const planIssue = goalPlanIssue(plan.steps, agentIds);
+        if (planIssue) return yield* invalid(planIssue);
+        const layers = layersOf(plan.steps);
+        if (typeof layers === "string") return yield* invalid(layers);
+        const policy = goalReviewGates(
+          plan.steps,
+          context.organization.nodes,
+          requirements,
+          localReviewerId,
+        );
+        if (typeof policy === "string") return yield* invalid(policy);
+        yield* change(taskId, (state) => {
+          const current = state.taskReplan;
+          if (
+            !current ||
+            current.replanId !== replan.replanId ||
+            current.revisions !== replan.revisions ||
+            current.confirmation
+          )
+            return;
+          const live = store.context(state.projectId);
+          if (
+            live.teamId !== context.teamId ||
+            live.revision !== context.revision ||
+            live.project !== context.project
+          )
+            throw invalid("项目或团队配置在规划期间已变更，请返回最新计划后重试。");
+          state.reviewRequirements = requirements;
+          const lockedMaterials = [
+            ...new Set([...(current.pausedMaterialIds ?? []), ...(current.materialIds ?? [])]),
+          ];
+          const versionId = store.pinPlanCandidate(state, context, plan.steps, lockedMaterials);
+          state.replanPreview = {
+            planVersionId: versionId,
+            steps: plan.steps,
+            ...(lockedMaterials.length && { materialIds: lockedMaterials }),
+          };
+          state.taskReplan = {
+            ...current,
+            preview: {
+              revision: current.revisions,
+              status: "ready",
+              planVersionId: versionId,
+              changes: taskReplanChanges(
+                state.steps,
+                plan.steps,
+                current.pausedMaterialIds ?? [],
+                lockedMaterials,
+              ),
+            },
+          };
+          state.message = "新版完整计划已就绪。查看完整计划后可结束旧轮并开始新版。";
+          recordGoalMessage(state, {
+            id: `replan-preview/${versionId}`,
+            role: "assistant",
+            text: "新版完整计划已就绪，请查看完整计划核对差异后再确认。",
+            actorId: "workbench",
+            preview: { planVersionId: versionId },
+          });
+        });
+      }).pipe(
+        Effect.catch((error) =>
+          failPreview(error instanceof Error ? error.message : "生成新版计划时发生未知错误。"),
+        ),
+      );
+      return;
+    }
     const pendingAdjustment = task.messages.find(
       (item) =>
         !item.handled &&
@@ -2210,6 +2370,12 @@ const make = Effect.gen(function* () {
             message: "任务仍有待处理的执行。请等待本次执行结束后删除。",
           });
         }
+        if (replanCancelSuperseded(state, key, runId)) {
+          // A locked replan retired this old round on purpose; its cancel receipt
+          // must not cancel the task or the confirmed new round.
+          (state.runIds ??= {})[key] = runId;
+          return;
+        }
         if (!state.runIntents?.[key] || (state.runIds?.[key] && state.runIds[key] !== runId))
           throw invalid("The registered goal run identity changed.");
         (state.runIds ??= {})[key] = runId;
@@ -2514,6 +2680,19 @@ const make = Effect.gen(function* () {
             )?.activity.turn,
         ));
       const runningSteps = steps.filter((step) => step.status === "running");
+      const roundStage = Effect.fn("GoalExecution.roundStage")(function* (
+        active: typeof runningSteps,
+      ) {
+        if (!active.length) return "started" as const;
+        const working = yield* io(() =>
+          active.some(
+            (step) =>
+              store.leafActivity(taskId, step.id, step.attempt, step.clarifications?.length ?? 0)
+                ?.activity.turn,
+          ),
+        );
+        return working ? ("running" as const) : ("dispatched" as const);
+      });
       const launchProgress =
         !task.draft || !task.startConfirmation
           ? undefined
@@ -2522,21 +2701,25 @@ const make = Effect.gen(function* () {
             : task.status !== "running" ||
                 steps.some((step) => step.status !== "pending" && step.status !== "running")
               ? undefined
-              : !runningSteps.length
-                ? ("started" as const)
-                : (yield* io(() =>
-                      runningSteps.some(
-                        (step) =>
-                          store.leafActivity(
-                            taskId,
-                            step.id,
-                            step.attempt,
-                            step.clarifications?.length ?? 0,
-                          )?.activity.turn,
-                      ),
-                    ))
-                  ? ("running" as const)
-                  : ("dispatched" as const);
+              : yield* roundStage(runningSteps);
+      const replanConfirmation = task.taskReplan?.confirmation
+        ? task.taskReplan.confirmation
+        : task.roundKey !== undefined &&
+            task.lastReplanConfirmation?.roundKey === task.roundKey &&
+            !["completed", "failed", "cancelled"].includes(task.status)
+          ? task.lastReplanConfirmation
+          : undefined;
+      const replanLaunch = replanConfirmation?.launch;
+      const replanProgress =
+        replanLaunch === undefined
+          ? undefined
+          : replanLaunch === "failed"
+            ? ("failed" as const)
+            : replanLaunch === "stopping"
+              ? ("stopping" as const)
+              : replanLaunch === "starting"
+                ? ("starting" as const)
+                : yield* roundStage(runningSteps);
       const firstReplan = task.messages.find(
         (entry) => entry.adjustment?.outcome?.resultingPlanVersionId,
       )?.adjustment;
@@ -2726,6 +2909,8 @@ const make = Effect.gen(function* () {
         }),
         ...(latestAdjustment && !latestAdjustment.outcome && { adjustmentPending: true }),
         ...(task.taskReplan && { taskReplan: task.taskReplan }),
+        ...(replanProgress && { replanProgress }),
+        ...(task.rounds && { rounds: task.rounds }),
         ...(progress && {
           adjustmentProgress: {
             requestId: latestAdjustment!.request.requestId,
@@ -2891,6 +3076,12 @@ const make = Effect.gen(function* () {
         const materialIds = [...new Set(input.materialIds ?? [])];
         const acceptedAt = DateTime.formatIso(yield* DateTime.now);
         const state = yield* change(taskId, (state) => {
+          if (state.taskReplan?.confirmation)
+            throw new GoalError({
+              status: 409,
+              code: "replan_locked",
+              message: "新版计划已经锁定，不能再修改；可以重试启动新版。",
+            });
           if (
             state.taskReplan === undefined &&
             (state.status === "draft" || state.status === "awaiting_start")
@@ -2906,7 +3097,7 @@ const make = Effect.gen(function* () {
             });
           authorizeMessageMaterials(state, actor, materialIds, access.allowMaterials);
           const decision = acceptTaskReplan({
-            current: state.taskReplan,
+            current: state.taskReplan as TaskReplan | undefined,
             status: state.status,
             requestId: input.requestId,
             text: input.text,
@@ -2914,7 +3105,35 @@ const make = Effect.gen(function* () {
             acceptedAt,
           });
           if ("code" in decision) throw invalid(decision.message);
-          state.taskReplan = decision.replan;
+          if (!decision.revised && state.taskReplan) {
+            // A lost `=` receipt replays the same request without discarding a ready
+            // preview or starting another planning run.
+            state.status = "replanning";
+            return;
+          }
+          const replan = {
+            ...decision.replan,
+            ...(!decision.revised &&
+              state.execution?.runId && { pausedRunId: state.execution.runId }),
+            ...(!decision.revised && {
+              pausedMaterialIds: [...(state.materialIds ?? [])],
+            }),
+            ...(materialIds.length && { materialIds }),
+            // A continued `=` invalidates the earlier preview immediately; the new
+            // planning run is the only one that may become the confirmable version.
+            preview: { revision: decision.replan.revisions, status: "planning" as const },
+          };
+          state.taskReplan = replan;
+          delete state.replanPreview;
+          delete state.replanPlanRunKey;
+          const key = replanPlanKey(taskId, replan.replanId, replan.revisions);
+          (state.runIntents ??= {})[key] = {
+            key,
+            taskId,
+            projectId: state.projectId,
+            ownerId: state.actor,
+            purpose: "planning",
+          };
           recordGoalMessage(state, {
             id: `task-change/${input.requestId}`,
             role: "user",
@@ -2924,8 +3143,8 @@ const make = Effect.gen(function* () {
           });
           state.status = "replanning";
           state.message = decision.revised
-            ? "已更新重规划，旧预览已失效，仍在暂停旧轮。"
-            : "已暂停当前执行轮，继续修改或取消恢复。";
+            ? "已更新重规划，旧预览已失效，仍在暂停旧轮并生成新版计划。"
+            : "已暂停当前执行轮，正在生成新版计划。继续修改或取消恢复。";
         });
         const replan = state.taskReplan!;
         return { taskId, requestId: input.requestId, pause: replan.pause };
@@ -2946,6 +3165,303 @@ const make = Effect.gen(function* () {
       if (restored) yield* redoUnfinishedSteps(taskId);
       return restored;
     }),
+    confirmTaskChange: Effect.fn("GoalExecution.confirmTaskChange")(
+      function* (projectId, taskId, actor, input) {
+        const task = yield* scopedTask(projectId, taskId);
+        if (workbenchFileOwnerId(task.actor) !== workbenchFileOwnerId(actor))
+          return yield* new GoalError({
+            status: 404,
+            code: "not_found",
+            message: "The goal was not found for this actor.",
+          });
+        const confirmedAt = DateTime.formatIso(yield* DateTime.now);
+        const saved = yield* change(taskId, (state) => {
+          const replan = state.taskReplan;
+          if (!replan) {
+            const last = state.lastReplanConfirmation;
+            if (last?.planVersionId === input.planVersionId) return;
+            if (last)
+              throw new GoalError({
+                status: 409,
+                code: "already_confirmed",
+                message: "另一版计划已经启动，不能再次确认。",
+                currentPlanVersionId: last.planVersionId,
+              });
+            throw new GoalError({
+              status: 409,
+              code: "no_replan",
+              message: "这个任务当前没有待确认的重规划。",
+            });
+          }
+          const decision = confirmTaskReplan(replan as TaskReplan, {
+            requestId: input.requestId,
+            planVersionId: input.planVersionId,
+            actorId: actor,
+            confirmedAt,
+          });
+          if ("code" in decision) {
+            if (decision.code === "already_confirmed") {
+              // A replay or a retry of the same locked version drives the same intent.
+              if (replan.confirmation!.planVersionId !== input.planVersionId)
+                throw new GoalError({
+                  status: 409,
+                  code: decision.code,
+                  message: decision.message,
+                  ...(decision.currentPlanVersionId && {
+                    currentPlanVersionId: decision.currentPlanVersionId,
+                  }),
+                });
+              if (replan.confirmation!.launch === "failed")
+                state.taskReplan = {
+                  ...replan,
+                  confirmation: { ...replan.confirmation!, launch: "stopping", failure: undefined },
+                };
+              return;
+            }
+            throw new GoalError({
+              status: 409,
+              code: decision.code,
+              message: decision.message,
+              ...(decision.currentPlanVersionId && {
+                currentPlanVersionId: decision.currentPlanVersionId,
+              }),
+            });
+          }
+          const retriedConfirmation =
+            decision.confirmation.launch === "failed"
+              ? { ...decision.confirmation, launch: "stopping" as const, failure: undefined }
+              : decision.confirmation;
+          state.taskReplan = {
+            ...replan,
+            confirmation: {
+              ...retriedConfirmation,
+              ...((replan.pausedRunId ?? state.execution?.runId) && {
+                oldRunId: replan.pausedRunId ?? state.execution!.runId,
+              }),
+            },
+          };
+          state.message = "已锁定新版计划，正在结束旧轮。";
+          recordGoalMessage(state, {
+            id: `replan-confirm/${input.requestId}`,
+            role: "user",
+            text: "结束旧轮并开始新版。",
+            actorId: actor,
+            preview: { planVersionId: decision.confirmation.planVersionId },
+          });
+        });
+        const confirmation = (saved.taskReplan?.confirmation ?? saved.lastReplanConfirmation)!;
+        return {
+          taskId,
+          requestId: confirmation.requestId,
+          planVersionId: confirmation.planVersionId,
+          launch: confirmation.launch,
+        };
+      },
+    ),
+    beginReplannedRound: Effect.fn("GoalExecution.beginReplannedRound")(function* (taskId) {
+      const current = yield* io(() => store.get(taskId));
+      const replan = current.taskReplan;
+      const confirmation = replan?.confirmation;
+      if (
+        !replan ||
+        !confirmation ||
+        (confirmation.launch !== "stopping" && confirmation.launch !== "starting")
+      )
+        return undefined;
+      if (confirmation.roundKey) {
+        // A restart may land after the round was recorded but before its review
+        // graph was replaced. Repair that once; an already-applied round is left alone.
+        const reviewState = yield* io(() => review.get(taskId));
+        const missingReview = current.steps.some(
+          (step) => reviewState?.stepRuns[step.id]?.attempt !== step.attempt,
+        );
+        if (missingReview) {
+          const nodes = current.executionContext?.organization.nodes ?? [];
+          const policy = goalReviewGates(
+            current.steps,
+            nodes,
+            current.reviewRequirements,
+            localReviewerId,
+          );
+          if (typeof policy === "string")
+            return yield* new GoalError({
+              status: 409,
+              code: "plan_version_mismatch",
+              message: policy,
+            });
+          yield* io(() =>
+            review.startRound(taskId, [
+              ...current.steps.map((step) => ({
+                stepId: step.id,
+                dependsOn: step.dependsOn,
+                executor: nodes.find((node) => node.id === step.nodeId)?.name ?? step.nodeId,
+              })),
+              ...policy.reviewSteps,
+            ]),
+          );
+          yield* change(taskId, (state) => {
+            state.reviewVersion = review.get(taskId)?.version ?? 0;
+          });
+        }
+        return { key: confirmation.roundKey };
+      }
+      if (confirmation.launch !== "stopping") return undefined;
+      const preview = current.replanPreview;
+      if (!preview || preview.planVersionId !== confirmation.planVersionId)
+        return yield* new GoalError({
+          status: 409,
+          code: "plan_version_mismatch",
+          message: "锁定的新版计划版本已不可用，请返回最新完整计划。",
+        });
+      const reviewState = yield* io(() => review.get(taskId));
+      const oldPlanVersionId = current.execution?.workflowVersionId;
+      if (!oldPlanVersionId)
+        return yield* new GoalError({
+          status: 409,
+          code: "unversioned_goal",
+          message: "任务没有可归档的旧执行轮。",
+        });
+      const oldRunId = confirmation.oldRunId ?? current.execution?.runId;
+      const oldKey = Object.keys(current.runIds ?? {}).find(
+        (key) => current.runIds?.[key] === oldRunId,
+      );
+      const key = replanRoundKey(taskId, replan.replanId);
+      const policy = goalReviewGates(
+        preview.steps,
+        current.executionContext!.organization.nodes,
+        current.reviewRequirements,
+        localReviewerId,
+      );
+      if (typeof policy === "string")
+        return yield* new GoalError({
+          status: 409,
+          code: "plan_version_mismatch",
+          message: policy,
+        });
+      const endedAt = DateTime.formatIso(yield* DateTime.now);
+      const steps = preview.steps.map((step) => {
+        const previous = reviewState?.stepRuns[step.id]?.attempt;
+        return {
+          ...step,
+          dependsOn: [...step.dependsOn],
+          status: "pending" as const,
+          attempt: (previous ?? 0) + 1,
+        };
+      });
+      const saved = yield* change(taskId, (state) => {
+        const locked = state.taskReplan;
+        if (!locked?.confirmation || locked.confirmation.launch !== "stopping") return false;
+        if (locked.confirmation.roundKey) return false;
+        if (oldKey)
+          state.retiredRoundKeys = [
+            ...(state.retiredRoundKeys ?? []).filter((entry) => entry !== oldKey),
+            oldKey,
+          ];
+        state.rounds = [
+          {
+            roundId: goalKey(["round", taskId, oldPlanVersionId, oldRunId ?? ""]),
+            planVersionId: oldPlanVersionId,
+            ...(oldRunId && { runId: oldRunId }),
+            endedAt,
+            reason: "replanned" as const,
+          },
+          ...(state.rounds ?? []),
+        ];
+        state.steps = steps;
+        if (preview.materialIds?.length) {
+          state.materialIds = [...preview.materialIds];
+          state.planMaterials = [...preview.materialIds];
+        } else {
+          delete state.materialIds;
+          delete state.planMaterials;
+        }
+        state.execution = {
+          ...state.execution!,
+          workflowVersionId: locked.confirmation.planVersionId,
+        };
+        state.planSaved = true;
+        state.roundKey = key;
+        state.status = "queued";
+        state.message = "新版计划已锁定，正在启动执行。";
+        (state.runIntents ??= {})[key] = {
+          key,
+          taskId,
+          projectId: state.projectId,
+          ownerId: state.actor,
+          purpose: "start",
+        };
+        state.taskReplan = {
+          ...locked,
+          pause: "paused",
+          confirmation: { ...locked.confirmation, launch: "starting", roundKey: key },
+        };
+        recordGoalMessage(state, {
+          id: `replan-round/${locked.replanId}`,
+          role: "assistant",
+          text: "旧轮已结束并归档。新版执行轮正在启动，运行进度将从 0 开始。",
+          actorId: "workbench",
+          preview: { planVersionId: locked.confirmation.planVersionId },
+        });
+        return true;
+      });
+      if (!saved.taskReplan?.confirmation?.roundKey) return undefined;
+      yield* io(() =>
+        review.startRound(taskId, [
+          ...steps.map((step) => {
+            const node = current.executionContext!.organization.nodes.find(
+              (candidate) => candidate.id === step.nodeId,
+            );
+            return {
+              stepId: step.id,
+              dependsOn: step.dependsOn,
+              executor: node?.name ?? step.nodeId,
+            };
+          }),
+          ...policy.reviewSteps,
+        ]),
+      );
+      yield* change(taskId, (state) => {
+        state.reviewVersion = review.get(taskId)?.version ?? 0;
+      });
+      return { key };
+    }),
+    markReplannedRoundStarted: Effect.fn("GoalExecution.markReplannedRoundStarted")(
+      function* (taskId) {
+        yield* change(taskId, (state) => {
+          const replan = state.taskReplan;
+          if (!replan?.confirmation || replan.confirmation.launch === "started") return;
+          state.lastReplanConfirmation = { ...replan.confirmation, launch: "started" };
+          delete state.taskReplan;
+          delete state.replanPreview;
+          state.status = "running";
+          state.message = "新版执行轮已启动，运行进度从 0 开始。";
+          recordGoalMessage(state, {
+            id: `replan-start/${replan.replanId}`,
+            role: "assistant",
+            text: "新版已启动，旧轮进入只读历史。",
+            actorId: "workbench",
+            preview: { planVersionId: replan.confirmation.planVersionId },
+          });
+        });
+      },
+    ),
+    markReplannedRoundFailed: Effect.fn("GoalExecution.markReplannedRoundFailed")(
+      function* (taskId, message) {
+        yield* change(taskId, (state) => {
+          const replan = state.taskReplan;
+          if (!replan?.confirmation) return;
+          state.taskReplan = {
+            ...replan,
+            confirmation: {
+              ...replan.confirmation,
+              launch: "failed",
+              failure: message,
+            },
+          };
+          state.message = `新版启动失败：${message} 可以重试启动新版，已确认的版本不会重复建轮。`;
+        });
+      },
+    ),
     cancelTaskChange: Effect.fn("GoalExecution.cancelTaskChange")(
       function* (projectId, taskId, actor, input) {
         const task = yield* scopedTask(projectId, taskId);
@@ -2965,6 +3481,12 @@ const make = Effect.gen(function* () {
           }
           const replan = state.taskReplan;
           if (!replan) return;
+          if (replan.confirmation)
+            throw new GoalError({
+              status: 409,
+              code: "replan_locked",
+              message: "新版计划已经锁定，不能再取消或恢复旧轮。",
+            });
           if (replan.pause === "paused") {
             restored = applyTaskRestore(state, input.requestId, at);
             return;
@@ -3046,16 +3568,57 @@ const make = Effect.gen(function* () {
               };
             });
       const pending = task.messages.find((message) => !message.handled);
-      if (task.taskReplan) return;
-      if (task.status === "completed" && !pending) return;
       if (!task.execution)
         return yield* invalid(
           "The goal has no pinned executor identity; restore its original executor before resuming.",
         );
-      const key =
-        task.status === "completed" && pending
-          ? followupKey(taskId, pending.requestId, pending.followupAttempt)
-          : (task.recoveryRunKey ?? task.adjustmentRunKey ?? `workbench-goal/${taskId}`);
+      const replan = task.taskReplan;
+      let key: string;
+      if (replan) {
+        const confirmation = replan.confirmation;
+        if (confirmation) {
+          // The confirmed round is created only after the old one stopped, and its
+          // deterministic key makes a retried launch reuse the same run.
+          if (confirmation.launch === "failed" || !confirmation.roundKey) return;
+          key = confirmation.roundKey;
+        } else {
+          if (replan.preview?.status !== "planning") return;
+          const base = replanPlanKey(taskId, replan.replanId, replan.revisions);
+          key = task.replanPlanRunKey ?? base;
+          if (task.runIds?.[key] !== undefined) {
+            // A restart finds the prior planning run parked or ended without a
+            // preview. Rotate to a fresh intent so planning resumes without a new `=`.
+            let attempt = 1;
+            let retry = `${base}/retry/${attempt}`;
+            while (task.runIntents?.[retry]) retry = `${base}/retry/${++attempt}`;
+            const retryIntent = {
+              key: retry,
+              taskId,
+              projectId: task.projectId,
+              ownerId: task.actor,
+              purpose: "planning" as const,
+            };
+            yield* change(taskId, (state) => {
+              const current = state.taskReplan;
+              if (!current || current.confirmation || current.preview?.status !== "planning")
+                return;
+              (state.runIntents ??= {})[retry] = retryIntent;
+              state.replanPlanRunKey = retry;
+            });
+            (task.runIntents ??= {})[retry] = retryIntent;
+            key = retry;
+          }
+        }
+      } else {
+        if (task.status === "completed" && !pending) return;
+        key =
+          task.status === "completed" && pending
+            ? followupKey(taskId, pending.requestId, pending.followupAttempt)
+            : (task.recoveryRunKey ??
+              task.adjustmentRunKey ??
+              task.roundKey ??
+              `workbench-goal/${taskId}`);
+      }
       // purpose labels the stored intent (planning vs start); the parked
       // workflow keeps only these routing fields, so equality ignores purpose.
       const payload: typeof WorkbenchGoalRunPayload.Type = {
@@ -3100,7 +3663,10 @@ const make = Effect.gen(function* () {
         if (state.runIds?.[key] && state.runIds[key] !== runId)
           throw invalid("The registered goal run identity changed.");
         (state.runIds ??= {})[key] = runId;
-        if (state.execution) state.execution = { ...state.execution, runId };
+        // A replan preview planning run is not the active execution round: keep
+        // the old round's identity for the #31 stop/restore boundary.
+        if (state.execution && !key.includes("/replan-plan/"))
+          state.execution = { ...state.execution, runId };
       }).pipe(Effect.asVoid),
     ),
     recordReplanStop: Effect.fn("GoalExecution.recordReplanStop")((taskId, runId) =>
@@ -3134,9 +3700,18 @@ const make = Effect.gen(function* () {
       }
       const turns = goalTurns(taskId, cycle, run);
       const current = yield* io(() => store.get(taskId));
+      const planningRun =
+        current.taskReplan?.confirmation === undefined &&
+        current.taskReplan?.preview?.status === "planning" &&
+        key.includes("/replan-plan/");
+      const confirmedRoundRun = current.taskReplan?.confirmation?.roundKey === key;
       // The replan paused this round; a late turn result belongs to its old
-      // attempt only and must not advance the current process.
-      if (current.taskReplan || current.replanStoppedRuns?.[run.runId])
+      // attempt only and must not advance the current process. The replan's own
+      // planning run and its confirmed new round are the exceptions.
+      if (
+        (current.taskReplan && !planningRun && !confirmedRoundRun) ||
+        (current.replanStoppedRuns?.[run.runId] && !confirmedRoundRun)
+      )
         return yield* io(() => {
           const task = store.get(taskId);
           return {
