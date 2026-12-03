@@ -18,6 +18,8 @@ export interface TaskReviewSnapshot {
   reviews: readonly WorkbenchReviewRecord[];
   /** What each step attempt actually read; absent on tasks recorded before provenance. */
   consumedOutputs?: Readonly<Record<string, WorkbenchStepConsumption>>;
+  /** Whether this graph recorded every dispatch from creation, so absence means never ran. */
+  consumptionRecording?: boolean;
   queue: readonly ReviewQueueEntry[];
 }
 
@@ -57,6 +59,7 @@ export function TaskReviewView(props: {
             steps={snapshot.steps}
             reviews={snapshot.reviews}
             consumedOutputs={snapshot.consumedOutputs}
+            consumptionRecording={snapshot.consumptionRecording}
             currentUserId={props.currentUserId}
             onDecide={props.onDecide}
           />

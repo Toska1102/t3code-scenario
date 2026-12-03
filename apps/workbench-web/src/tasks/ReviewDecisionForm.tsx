@@ -24,6 +24,7 @@ interface ReviewDecisionFormProps {
   steps: readonly ReviewDiagramStep[];
   reviews: readonly WorkbenchReviewRecord[];
   consumedOutputs?: Readonly<Record<string, WorkbenchStepConsumption>> | undefined;
+  consumptionRecording?: boolean | undefined;
   currentUserId: string;
   onDecide: (input: ReviewDecision) => Promise<void>;
   output?: ReactNode;
@@ -129,11 +130,16 @@ function ReviewDecisionFields(
   const candidates = props.steps.filter(
     (step) =>
       step.reviewerId === undefined &&
-      affectedDownstream(props.steps, step.stepId, props.consumedOutputs).includes(
-        reviewStep.stepId,
-      ),
+      affectedDownstream(
+        props.steps,
+        step.stepId,
+        props.consumedOutputs,
+        props.consumptionRecording,
+      ).includes(reviewStep.stepId),
   );
-  const downstream = target ? affectedDownstream(props.steps, target, props.consumedOutputs) : [];
+  const downstream = target
+    ? affectedDownstream(props.steps, target, props.consumedOutputs, props.consumptionRecording)
+    : [];
   const reviewerId = openReview.effectiveReviewerId ?? openReview.assignedReviewerId;
   const isDeputy = reviewerId !== props.currentUserId;
   const readOnly = props.readOnly || (isDeputy && reviewStep.assignedReviewerOnly);

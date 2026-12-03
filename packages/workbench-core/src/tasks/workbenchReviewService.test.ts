@@ -9,6 +9,7 @@ function createService() {
   const store = createWorkbenchReviewMemoryStore();
   const service = createWorkbenchReviewService({ store });
   service.createTask({
+    consumptionRecording: true,
     taskId: "task-025",
     steps: [
       { stepId: "criteria", dependsOn: [], executor: "OD / Claude Code" },
@@ -55,6 +56,7 @@ describe("pending queue ownership", () => {
       onEvent: (event) => events.push(event.type),
     });
     service.createTask({
+      consumptionRecording: true,
       taskId: "entry-review",
       steps: [
         { stepId: "intake", dependsOn: [], executor: "Intake", reviewerId: "reviewer" },
@@ -335,6 +337,7 @@ describe("return impact follows real consumption", () => {
     const store = createWorkbenchReviewMemoryStore();
     const service = createWorkbenchReviewService({ store });
     service.createTask({
+      consumptionRecording: true,
       taskId: "task-e13",
       steps: [
         { stepId: "criteria", dependsOn: [], executor: "OD / Claude Code" },
@@ -474,9 +477,26 @@ describe("return impact follows real consumption", () => {
     expect(task?.stepRuns.sibling).toMatchObject({ attempt: 2, status: "pending" });
   });
 
-  it("falls back to the structural graph when no consumption was recorded", () => {
-    const { service } = createConsumptionTask();
-    runToGate(service);
+  it("falls back to the structural graph for a legacy task with no consumption record", () => {
+    const store = createWorkbenchReviewMemoryStore();
+    const steps = [
+      { stepId: "criteria", dependsOn: [], executor: "OD / Claude Code" },
+      { stepId: "gate", dependsOn: ["criteria"], executor: "HR 总管", reviewerId: "user-hr" },
+      { stepId: "consumerInFlight", dependsOn: ["criteria"], executor: "招聘 / Codex" },
+      { stepId: "sibling", dependsOn: ["criteria"], executor: "招聘 / Codex" },
+    ];
+    // A task pinned before consumption was recorded: no graph-level recording fact.
+    store.createTask({
+      task: { taskId: "task-e13", steps },
+      stepRuns: Object.fromEntries(
+        steps.map((step) => [step.stepId, { stepId: step.stepId, attempt: 1, status: "pending" }]),
+      ),
+      reviews: [],
+      version: 0,
+    });
+    const service = createWorkbenchReviewService({ store });
+    service.completeStep({ taskId: "task-e13", stepId: "criteria" });
+    service.completeStep({ taskId: "task-e13", stepId: "sibling" });
     service.decideReview(
       {
         taskId: "task-e13",
@@ -504,6 +524,7 @@ describe("consumption provenance is attempt-exact", () => {
     const store = createWorkbenchReviewMemoryStore();
     const service = createWorkbenchReviewService({ store });
     service.createTask({
+      consumptionRecording: true,
       taskId: "task-chain",
       steps: [
         { stepId: "producer", dependsOn: [], executor: "OD" },
@@ -626,6 +647,7 @@ describe("upstream return invalidates a completed consumer's approval", () => {
     const store = createWorkbenchReviewMemoryStore();
     const service = createWorkbenchReviewService({ store });
     service.createTask({
+      consumptionRecording: true,
       taskId: "task-signed",
       steps: [
         { stepId: "producer", dependsOn: [], executor: "OD" },

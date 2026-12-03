@@ -68,11 +68,29 @@ describe("return impact preview", () => {
     const attempted = steps.map((step) => ({ ...step, attempt: 1 }));
     // summarize reports it read nothing and secondReview never ran, so both are left alone.
     expect(
-      affectedDownstream(attempted, "criteria", {
-        firstScreen: { attempt: 1, consumed: [{ stepId: "criteria", attempt: 1 }] },
-        summarize: { attempt: 1, consumed: [] },
-      }).sort(),
+      affectedDownstream(
+        attempted,
+        "criteria",
+        {
+          firstScreen: { attempt: 1, consumed: [{ stepId: "criteria", attempt: 1 }] },
+          summarize: { attempt: 1, consumed: [] },
+        },
+        true,
+      ).sort(),
     ).toEqual(["firstScreen"]);
+  });
+
+  it("keeps the structural fallback when the graph did not record from creation", () => {
+    const attempted = steps.map((step) => ({ ...step, attempt: 1 }));
+    // No recording-from-creation fact: an absent record is not proof a step never ran.
+    expect(
+      affectedDownstream(
+        attempted,
+        "criteria",
+        { firstScreen: { attempt: 1, consumed: [{ stepId: "criteria", attempt: 1 }] } },
+        false,
+      ).sort(),
+    ).toEqual(["firstScreen", "secondReview", "summarize"]);
   });
 
   it("falls back to the structural graph when a step has no provenance", () => {

@@ -169,7 +169,15 @@ export function createWorkbenchReviewService(options: CreateWorkbenchReviewServi
   }
 
   return {
-    createTask(input: { taskId: string; steps: WorkbenchReviewTask["steps"] }): void {
+    createTask(input: {
+      taskId: string;
+      steps: WorkbenchReviewTask["steps"];
+      /**
+       * Set only by a graph whose executor records every dispatch, so an absent per-step record
+       * there means the step never ran. Absent for manual graphs, which do not record.
+       */
+      consumptionRecording?: boolean;
+    }): void {
       const stepRuns: Record<string, WorkbenchStepRun> = {};
       for (const step of input.steps) {
         stepRuns[step.stepId] = { stepId: step.stepId, attempt: 1, status: "pending" };
@@ -178,7 +186,12 @@ export function createWorkbenchReviewService(options: CreateWorkbenchReviewServi
       const created = store.createTask(
         settleReadySteps(
           {
-            task: buildReviewTask(input),
+            task: {
+              ...buildReviewTask(input),
+              ...(input.consumptionRecording === true
+                ? { consumptionRecording: true as const }
+                : {}),
+            },
             stepRuns,
             reviews: [],
             version: 0,
@@ -377,6 +390,7 @@ const impactOf = (state: WorkbenchTaskReviewState): ReturnImpactInput => ({
   statuses: Object.fromEntries(
     Object.values(state.stepRuns).map((run) => [run.stepId, run.status]),
   ),
+  consumptionRecording: state.task.consumptionRecording === true,
   ...(state.consumedOutputs ? { consumedOutputs: state.consumedOutputs } : {}),
 });
 

@@ -106,6 +106,7 @@ export async function fetchTaskReviewSnapshot(
     }),
     reviews: task.reviews,
     ...(task.consumedOutputs ? { consumedOutputs: task.consumedOutputs } : {}),
+    ...(task.task.consumptionRecording === true ? { consumptionRecording: true } : {}),
     queue: [],
   };
 }

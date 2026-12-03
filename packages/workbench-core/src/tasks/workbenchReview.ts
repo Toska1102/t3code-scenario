@@ -62,6 +62,12 @@ export interface ReturnImpactInput {
   readonly attempts: Readonly<Record<string, number>>;
   /** Current attempt status per step, so a step that never ran is not given fake rework. */
   readonly statuses?: Readonly<Record<string, WorkbenchStepStatus>> | undefined;
+  /**
+   * The graph's own fact that every dispatch recorded its consumption from creation. Only then
+   * does an absent record mean "never dispatched"; a legacy or mixed graph keeps the structural
+   * fallback for the attempts that predate recording.
+   */
+  readonly consumptionRecording?: boolean | undefined;
   readonly consumedOutputs?: Readonly<Record<string, WorkbenchStepConsumption>> | undefined;
 }
 
@@ -80,14 +86,14 @@ export function consumptionBasis(input: ReturnImpactInput, stepId: string): Cons
  */
 export function consumingStepIds(input: ReturnImpactInput, returnedStepId: string): string[] {
   const affected = new Set<string>([returnedStepId]);
-  // Provenance decides only where it exists. A task recorded before it does keeps the structural
-  // fallback for every step, so an upgrade never under-invalidates.
-  const hasProvenance = Object.keys(input.consumedOutputs ?? {}).length > 0;
-  // A step that never ran cannot have consumed the returned output and must keep its first
-  // attempt. It is only provably undispatched when the task has provenance and its attempt is
-  // still pending at 1; a legacy task or an attempt already rerun falls back to the edges.
+  // Per-step records decide where they exist. Absence only means "never dispatched" on a graph
+  // whose record is complete from creation: a legacy or mixed graph still has running attempts
+  // with no record, and those must keep the structural fallback.
+  const recordingComplete = input.consumptionRecording === true;
   const neverDispatched = (stepId: string) =>
-    hasProvenance && input.statuses?.[stepId] === "pending" && (input.attempts[stepId] ?? 1) <= 1;
+    recordingComplete &&
+    input.statuses?.[stepId] === "pending" &&
+    (input.attempts[stepId] ?? 1) <= 1;
   // A producer counts only at the attempt being returned; an older output is already history.
   const read = (stepId: string) => {
     const record = input.consumedOutputs?.[stepId];

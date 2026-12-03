@@ -163,6 +163,12 @@ export type WorkbenchReviewStep = typeof WorkbenchReviewStep.Type;
 const WorkbenchReviewTask = Schema.Struct({
   taskId: Schema.String,
   steps: Schema.Array(WorkbenchReviewStep),
+  /**
+   * Persisted on a graph whose dispatch record is complete from creation. Absent on tasks
+   * pinned before consumption was recorded, so their absent records keep the structural
+   * fallback rather than being read as "never dispatched".
+   */
+  consumptionRecording: Schema.optionalKey(Schema.Literal(true)),
 });
 export type WorkbenchReviewTask = typeof WorkbenchReviewTask.Type;
 
