@@ -144,8 +144,8 @@ interface TaskDraftReading {
     readonly attempt: number;
     readonly action: ComposerAction;
   } | null;
-  /** Set while `=` and another recipient are combined: the send waits for a correction. */
-  readonly correction: "replan-needs-root" | null;
+  /** Set while a recipient and an operation object disagree: the send waits for a correction. */
+  readonly correction: "replan-needs-root" | "step-needs-root" | null;
   /** A stored step that is no longer in this run: it must be reselected, never sent as chat. */
   readonly staleStep: boolean;
 }
@@ -171,7 +171,11 @@ export function readTaskDraft(draft: TaskDraft, context: ComposerContext): TaskD
           action: draft.step.action,
         };
   const correction =
-    draft.taskScope && recipient.kind === "role" ? ("replan-needs-root" as const) : null;
+    recipient.kind === "role" && step !== null
+      ? ("step-needs-root" as const)
+      : draft.taskScope && recipient.kind === "role"
+        ? ("replan-needs-root" as const)
+        : null;
   const scope =
     step !== null
       ? ("step" as const)

@@ -226,3 +226,46 @@ it("keeps a message attachment out of the task materials while the root role rea
   expect((await read()).materialIds ?? []).toEqual([]);
   window.history.replaceState({}, "", "/");
 });
+
+it("keeps a task-scope and a step-scope draft apart without remounting the task", async () => {
+  await page.viewport(1440, 900);
+  await using fixture = await rootGoalUploadBrowser();
+  window.history.replaceState({}, "", "/");
+  const created = await startGoal(fixture.project);
+  const step = (
+    await rootGoalClient.read(fixture.project.id, created, new AbortController().signal)
+  ).steps[0]!;
+  const view = (destination?: { section: "step"; stepId: string; attempt: number }) => (
+    <ProjectChatScope projectId={fixture.project.id}>
+      <RootGoalTask
+        project={fixture.project}
+        taskId={created}
+        {...(destination && { destination })}
+      />
+    </ProjectChatScope>
+  );
+
+  await using screen = await render(view());
+  const box = screen.getByRole("textbox", { name: "发给root", exact: true });
+  await expect.element(box).toBeVisible();
+  await userEvent.type(box, "任务范围草稿");
+
+  // Opening a step changes the scope key; the task draft must not leak into it.
+  await screen.rerender(
+    view({ section: "step", stepId: String(step.id), attempt: Number(step.attempt) }),
+  );
+  await expect
+    .element(screen.getByRole("textbox", { name: "发给root", exact: true }))
+    .toHaveValue("");
+  await userEvent.type(
+    screen.getByRole("textbox", { name: "发给root", exact: true }),
+    "步骤范围草稿",
+  );
+
+  // Returning restores the original task-scope draft.
+  await screen.rerender(view());
+  await expect
+    .element(screen.getByRole("textbox", { name: "发给root", exact: true }))
+    .toHaveValue("任务范围草稿");
+  window.history.replaceState({}, "", "/");
+});

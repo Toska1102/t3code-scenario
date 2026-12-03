@@ -26,7 +26,10 @@ function setup(overrides?: {
   const message = vi.fn(async () => ({}));
   const submitRoleChat = vi.fn(async () => ({}));
   const adjust = vi.fn(async () => ({}));
-  const upload = vi.fn(async (file: File) => ({ materialId: "m-1", name: file.name }));
+  const upload = vi.fn(async (item: { name: string }) => ({
+    materialId: "m-1",
+    name: item.name,
+  }));
   const port = taskMessagePort({
     taskId: "task-1",
     readGoal: async () => overrides?.goal ?? goal,
@@ -38,7 +41,7 @@ function setup(overrides?: {
       upload,
     },
   });
-  return { port, message, submitRoleChat, adjust };
+  return { port, message, submitRoleChat, adjust, upload };
 }
 
 const base: TaskMessageRequest = {
@@ -131,6 +134,20 @@ describe("task message routing", () => {
       step: { stepId: "review", attempt: 1, action: "adjust" },
     });
     expect(adjust).toHaveBeenCalledWith(expect.objectContaining({ action: "replan" }));
+  });
+
+  it("forwards a replacement item so previousMaterialId is preserved", async () => {
+    const { port, upload } = setup();
+    await port.upload({
+      localId: "wblocal-1",
+      name: "预算.txt",
+      file: new File(["x"], "预算.txt", { type: "text/plain" }),
+      status: "ready",
+      previousMaterialId: "wbmat-old",
+    });
+    expect(upload).toHaveBeenCalledWith(
+      expect.objectContaining({ previousMaterialId: "wbmat-old", localId: "wblocal-1" }),
+    );
   });
 
   it("reports a moved step as a stale rejection instead of redirecting it", async () => {

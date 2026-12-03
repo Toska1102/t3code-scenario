@@ -829,7 +829,8 @@
     "That step changed. Choose the current step again.": "Der Schritt hat sich geändert. Wähle den aktuellen Schritt erneut.",
     "The chosen step is no longer in this run. Remove the step scope and pick a current step.": "Der gewählte Schritt ist nicht mehr in diesem Lauf. Entferne den Schrittbereich und wähle einen aktuellen Schritt.",
     "This task": "Diese Aufgabe",
-    "To": "An"
+    "To": "An",
+    "Step actions run through the root role. Remove the recipient, or remove the step scope.": "Schrittaktionen laufen über die Wurzelrolle. Entferne den Empfänger oder den Schrittbereich."
   },
   "es": {
     "Cancel editing": "Cancelar edición",
@@ -1661,7 +1662,8 @@
     "That step changed. Choose the current step again.": "Ese paso cambió. Elige de nuevo el paso actual.",
     "The chosen step is no longer in this run. Remove the step scope and pick a current step.": "El paso elegido ya no está en esta ejecución. Quita el ámbito del paso y elige un paso actual.",
     "This task": "Esta tarea",
-    "To": "Para"
+    "To": "Para",
+    "Step actions run through the root role. Remove the recipient, or remove the step scope.": "Las acciones de paso pasan por el rol raíz. Quita el destinatario o el ámbito del paso."
   },
   "fr": {
     "Cancel editing": "Annuler la modification",
@@ -2493,7 +2495,8 @@
     "That step changed. Choose the current step again.": "Cette étape a changé. Choisissez à nouveau l'étape actuelle.",
     "The chosen step is no longer in this run. Remove the step scope and pick a current step.": "L'étape choisie n'est plus dans cette exécution. Retirez la portée de l'étape et choisissez une étape actuelle.",
     "This task": "Cette tâche",
-    "To": "À"
+    "To": "À",
+    "Step actions run through the root role. Remove the recipient, or remove the step scope.": "Les actions d'étape passent par le rôle racine. Retirez le destinataire ou la portée de l'étape."
   },
   "ja": {
     "Cancel editing": "編集をキャンセル",
@@ -3325,7 +3328,8 @@
     "That step changed. Choose the current step again.": "そのステップは変更されました。現在のステップを選び直してください。",
     "The chosen step is no longer in this run. Remove the step scope and pick a current step.": "選択したステップはこの実行にありません。ステップ範囲を削除し、現在のステップを選び直してください。",
     "This task": "このタスク",
-    "To": "宛先"
+    "To": "宛先",
+    "Step actions run through the root role. Remove the recipient, or remove the step scope.": "ステップ操作はルート役割を通じて実行されます。受信者またはステップ範囲を削除してください。"
   },
   "ko": {
     "Cancel editing": "편집 취소",
@@ -4157,7 +4161,8 @@
     "That step changed. Choose the current step again.": "해당 단계가 변경되었습니다. 현재 단계를 다시 선택하세요.",
     "The chosen step is no longer in this run. Remove the step scope and pick a current step.": "선택한 단계가 이 실행에 없습니다. 단계 범위를 제거하고 현재 단계를 다시 선택하세요.",
     "This task": "이 작업",
-    "To": "받는 사람"
+    "To": "받는 사람",
+    "Step actions run through the root role. Remove the recipient, or remove the step scope.": "단계 작업은 루트 역할을 통해 실행됩니다. 수신자 또는 단계 범위를 제거하세요."
   },
   "pt-BR": {
     "Cancel editing": "Cancelar edição",
@@ -4989,7 +4994,8 @@
     "That step changed. Choose the current step again.": "Essa etapa mudou. Escolha a etapa atual novamente.",
     "The chosen step is no longer in this run. Remove the step scope and pick a current step.": "A etapa escolhida não está mais nesta execução. Remova o escopo da etapa e escolha uma etapa atual.",
     "This task": "Esta tarefa",
-    "To": "Para"
+    "To": "Para",
+    "Step actions run through the root role. Remove the recipient, or remove the step scope.": "As ações de etapa passam pela função raiz. Remova o destinatário ou o escopo da etapa."
   },
   "ru": {
     "Cancel editing": "Отменить редактирование",
@@ -5821,7 +5827,8 @@
     "That step changed. Choose the current step again.": "Этот шаг изменился. Выберите текущий шаг заново.",
     "The chosen step is no longer in this run. Remove the step scope and pick a current step.": "Выбранного шага больше нет в этом запуске. Удалите область шага и выберите текущий шаг.",
     "This task": "Эта задача",
-    "To": "Кому"
+    "To": "Кому",
+    "Step actions run through the root role. Remove the recipient, or remove the step scope.": "Действия шага выполняет корневая роль. Удалите получателя или область шага."
   },
   "sv": {
     "Cancel editing": "Avbryt redigering",
@@ -6653,6 +6660,7 @@
     "That step changed. Choose the current step again.": "Det steget ändrades. Välj det aktuella steget igen.",
     "The chosen step is no longer in this run. Remove the step scope and pick a current step.": "Det valda steget finns inte i denna körning. Ta bort stegomfånget och välj ett aktuellt steg.",
     "This task": "Denna uppgift",
-    "To": "Till"
+    "To": "Till",
+    "Step actions run through the root role. Remove the recipient, or remove the step scope.": "Stegåtgärder går via rotrollen. Ta bort mottagaren eller stegomfånget."
   }
 }

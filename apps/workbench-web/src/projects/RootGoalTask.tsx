@@ -292,14 +292,15 @@ export function RootGoalTask({
         rootGoalClient.message(project.id, taskId, input, new AbortController().signal),
       submitRoleChat: (input) => productClient.submitRoleChat(project.id, input),
       adjust: (input) => rootGoalClient.adjust(project.id, taskId, input),
-      upload: async (file, localId) => {
+      upload: async (item) => {
         const material = await createWorkbenchFilesClient(project.id, taskId).upload({
-          localId,
-          name: file.name,
-          file,
+          localId: item.localId,
+          name: item.name,
+          file: item.file,
           status: "ready",
+          ...(item.previousMaterialId && { previousMaterialId: item.previousMaterialId }),
         });
-        return { materialId: material.materialId, name: file.name };
+        return { materialId: material.materialId, name: item.name };
       },
     },
   });
@@ -579,6 +580,8 @@ export function RootGoalTask({
                   )}
                 {!error && snapshot.status !== "cancelled" && snapshot.status !== "draft" && (
                   <TaskMessageComposer
+                    // A scope change must remount so its draft and files follow the new key.
+                    key={storageKey}
                     context={composerContext}
                     port={composerPort}
                     storageKey={storageKey}

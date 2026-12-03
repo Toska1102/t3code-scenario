@@ -146,7 +146,8 @@ export function TaskMessageComposer({
     candidateOpen;
 
   async function upload(item: MaterialsDraftUploadItem): Promise<{ materialId: string }> {
-    const uploaded = await port.upload(item.file, item.localId);
+    // Pass the whole item so a replacement keeps its previousMaterialId contract.
+    const uploaded = await port.upload(item);
     return { materialId: uploaded.materialId };
   }
 
@@ -172,7 +173,8 @@ export function TaskMessageComposer({
       if (action === undefined) return;
       const text =
         draft.text.slice(0, pendingStepWord.start) + draft.text.slice(pendingStepWord.end);
-      update({ ...draft, text, step: { stepId: pendingStep.id, action } });
+      // A step action is a task operation, so it replaces any task-wide scope.
+      update({ ...draft, text, taskScope: false, step: { stepId: pendingStep.id, action } });
       setCaret(pendingStepWord.start);
       return;
     }
@@ -394,6 +396,14 @@ export function TaskMessageComposer({
           {t(
             "所选步骤已不在当前执行轮。请移除步骤范围，再从当前步骤中重新选择。",
             "The chosen step is no longer in this run. Remove the step scope and pick a current step.",
+          )}
+        </p>
+      )}
+      {reading.correction === "step-needs-root" && (
+        <p className="product-error" role="alert">
+          {t(
+            "步骤操作由根节点执行。请移除收件岗位，或移除步骤范围。",
+            "Step actions run through the root role. Remove the recipient, or remove the step scope.",
           )}
         </p>
       )}

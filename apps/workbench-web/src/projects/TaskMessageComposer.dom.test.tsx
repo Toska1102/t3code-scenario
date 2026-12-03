@@ -41,7 +41,7 @@ function setup(
       }
       sent.push(request);
     }),
-    upload: vi.fn(async (file: File) => ({ materialId: `material-${file.name}`, name: file.name })),
+    upload: vi.fn(async (item) => ({ materialId: `material-${item.name}`, name: item.name })),
   };
   const element = (taskId: string) => (
     <TaskMessageComposer
@@ -186,6 +186,41 @@ describe("task message composer", () => {
     await act(async () => {});
     expect(port.send).not.toHaveBeenCalled();
     expect(textarea(screen.container).value).toBe("/没有这个步骤");
+  });
+
+  it("blocks a step action with a recipient instead of showing a false recipient", async () => {
+    sessionStorage.clear();
+    const { element, port } = setup();
+    await using screen = await renderDom(element("task-1"));
+    await type(screen.container, "/审");
+    await press(screen.container, "Enter");
+    await press(screen.container, "Enter");
+    await type(screen.container, "@");
+    await press(screen.container, "Enter");
+    await type(screen.container, "按原要求再跑一次");
+
+    expect(alertOf(screen.container)?.textContent).toContain("根节点");
+    expect(sendButton(screen.container).disabled).toBe(true);
+    await act(() => sendButton(screen.container).click());
+    expect(port.send).not.toHaveBeenCalled();
+  });
+
+  it("clears a task-wide scope when a step action replaces it", async () => {
+    sessionStorage.clear();
+    const { element, sent } = setup();
+    await using screen = await renderDom(element("task-1"));
+    const scopeMark = () =>
+      screen.container.querySelector('[data-mark="scope"]')?.textContent ?? "";
+    await type(screen.container, "=");
+    await press(screen.container, "Enter");
+    expect(scopeMark()).toContain("当前任务");
+    await type(screen.container, "/审");
+    await press(screen.container, "Enter");
+    await press(screen.container, "Enter");
+    await type(screen.container, "按原要求再跑一次");
+    expect(scopeMark()).not.toContain("当前任务");
+    await act(() => sendButton(screen.container).click());
+    expect(sent[0]).toMatchObject({ mode: "step", step: { stepId: "review" } });
   });
 
   it("closes an open candidate list on Esc and lets typing reopen it", async () => {

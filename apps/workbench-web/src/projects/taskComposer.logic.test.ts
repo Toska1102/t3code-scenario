@@ -102,6 +102,33 @@ describe("task composer reading", () => {
     ).toMatchObject({ scope: { kind: "message" }, step: null });
   });
 
+  it("requires the root role when a step action is combined with a recipient", () => {
+    expect(
+      readTaskDraft(
+        {
+          text: "重试",
+          roleId: "research",
+          step: { stepId: "review", action: "retry" },
+          taskScope: false,
+          intent: "question",
+        },
+        context,
+      ),
+    ).toMatchObject({ correction: "step-needs-root", scope: { kind: "step" } });
+    expect(
+      readTaskDraft(
+        {
+          text: "重试",
+          roleId: null,
+          step: { stepId: "review", action: "retry" },
+          taskScope: false,
+          intent: "question",
+        },
+        context,
+      ),
+    ).toMatchObject({ correction: null });
+  });
+
   it("requires the root role once the message is task-level", () => {
     expect(
       readTaskDraft(

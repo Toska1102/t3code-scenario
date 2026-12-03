@@ -1,6 +1,7 @@
 import type { RequestWorkbenchGoalAdjustment } from "@t3tools/contracts";
 
 import { LocalizedError, type Translate } from "../i18n/copy.ts";
+import type { MaterialsDraftUploadItem } from "../files/materialsDraftController";
 import type { RootGoalSnapshot } from "./rootGoalClient";
 import type { ComposerAction } from "./taskComposer.logic";
 
@@ -37,8 +38,8 @@ export interface TaskMessagePort {
   /** True only when a real structural sender is supplied; `=` stays blocked otherwise. */
   readonly supportsTaskChange: boolean;
   send(request: TaskMessageRequest, signal?: AbortSignal): Promise<void>;
-  /** Uploads one file for this message and returns the stored material identity. */
-  upload(file: File, localId: string): Promise<UploadedAttachment>;
+  /** Uploads one file for this message, preserving a replacement's previousMaterialId. */
+  upload(item: MaterialsDraftUploadItem): Promise<UploadedAttachment>;
 }
 
 /** The existing task endpoints the unified box sends through. */
@@ -65,7 +66,7 @@ export interface TaskMessageClients {
     text: string;
     materialIds: readonly string[];
   }): Promise<unknown>;
-  upload(file: File, localId: string): Promise<UploadedAttachment>;
+  upload(item: MaterialsDraftUploadItem): Promise<UploadedAttachment>;
 }
 
 /** A refused send that the composer can act on. */
@@ -122,7 +123,7 @@ export function taskMessagePort(input: {
   const structural = clients.changeTask;
   return {
     supportsTaskChange: structural !== undefined,
-    upload: (file, localId) => clients.upload(file, localId),
+    upload: (item) => clients.upload(item),
     async send(request, signal) {
       if (request.mode === "message") {
         await clients.message({
