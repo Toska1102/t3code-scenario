@@ -106,14 +106,11 @@ it("delivers browser-selected file bytes through real goal HTTP, file storage an
     const chatHeader = screen.container.querySelector(".goal-thread-header")!;
     expect(chatHeader.contains(conversation.element())).toBe(true);
     expect(conversation.element().textContent).toContain("收起右栏");
-    // The control announces the state it toggles, like the left-rail control.
+    // The control names the element it actually hides and announces its state.
     await expect.element(conversation).toHaveAttribute("aria-expanded", "true");
-    await expect
-      .element(conversation)
-      .toHaveAttribute(
-        "aria-controls",
-        (await screen.getByRole("region", { name: "项目群聊" }).element()).id,
-      );
+    const body = screen.container.querySelector(".task-followup-body")!;
+    expect(conversation.element().getAttribute("aria-controls")).toBe(body.id);
+    expect(body.id).not.toBe("");
     const title = screen.getByRole("heading", { name: "项目群聊", exact: true }).element();
     expect(
       conversation.element().compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING,

@@ -753,8 +753,7 @@ export function ProjectChat({
                       </button>
                     </footer>
                   )}
-                  {project &&
-                    "action" in message &&
+                  {"action" in message &&
                     message.action?.kind === "suggestions" &&
                     message.action.items && (
                       <SuggestionCard messageId={message.id} items={message.action.items} />

@@ -574,6 +574,15 @@ describe("TaskDetailPage (04.01)", () => {
       ),
     ).toBe(false);
     const user = userEvent.setup();
+    // Both collapse controls are the same bordered pill, not the old text link.
+    const leftToggle = screen.getByRole("button", { name: "收起左栏" }).element();
+    const leftStyle = getComputedStyle(leftToggle);
+    expect(leftStyle.borderTopWidth).toBe("1px");
+    expect(parseFloat(leftStyle.paddingInlineStart)).toBeGreaterThan(0);
+    // aria-controls names the element that actually hides, the rail body.
+    expect(leftToggle.getAttribute("aria-controls")).toBe(
+      screen.container.querySelector(".task-sidebar-body")!.id,
+    );
     // Right-rail collapse sits beside the 项目群聊 title, matching the left rail.
     const collapseRight = screen.getByRole("button", { name: "收起右栏" });
     expect(
@@ -585,16 +594,21 @@ describe("TaskDetailPage (04.01)", () => {
     await user.click(screen.getByRole("button", { name: "收起左栏" }));
     await expect.element(screen.getByRole("heading", { name: "团队管理" })).not.toBeInTheDocument();
     await expect.element(screen.getByRole("button", { name: "展开左栏" })).toBeVisible();
+    // Focus follows the control the collapse replaced, so the way back is keyboard reachable.
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("展开左栏");
     expect(main().width).toBeGreaterThan(expanded);
     await user.click(screen.getByRole("button", { name: "展开左栏" }));
     await expect.element(screen.getByRole("heading", { name: "团队管理" })).toBeVisible();
+    expect(document.activeElement?.textContent).toBe("团队管理");
     expect(main().width).toBeCloseTo(expanded, 0);
     await user.click(screen.getByRole("button", { name: "收起右栏" }));
     await expect.element(screen.getByRole("heading", { name: "项目群聊" })).not.toBeInTheDocument();
     await expect.element(screen.getByRole("button", { name: "展开右栏" })).toBeVisible();
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("展开右栏");
     expect(main().width).toBeGreaterThan(expanded);
     await user.click(screen.getByRole("button", { name: "展开右栏" }));
     await expect.element(screen.getByRole("heading", { name: "项目群聊" })).toBeVisible();
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("项目群聊");
     expect(main().width).toBeCloseTo(expanded, 0);
     // Collapse hides the rail instead of unmounting it, so unsent input survives
     // the round trip as the same field (S04).

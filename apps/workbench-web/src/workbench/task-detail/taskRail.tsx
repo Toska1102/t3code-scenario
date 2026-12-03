@@ -10,19 +10,22 @@ import { useCopy } from "../../i18n/LanguageProvider";
 const TaskRailContext = createContext<{
   collapseRightRail: () => void;
   controlsId: string;
+  expanded: boolean;
 } | null>(null);
 
 export function TaskRailProvider({
   collapseRightRail,
   controlsId,
+  expanded,
   children,
 }: {
   collapseRightRail: () => void;
   controlsId: string;
+  expanded: boolean;
   children: ReactNode;
 }) {
   return (
-    <TaskRailContext.Provider value={{ collapseRightRail, controlsId }}>
+    <TaskRailContext.Provider value={{ collapseRightRail, controlsId, expanded }}>
       {children}
     </TaskRailContext.Provider>
   );
@@ -37,7 +40,7 @@ export function TaskRailCollapseButton() {
     <button
       type="button"
       className="task-rail-toggle"
-      aria-expanded
+      aria-expanded={rail.expanded}
       aria-controls={rail.controlsId}
       onClick={rail.collapseRightRail}
     >

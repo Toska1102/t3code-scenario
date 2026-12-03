@@ -115,8 +115,33 @@ export function TaskDetailPage({
   const compact = () => window.matchMedia?.("(max-width: 1023px)").matches ?? false;
   const [navigationCollapsed, setNavigationCollapsed] = useState(compact);
   const [conversationCollapsed, setConversationCollapsed] = useState(compact);
+  const leftHeading = useRef<HTMLHeadingElement | null>(null);
+  const leftReopen = useRef<HTMLButtonElement | null>(null);
+  const rightAside = useRef<HTMLElement | null>(null);
+  const rightReopen = useRef<HTMLButtonElement | null>(null);
+  const leftFocusSettled = useRef(false);
+  const rightFocusSettled = useRef(false);
+  // A rail swap unmounts the focused control, so carry focus to its replacement:
+  // the reopen strip when hidden, otherwise the section title. The initial state
+  // is skipped so first render never steals focus.
+  useEffect(() => {
+    if (!leftFocusSettled.current) {
+      leftFocusSettled.current = true;
+      return;
+    }
+    (navigationCollapsed ? leftReopen.current : leftHeading.current)?.focus();
+  }, [navigationCollapsed]);
+  useEffect(() => {
+    if (!rightFocusSettled.current) {
+      rightFocusSettled.current = true;
+      return;
+    }
+    (conversationCollapsed ? rightReopen.current : rightAside.current)?.focus();
+  }, [conversationCollapsed]);
   const navigationId = useId();
   const conversationId = useId();
+  const navigationBodyId = `${navigationId}-body`;
+  const conversationBodyId = `${conversationId}-body`;
   const statusLabels = {
     running: t("执行中", "Running"),
     paused: t("已暂停", "Paused"),
@@ -433,10 +458,11 @@ export function TaskDetailPage({
         >
           {navigationCollapsed && (
             <button
+              ref={leftReopen}
               type="button"
               className="task-rail-toggle task-rail-reopen"
               aria-expanded={false}
-              aria-controls={navigationId}
+              aria-controls={navigationBodyId}
               aria-label={t("展开左栏", "Expand left sidebar")}
               onClick={() => setNavigationCollapsed(false)}
             >
@@ -444,15 +470,17 @@ export function TaskDetailPage({
             </button>
           )}
           {/* Hidden rather than unmounted: an open step, scroll offset and draft survive. */}
-          <div className="task-sidebar-body" hidden={navigationCollapsed}>
+          <div id={navigationBodyId} className="task-sidebar-body" hidden={navigationCollapsed}>
             <section className="border-b border-border p-5">
               <div className="task-rail-heading">
-                <h2 className="text-sm font-semibold">{t("团队管理", "Team management")}</h2>
+                <h2 ref={leftHeading} tabIndex={-1} className="text-sm font-semibold">
+                  {t("团队管理", "Team management")}
+                </h2>
                 <button
                   type="button"
                   className="task-rail-toggle"
-                  aria-expanded
-                  aria-controls={navigationId}
+                  aria-expanded={!navigationCollapsed}
+                  aria-controls={navigationBodyId}
                   onClick={() => {
                     setNavigationCollapsed(true);
                     if (compact()) setConversationCollapsed(true);
@@ -885,17 +913,20 @@ export function TaskDetailPage({
         </main>
         {projectChat && (
           <aside
+            ref={rightAside}
             id={conversationId}
+            tabIndex={-1}
             className={cn("task-followup", conversationCollapsed && "task-rail-collapsed")}
             role="region"
             aria-label={t("项目群聊", "Project chat")}
           >
             {conversationCollapsed && (
               <button
+                ref={rightReopen}
                 type="button"
                 className="task-rail-toggle task-rail-reopen"
                 aria-expanded={false}
-                aria-controls={conversationId}
+                aria-controls={conversationBodyId}
                 aria-label={t("展开右栏", "Expand right sidebar")}
                 onClick={() => setConversationCollapsed(false)}
               >
@@ -904,13 +935,18 @@ export function TaskDetailPage({
             )}
             {/* Hidden rather than unmounted: unsent input, pinned step and scroll survive. */}
             <TaskRailProvider
-              controlsId={conversationId}
+              controlsId={conversationBodyId}
+              expanded={!conversationCollapsed}
               collapseRightRail={() => {
                 setConversationCollapsed(true);
                 if (compact()) setNavigationCollapsed(true);
               }}
             >
-              <div className="task-followup-body" hidden={conversationCollapsed}>
+              <div
+                id={conversationBodyId}
+                className="task-followup-body"
+                hidden={conversationCollapsed}
+              >
                 {projectChat}
               </div>
             </TaskRailProvider>

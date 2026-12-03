@@ -71,47 +71,8 @@
 .task-sidebar .task-status-badge {
   max-width: 46%;
 }
-.task-sidebar dl button {
-  min-height: 45px;
-  padding: 6px 16px;
-  background: var(--product-background);
-  color: var(--product-foreground);
-  border-radius: 12.5px;
-  font-size: 17.5px;
-  font-weight: 500;
-  line-height: 25px;
-}
-.task-sidebar dl button:enabled:hover {
-  border-color: var(--product-control-border);
-}
-.task-sidebar dl button:enabled,
-.task-sidebar section > div > button:enabled,
-.task-project-settings {
-  cursor: pointer;
-}
-.task-sidebar dl button:disabled,
-.task-sidebar section > div > button:disabled,
 .task-toolbar button:disabled {
   opacity: 0.55;
-}
-.task-sidebar section > div > button,
-.task-project-settings {
-  padding: 3px 0;
-  border: 0;
-  background: transparent;
-  font-size: 15px;
-  line-height: 20px;
-}
-.task-sidebar section > div > button {
-  color: var(--product-accent);
-}
-.task-sidebar section > div > button:enabled:hover,
-.task-project-settings:hover {
-  text-decoration: underline;
-}
-.task-project-settings {
-  margin-top: 8px;
-  color: var(--product-muted);
 }
 .task-main {
   --task-toolbar-height: 65px;
@@ -674,8 +635,8 @@
   background: var(--product-surface);
 }
 @media (max-width: 1023px) {
-  .task-followup:not(.task-rail-collapsed),
-  .task-detail-side-layout > .task-sidebar:not(.task-rail-collapsed) {
+  .task-followup,
+  .task-detail-side-layout > .task-sidebar {
     position: absolute;
     inset-block: 0;
     inset-inline-end: 0;
@@ -684,9 +645,9 @@
     box-shadow: -8px 0 24px var(--product-shadow);
   }
   /* Both task pages show the left rail as an overlay here, so the same-side
-     toggle stays reachable instead of opening an invisible panel. A collapsed
-     rail keeps its 40px strip because these width rules exclude it. */
-  .task-sidebar:not(.task-rail-collapsed) {
+     toggle stays reachable instead of opening an invisible panel. Width stays
+     separate: the collapsed strip rules win by coming later. */
+  .task-sidebar {
     display: flex;
     position: absolute;
     inset-block: 0;
@@ -694,6 +655,10 @@
     width: min(400px, 90vw);
     z-index: 5;
     box-shadow: 8px 0 24px var(--product-shadow);
+  }
+  .task-sidebar.task-rail-collapsed,
+  .task-followup.task-rail-collapsed {
+    width: 40px;
   }
 }
 
