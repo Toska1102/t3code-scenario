@@ -60,6 +60,7 @@ export class WorkbenchGoals extends Context.Service<
     ) => Effect.Effect<boolean, GoalError>;
     readonly wakePending: Effect.Effect<void>;
     readonly awaitIdle: (taskId: string) => Effect.Effect<void>;
+    readonly stopAfterReturn: GoalExecution["Service"]["stopAfterReturn"];
   }
 >()("t3/workbench/WorkbenchGoals") {}
 
@@ -314,6 +315,7 @@ const make = Effect.gen(function* () {
       yield* wake(taskId);
     }),
     wakePending,
+    stopAfterReturn: execution.stopAfterReturn,
     awaitIdle: Effect.fn("WorkbenchGoals.awaitIdle")((taskId) =>
       Effect.suspend(() => {
         const idle = active.get(taskId);

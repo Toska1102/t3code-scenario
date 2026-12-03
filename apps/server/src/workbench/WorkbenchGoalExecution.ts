@@ -121,6 +121,9 @@ import {
 } from "./WorkbenchGoalStore.ts";
 
 interface AgentActivityOptions {
+  /** The execution step this turn belongs to, so a return of its output can stop it. */
+  readonly stepId?: string;
+  readonly attempt?: number;
   readonly followupRunKey?: string;
   readonly outputOnDecodeFailure?: Schema.Json;
   readonly leafPhase?: "after_evidence";
@@ -237,6 +240,14 @@ export class GoalExecution extends Context.Service<
       payload: typeof WorkbenchGoalRunPayload.Type,
       cycle: number,
     ) => Effect.Effect<typeof GoalExecutionOutcome.Type, GoalError, InRun>;
+    /**
+     * Stop the provider turns of the attempts a return superseded. The replacement cannot start
+     * until the running call for the old attempt ends, which the executor already waits on.
+     */
+    readonly stopAfterReturn: (
+      taskId: string,
+      superseded: ReadonlyArray<{ readonly stepId: string; readonly attempt: number }>,
+    ) => Effect.Effect<void, GoalError>;
   }
 >()("t3/workbench/WorkbenchGoalExecution/GoalExecution") {}
 
@@ -398,6 +409,10 @@ const evidenceCoverage = ({
 
 const make = Effect.gen(function* () {
   const { store, review } = yield* GoalPersistence;
+  // The live turn of each exact execution attempt, so a return can stop the one it superseded.
+  const inFlightTurns = new Map<string, AgentTurn>();
+  const inFlightKey = (taskId: string, stepId: string, attempt: number) =>
+    `${taskId}\u0000${stepId}\u0000${attempt}`;
   const localReviewerId = yield* LocalWorkbenchUser.LocalWorkbenchUser;
   const { roleMemoryEvents } = yield* GoalDatabase;
   const workspaces = yield* GoalProject;
@@ -598,6 +613,10 @@ const make = Effect.gen(function* () {
           )
         : Effect.void;
     // Cancellation waits for the launch and its exact turn ID before reading the step records.
+    const tracked =
+      options?.stepId !== undefined && options?.attempt !== undefined
+        ? inFlightKey(taskId, options.stepId, options.attempt)
+        : undefined;
     const register = (start: Effect.Effect<AgentTurn, GoalError>) =>
       run.startingTurns.track(
         run.runId,
@@ -611,6 +630,7 @@ const make = Effect.gen(function* () {
             turn.environment ?? null,
             turn.turnId,
           );
+          if (tracked !== undefined) inFlightTurns.set(tracked, turn);
           return turn;
         }),
       );
@@ -850,6 +870,11 @@ const make = Effect.gen(function* () {
           }),
       ),
       Effect.tapError(() => failReceipt("agent_result_unavailable")),
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (tracked !== undefined) inFlightTurns.delete(tracked);
+        }),
+      ),
     );
     if (receiptStage)
       yield* io(() =>
@@ -1763,6 +1788,8 @@ const make = Effect.gen(function* () {
                   false,
                   [],
                   {
+                    stepId: item.id,
+                    attempt,
                     context: leaf,
                     evidence: evidenceContext,
                   },
@@ -1811,6 +1838,8 @@ const make = Effect.gen(function* () {
                     false,
                     [],
                     {
+                      stepId: item.id,
+                      attempt,
                       context: continued,
                       leafPhase: "after_evidence",
                       evidence: {
@@ -2984,6 +3013,26 @@ const make = Effect.gen(function* () {
           reviewVersion: task.reviewVersion ?? review.get(taskId)?.version ?? 0,
         };
       });
+    }),
+    stopAfterReturn: Effect.fn("GoalExecution.stopAfterReturn")(function* (taskId, superseded) {
+      const turns = superseded.flatMap(({ stepId, attempt }) => {
+        const turn = inFlightTurns.get(inFlightKey(taskId, stepId, attempt));
+        return turn === undefined ? [] : [turn];
+      });
+      // The replacement cannot start until the running call for the old attempt ends, which the
+      // executor already waits on, so stopping the turn is enough to fence it.
+      yield* Effect.forEach(
+        turns,
+        (turn) =>
+          agents
+            .interrupt({
+              threadId: turn.threadId,
+              turnId: turn.turnId,
+              ...(turn.environment === undefined ? {} : { environment: turn.environment }),
+            })
+            .pipe(Effect.ignore),
+        { concurrency: 4, discard: true },
+      );
     }),
   });
 });

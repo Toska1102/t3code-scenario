@@ -614,3 +614,80 @@ describe("consumption provenance is attempt-exact", () => {
     expect(after.stepRuns.consumer).toMatchObject({ attempt: 1, status: "pending" });
   });
 });
+
+/**
+ * E13's completed-and-signed consumer: returning an *upstream* output must expire the
+ * approval a consumer had already earned, while an unrelated branch keeps its own.
+ */
+describe("upstream return invalidates a completed consumer's approval", () => {
+  function createSignedChain() {
+    const store = createWorkbenchReviewMemoryStore();
+    const service = createWorkbenchReviewService({ store });
+    service.createTask({
+      taskId: "task-signed",
+      steps: [
+        { stepId: "producer", dependsOn: [], executor: "OD" },
+        { stepId: "consumer", dependsOn: ["producer"], executor: "Recruiting" },
+        {
+          stepId: "consumerReview",
+          dependsOn: ["consumer"],
+          executor: "HR",
+          reviewerId: "user-hr",
+        },
+        { stepId: "observer", dependsOn: ["producer"], executor: "Recruiting" },
+        {
+          stepId: "observerReview",
+          dependsOn: ["observer"],
+          executor: "HR",
+          reviewerId: "user-hr",
+        },
+        { stepId: "unrelated", dependsOn: [], executor: "Recruiting" },
+      ],
+    });
+    return { store, service };
+  }
+
+  it("expires the consumer's sign-off and keeps the unrelated branch", () => {
+    const { service } = createSignedChain();
+    service.completeStep({ taskId: "task-signed", stepId: "producer" });
+    service.recordConsumption({
+      taskId: "task-signed",
+      stepId: "consumer",
+      attempt: 1,
+      consumed: [{ stepId: "producer", attempt: 1 }],
+    });
+    service.completeStep({ taskId: "task-signed", stepId: "consumer" });
+    service.decideReview(
+      { taskId: "task-signed", stepId: "consumerReview", attempt: 1, decision: "approve" },
+      { actorId: "user-hr" },
+    );
+    service.completeStep({ taskId: "task-signed", stepId: "unrelated" });
+    service.completeStep({ taskId: "task-signed", stepId: "observer" });
+
+    // Return the upstream producer through the observer's gate.
+    service.decideReview(
+      {
+        taskId: "task-signed",
+        stepId: "observerReview",
+        attempt: 1,
+        decision: "return",
+        reason: "The producer output was wrong",
+        returnToStepId: "producer",
+      },
+      { actorId: "user-hr" },
+    );
+
+    const task = service.getTask("task-signed")!;
+    // The completed consumer and its approved gate both rerun.
+    expect(task.stepRuns.consumer).toMatchObject({ attempt: 2, status: "pending" });
+    expect(task.stepRuns.consumerReview).toMatchObject({ attempt: 2, status: "pending" });
+    // The old approval stays as history on attempt 1, not carried to the new attempt.
+    expect(
+      service
+        .getReviewHistory({ taskId: "task-signed", stepId: "consumerReview" })
+        .map((record) => [record.attempt, record.status]),
+    ).toEqual([[1, "approved"]]);
+    // An unrelated branch keeps its result and its attempt.
+    expect(task.stepRuns.unrelated).toMatchObject({ attempt: 1, status: "succeeded" });
+  });
+});

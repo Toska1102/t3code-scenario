@@ -546,6 +546,157 @@ it.effect(
     ),
 );
 
+it.live("stops the live turn that consumed a returned output before replacing it (S48/S49)", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const db = yield* Effect.acquireRelease(
+        Effect.sync(() => database()),
+        (db) => Effect.sync(() => db.close()),
+      );
+      db.prepare("UPDATE workbench_organization_revisions SET snapshot = ?").run(
+        JSON.stringify({
+          organization: {
+            rootNodeId: "root",
+            nodes: [
+              node("root", []),
+              node("producer", ["root"]),
+              {
+                ...node("reviewed", ["root"]),
+                reviewRules: [
+                  { id: "quality", taskType: "*", reviewerNodeId: "reviewer", required: true },
+                ],
+              },
+              {
+                ...node("reviewer", ["root"]),
+                assignee: { kind: "person", personId: "reviewer-1" },
+              },
+              node("middle", ["root"]),
+              node("consumer", ["root"]),
+            ],
+          },
+        }),
+      );
+      const consumerStarted = Deferred.makeUnsafe<void>();
+      const releaseConsumer = Deferred.makeUnsafe<void>();
+      const interrupts: Array<Parameters<WorkflowAgents["Service"]["interrupt"]>[0]> = [];
+      const inputs = new Map<string, Parameters<WorkflowAgents["Service"]["start"]>[0]>();
+      const runIndex = new Map<string, number>();
+      const runs = new Map<string, number>();
+      const events: string[] = [];
+      const agents = WorkflowAgents.of({
+        start: (input) =>
+          Effect.sync(() => {
+            inputs.set(input.key, input);
+            const index = (runs.get(input.origin.step) ?? 0) + 1;
+            runs.set(input.origin.step, index);
+            runIndex.set(input.key, index);
+            events.push(`start:${input.origin.step}`);
+            return { threadId: input.thread ?? `thread-${input.origin.step}`, turnId: input.key };
+          }),
+        result: (turn) =>
+          Effect.gen(function* () {
+            const input = inputs.get(turn.turnId)!;
+            if (input.origin.step === "plan")
+              return {
+                ending: "completed" as const,
+                detail: "",
+                reply: "",
+                output: {
+                  message: "Producer, review, middle and consume",
+                  needsInput: false,
+                  steps: [
+                    plannedStep("producer"),
+                    plannedStep("reviewed", ["producer"]),
+                    plannedStep("middle", ["producer"]),
+                    plannedStep("consumer", ["middle"]),
+                  ],
+                },
+              };
+            if (input.origin.step === "consumer") {
+              // `result` is read only after the attempt's turn is registered, so signalling
+              // here means the executor can already find and stop this exact turn.
+              yield* Deferred.succeed(consumerStarted, undefined);
+              yield* Deferred.await(releaseConsumer);
+            }
+            return {
+              ending: "completed" as const,
+              detail: "",
+              reply: "",
+              output: {
+                needsInput: false,
+                text: `${input.origin.step} output #${runIndex.get(turn.turnId) ?? 1}`,
+              },
+            };
+          }),
+        interrupt: (target) =>
+          Effect.gen(function* () {
+            interrupts.push(target);
+            events.push(`interrupt:${target.threadId}`);
+            yield* Deferred.succeed(releaseConsumer, undefined);
+            return "stopped" as const;
+          }),
+      });
+      yield* withGoals(
+        db,
+        agents,
+        Effect.gen(function* () {
+          const goals = yield* WorkbenchGoals;
+          const reviews = makeReviewOperations(
+            createWorkbenchReviewService({ store: createWorkbenchReviewSqliteStore(db) }),
+            {
+              stopAfterReturn: (taskId, superseded) =>
+                goals.stopAfterReturn(taskId, superseded).pipe(Effect.ignore),
+            },
+          );
+          const { taskId } = yield* goals.submit("project-1", "admin", {
+            goal: "Reviewed goal with a live consumer",
+            requestId: "in-flight-return",
+            reviewRequirements: {
+              teamId: "team-1",
+              rules: [{ ownerNodeId: "reviewed", ruleId: "quality" }],
+            },
+          });
+          // `consumer` is in a later layer than `reviewed`, so the gate is already open here.
+          yield* Deferred.await(consumerStarted);
+          expect(interrupts).toHaveLength(0);
+          const [gate] = yield* reviews.listOpenReviews("reviewer-1");
+          if (!gate) return yield* Effect.die("The review gate never opened.");
+
+          yield* reviews.decideReview(
+            {
+              taskId,
+              stepId: gate.stepId,
+              attempt: gate.attempt,
+              decision: "return",
+              reason: "The producer output needs rework",
+              returnToStepId: "producer",
+              requestId: "in-flight-return-decide",
+            },
+            { actorId: "reviewer-1" },
+          );
+          // The turn that was actually running is stopped, not merely superseded.
+          expect(interrupts).toHaveLength(1);
+          expect(interrupts[0]!.threadId).toBe("thread-consumer");
+
+          yield* goals.awaitIdle(taskId);
+          // The replacement starts only after the stopped turn is interrupted.
+          const interruptedAt = events.indexOf("interrupt:thread-consumer");
+          expect(interruptedAt).toBeGreaterThanOrEqual(0);
+          expect(events.lastIndexOf("start:consumer")).toBeGreaterThan(interruptedAt);
+          // It read the new upstream output of the rerun, not the returned one.
+          const consumerRuns = [...inputs.values()].filter(
+            (input) => input.origin.step === "consumer",
+          );
+          expect(consumerRuns).toHaveLength(2);
+          expect(consumerRuns[1]!.prompt).toContain("middle output #2");
+          expect(consumerRuns[1]!.prompt).not.toContain("middle output #1");
+        }),
+        undefined,
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  ),
+);
+
 const inputIsLeaf = (input: Parameters<WorkflowAgents["Service"]["start"]>[0]) =>
   input.key.includes("/leaf/");
 
