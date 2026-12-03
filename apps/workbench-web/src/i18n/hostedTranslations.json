@@ -892,7 +892,9 @@
     "The direct answer is in the task conversation.": "The direct answer is in the task conversation.",
     "Could not save the result": "Could not save the result",
     "No result yet": "No result yet",
-    "{task} · New full plan": "{task} · New full plan"
+    "{task} · New full plan": "{task} · New full plan",
+    "Include {file} in new version": "Include {file} in new version",
+    "Include in new version": "Include in new version"
   },
   "es": {
     "To start this work, create a draft with New task.": "Para empezar este trabajo, cree un borrador con «Nueva tarea».",
@@ -1787,7 +1789,9 @@
     "The direct answer is in the task conversation.": "The direct answer is in the task conversation.",
     "Could not save the result": "Could not save the result",
     "No result yet": "No result yet",
-    "{task} · New full plan": "{task} · New full plan"
+    "{task} · New full plan": "{task} · New full plan",
+    "Include {file} in new version": "Include {file} in new version",
+    "Include in new version": "Include in new version"
   },
   "fr": {
     "To start this work, create a draft with New task.": "Pour démarrer ce travail, créez un brouillon avec « Nouvelle tâche ».",
@@ -2682,7 +2686,9 @@
     "The direct answer is in the task conversation.": "The direct answer is in the task conversation.",
     "Could not save the result": "Could not save the result",
     "No result yet": "No result yet",
-    "{task} · New full plan": "{task} · New full plan"
+    "{task} · New full plan": "{task} · New full plan",
+    "Include {file} in new version": "Include {file} in new version",
+    "Include in new version": "Include in new version"
   },
   "ja": {
     "To start this work, create a draft with New task.": "この作業を始めるには、「新しいタスク」で下書きを作成してください。",
@@ -3577,7 +3583,9 @@
     "The direct answer is in the task conversation.": "The direct answer is in the task conversation.",
     "Could not save the result": "Could not save the result",
     "No result yet": "No result yet",
-    "{task} · New full plan": "{task} · New full plan"
+    "{task} · New full plan": "{task} · New full plan",
+    "Include {file} in new version": "Include {file} in new version",
+    "Include in new version": "Include in new version"
   },
   "ko": {
     "To start this work, create a draft with New task.": "이 작업을 시작하려면 '새 작업'에서 초안을 만드세요.",
@@ -4472,7 +4480,9 @@
     "The direct answer is in the task conversation.": "The direct answer is in the task conversation.",
     "Could not save the result": "Could not save the result",
     "No result yet": "No result yet",
-    "{task} · New full plan": "{task} · New full plan"
+    "{task} · New full plan": "{task} · New full plan",
+    "Include {file} in new version": "Include {file} in new version",
+    "Include in new version": "Include in new version"
   },
   "pt-BR": {
     "To start this work, create a draft with New task.": "Para começar este trabalho, crie um rascunho com «Nova tarefa».",
@@ -5367,7 +5377,9 @@
     "The direct answer is in the task conversation.": "The direct answer is in the task conversation.",
     "Could not save the result": "Could not save the result",
     "No result yet": "No result yet",
-    "{task} · New full plan": "{task} · New full plan"
+    "{task} · New full plan": "{task} · New full plan",
+    "Include {file} in new version": "Include {file} in new version",
+    "Include in new version": "Include in new version"
   },
   "ru": {
     "To start this work, create a draft with New task.": "Чтобы начать эту работу, создайте черновик через «Новая задача».",
@@ -6262,7 +6274,9 @@
     "The direct answer is in the task conversation.": "The direct answer is in the task conversation.",
     "Could not save the result": "Could not save the result",
     "No result yet": "No result yet",
-    "{task} · New full plan": "{task} · New full plan"
+    "{task} · New full plan": "{task} · New full plan",
+    "Include {file} in new version": "Include {file} in new version",
+    "Include in new version": "Include in new version"
   },
   "sv": {
     "To start this work, create a draft with New task.": "För att påbörja arbetet skapar du ett utkast med ”Ny uppgift”.",
@@ -7157,6 +7171,8 @@
     "The direct answer is in the task conversation.": "The direct answer is in the task conversation.",
     "Could not save the result": "Could not save the result",
     "No result yet": "No result yet",
-    "{task} · New full plan": "{task} · New full plan"
+    "{task} · New full plan": "{task} · New full plan",
+    "Include {file} in new version": "Include {file} in new version",
+    "Include in new version": "Include in new version"
   }
 }

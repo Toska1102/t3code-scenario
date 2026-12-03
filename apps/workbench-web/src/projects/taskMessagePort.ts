@@ -27,6 +27,8 @@ export interface TaskMessageRequest {
   } | null;
   /** Files the sender attached to an ordinary message. */
   readonly materialIds: readonly string[];
+  /** Message-only attachments for a replan planning turn; never task materials. */
+  readonly planningMaterialIds?: readonly string[] | undefined;
   /** A pinned or linked step a plain message answers about. */
   readonly focus?: { readonly stepId: string; readonly attempt: number } | undefined;
   /** A replay of a submitted-but-unconfirmed request: the server resolves it idempotently. */
@@ -70,6 +72,7 @@ export interface TaskMessageClients {
     requestId: string;
     text: string;
     materialIds: readonly string[];
+    planningMaterialIds?: readonly string[];
   }): Promise<unknown>;
   upload(item: MaterialsDraftUploadItem): Promise<UploadedAttachment>;
 }
@@ -193,6 +196,9 @@ export function taskMessagePort(input: {
           requestId: request.requestId,
           text: request.text,
           materialIds: request.materialIds,
+          ...(request.planningMaterialIds?.length && {
+            planningMaterialIds: request.planningMaterialIds,
+          }),
         });
         return;
       }

@@ -134,7 +134,11 @@ export function TaskMessageComposer({
   // While a trigger or its menu is open, Enter picks a row and never sends the raw word.
   const candidateOpen = candidates.length > 0 || pendingStepId !== null || trigger !== null;
   const attachmentsPresent = materials.length > 0;
-  const attachmentsUnsupported = attachmentsPresent && mode !== "message";
+  const attachmentsUnsupported = attachmentsPresent && mode !== "message" && mode !== "task";
+  const promotedMaterialIds = draft.promotedMaterialIds ?? [];
+  const promotedMaterials = materials.filter((item) =>
+    promotedMaterialIds.includes(item.materialId),
+  );
   const structuralBlocked = mode === "task" && (!port.supportsTaskChange || firstPlan === true);
   // A submitted-but-unconfirmed request replays its pinned attempt; a fresh stale step reselects.
   const staleStepBlocked = reading.staleStep && draft.pending === undefined;
@@ -284,7 +288,15 @@ export function TaskMessageComposer({
                     nodeId: reading.step.nodeId,
                     planVersionId: context.planVersionId ?? "",
                   },
-            materialIds: mode === "message" ? materials.map((item) => item.materialId) : [],
+            materialIds:
+              mode === "message"
+                ? materials.map((item) => item.materialId)
+                : mode === "task"
+                  ? promotedMaterials.map((item) => item.materialId)
+                  : [],
+            ...(mode === "task" && materials.length > 0
+              ? { planningMaterialIds: materials.map((item) => item.materialId) }
+              : {}),
             ...(step !== undefined && reading.step === null && { focus: step }),
             retry: replay,
           };
@@ -301,7 +313,14 @@ export function TaskMessageComposer({
       request.current = undefined;
       setPendingMessage(undefined);
       clearStoredRequest(storageKey);
-      stored({ text: "", roleId: null, step: null, taskScope: false, intent: "question" });
+      stored({
+        text: "",
+        roleId: null,
+        step: null,
+        taskScope: false,
+        intent: "question",
+        promotedMaterialIds: [],
+      });
       setSent(true);
       onSent?.();
     } catch (cause) {
@@ -552,6 +571,30 @@ export function TaskMessageComposer({
         emptyText={t("可上传文件作为补充材料。", "Upload files as additional materials.")}
         onUpload={upload}
         disabled={filesBusy}
+        {...(mode === "task" && {
+          renderItemExtra: (item) => (
+            <label className="flex items-center gap-1">
+              <input
+                type="checkbox"
+                checked={
+                  item.materialId !== undefined && promotedMaterialIds.includes(item.materialId)
+                }
+                disabled={item.status !== "uploaded" || item.materialId === undefined}
+                aria-label={t("纳入新版资料 {file}", "Include {file} in new version", {
+                  file: item.name,
+                })}
+                onChange={(event) => {
+                  if (!item.materialId) return;
+                  const next = event.target.checked
+                    ? [...promotedMaterialIds, item.materialId]
+                    : promotedMaterialIds.filter((id) => id !== item.materialId);
+                  update({ ...draft, promotedMaterialIds: next });
+                }}
+              />
+              {t("纳入新版资料", "Include in new version")}
+            </label>
+          ),
+        })}
       />
       {candidates.length > 0 && (
         <ul id={listboxId} role="listbox" className="task-message-candidates">
@@ -694,6 +737,9 @@ function readStoredRequest(storageKey: string): TaskMessageRequest | undefined {
       (value.recipient.kind !== "root" && value.recipient.kind !== "role") ||
       !Array.isArray(value.materialIds) ||
       !value.materialIds.every((id) => typeof id === "string") ||
+      (value.planningMaterialIds !== undefined &&
+        (!Array.isArray(value.planningMaterialIds) ||
+          !value.planningMaterialIds.every((id) => typeof id === "string"))) ||
       typeof value.retry !== "boolean"
     )
       return undefined;

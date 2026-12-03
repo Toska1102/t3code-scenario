@@ -394,10 +394,13 @@ export function RootGoalTask({
     steps: snapshot?.steps ?? [],
     organization,
     rootName: roleName,
+    planVersionId: snapshot?.execution?.workflowVersionId,
   });
   const composerPort = taskMessagePort({
     taskId,
     readGoal: (signal) => rootGoalClient.read(project.id, taskId, signal),
+    rootRoleId: composerContext.rootRole?.id,
+    paused: snapshot?.taskReplan !== undefined,
     clients: {
       message: (input) =>
         rootGoalClient.message(project.id, taskId, input, new AbortController().signal),
@@ -723,75 +726,75 @@ export function RootGoalTask({
                       <p>{t("正在恢复旧轮…", "Restoring the old round…")}</p>
                     ) : (
                       <>
-                    <p>
-                      {snapshot.taskReplan.confirmation
-                        ? {
-                            confirmed: t("已锁定新版计划", "New plan locked"),
-                            stopping: t("正在结束旧轮…", "Ending the old round…"),
-                            starting: t("正在启动新版…", "Starting the new version…"),
-                            started: t("新版已启动", "New version started"),
-                            dispatched: t("新版步骤已派发", "New version steps dispatched"),
-                            running: t("新版 Agent 正在执行", "New version agent is working"),
-                            failed: t("新版启动失败", "New version failed to start"),
-                          }[snapshot.replanProgress ?? "stopping"]
-                        : snapshot.taskReplan.preview?.status === "ready"
-                          ? t("新版完整计划待确认", "New full plan ready to confirm")
-                          : snapshot.taskReplan.preview?.status === "failed"
-                            ? t("新版计划生成失败", "Could not generate the new plan")
-                            : t("正在生成新版计划…", "Generating the new plan…")}
-                    </p>
-                    {snapshot.taskReplan.confirmation?.launch === "stopping" &&
-                      snapshot.taskReplan.pause !== "paused" && (
-                        <p className="product-muted">
-                          {t(
-                            "旧轮仍有写入或调度能力，正在等待停妥；新版开始前不会派发。",
-                            "The old round can still write or schedule; waiting for it to stop before the new version starts.",
-                          )}
+                        <p>
+                          {snapshot.taskReplan.confirmation
+                            ? {
+                                confirmed: t("已锁定新版计划", "New plan locked"),
+                                stopping: t("正在结束旧轮…", "Ending the old round…"),
+                                starting: t("正在启动新版…", "Starting the new version…"),
+                                started: t("新版已启动", "New version started"),
+                                dispatched: t("新版步骤已派发", "New version steps dispatched"),
+                                running: t("新版 Agent 正在执行", "New version agent is working"),
+                                failed: t("新版启动失败", "New version failed to start"),
+                              }[snapshot.replanProgress ?? "stopping"]
+                            : snapshot.taskReplan.preview?.status === "ready"
+                              ? t("新版完整计划待确认", "New full plan ready to confirm")
+                              : snapshot.taskReplan.preview?.status === "failed"
+                                ? t("新版计划生成失败", "Could not generate the new plan")
+                                : t("正在生成新版计划…", "Generating the new plan…")}
                         </p>
-                      )}
-                    {snapshot.taskReplan.preview?.changes && (
-                      <PlanChangeSummary changes={snapshot.taskReplan.preview.changes} />
-                    )}
-                    {!snapshot.taskReplan.confirmation &&
-                      snapshot.taskReplan.preview?.planVersionId && (
-                        <button
-                          type="button"
-                          className="product-button product-primary"
-                          disabled={confirmingReplan}
-                          onClick={(event) => {
-                            replanOpener.current = event.currentTarget;
-                            setReplanPlanOpen(true);
-                          }}
-                        >
-                          {t("查看完整计划", "View full plan")}
-                        </button>
-                      )}
-                    {!snapshot.taskReplan.confirmation && (
-                      <button
-                        type="button"
-                        className="product-button"
-                        disabled={cancellingReplan}
-                        onClick={() => void cancelReplan()}
-                      >
-                        {t("取消重规划并恢复执行", "Cancel replan and resume execution")}
-                      </button>
-                    )}
-                    {snapshot.taskReplan.confirmation?.launch === "failed" && (
-                      <button
-                        type="button"
-                        className="product-button product-primary"
-                        disabled={confirmingReplan}
-                        onClick={() =>
-                          void confirmReplan(snapshot.taskReplan!.confirmation!.planVersionId)
-                        }
-                      >
-                        {t("重试启动新版", "Retry starting the new version")}
-                      </button>
-                    )}
-                    {snapshot.taskReplan.confirmation?.failure && (
-                      <p role="alert">{snapshot.taskReplan.confirmation.failure}</p>
-                    )}
-                    {replanError && <p role="alert">{replanError}</p>}
+                        {snapshot.taskReplan.confirmation?.launch === "stopping" &&
+                          snapshot.taskReplan.pause !== "paused" && (
+                            <p className="product-muted">
+                              {t(
+                                "旧轮仍有写入或调度能力，正在等待停妥；新版开始前不会派发。",
+                                "The old round can still write or schedule; waiting for it to stop before the new version starts.",
+                              )}
+                            </p>
+                          )}
+                        {snapshot.taskReplan.preview?.changes && (
+                          <PlanChangeSummary changes={snapshot.taskReplan.preview.changes} />
+                        )}
+                        {!snapshot.taskReplan.confirmation &&
+                          snapshot.taskReplan.preview?.planVersionId && (
+                            <button
+                              type="button"
+                              className="product-button product-primary"
+                              disabled={confirmingReplan}
+                              onClick={(event) => {
+                                replanOpener.current = event.currentTarget;
+                                setReplanPlanOpen(true);
+                              }}
+                            >
+                              {t("查看完整计划", "View full plan")}
+                            </button>
+                          )}
+                        {!snapshot.taskReplan.confirmation && (
+                          <button
+                            type="button"
+                            className="product-button"
+                            disabled={cancellingReplan}
+                            onClick={() => void cancelReplan()}
+                          >
+                            {t("取消重规划并恢复执行", "Cancel replan and resume execution")}
+                          </button>
+                        )}
+                        {snapshot.taskReplan.confirmation?.launch === "failed" && (
+                          <button
+                            type="button"
+                            className="product-button product-primary"
+                            disabled={confirmingReplan}
+                            onClick={() =>
+                              void confirmReplan(snapshot.taskReplan!.confirmation!.planVersionId)
+                            }
+                          >
+                            {t("重试启动新版", "Retry starting the new version")}
+                          </button>
+                        )}
+                        {snapshot.taskReplan.confirmation?.failure && (
+                          <p role="alert">{snapshot.taskReplan.confirmation.failure}</p>
+                        )}
+                        {replanError && <p role="alert">{replanError}</p>}
                       </>
                     )}
                   </div>

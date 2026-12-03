@@ -40,6 +40,7 @@ export function MaterialsPanel(props: {
   readonly onUpload?: MaterialsDraftUpload;
   readonly disabled?: boolean;
   readonly renderPicker?: (picker: ReactNode) => ReactNode;
+  readonly renderItemExtra?: (item: MaterialsDraftItem) => ReactNode;
 }) {
   const state = useSyncExternalStore(
     props.controller.subscribe.bind(props.controller),
@@ -108,6 +109,7 @@ export function MaterialsPanel(props: {
                 <span className={STATUS_CLASSES[item.status]}>
                   {item.error ?? statusLabel(item.status, t)}
                 </span>
+                {props.renderItemExtra?.(item)}
                 {item.status === "error" && props.onUpload ? (
                   <button
                     type="button"
