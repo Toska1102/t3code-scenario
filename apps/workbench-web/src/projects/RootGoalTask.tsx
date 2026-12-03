@@ -7,7 +7,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import * as Effect from "effect/Effect";
 
 import { workbenchFetch } from "../http";
-import { useCopy } from "../i18n/LanguageProvider";
+import { useCopy, useWorkbenchLocale } from "../i18n/LanguageProvider";
 import { ProductModal } from "../product-shell/ProductModal";
 import { createWorkbenchFilesClient } from "../files/filesClient";
 import { productClient, type Project } from "./productClient";
@@ -204,6 +204,11 @@ function ReplanPlanDialog({
   );
 }
 
+function dateLabel(format: Intl.DateTimeFormat, value: string) {
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? format.format(time) : value;
+}
+
 function ArchivedSignOffs({
   signOffs,
   graph,
@@ -212,6 +217,10 @@ function ArchivedSignOffs({
   graph: NonNullable<RootGoalSnapshot["detail"]>["graph"] | undefined;
 }) {
   const t = useCopy();
+  const format = new Intl.DateTimeFormat(useWorkbenchLocale(), {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
   const gateTitle = (stepId: string) =>
     graph?.steps.find((step) => step.id === stepId)?.title ?? stepId;
   return (
@@ -238,7 +247,7 @@ function ArchivedSignOffs({
               </p>
               <p className="product-muted">
                 {t("签批人 {reviewer}", "Signer {reviewer}", { reviewer: signOff.reviewerId })}
-                {signOff.decidedAt && ` · ${signOff.decidedAt}`}
+                {signOff.decidedAt && ` · ${dateLabel(format, signOff.decidedAt)}`}
               </p>
               {signOff.reason && <p>{signOff.reason}</p>}
             </li>
@@ -269,6 +278,12 @@ export function GoalRoundSelector({
 }) {
   const t = useCopy();
   const labelId = useId();
+  const format = new Intl.DateTimeFormat(useWorkbenchLocale(), {
+    dateStyle: "short",
+    timeStyle: "short",
+  });
+  const missingRound =
+    value && value !== "__replanning__" && !rounds.some((round) => round.roundId === value);
   return (
     <div className="workbench-language">
       <label>
@@ -292,11 +307,16 @@ export function GoalRoundSelector({
               })}
             </option>
           )}
+          {missingRound && (
+            <option value={value} disabled>
+              {t("历史执行轮", "Historical round")}
+            </option>
+          )}
           {rounds.map((round, index) => (
             <option key={round.roundId} value={round.roundId}>
               {t("历史执行轮 · v{version} · {time}", "Historical round · v{version} · {time}", {
                 version: roundOrdinalAt(rounds, index),
-                time: round.endedAt,
+                time: dateLabel(format, round.endedAt),
               })}
             </option>
           ))}
@@ -730,7 +750,7 @@ export function RootGoalTask({
         runSelector={
           (snapshot?.rounds?.length ?? 0) > 0 || replanPaused || historyView ? (
             <GoalRoundSelector
-              rounds={displayedSnapshot?.rounds ?? []}
+              rounds={displayedSnapshot?.rounds ?? snapshot?.rounds ?? []}
               currentVersion={liveVersion}
               replanPaused={replanPaused}
               value={roundId ?? (replanPaused && !historyView ? "__replanning__" : "")}
@@ -850,11 +870,11 @@ export function RootGoalTask({
               taskId={taskId}
               stepId={node.id}
               title={node.title}
-              step={{
-                ...step,
-                ...(node.attempt !== undefined && { attempt: node.attempt }),
-                executor: node.agentName,
-              }}
+              step={
+                node.attempt === step.attempt || node.attempt === undefined
+                  ? { ...step, executor: node.agentName }
+                  : { attempt: node.attempt, executor: node.agentName }
+              }
               currentAttempt={currentAttempt}
               snapshot={detail}
               roundId={roundId}

@@ -123,10 +123,8 @@ export function RootGoalStepDetails({
       title={title}
       attempt={attempt}
       byline={typeof step.status === "string" ? `${role} · ${rootStatus(step.status, t)}` : role}
-      input={historicalAttempt === undefined ? step.input : (attemptDetails?.input ?? step.input)}
-      output={
-        historicalAttempt === undefined ? step.output : (attemptDetails?.output ?? step.output)
-      }
+      input={historicalAttempt === undefined ? step.input : attemptDetails?.input}
+      output={historicalAttempt === undefined ? step.output : attemptDetails?.output}
       failed={
         historicalAttempt === undefined
           ? step.status === "failed"

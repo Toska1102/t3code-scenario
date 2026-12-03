@@ -93,6 +93,15 @@ export interface GoalContext {
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 
+/**
+ * A frozen round plus the internal exact leaf-activity keys per archived step. The keys are
+ * stripped from the public read and let a round-addressed step read resolve only that round's
+ * own attempt even when a step id or attempt ordinal recurs in another round.
+ */
+export type WorkbenchGoalRoundSnapshot = WorkbenchGoalDetail & {
+  readonly leafKeys?: Readonly<Record<string, { readonly attempt: number; readonly key: string }>>;
+};
+
 export interface GoalState extends Omit<Mutable<WorkbenchGoalSnapshot>, "steps"> {
   steps: Array<
     Mutable<Omit<WorkbenchGoalSnapshot["steps"][number], "handoff">> & {
@@ -767,18 +776,26 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
       saveActivity(taskId, saved.key, { ...saved.activity, registeredHandoff: step.handoff });
     },
     saveActivity,
-    roundSnapshot(taskId: string, roundId: string): WorkbenchGoalDetail | undefined {
+    roundSnapshot(taskId: string, roundId: string): WorkbenchGoalRoundSnapshot | undefined {
       const row = database
         .prepare("SELECT snapshot FROM workbench_goal_rounds WHERE task_id = ? AND round_id = ?")
         .get(taskId, roundId) as { snapshot: string } | undefined;
-      return row ? (JSON.parse(row.snapshot) as WorkbenchGoalDetail) : undefined;
+      return row ? (JSON.parse(row.snapshot) as WorkbenchGoalRoundSnapshot) : undefined;
     },
-    saveRoundSnapshot(taskId: string, roundId: string, snapshot: WorkbenchGoalDetail) {
+    saveRoundSnapshot(taskId: string, roundId: string, snapshot: WorkbenchGoalRoundSnapshot) {
       database
         .prepare(
           "INSERT INTO workbench_goal_rounds VALUES (?, ?, ?) ON CONFLICT(task_id, round_id) DO NOTHING",
         )
         .run(taskId, roundId, JSON.stringify(snapshot));
+    },
+    roundActivity(taskId: string, key: string) {
+      const row = database
+        .prepare(
+          "SELECT snapshot FROM workbench_goal_activities WHERE task_id = ? AND activity_key = ?",
+        )
+        .get(taskId, key) as { snapshot: string } | undefined;
+      return row ? { key, activity: JSON.parse(row.snapshot) as GoalActivity } : undefined;
     },
     persistActivity(
       taskId: string,

@@ -2157,6 +2157,21 @@ it.effect("serves a step the live plan dropped by its archived round identity", 
         attempt: 2,
         output: "Dropped archived output",
       });
+      // A recurring attempt ordinal from elsewhere must not leak through a valid round id.
+      store.saveActivity(taskId, "leaf/dropped/1/other", {
+        attempt: 1,
+        output: "Foreign attempt output",
+      });
+      // The frozen round owns the exact leaf key it archived for the dropped step.
+      store.saveRoundSnapshot(taskId, "round-dropped", {
+        taskId,
+        goal: "Archived dropped step",
+        status: "completed",
+        message: "",
+        result: null,
+        steps: [],
+        leafKeys: { dropped: { attempt: 2, key: "leaf/dropped/2/saved" } },
+      });
       const stepPath = `${path}/${taskId}/steps/dropped`;
       yield* Effect.promise(async () => {
         // Without the round identity the live step is gone.
@@ -2169,6 +2184,17 @@ it.effect("serves a step the live plan dropped by its archived round identity", 
         );
         expect(archived.status).toBe(200);
         expect(await archived.json()).toMatchObject({ stepId: "dropped", attempt: 2 });
+        // A valid round paired with an arbitrary attempt is refused (frozen ownership).
+        expect(
+          (
+            await send(
+              handler,
+              "GET",
+              `${stepPath}/activity?round=round-dropped&historicalAttempt=1`,
+              admin,
+            )
+          ).status,
+        ).toBe(404);
         // A round that is not part of the task is refused.
         expect(
           (

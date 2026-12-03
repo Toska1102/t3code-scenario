@@ -20,6 +20,7 @@ import {
   GoalError,
   goalKey,
   openGoalStore,
+  type GoalActivity,
   type GoalState,
 } from "./WorkbenchGoalStore.ts";
 import * as TaskDetailThreads from "./TaskDetailThreads.ts";
@@ -157,13 +158,29 @@ const make = Effect.gen(function* () {
       catch: (cause) => (isGoalError(cause) ? cause : unavailable(cause)),
     });
     if (goal.projectId !== projectId) return yield* missing();
-    const inTask = goal.rounds?.some((entry) => entry.roundId === round.roundId);
+    const roundMeta = goal.rounds?.find((entry) => entry.roundId === round.roundId);
     const stored = store.roundSnapshot(taskId, round.roundId);
-    if (!inTask && !stored) return yield* missing();
-    const saved = yield* Effect.try({
-      try: () => store.leafActivity(taskId, stepId, round.attempt),
-      catch: unavailable,
-    });
+    if (!roundMeta && !stored) return yield* missing();
+    // The attempt must belong to this exact archived round: read the frozen leaf key rather
+    // than trusting the requested ordinal. Pre-metadata rounds use their positive result
+    // provenance attempt, never a live or foreign attempt.
+    let saved: { readonly key: string; readonly activity: GoalActivity } | undefined;
+    if (stored) {
+      const frozen = stored.leafKeys?.[stepId];
+      if (!frozen || frozen.attempt !== round.attempt) return yield* missing();
+      saved = store.roundActivity(taskId, frozen.key);
+    } else {
+      const provenance = goal.conversation?.findLast(
+        (entry) =>
+          entry.role === "assistant" &&
+          entry.resultProvenance?.planVersionId === roundMeta!.planVersionId,
+      );
+      const reconstructed = provenance?.resultProvenance?.attempts?.find(
+        (entry) => entry.stepId === stepId,
+      );
+      if (!reconstructed || reconstructed.attempt !== round.attempt) return yield* missing();
+      saved = store.leafActivity(taskId, stepId, round.attempt);
+    }
     if (!saved) return yield* missing();
     const reviews = yield* Effect.try({
       try: () => Option.getOrUndefined(runtimeReviews)?.service.getTask(taskId),

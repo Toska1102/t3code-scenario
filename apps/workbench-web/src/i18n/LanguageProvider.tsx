@@ -21,11 +21,13 @@ import {
 const LanguageContext = createContext<{
   options: readonly LanguageOption[];
   language: string;
+  locale: string;
   t: Translate;
   save: typeof saveLanguage;
 } | null>(null);
 
 export const useCopy = () => useContext(LanguageContext)?.t ?? nativeCopy;
+export const useWorkbenchLocale = () => useContext(LanguageContext)?.locale;
 
 export function LanguageProvider({
   initial,
@@ -71,6 +73,7 @@ export function LanguageProvider({
       value={{
         options: languages.options(t),
         language,
+        locale,
         t,
         async save(value) {
           const request = ++generation.current;
