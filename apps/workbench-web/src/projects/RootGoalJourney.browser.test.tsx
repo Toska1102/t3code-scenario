@@ -1205,11 +1205,14 @@ it("answers project chat as ordinary Q&A and points delegation at New task", asy
     .filter({ hasText: "如需开始这项工作" })
     .getByRole("button", { name: "新建任务" });
   await expect.element(guidance).toBeEnabled();
-  // @ still routes a question to the named role through the same project queue.
-  await userEvent.click(screen.getByRole("button", { name: "@ AI 岗位" }));
+  // The same textarea routes a question to a project role after an inline mention.
+  const input = composer.element();
+  await userEvent.fill(composer, "请@研究");
   await userEvent.selectOptions(screen.getByRole("combobox", { name: "AI 岗位" }), "analyst");
-  await userEvent.fill(screen.getByRole("textbox", { name: "给岗位的问题" }), "谁在核实来源？");
-  await userEvent.click(screen.getByRole("button", { name: "发送问题" }));
+  const addressed = screen.getByRole("textbox", { name: "发给研究岗" });
+  expect(addressed.element()).toBe(input);
+  await userEvent.fill(addressed, "谁在核实来源？");
+  await userEvent.click(screen.getByRole("button", { name: "发送给研究岗" }));
   await expect.poll(() => chatWrites).toHaveLength(2);
   expect(chatWrites[1]).toMatchObject({
     kind: "question",

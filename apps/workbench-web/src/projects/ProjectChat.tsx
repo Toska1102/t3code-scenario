@@ -20,6 +20,7 @@ import { RoleChatComposer } from "./RoleChatComposer";
 import { productClient, type Project } from "./productClient";
 import { routeHref } from "./productRoutes";
 import { adjustmentActionLabel } from "./RootGoalAdjustment";
+import { detectTrigger } from "./taskComposer.logic";
 import { useResource } from "./useResource";
 
 function useProjectChat(projectId: string, routeKey: string) {
@@ -389,14 +390,50 @@ function RouterOrdinaryComposer({
     ? `workbench:router-draft:${projectId}:${task.taskId}`
     : `workbench:router-draft:${projectId}`;
   const [text, setText] = useState(() => readStoredDraft(storageKey));
+  const recipientKey = `workbench:router-recipient:${projectId}`;
+  const [roleId, setRoleId] = useState(() => (task ? "" : readStoredDraft(recipientKey)));
+  const [caret, setCaret] = useState(0);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [dismissed, setDismissed] = useState(false);
+  const composer = useRef<HTMLTextAreaElement>(null);
   const [requestId, setRequestId] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const { resource, retry } = useRootRole(projectId, teamId);
+  const trigger = !task && !dismissed ? detectTrigger(text, caret) : null;
+  const mention = trigger?.kind === "role" ? trigger : null;
+  const showPicker = !task && (pickerOpen || mention !== null);
+  const needsRoles = Boolean(showPicker || roleId);
+  const loadRoles = useCallback(
+    (signal: AbortSignal) =>
+      needsRoles
+        ? productClient.projectChatRoles(projectId, "question", signal)
+        : Promise.resolve([]),
+    [projectId, needsRoles],
+  );
+  const { resource: roles } = useResource(loadRoles);
   const root = resource.status === "ready" ? resource.value : undefined;
+  const choices = roles.status === "ready" ? roles.value : [];
+  const recipient = roleId ? choices.find((role) => role.id === roleId) : root;
+  const matched =
+    mention === null
+      ? choices
+      : choices.filter((role) => role.name.toLowerCase().includes(mention.query.toLowerCase()));
+  const selectRole = (id: string) => {
+    const remainder = mention === null ? text : text.slice(0, mention.start) + text.slice(caret);
+    setRoleId(id);
+    storeStoredDraft(recipientKey, id);
+    setText(remainder);
+    storeStoredDraft(storageKey, remainder);
+    setPickerOpen(false);
+    setDismissed(true);
+    setRequestId(undefined);
+    setError(undefined);
+    composer.current?.focus();
+  };
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || !root || !text.trim() || (task && startsReplan(text))) return;
+    if (busy || !recipient || showPicker || !text.trim() || (task && startsReplan(text))) return;
     const pending = requestId ?? SecureRandom.uuidV4Unsafe();
     setRequestId(pending);
     setBusy(true);
@@ -405,12 +442,16 @@ function RouterOrdinaryComposer({
       await productClient.submitRoleChat(projectId, {
         kind: "question",
         requestId: pending,
-        roleId: root.id,
+        roleId: recipient.id,
         text: text.trim(),
         ...(task && { task }),
       });
       setText("");
       storeStoredDraft(storageKey, "");
+      if (!task) {
+        setRoleId("");
+        storeStoredDraft(recipientKey, "");
+      }
       setRequestId(undefined);
       onSent();
     } catch (cause) {
@@ -423,8 +464,8 @@ function RouterOrdinaryComposer({
       setBusy(false);
     }
   }
-  const label = root
-    ? t("发给{role}", "Message to {role}", { role: root.name })
+  const label = recipient
+    ? t("发给{role}", "Message to {role}", { role: recipient.name })
     : t("发给根节点", "Message to the root agent");
   return (
     <form
@@ -452,18 +493,50 @@ function RouterOrdinaryComposer({
       <label className="product-composer-label">
         {label}
         <textarea
+          ref={composer}
           required
           value={text}
           maxLength={100_000}
-          disabled={busy || !root}
+          disabled={busy}
           onChange={(event) => {
             setText(event.target.value);
+            setCaret(event.target.selectionStart);
+            setDismissed(false);
             storeStoredDraft(storageKey, event.target.value);
             setRequestId(undefined);
             setError(undefined);
           }}
+          onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
+          onKeyDown={(event) => {
+            if (!showPicker || event.nativeEvent.isComposing) return;
+            if (event.key === "Escape") {
+              setPickerOpen(false);
+              setDismissed(true);
+            }
+            if (event.key === "ArrowDown") {
+              event.preventDefault();
+              event.currentTarget.closest("form")?.querySelector("select")?.focus();
+            }
+          }}
         />
       </label>
+      {showPicker && (
+        <select
+          className="product-input"
+          aria-label={t("AI 岗位", "AI role")}
+          value=""
+          onChange={(event) => selectRole(event.target.value)}
+        >
+          <option value="" disabled>
+            {t("选择岗位", "Select role")}
+          </option>
+          {matched.map((role) => (
+            <option key={role.id} value={role.id}>
+              {role.name}
+            </option>
+          ))}
+        </select>
+      )}
       {task && startsReplan(text) && <FirstPlanReplanHint />}
       {error && (
         <p className="product-error" role="alert">
@@ -479,11 +552,41 @@ function RouterOrdinaryComposer({
         </p>
       )}
       <footer>
-        <button className="product-button product-primary" type="submit" disabled={busy || !root}>
+        {!task && (
+          <button
+            type="button"
+            className="product-button"
+            disabled={busy}
+            aria-expanded={showPicker}
+            onClick={() => {
+              if (showPicker) {
+                setPickerOpen(false);
+                setDismissed(true);
+              } else setPickerOpen(true);
+            }}
+          >
+            {t("@ AI 岗位", "@ AI role")}
+          </button>
+        )}
+        {!task && roleId && (
+          <button
+            type="button"
+            className="product-button"
+            disabled={busy}
+            onClick={() => selectRole("")}
+          >
+            {t("移除收件岗位", "Remove recipient")}
+          </button>
+        )}
+        <button
+          className="product-button product-primary"
+          type="submit"
+          disabled={busy || !recipient || showPicker}
+        >
           {busy
             ? t("发送中…", "Sending…")
-            : root
-              ? t("发送给{role}", "Send to {role}", { role: root.name })
+            : recipient
+              ? t("发送给{role}", "Send to {role}", { role: recipient.name })
               : t("发送给根节点", "Send to the root agent")}
         </button>
       </footer>
@@ -600,7 +703,7 @@ export function ProjectChat({
             {t("新建任务", "New task")}
           </button>
         )}
-        {!task && (
+        {!project && !task && (
           <button
             type="button"
             className="product-button"
@@ -812,7 +915,7 @@ export function ProjectChat({
           messages && <p className="product-muted">{t("暂无消息。", "No messages yet.")}</p>
         )}
       </div>
-      {!task && roleComposerOpen && (
+      {!project && !task && roleComposerOpen && (
         <RoleChatComposer
           key={`role:${task?.taskId ?? projectId}`}
           projectId={projectId}
@@ -821,7 +924,7 @@ export function ProjectChat({
         />
       )}
       {projectScope ? null : children}
-      {project && !(!task && roleComposerOpen) && (projectScope || !task || routerComposer) && (
+      {project && (projectScope || !task || routerComposer) && (
         <RouterOrdinaryComposer
           key={`router:${projectScope ? project.id : (task?.taskId ?? project.id)}`}
           projectId={project.id}
