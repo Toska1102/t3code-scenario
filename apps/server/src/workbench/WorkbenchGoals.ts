@@ -18,6 +18,8 @@ import type {
 import { GoalError } from "./WorkbenchGoalStore.ts";
 import { GoalExecution, GoalExecutionOutcome } from "./WorkbenchGoalExecution.ts";
 import { Workflows } from "../workflows/Workflows.ts";
+import { END_STEP } from "../workflows/workflow.ts";
+import { taskReplanStopProven } from "../../../../packages/workbench-core/src/tasks/domain/TaskReplan.ts";
 
 export class WorkbenchGoals extends Context.Service<
   WorkbenchGoals,
@@ -344,10 +346,11 @@ const make = Effect.gen(function* () {
           access ?? { allowMaterials: false },
         );
         // Stop the old round's provider work before the replan counts as paused.
-        // `cancel` now waits for the pinned provider turns to reach a terminal
-        // status, and the run's steps show whether that stop was proven.
+        // `cancel` waits for the pinned provider turns to reach a terminal status,
+        // and only a successful run read with no live provider step proves it. A
+        // failed, missing or unregistered run is never taken for stopped.
         const oldRun = (yield* execution.state(taskId)).execution?.runId;
-        let stopped = oldRun === undefined;
+        let stopped = false;
         if (oldRun !== undefined) {
           yield* workflows
             .cancel(oldRun, "A task-level replan pauses the old round.")
@@ -357,9 +360,11 @@ const make = Effect.gen(function* () {
               ),
             );
           const after = yield* workflows.get(oldRun).pipe(Effect.option);
-          stopped =
-            Option.isNone(after) ||
-            !after.value.steps.some((step) => step.threadId !== null && step.status === "running");
+          stopped = taskReplanStopProven({
+            run: Option.isSome(after) ? after.value.run : undefined,
+            steps: Option.isSome(after) ? after.value.steps : [],
+            endStep: END_STEP,
+          });
         }
         if (stopped) yield* execution.markTaskChangePaused(taskId, input.requestId);
         return { ...receipt, pause: stopped ? ("paused" as const) : ("pausing" as const) };

@@ -7,6 +7,7 @@ import {
   reviewAcceptedBeforePause,
   taskReplanEligible,
   taskReplanStopped,
+  taskReplanStopProven,
   type TaskReplan,
 } from "./TaskReplan.ts";
 
@@ -64,6 +65,42 @@ describe("task-level replan", () => {
   it("marks the old round paused only once its run stopped", () => {
     expect(taskReplanStopped({ ...openReplan, pause: "pausing" }).pause).toBe("paused");
     expect(taskReplanStopped(openReplan)).toEqual(openReplan);
+  });
+
+  it("proves stop only from an ended run with no live provider step", () => {
+    const endStep = "onEnd";
+    const cancelled = { status: "cancelled", endedAt: "2024-01-01T00:00:00.000Z" };
+    expect(taskReplanStopProven({ run: cancelled, steps: [], endStep })).toBe(true);
+    expect(
+      taskReplanStopProven({
+        run: cancelled,
+        steps: [
+          { name: "0/leaf/draft/1/0", status: "failed" },
+          { name: endStep, status: "running" },
+        ],
+        endStep,
+      }),
+    ).toBe(true);
+    // A running provider step is never proven, including before its thread is registered.
+    expect(
+      taskReplanStopProven({
+        run: cancelled,
+        steps: [{ name: "0/leaf/draft/1/0", status: "running" }],
+        endStep,
+      }),
+    ).toBe(false);
+    expect(
+      taskReplanStopProven({
+        run: cancelled,
+        steps: [{ name: "advance/0", status: "running" }],
+        endStep,
+      }),
+    ).toBe(false);
+    // A missing row (failed read) or an active run is not proof.
+    expect(taskReplanStopProven({ run: undefined, steps: [], endStep })).toBe(false);
+    expect(
+      taskReplanStopProven({ run: { status: "running", endedAt: null }, steps: [], endStep }),
+    ).toBe(false);
   });
 
   it("revises the same replan on a continued `=` and invalidates the earlier preview", () => {

@@ -99,6 +99,25 @@ export function taskReplanStopped(replan: TaskReplan): TaskReplan {
   return replan.pause === "paused" ? replan : { ...replan, pause: "paused" };
 }
 
+export interface TaskReplanStopEvidence {
+  /** The run read, or undefined when the run row could not be read. */
+  readonly run: { readonly status: string; readonly endedAt: string | null } | undefined;
+  /** The run's steps; the engine's own cleanup step is not a provider turn. */
+  readonly steps: readonly { readonly name: string; readonly status: string }[];
+  readonly endStep: string;
+}
+
+/**
+ * Stop is proven only by a run that ended with no provider step still running.
+ * A failed or missing read is never proof: the paused projection stays `pausing`
+ * and restore is refused until the evidence is complete.
+ */
+export function taskReplanStopProven({ run, steps, endStep }: TaskReplanStopEvidence) {
+  if (run === undefined) return false;
+  if (run.status !== "cancelled" && run.endedAt === null) return false;
+  return !steps.some((step) => step.status === "running" && step.name !== endStep);
+}
+
 /** Cancel is only meaningful while a replan is open; it restores the round. */
 export function cancelTaskReplan(current: TaskReplan | undefined): string | undefined {
   return current?.pausedFrom;

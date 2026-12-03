@@ -33,7 +33,6 @@ import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
 import * as WorkbenchThreadInput from "../orchestration-v2/WorkbenchThreadInput.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-import { isTerminalRunStatus } from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -507,7 +506,8 @@ const make = Effect.gen(function* () {
           timeoutMs: STOP_SETTLE_TIMEOUT_MS,
         })
         .pipe(Effect.mapError(failed("Could not wait for the stopped thread")));
-      if (waited.run !== null && isTerminalRunStatus(waited.run.status)) return "stopped" as const;
+      if (waited.run !== null && ThreadManagement.isTerminalRunStatus(waited.run.status))
+        return "stopped" as const;
       return yield* new WorkflowAgentError({
         reason: "The provider turn did not reach a terminal state after the stop request.",
       });

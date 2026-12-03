@@ -2896,6 +2896,12 @@ const make = Effect.gen(function* () {
           const replan = state.taskReplan;
           if (!replan) return false;
           if (input.requestId && replan.requestId !== input.requestId) return false;
+          if (replan.pause !== "paused")
+            throw new GoalError({
+              status: 409,
+              code: "replan_stopping",
+              message: "旧轮仍在停止，停妥后才能恢复。",
+            });
           const restore = cancelTaskReplan(replan);
           delete state.taskReplan;
           if (restore && state.status === "replanning")
