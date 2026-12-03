@@ -301,3 +301,99 @@ it("the normal project route loads durable activity without workflow controls an
     transport.mock.calls.filter(([path]) => path === "/api/workbench/projects/project-a/activity"),
   ).toHaveLength(4);
 });
+
+it("shares one New task eligibility and in-flight latch across the toolbar and project chat", async () => {
+  const project = {
+    id: "project-a",
+    name: "招聘项目",
+    teamId: "team-a",
+    workDirectory: null,
+  };
+  const draftWrites: { requestId: string }[] = [];
+  let settle: (() => void) | undefined;
+  using _transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (init?.method === "POST" && path === "/api/workbench/projects/project-a/goals/drafts") {
+      draftWrites.push(JSON.parse(String(init.body)) as { requestId: string });
+      await new Promise<void>((resolve) => {
+        settle = resolve;
+      });
+      throw new Error("草稿存储暂不可用");
+    }
+    if (path === "/api/workbench/teams")
+      return Response.json({ teams: [{ id: "team-a", name: "招聘团队" }] });
+    if (path === "/api/workbench/projects/project-a") return Response.json(project);
+    if (path === "/api/workbench/projects/project-a/chat")
+      return Response.json({ version: 1, messages: [] });
+    if (path === "/api/workbench/projects/project-a/chat?after=0")
+      return Response.json({ version: 1, messages: [] });
+    if (path === "/api/workbench/projects/project-a/activity")
+      return Response.json({ tasks: [], workflows: [] });
+    if (path === "/api/workbench/summary")
+      return Response.json({ teams: 1, projects: 1, tasks: 0 });
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  window.history.replaceState({}, "", "/workbench#/projects/project-a");
+  await using screen = await render(
+    <ProductApp mounts={{ renderGoalTask: () => <main>Goal detail</main> }} />,
+  );
+  const toolbar = () =>
+    screen.getByRole("region", { name: "项目任务" }).getByRole("button", { name: "新建任务" });
+  const chat = () =>
+    screen.getByRole("region", { name: "项目群聊" }).getByRole("button", { name: "新建任务" });
+  await expect.element(toolbar()).toBeEnabled();
+  await expect.element(chat()).toBeEnabled();
+  await userEvent.click(toolbar());
+  await expect.poll(() => draftWrites).toHaveLength(1);
+  // While one creation is in flight, both entries are disabled: no second draft.
+  await expect.element(toolbar()).toBeDisabled();
+  await expect.element(chat()).toBeDisabled();
+  ((await chat().element()) as HTMLElement).click();
+  expect(draftWrites).toHaveLength(1);
+  // The failure settles the latch, so a deliberate retry is possible again.
+  settle!();
+  await expect.element(screen.getByRole("alert")).toBeVisible();
+  await expect.element(toolbar()).toBeEnabled();
+  await expect.element(chat()).toBeEnabled();
+  await userEvent.click(toolbar());
+  await expect.poll(() => draftWrites).toHaveLength(2);
+  settle!();
+  expect(new Set(draftWrites.map(({ requestId }) => requestId)).size).toBe(2);
+  window.history.replaceState({}, "", "/workbench");
+});
+
+it("disables both New task entries for a project without a team", async () => {
+  using _transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const path = String(input);
+    if (path === "/api/workbench/teams") return Response.json({ teams: [] });
+    if (path === "/api/workbench/projects/project-loose")
+      return Response.json({
+        id: "project-loose",
+        name: "未分配项目",
+        teamId: null,
+        workDirectory: null,
+      });
+    if (path === "/api/workbench/projects/project-loose/chat")
+      return Response.json({ version: 1, messages: [] });
+    if (path === "/api/workbench/projects/project-loose/chat?after=0")
+      return Response.json({ version: 1, messages: [] });
+    if (path === "/api/workbench/projects/project-loose/activity")
+      return Response.json({ tasks: [], workflows: [] });
+    if (path === "/api/workbench/summary")
+      return Response.json({ teams: 0, projects: 1, tasks: 0 });
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  window.history.replaceState({}, "", "/workbench#/projects/project-loose");
+  await using screen = await render(<ProductApp />);
+  await expect
+    .element(
+      screen.getByRole("region", { name: "项目任务" }).getByRole("button", { name: "新建任务" }),
+    )
+    .toBeDisabled();
+  await expect
+    .element(
+      screen.getByRole("region", { name: "项目群聊" }).getByRole("button", { name: "新建任务" }),
+    )
+    .toBeDisabled();
+  window.history.replaceState({}, "", "/workbench");
+});

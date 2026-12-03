@@ -1201,7 +1201,7 @@ it("answers project chat as ordinary Q&A and points delegation at New task", asy
   sessionStorage.clear();
 });
 
-it("confirms a preview card, applies one suggestion item and links the chat draft", async () => {
+it("confirms a preview card, keeps the legacy suggestion card read-only and links the chat draft", async () => {
   window.history.replaceState({}, "", "/#/projects/project-a");
   const previewCardId = JSON.stringify(["root-task", "conversation", "preview/v2"]);
   const chatWrites: Record<string, unknown>[] = [];
@@ -1408,31 +1408,18 @@ it("confirms a preview card, applies one suggestion item and links the chat draf
     text: "确认启动",
     replyTo: previewCardId,
   });
-  // Suggestions list per-task targets and sources; only the anchored item is confirmable.
+  // A historical suggestion card stays readable: targets and sources are shown.
   const suggestions = page
     .getByRole("list", { name: "项目群聊记录" })
     .getByRole("list")
     .filter({ hasText: "待核查" });
   await expect.element(suggestions).toBeVisible();
-  // Only the anchored suggestion gets a confirm button.
-  expect(suggestions.getByRole("button", { name: "确认修改" }).elements()).toHaveLength(1);
-  await userEvent.click(screen.getByRole("button", { name: "确认修改" }));
-  await expect.poll(() => adjustmentWrites).toHaveLength(1);
-  expect(adjustmentWrites[0]!.path).toBe(
-    "/api/workbench/projects/project-a/goals/root-task/adjustments",
-  );
-  expect(adjustmentWrites[0]!.body).toMatchObject({
-    requestId: "suggestion-reply/0",
-    action: "redo",
-    stepId: "research",
-    attempt: 2,
-    nodeId: "leaf",
-    planVersionId: "v2",
-    text: "改用公开年报",
-  });
+  await expect.element(suggestions.getByText(/改用公开年报/).first()).toBeVisible();
+  await expect.element(suggestions.getByText(/待核查/).first()).toBeVisible();
+  // But project chat offers no write affordance: direct adjustment belongs to the task.
+  expect(suggestions.getByRole("button", { name: "确认修改" }).elements()).toHaveLength(0);
+  expect(adjustmentWrites).toEqual([]);
   expect(chatWrites).toHaveLength(2);
-  // No worker was started: the only goal writes are the single suggestion adjustment.
-  expect(adjustmentWrites).toHaveLength(1);
   window.history.replaceState({}, "", "/");
   sessionStorage.clear();
 });

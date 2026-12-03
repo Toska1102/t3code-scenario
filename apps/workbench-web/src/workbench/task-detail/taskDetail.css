@@ -674,8 +674,8 @@
   background: var(--product-surface);
 }
 @media (max-width: 1023px) {
-  .task-followup,
-  .task-detail-side-layout > .task-sidebar {
+  .task-followup:not(.task-rail-collapsed),
+  .task-detail-side-layout > .task-sidebar:not(.task-rail-collapsed) {
     position: absolute;
     inset-block: 0;
     inset-inline-end: 0;
@@ -684,8 +684,9 @@
     box-shadow: -8px 0 24px var(--product-shadow);
   }
   /* Both task pages show the left rail as an overlay here, so the same-side
-     toggle stays reachable instead of opening an invisible panel. */
-  .task-sidebar {
+     toggle stays reachable instead of opening an invisible panel. A collapsed
+     rail keeps its 40px strip because these width rules exclude it. */
+  .task-sidebar:not(.task-rail-collapsed) {
     display: flex;
     position: absolute;
     inset-block: 0;

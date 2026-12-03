@@ -906,6 +906,7 @@ export function TaskDetailPage({
             )}
             {/* Hidden rather than unmounted: unsent input, pinned step and scroll survive. */}
             <TaskRailProvider
+              controlsId={conversationId}
               collapseRightRail={() => {
                 setConversationCollapsed(true);
                 if (compact()) setNavigationCollapsed(true);

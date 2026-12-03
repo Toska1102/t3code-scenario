@@ -625,16 +625,28 @@ describe("TaskDetailPage (04.01)", () => {
       );
       await expect.element(screen.getByText("已完成 · 4 / 4 步完成")).toBeInTheDocument();
       const user = userEvent.setup();
-      // Both rails start collapsed as overlays, so the glyph strips are the way in.
+      const width = (selector: string) =>
+        screen.container.querySelector(selector)!.getBoundingClientRect().width;
+      // Both rails start collapsed as overlays, so the glyph strips are the way in,
+      // and a collapsed rail stays a narrow strip in the narrow layout too.
       await expect.element(screen.getByRole("button", { name: "展开左栏" })).toBeVisible();
+      // 40px plus the rail's 1px border.
+      expect(width(".task-sidebar")).toBeLessThanOrEqual(41);
+      expect(width(".task-sidebar")).toBeGreaterThanOrEqual(40);
+      expect(width(".task-followup")).toBeLessThanOrEqual(41);
+      expect(width(".task-followup")).toBeGreaterThanOrEqual(40);
       await user.click(screen.getByRole("button", { name: "展开左栏" }));
       await expect.element(screen.getByRole("heading", { name: "团队管理" })).toBeVisible();
+      expect(width(".task-sidebar")).toBeGreaterThan(200);
       await user.click(screen.getByRole("button", { name: "收起左栏" }));
       await expect.element(screen.getByRole("button", { name: "展开左栏" })).toBeVisible();
+      expect(width(".task-sidebar")).toBeLessThanOrEqual(41);
       await user.click(screen.getByRole("button", { name: "展开右栏" }));
       await expect.element(screen.getByRole("heading", { name: "项目群聊" })).toBeVisible();
+      expect(width(".task-followup")).toBeGreaterThan(200);
       await user.click(screen.getByRole("button", { name: "收起右栏" }));
       await expect.element(screen.getByRole("button", { name: "展开右栏" })).toBeVisible();
+      expect(width(".task-followup")).toBeLessThanOrEqual(41);
       expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
     } finally {
       await browserPage.viewport(1440, 900);

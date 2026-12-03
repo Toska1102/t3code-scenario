@@ -79,7 +79,12 @@ export function ProjectDetail({
   const [reviewsOnly, setReviewsOnly] = useState(false);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState("");
+  // One latch shared by every New task entry: a second click while a draft is
+  // being created must not mint another one, and it reopens once that settles.
+  const createPending = useRef(false);
   async function createDraft() {
+    if (createPending.current) return;
+    createPending.current = true;
     setCreating(true);
     setCreateError("");
     try {
@@ -92,6 +97,7 @@ export function ProjectDetail({
           : t("无法创建任务草稿，请重试。", "Could not create the task draft. Try again."),
       );
     } finally {
+      createPending.current = false;
       setCreating(false);
     }
   }
@@ -106,6 +112,8 @@ export function ProjectDetail({
     if (reviewsOnly) pendingList.current?.focus();
   }, [reviewsOnly]);
   const tasks = activity.resource.status === "ready" ? activity.resource.value.tasks : [];
+  const canCreateTask =
+    !creating && resource.status === "ready" && Boolean(resource.value.project.teamId);
   const pending = tasks.flatMap((task) => [
     ...(task.pendingReviews ?? []).map((review) => ({
       task,
@@ -234,7 +242,7 @@ export function ProjectDetail({
                   <button
                     type="button"
                     className="product-button product-project-new-task"
-                    disabled={creating || !resource.value.project.teamId}
+                    disabled={!canCreateTask}
                     onClick={() => void createDraft()}
                   >
                     {t("新建任务", "New task")}
@@ -364,7 +372,11 @@ export function ProjectDetail({
               className="product-project-chat min-w-0"
               label={t("项目群聊", "Project chat")}
             >
-              <ProjectChat project={resource.value.project} onNewTask={() => void createDraft()} />
+              <ProjectChat
+                project={resource.value.project}
+                onNewTask={() => void createDraft()}
+                newTaskDisabled={!canCreateTask}
+              />
             </TaskDestinationSection>
           </div>
         </>

@@ -7,17 +7,24 @@ import { useCopy } from "../../i18n/LanguageProvider";
  * project chat it renders, so the collapse control is published here instead of
  * being re-rendered above the chat. Keeps one owner for the collapse state.
  */
-const TaskRailContext = createContext<{ collapseRightRail: () => void } | null>(null);
+const TaskRailContext = createContext<{
+  collapseRightRail: () => void;
+  controlsId: string;
+} | null>(null);
 
 export function TaskRailProvider({
   collapseRightRail,
+  controlsId,
   children,
 }: {
   collapseRightRail: () => void;
+  controlsId: string;
   children: ReactNode;
 }) {
   return (
-    <TaskRailContext.Provider value={{ collapseRightRail }}>{children}</TaskRailContext.Provider>
+    <TaskRailContext.Provider value={{ collapseRightRail, controlsId }}>
+      {children}
+    </TaskRailContext.Provider>
   );
 }
 
@@ -27,7 +34,13 @@ export function TaskRailCollapseButton() {
   const rail = useContext(TaskRailContext);
   if (!rail) return null;
   return (
-    <button type="button" className="task-rail-toggle" onClick={rail.collapseRightRail}>
+    <button
+      type="button"
+      className="task-rail-toggle"
+      aria-expanded
+      aria-controls={rail.controlsId}
+      onClick={rail.collapseRightRail}
+    >
       <span aria-hidden="true">▸</span>
       <span className="task-rail-toggle-label">{t("收起右栏", "Collapse right sidebar")}</span>
     </button>
