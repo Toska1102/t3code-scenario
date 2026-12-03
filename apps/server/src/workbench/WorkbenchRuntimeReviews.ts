@@ -61,6 +61,27 @@ function reviewEffect<A>(action: () => A) {
 
 const isReviewOperationFailed = Schema.is(ReviewOperationFailed);
 
+/**
+ * The in-transaction pause guard: reading the goal snapshot on the same
+ * connection as the review write makes pause acceptance and the signature
+ * follow one server order. A decision that already landed replays above this.
+ */
+const taskReplanAuthorizer = (database: NodeSqlite.DatabaseSync) => (taskId: string) => {
+  let row: { snapshot: string } | undefined;
+  try {
+    row = database.prepare("SELECT snapshot FROM workbench_goals WHERE task_id = ?").get(taskId) as
+      | { snapshot: string }
+      | undefined;
+  } catch (cause) {
+    if (cause instanceof Error && cause.message === "no such table: workbench_goals") return;
+    throw cause;
+  }
+  if (!row) return;
+  const snapshot = JSON.parse(row.snapshot) as { taskReplan?: unknown };
+  if (snapshot.taskReplan !== undefined)
+    throw new WorkbenchReviewError("review_paused", "重规划已暂停旧轮，评审签批已停止。");
+};
+
 const retryBusy = <A>(action: Effect.Effect<A, WorkbenchReviewError | ReviewOperationFailed>) =>
   action.pipe(
     Effect.retry({
@@ -73,6 +94,8 @@ const retryBusy = <A>(action: Effect.Effect<A, WorkbenchReviewError | ReviewOper
 interface ReviewRuntime {
   readonly manualRuntime?: (taskId: string) => Effect.Effect<ManualReviewRuntime | undefined>;
   readonly wakeAfterDecision?: Effect.Effect<void>;
+  /** True while a task-level replan has paused this task's old round. */
+  readonly taskReplanOpen?: (taskId: string) => Effect.Effect<boolean>;
 }
 
 export function makeReviewOperations(
@@ -82,20 +105,39 @@ export function makeReviewOperations(
 ) {
   const manualRuntime = runtime.manualRuntime ?? (() => Effect.undefined);
   return {
-    listOpenReviews: Effect.fn("WorkbenchRuntimeReviews.listOpenReviews")(
-      (reviewerId: string) => reviewEffect(() => service.listOpenReviews({ reviewerId })),
-      retryBusy,
-    ),
+    listOpenReviews: Effect.fn("WorkbenchRuntimeReviews.listOpenReviews")(function* (
+      reviewerId: string,
+    ) {
+      const entries = yield* reviewEffect(() => service.listOpenReviews({ reviewerId }));
+      const open = runtime.taskReplanOpen;
+      if (!open || entries.length === 0) return entries;
+      // A paused old round withdraws its review todos from the reviewer queue.
+      const paused = yield* Effect.forEach(entries, (entry) => open(entry.taskId), {
+        concurrency: "unbounded",
+      });
+      return entries.filter((_, index) => !paused[index]);
+    }, retryBusy),
     getTaskSnapshot: Effect.fn("WorkbenchRuntimeReviews.getTaskSnapshot")(function* (
       taskId: string,
       reviewerId: string,
       canOperate: boolean,
     ) {
-      const actionable = canOperate && canResume(yield* manualRuntime(taskId));
+      const paused = yield* (runtime.taskReplanOpen ?? (() => Effect.succeed(false)))(taskId);
+      const actionable = canOperate && !paused && canResume(yield* manualRuntime(taskId));
       return yield* reviewEffect(() => service.getTaskSnapshot(taskId, reviewerId, actionable));
     }, retryBusy),
     decideReview: Effect.fn("WorkbenchRuntimeReviews.decideReview")(
       function* (input: DecideReviewInput, actor: DecideReviewActor) {
+        const paused = yield* (runtime.taskReplanOpen ?? (() => Effect.succeed(false)))(
+          input.taskId,
+        );
+        if (paused) {
+          // Server acceptance order decides: a decision that already landed keeps
+          // its receipt, a later one cannot sign the paused old round.
+          const receipt = service.replayDecision(input, actor);
+          if (receipt) return receipt;
+          throw new WorkbenchReviewError("review_paused", "重规划已暂停旧轮，评审签批已停止。");
+        }
         const manual = yield* manualRuntime(input.taskId);
         return yield* reviewEffect(() => {
           if (canResume(manual)) {
@@ -328,6 +370,11 @@ export const reviewOperations = Effect.gen(function* () {
       : Effect.void;
   const runtime = {
     manualRuntime,
+    taskReplanOpen: (taskId: string) =>
+      goals.taskReplan(taskId).pipe(
+        Effect.map((replan) => replan !== undefined),
+        Effect.orElseSucceed(() => false),
+      ),
     wakeAfterDecision: Effect.all([goals.wakePending, notify], { discard: true }),
   };
   if (Option.isSome(runtimeReviews)) return runtimeReviews.value.operations(runtime);
@@ -339,6 +386,7 @@ export const reviewOperations = Effect.gen(function* () {
   const service = createWorkbenchReviewService({
     store: createWorkbenchReviewSqliteStore(database, { busyTimeoutMs: 0 }),
     localReviewerId,
+    authorizeDecision: taskReplanAuthorizer(database),
   });
   return makeReviewOperations(service, runtime);
 });
@@ -358,31 +406,40 @@ export const layer = Layer.effect(
       joinTransaction: true,
     });
     const chat = createProjectChat(openProjectChatStore(database));
-    return make(createWorkbenchReviewService({ store, localReviewerId }), tasks.unsettled, {
-      task: tasks.get,
-      transaction(projectId, action) {
-        const reviews = createWorkbenchReviewService({
-          store,
-          localReviewerId,
-          onEvent(event) {
-            if (event.type !== "review.opened") return;
-            const record = event.payload;
-            const gate = store
-              .getTask(record.taskId)
-              ?.task.steps.find((step) => step.stepId === record.stepId);
-            if (gate) chat.recordManualReview(projectId, record, gate.executor);
-          },
-        });
-        database.exec("BEGIN IMMEDIATE");
-        try {
-          const result = action(reviews);
-          database.exec("COMMIT");
-          return result;
-        } catch (error) {
-          database.exec("ROLLBACK");
-          throw error;
-        }
+    return make(
+      createWorkbenchReviewService({
+        store,
+        localReviewerId,
+        authorizeDecision: taskReplanAuthorizer(database),
+      }),
+      tasks.unsettled,
+      {
+        task: tasks.get,
+        transaction(projectId, action) {
+          const reviews = createWorkbenchReviewService({
+            store,
+            localReviewerId,
+            authorizeDecision: taskReplanAuthorizer(database),
+            onEvent(event) {
+              if (event.type !== "review.opened") return;
+              const record = event.payload;
+              const gate = store
+                .getTask(record.taskId)
+                ?.task.steps.find((step) => step.stepId === record.stepId);
+              if (gate) chat.recordManualReview(projectId, record, gate.executor);
+            },
+          });
+          database.exec("BEGIN IMMEDIATE");
+          try {
+            const result = action(reviews);
+            database.exec("COMMIT");
+            return result;
+          } catch (error) {
+            database.exec("ROLLBACK");
+            throw error;
+          }
+        },
       },
-    });
+    );
   }),
 );

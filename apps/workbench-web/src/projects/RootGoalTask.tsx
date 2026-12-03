@@ -171,12 +171,32 @@ export function RootGoalTask({
   const [historyOpen, setHistoryOpen] = useState(false);
   const [retryingSave, setRetryingSave] = useState(false);
   const [saveError, setSaveError] = useState<string>();
+  const [cancellingReplan, setCancellingReplan] = useState(false);
+  const [replanError, setReplanError] = useState<string>();
   const saving = useRef(false);
   const versionId = snapshot?.execution?.workflowVersionId;
   const originalPlanVersionId = snapshot?.originalPlanVersionId ?? versionId;
   const selectedPlanVersionId = planOpen === "original" ? originalPlanVersionId : versionId;
   function refresh() {
     setRevision((value) => value + 1);
+  }
+  async function cancelReplan() {
+    const requestId = snapshot?.taskReplan?.requestId;
+    if (!requestId || cancellingReplan) return;
+    setCancellingReplan(true);
+    setReplanError(undefined);
+    try {
+      await rootGoalClient.cancelTaskChange(project.id, taskId, { requestId });
+      refresh();
+    } catch (cause) {
+      setReplanError(
+        cause instanceof Error
+          ? cause.message
+          : t("无法取消重规划，请重试。", "Could not cancel replanning. Try again."),
+      );
+    } finally {
+      setCancellingReplan(false);
+    }
   }
   async function retrySave() {
     if (saving.current) return;
@@ -285,11 +305,14 @@ export function RootGoalTask({
   const composerPort = taskMessagePort({
     taskId,
     readGoal: (signal) => rootGoalClient.read(project.id, taskId, signal),
+    rootRoleId: composerContext.rootRole?.id,
+    paused: snapshot?.taskReplan !== undefined,
     clients: {
       message: (input) =>
         rootGoalClient.message(project.id, taskId, input, new AbortController().signal),
       submitRoleChat: (input) => productClient.submitRoleChat(project.id, input),
       adjust: (input) => rootGoalClient.adjust(project.id, taskId, input),
+      changeTask: (input) => rootGoalClient.changeTask(project.id, taskId, input),
       upload: async (item) => {
         const material = await createWorkbenchFilesClient(project.id, taskId).upload({
           localId: item.localId,
@@ -584,6 +607,30 @@ export function RootGoalTask({
                       <RootGoalContent value={snapshot.message} />
                     </div>
                   )}
+                {snapshot.taskReplan && (
+                  <div className="goal-thread-status px-3 py-2" role="status">
+                    {snapshot.taskReplan.restore ? (
+                      <p>{t("正在恢复旧轮…", "Restoring the old round…")}</p>
+                    ) : (
+                      <>
+                        <p>
+                          {snapshot.taskReplan.pause === "paused"
+                            ? t("旧轮已停妥", "Paused")
+                            : t("正在暂停旧轮…", "Pausing the old round…")}
+                        </p>
+                        <button
+                          type="button"
+                          className="product-button"
+                          disabled={cancellingReplan}
+                          onClick={() => void cancelReplan()}
+                        >
+                          {t("取消重规划并恢复执行", "Cancel replan and resume execution")}
+                        </button>
+                        {replanError && <p role="alert">{replanError}</p>}
+                      </>
+                    )}
+                  </div>
+                )}
                 {!error &&
                   snapshot.status !== "cancelled" &&
                   snapshot.status !== "draft" &&

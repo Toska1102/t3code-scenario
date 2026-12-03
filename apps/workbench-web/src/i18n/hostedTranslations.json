@@ -853,7 +853,11 @@
     "This role is no longer available. Remove the recipient and try again.": "Diese Rolle ist nicht mehr verfügbar. Entferne den Empfänger und versuche es erneut.",
     "Attachments only travel with an ordinary message to the root role. Remove the step scope, or remove them.": "Anhänge werden nur mit einer gewöhnlichen Nachricht an die Wurzelrolle gesendet. Entferne den Schrittbereich oder die Anhänge.",
     "Attachments only travel with an ordinary message to the root role. Remove the task scope, or remove them.": "Anhänge werden nur mit einer gewöhnlichen Nachricht an die Wurzelrolle gesendet. Entferne den Aufgabenbereich oder die Anhänge.",
-    "The unconfirmed step request cannot be recovered. Remove the step scope and pick again.": "Die unbestätigte Schritt-Anfrage kann nicht wiederhergestellt werden. Entferne den Schrittbereich und wähle erneut."
+    "The unconfirmed step request cannot be recovered. Remove the step scope and pick again.": "Die unbestätigte Schritt-Anfrage kann nicht wiederhergestellt werden. Entferne den Schrittbereich und wähle erneut.",
+    "Pausing the old round…": "Die alte Runde wird angehalten …",
+    "Cancel replan and resume execution": "Neuplanung abbrechen und Ausführung fortsetzen",
+    "Restoring the old round…": "Die alte Runde wird wiederhergestellt …",
+    "Only ordinary questions are available while replanning. Remove the step scope or attached files, then try again.": "Während der Neuplanung sind nur allgemeine Fragen möglich. Entfernen Sie den Schrittbezug oder die Anhänge und versuchen Sie es erneut."
   },
   "es": {
     "To start this work, create a draft with New task.": "Para empezar este trabajo, cree un borrador con «Nueva tarea».",
@@ -1709,7 +1713,11 @@
     "This role is no longer available. Remove the recipient and try again.": "Este rol ya no está disponible. Quita el destinatario e inténtalo de nuevo.",
     "Attachments only travel with an ordinary message to the root role. Remove the step scope, or remove them.": "Los archivos adjuntos solo se envían con un mensaje normal al rol raíz. Quita el ámbito del paso o los archivos.",
     "Attachments only travel with an ordinary message to the root role. Remove the task scope, or remove them.": "Los archivos adjuntos solo se envían con un mensaje normal al rol raíz. Quita el ámbito de la tarea o los archivos.",
-    "The unconfirmed step request cannot be recovered. Remove the step scope and pick again.": "No se puede recuperar la solicitud de paso sin confirmar. Quita el ámbito del paso y elige de nuevo."
+    "The unconfirmed step request cannot be recovered. Remove the step scope and pick again.": "No se puede recuperar la solicitud de paso sin confirmar. Quita el ámbito del paso y elige de nuevo.",
+    "Pausing the old round…": "Pausando la ronda anterior…",
+    "Cancel replan and resume execution": "Cancelar la replanificación y reanudar la ejecución",
+    "Restoring the old round…": "Restaurando la ronda anterior…",
+    "Only ordinary questions are available while replanning. Remove the step scope or attached files, then try again.": "Durante la replanificación solo se pueden hacer preguntas generales. Quita el paso seleccionado o los archivos adjuntos y vuelve a intentarlo."
   },
   "fr": {
     "To start this work, create a draft with New task.": "Pour démarrer ce travail, créez un brouillon avec « Nouvelle tâche ».",
@@ -2565,7 +2573,11 @@
     "This role is no longer available. Remove the recipient and try again.": "Ce rôle n'est plus disponible. Retirez le destinataire et réessayez.",
     "Attachments only travel with an ordinary message to the root role. Remove the step scope, or remove them.": "Les pièces jointes ne voyagent qu'avec un message ordinaire adressé au rôle racine. Retirez la portée de l'étape ou les pièces jointes.",
     "Attachments only travel with an ordinary message to the root role. Remove the task scope, or remove them.": "Les pièces jointes ne voyagent qu'avec un message ordinaire adressé au rôle racine. Retirez la portée de la tâche ou les pièces jointes.",
-    "The unconfirmed step request cannot be recovered. Remove the step scope and pick again.": "La demande d'étape non confirmée ne peut pas être récupérée. Retirez la portée de l'étape et choisissez à nouveau."
+    "The unconfirmed step request cannot be recovered. Remove the step scope and pick again.": "La demande d'étape non confirmée ne peut pas être récupérée. Retirez la portée de l'étape et choisissez à nouveau.",
+    "Pausing the old round…": "Mise en pause de l’ancienne exécution…",
+    "Cancel replan and resume execution": "Annuler la replanification et reprendre l’exécution",
+    "Restoring the old round…": "Restauration de l’ancienne exécution…",
+    "Only ordinary questions are available while replanning. Remove the step scope or attached files, then try again.": "Seules les questions générales sont possibles pendant la replanification. Retirez l’étape ciblée ou les pièces jointes, puis réessayez."
   },
   "ja": {
     "To start this work, create a draft with New task.": "この作業を始めるには、「新しいタスク」で下書きを作成してください。",
@@ -3421,7 +3433,11 @@
     "This role is no longer available. Remove the recipient and try again.": "この役割は利用できなくなりました。受信者を削除して再試行してください。",
     "Attachments only travel with an ordinary message to the root role. Remove the step scope, or remove them.": "添付ファイルはルート役割への通常メッセージにのみ付けられます。ステップ範囲または添付ファイルを削除してください。",
     "Attachments only travel with an ordinary message to the root role. Remove the task scope, or remove them.": "添付ファイルはルート役割への通常メッセージにのみ付けられます。タスク範囲または添付ファイルを削除してください。",
-    "The unconfirmed step request cannot be recovered. Remove the step scope and pick again.": "未確認のステップ要求を復元できません。ステップ範囲を削除して選び直してください。"
+    "The unconfirmed step request cannot be recovered. Remove the step scope and pick again.": "未確認のステップ要求を復元できません。ステップ範囲を削除して選び直してください。",
+    "Pausing the old round…": "前の実行を一時停止しています…",
+    "Cancel replan and resume execution": "再計画をキャンセルして実行を再開",
+    "Restoring the old round…": "前の実行を復元しています…",
+    "Only ordinary questions are available while replanning. Remove the step scope or attached files, then try again.": "再計画中に送信できるのは通常の質問だけです。ステップ指定や添付ファイルを外してから、もう一度お試しください。"
   },
   "ko": {
     "To start this work, create a draft with New task.": "이 작업을 시작하려면 '새 작업'에서 초안을 만드세요.",
@@ -4277,7 +4293,11 @@
     "This role is no longer available. Remove the recipient and try again.": "이 역할은 더 이상 사용할 수 없습니다. 수신자를 제거하고 다시 시도하세요.",
     "Attachments only travel with an ordinary message to the root role. Remove the step scope, or remove them.": "첨부 파일은 루트 역할에게 보내는 일반 메시지에만 포함됩니다. 단계 범위 또는 첨부 파일을 제거하세요.",
     "Attachments only travel with an ordinary message to the root role. Remove the task scope, or remove them.": "첨부 파일은 루트 역할에게 보내는 일반 메시지에만 포함됩니다. 작업 범위 또는 첨부 파일을 제거하세요.",
-    "The unconfirmed step request cannot be recovered. Remove the step scope and pick again.": "확인되지 않은 단계 요청을 복구할 수 없습니다. 단계 범위를 제거하고 다시 선택하세요."
+    "The unconfirmed step request cannot be recovered. Remove the step scope and pick again.": "확인되지 않은 단계 요청을 복구할 수 없습니다. 단계 범위를 제거하고 다시 선택하세요.",
+    "Pausing the old round…": "이전 라운드를 일시 중지하는 중…",
+    "Cancel replan and resume execution": "재계획을 취소하고 실행 재개",
+    "Restoring the old round…": "이전 라운드를 복원하는 중…",
+    "Only ordinary questions are available while replanning. Remove the step scope or attached files, then try again.": "재계획 중에는 일반 질문만 보낼 수 있습니다. 단계 지정이나 첨부 파일을 제거한 후 다시 시도하세요."
   },
   "pt-BR": {
     "To start this work, create a draft with New task.": "Para começar este trabalho, crie um rascunho com «Nova tarefa».",
@@ -5133,7 +5153,11 @@
     "This role is no longer available. Remove the recipient and try again.": "Esta função não está mais disponível. Remova o destinatário e tente novamente.",
     "Attachments only travel with an ordinary message to the root role. Remove the step scope, or remove them.": "Os anexos só acompanham uma mensagem comum para a função raiz. Remova o escopo da etapa ou os anexos.",
     "Attachments only travel with an ordinary message to the root role. Remove the task scope, or remove them.": "Os anexos só acompanham uma mensagem comum para a função raiz. Remova o escopo da tarefa ou os anexos.",
-    "The unconfirmed step request cannot be recovered. Remove the step scope and pick again.": "A solicitação de etapa não confirmada não pode ser recuperada. Remova o escopo da etapa e escolha novamente."
+    "The unconfirmed step request cannot be recovered. Remove the step scope and pick again.": "A solicitação de etapa não confirmada não pode ser recuperada. Remova o escopo da etapa e escolha novamente.",
+    "Pausing the old round…": "Pausando a rodada anterior…",
+    "Cancel replan and resume execution": "Cancelar o replanejamento e retomar a execução",
+    "Restoring the old round…": "Restaurando a rodada anterior…",
+    "Only ordinary questions are available while replanning. Remove the step scope or attached files, then try again.": "Durante o replanejamento, apenas perguntas gerais estão disponíveis. Remova a etapa selecionada ou os anexos e tente novamente."
   },
   "ru": {
     "To start this work, create a draft with New task.": "Чтобы начать эту работу, создайте черновик через «Новая задача».",
@@ -5989,7 +6013,11 @@
     "This role is no longer available. Remove the recipient and try again.": "Эта роль больше недоступна. Удалите получателя и повторите попытку.",
     "Attachments only travel with an ordinary message to the root role. Remove the step scope, or remove them.": "Вложения отправляются только с обычным сообщением корневой роли. Удалите область шага или вложения.",
     "Attachments only travel with an ordinary message to the root role. Remove the task scope, or remove them.": "Вложения отправляются только с обычным сообщением корневой роли. Удалите область задачи или вложения.",
-    "The unconfirmed step request cannot be recovered. Remove the step scope and pick again.": "Не удалось восстановить неподтверждённый запрос шага. Удалите область шага и выберите заново."
+    "The unconfirmed step request cannot be recovered. Remove the step scope and pick again.": "Не удалось восстановить неподтверждённый запрос шага. Удалите область шага и выберите заново.",
+    "Pausing the old round…": "Приостановка предыдущего раунда…",
+    "Cancel replan and resume execution": "Отменить перепланирование и возобновить выполнение",
+    "Restoring the old round…": "Восстановление предыдущего раунда…",
+    "Only ordinary questions are available while replanning. Remove the step scope or attached files, then try again.": "Во время перепланирования доступны только общие вопросы. Уберите привязку к этапу или вложения и попробуйте снова."
   },
   "sv": {
     "To start this work, create a draft with New task.": "För att påbörja arbetet skapar du ett utkast med ”Ny uppgift”.",
@@ -6845,6 +6873,10 @@
     "This role is no longer available. Remove the recipient and try again.": "Denna roll är inte längre tillgänglig. Ta bort mottagaren och försök igen.",
     "Attachments only travel with an ordinary message to the root role. Remove the step scope, or remove them.": "Bilagor följer bara med ett vanligt meddelande till rotrollen. Ta bort stegomfånget eller bilagorna.",
     "Attachments only travel with an ordinary message to the root role. Remove the task scope, or remove them.": "Bilagor följer bara med ett vanligt meddelande till rotrollen. Ta bort uppgiftsomfånget eller bilagorna.",
-    "The unconfirmed step request cannot be recovered. Remove the step scope and pick again.": "Den obekräftade stegbegäran kan inte återställas. Ta bort stegomfånget och välj igen."
+    "The unconfirmed step request cannot be recovered. Remove the step scope and pick again.": "Den obekräftade stegbegäran kan inte återställas. Ta bort stegomfånget och välj igen.",
+    "Pausing the old round…": "Pausar den gamla omgången…",
+    "Cancel replan and resume execution": "Avbryt omplaneringen och återuppta körningen",
+    "Restoring the old round…": "Återställer den gamla omgången…",
+    "Only ordinary questions are available while replanning. Remove the step scope or attached files, then try again.": "Under omplanering kan du bara ställa allmänna frågor. Ta bort stegvalet eller bilagorna och försök igen."
   }
 }

@@ -258,6 +258,9 @@ const withServer = <Value>(
     failFollowup?: boolean;
     failLeaf?: boolean;
     beforeLeafResult?: (starts: number) => Effect.Effect<void, WorkflowAgentError>;
+    interrupt?: (
+      target: Parameters<WorkflowAgents["Service"]["interrupt"]>[0],
+    ) => ReturnType<WorkflowAgents["Service"]["interrupt"]>;
     beforeStart?: (input: { stage: string; key: string; prompt: string }) => Effect.Effect<void>;
     beforeStepResult?: (stage: string) => Effect.Effect<void, WorkflowAgentError>;
     failIndependent?: boolean;
@@ -407,7 +410,7 @@ const withServer = <Value>(
                                   ) ?? "Formal team report")),
                 });
       }),
-      interrupt: () => Effect.succeed("ended" as const),
+      interrupt: options.interrupt ?? (() => Effect.succeed("ended" as const)),
     }),
   );
   const providers = Layer.mock(ProviderRegistry)({
@@ -5721,3 +5724,101 @@ it.effect("projects first-plan launch progress from confirmation to a running ag
     );
   });
 });
+
+it.effect("projects an authenticated restore receipt before the old provider turn has ended", () =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const stopping = yield* Deferred.make<Parameters<WorkflowAgents["Service"]["interrupt"]>[0]>();
+    const release = yield* Deferred.make<void>();
+    let leafOutputs = 0;
+    yield* withServer(
+      (handler, calls, awaitIdle) =>
+        Effect.gen(function* () {
+          const admin = yield* Effect.promise(() => signIn(handler));
+          const created = yield* Effect.promise(async () => {
+            const response = await send(handler, "POST", path, admin, {
+              goal: "Assess the outage",
+              requestId: "restore-http-create",
+            });
+            expect(response.status).toBe(200);
+            return (await response.json()) as { taskId: string };
+          });
+          const taskPath = `${path}/${created.taskId}`;
+          const read = () =>
+            Effect.promise(async () =>
+              decodeGoal(await (await send(handler, "GET", taskPath, admin)).json()),
+            );
+          yield* Deferred.await(started);
+          const old = yield* read();
+          const changing = send(handler, "POST", `${taskPath}/task-changes`, admin, {
+            requestId: "restore-http-pause",
+            text: "缩短分析步骤",
+            materialIds: [],
+          });
+          expect(yield* Deferred.await(stopping)).toMatchObject({
+            threadId: "thread-leaf",
+            turnId: expect.any(String),
+          });
+          const changeReceipt = yield* Effect.promise(() => changing);
+          expect(changeReceipt.status).toBe(202);
+          expect(yield* Effect.promise(() => changeReceipt.json())).toMatchObject({
+            pause: "pausing",
+          });
+          const cancel = () =>
+            Effect.promise(async () => {
+              const response = await send(
+                handler,
+                "POST",
+                `${taskPath}/task-changes/cancel`,
+                admin,
+                {
+                  requestId: "restore-http-cancel",
+                },
+              );
+              expect(response.status).toBe(202);
+              return await response.json();
+            });
+          expect(yield* cancel()).toMatchObject({ restored: false, restoring: true });
+          const revision = yield* Effect.promise(() =>
+            send(handler, "POST", `${taskPath}/task-changes`, admin, {
+              requestId: "restore-http-competing-revision",
+              text: "再次修改分析步骤",
+              materialIds: [],
+            }),
+          );
+          expect(revision.status).toBe(409);
+          expect(yield* Effect.promise(() => revision.json())).toMatchObject({
+            error: { code: "replan_restoring" },
+          });
+          expect(yield* read()).toMatchObject({
+            status: "replanning",
+            taskReplan: { pause: "pausing", restore: { requestId: "restore-http-cancel" } },
+          });
+          expect(calls.filter((stage) => stage === "leaf")).toHaveLength(1);
+          yield* Deferred.succeed(release, undefined);
+          yield* awaitIdle(created.taskId);
+          const restored = yield* read();
+          expect(restored.taskReplan).toBeUndefined();
+          expect(restored.execution?.workflowVersionId).toBe(old.execution?.workflowVersionId);
+          expect(restored.steps).toMatchObject([
+            { id: "leaf", attempt: 2, output: expect.stringContaining("Output from attempt 2") },
+          ]);
+          expect(calls.filter((stage) => stage === "leaf")).toHaveLength(2);
+          expect(yield* cancel()).toMatchObject({ restored: true, restoring: false });
+        }).pipe(Effect.ensuring(Deferred.succeed(release, undefined))),
+      {
+        goalOutput: (stage) =>
+          stage === "leaf"
+            ? { needsInput: false, text: `Output from attempt ${++leafOutputs}` }
+            : undefined,
+        beforeLeafResult: () =>
+          Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release))),
+        interrupt: (target) =>
+          Deferred.succeed(stopping, target).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.as("stopped" as const),
+          ),
+      },
+    );
+  }),
+);

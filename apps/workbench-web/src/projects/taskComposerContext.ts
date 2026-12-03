@@ -55,7 +55,7 @@ export function taskComposerContext(input: {
   });
   return {
     task: { taskId: input.taskId, title: input.title },
-    rootRole: rootNode ? { name: rootNode.name } : rootName,
+    rootRole: rootNode ? { id: rootNode.id, name: rootNode.name } : rootName,
     roles,
     steps,
     planVersionId: input.planVersionId,

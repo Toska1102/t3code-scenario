@@ -78,7 +78,8 @@ export interface TaskMessageClients {
 export type ComposerErrorCode =
   | "stale_step"
   | "task_change_unsupported"
-  | "attachment_mode_unsupported";
+  | "attachment_mode_unsupported"
+  | "replan_message_unsupported";
 
 export const isComposerError = (cause: unknown, code: ComposerErrorCode): boolean =>
   cause !== null &&
@@ -105,6 +106,13 @@ export const attachmentModeError = () =>
       "Attachments only travel with an ordinary message. Switch back to a question, or remove them.",
     ),
   );
+const replanMessageError = () =>
+  rejected("replan_message_unsupported", (t) =>
+    t(
+      "重规划暂停期间只能发普通问答；请移除定向步骤或附件，停妥恢复后再试。",
+      "Only ordinary questions are available while replanning. Remove the step scope or attached files, then try again.",
+    ),
+  );
 
 /** `adjust` keeps the step's role, dependencies and reviews pinned; only its work changes. */
 const adjustmentActions: Record<ComposerAction, RequestWorkbenchGoalAdjustment["action"]> = {
@@ -123,14 +131,38 @@ export function taskMessagePort(input: {
   taskId: string;
   readGoal(signal: AbortSignal): Promise<RootGoalSnapshot>;
   clients: TaskMessageClients;
+  /** The real root role id, used to keep ordinary Q&A alive while a replan pauses. */
+  rootRoleId?: string | undefined;
+  /** True while a task-level replan has paused the current round. */
+  paused?: boolean | undefined;
 }): TaskMessagePort {
-  const { taskId, clients } = input;
+  const { taskId, clients, rootRoleId, paused } = input;
   const structural = clients.changeTask;
   return {
     supportsTaskChange: structural !== undefined,
     upload: (item) => clients.upload(item),
     async send(request, signal) {
       if (request.mode === "message") {
+        // While the round is paused, ordinary Q&A still answers through the
+        // project role-chat path and writes nothing to the goal workflow.
+        if (
+          paused === true &&
+          rootRoleId !== undefined &&
+          request.focus === undefined &&
+          request.materialIds.length === 0
+        ) {
+          await clients.submitRoleChat({
+            requestId: request.requestId,
+            roleId: rootRoleId,
+            text: request.text,
+            kind: "question",
+            task: { taskId },
+          });
+          return;
+        }
+        // A paused round has no read-only path for a focused or attached message
+        // yet, so refuse it instead of queueing a request that never runs.
+        if (paused === true) throw replanMessageError();
         await clients.message({
           text: request.text,
           requestId: request.requestId,

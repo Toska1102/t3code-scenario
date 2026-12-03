@@ -5,7 +5,10 @@ import {
   WorkbenchGoalReviewRequirements,
   WorkbenchPinnedGoalPlan,
   WorkbenchGoalSnapshot,
+  WorkbenchTaskReplan,
   type RequestWorkbenchGoalAdjustment,
+  type RequestWorkbenchTaskChange,
+  type CancelWorkbenchTaskChange,
   type SendWorkbenchDirectGoalMessage,
   type SubmitWorkbenchGoal,
   type StartWorkbenchGoal,
@@ -29,6 +32,7 @@ const isLaunchProgress = Schema.is(WorkbenchGoalSnapshot.fields.launchProgress);
 const isAdjustmentProgress = Schema.is(WorkbenchGoalSnapshot.fields.adjustmentProgress);
 const isDraft = Schema.is(WorkbenchGoalDraft);
 const isStartConfirmation = Schema.is(WorkbenchGoalSnapshot.fields.startConfirmation);
+const isTaskReplan = Schema.is(WorkbenchTaskReplan);
 
 const decodePlan = Schema.decodeUnknownSync(WorkbenchPinnedGoalPlan);
 
@@ -48,6 +52,7 @@ export interface RootGoalSnapshot {
   canEditReviewRequirements?: boolean;
   replyPending?: boolean;
   adjustmentPending?: boolean;
+  taskReplan?: typeof WorkbenchGoalSnapshot.Type.taskReplan;
   adjustmentProgress?: typeof WorkbenchGoalSnapshot.Type.adjustmentProgress;
   launchProgress?: typeof WorkbenchGoalSnapshot.Type.launchProgress;
   originalPlanVersionId?: string;
@@ -95,6 +100,12 @@ export const rootGoalClient = {
   },
   async adjust(projectId: string, taskId: string, input: RequestWorkbenchGoalAdjustment) {
     await readResponse(await post(`${taskPath(projectId, taskId)}/adjustments`, input));
+  },
+  async changeTask(projectId: string, taskId: string, input: RequestWorkbenchTaskChange) {
+    await readResponse(await post(`${taskPath(projectId, taskId)}/task-changes`, input));
+  },
+  async cancelTaskChange(projectId: string, taskId: string, input: CancelWorkbenchTaskChange) {
+    await readResponse(await post(`${taskPath(projectId, taskId)}/task-changes/cancel`, input));
   },
   async retryDelivery(projectId: string, taskId: string) {
     await readResponse(await post(`${taskPath(projectId, taskId)}/result/retry`, {}));
@@ -218,6 +229,8 @@ export const rootGoalClient = {
       }),
       ...(result.replyPending === true && { replyPending: true }),
       ...(result.adjustmentPending === true && { adjustmentPending: true }),
+      ...(result.taskReplan !== undefined &&
+        isTaskReplan(result.taskReplan) && { taskReplan: result.taskReplan }),
       ...(result.launchProgress !== undefined &&
         isLaunchProgress(result.launchProgress) && { launchProgress: result.launchProgress }),
       ...(result.adjustmentProgress !== undefined &&

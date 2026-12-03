@@ -22,6 +22,8 @@ const goal = {
 function setup(overrides?: {
   goal?: RootGoalSnapshot;
   changeTask?: TaskMessageClients["changeTask"];
+  paused?: boolean;
+  rootRoleId?: string;
 }) {
   const message = vi.fn(async () => ({}));
   const submitRoleChat = vi.fn(async () => ({}));
@@ -33,6 +35,8 @@ function setup(overrides?: {
   const port = taskMessagePort({
     taskId: "task-1",
     readGoal: async () => overrides?.goal ?? goal,
+    ...(overrides?.rootRoleId !== undefined && { rootRoleId: overrides.rootRoleId }),
+    ...(overrides?.paused !== undefined && { paused: overrides.paused }),
     clients: {
       message,
       submitRoleChat,
@@ -238,5 +242,31 @@ describe("task message routing", () => {
       text: "看看这个",
       materialIds: ["m-2"],
     });
+  });
+
+  it("answers an ordinary question through the root role-chat while a replan pauses the round", async () => {
+    const { port, message, submitRoleChat } = setup({ paused: true, rootRoleId: "root" });
+    await port.send({ ...base, text: "进度如何" });
+    expect(submitRoleChat).toHaveBeenCalledWith({
+      requestId: "req-1",
+      roleId: "root",
+      text: "进度如何",
+      kind: "question",
+      task: { taskId: "task-1" },
+    });
+    // No workflow message: the paused round takes no writes.
+    expect(message).not.toHaveBeenCalled();
+  });
+
+  it("refuses a focused or attached pause-time message instead of queueing it", async () => {
+    const { port, message, submitRoleChat } = setup({ paused: true, rootRoleId: "root" });
+    await expect(port.send({ ...base, focus: { stepId: "review", attempt: 1 } })).rejects.toSatisfy(
+      (cause: unknown) => isComposerError(cause, "replan_message_unsupported"),
+    );
+    await expect(port.send({ ...base, materialIds: ["m-1"] })).rejects.toSatisfy((cause: unknown) =>
+      isComposerError(cause, "replan_message_unsupported"),
+    );
+    expect(message).not.toHaveBeenCalled();
+    expect(submitRoleChat).not.toHaveBeenCalled();
   });
 });

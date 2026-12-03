@@ -20,6 +20,7 @@ export type WorkbenchReviewErrorCode =
   | "unknown_step"
   | "review_not_open"
   | "review_read_only"
+  | "review_paused"
   | "wrong_reviewer"
   | "idempotency_conflict"
   | "invalid_step_completion"
@@ -59,6 +60,12 @@ export interface CreateWorkbenchReviewServiceOptions {
   localReviewerId?: string | undefined;
   now?: () => string;
   onEvent?: (event: WorkbenchReviewEvent) => void;
+  /**
+   * Runs inside the decision transaction, immediately before a new decision is
+   * written. It must throw when the exact (task, step, attempt) is no longer
+   * writable, so pause acceptance and the signature share one server order.
+   */
+  authorizeDecision?: (taskId: string) => void;
 }
 
 export interface DecideReviewInput {
@@ -285,6 +292,7 @@ export function createWorkbenchReviewService(options: CreateWorkbenchReviewServi
           decided = receipt;
           return state;
         }
+        options.authorizeDecision?.(input.taskId);
         const step = findStep(state.task, input.stepId);
         if (!step) throw new WorkbenchReviewError("unknown_step", `Unknown step: ${input.stepId}`);
         const record = state.reviews.find(

@@ -5,6 +5,8 @@ import {
   AuthOrchestrationReadScope,
   AuthOrchestrationOperateScope,
   RequestWorkbenchGoalAdjustment,
+  RequestWorkbenchTaskChange,
+  CancelWorkbenchTaskChange,
   SendWorkbenchDirectGoalMessage,
   SubmitWorkbenchGoal,
   ReadWorkbenchGoalEvidence,
@@ -150,6 +152,27 @@ const adjust = Effect.gen(function* () {
   }),
 );
 
+const changeTask = Effect.gen(function* () {
+  const { subject } = yield* WorkbenchActor.WorkbenchActor;
+  const { projectId, taskId } = yield* HttpRouter.params;
+  const input = yield* body(RequestWorkbenchTaskChange);
+  const access = yield* authorizeMaterials(input.materialIds);
+  return json(
+    yield* (yield* WorkbenchGoals).changeTask(projectId!, taskId!, subject, input, access),
+    202,
+  );
+}).pipe(Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }));
+
+const cancelTaskChange = Effect.gen(function* () {
+  const { subject } = yield* WorkbenchActor.WorkbenchActor;
+  const { projectId, taskId } = yield* HttpRouter.params;
+  const input = yield* body(CancelWorkbenchTaskChange);
+  return json(
+    yield* (yield* WorkbenchGoals).cancelTaskChange(projectId!, taskId!, subject, input),
+    202,
+  );
+}).pipe(Effect.catchTags({ GoalError: (error) => Effect.succeed(respond(error)) }));
+
 const readEvidence = Effect.gen(function* () {
   const { subject } = yield* WorkbenchActor.WorkbenchActor;
   const { projectId, taskId } = yield* HttpRouter.params;
@@ -182,6 +205,16 @@ export const layer = Layer.mergeAll(
       "POST",
       "/api/workbench/projects/:projectId/goals/:taskId/adjustments",
       adjust,
+    ),
+    HttpRouter.route(
+      "POST",
+      "/api/workbench/projects/:projectId/goals/:taskId/task-changes",
+      changeTask,
+    ),
+    HttpRouter.route(
+      "POST",
+      "/api/workbench/projects/:projectId/goals/:taskId/task-changes/cancel",
+      cancelTaskChange,
     ),
     HttpRouter.route(
       "POST",

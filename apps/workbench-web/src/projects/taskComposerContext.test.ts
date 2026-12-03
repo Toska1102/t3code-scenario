@@ -31,7 +31,7 @@ describe("task composer context", () => {
       steps: [],
       organization: organization as never,
     });
-    expect(context.rootRole).toEqual({ name: "项目总监" });
+    expect(context.rootRole).toEqual({ id: "lead", name: "项目总监" });
     // The root keeps its own queue; `@` lists the other roles an agent answers for.
     // A capability node bound to an agent is not an addressable role.
     expect(context.roles).toEqual([{ id: "research", name: "研究员" }]);

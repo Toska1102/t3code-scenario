@@ -24,8 +24,8 @@ export interface ComposerTask {
 }
 
 export interface ComposerContext {
-  /** The real root role's name; the root is the default recipient of anything unaddressed. */
-  readonly rootRole: { readonly name: string } | undefined;
+  /** The real root role's name and id; the root is the default recipient of anything unaddressed. */
+  readonly rootRole: { readonly id?: string; readonly name: string } | undefined;
   /** Roles an agent answers for, other than the root. */
   readonly roles: readonly ComposerRole[];
   readonly steps: readonly ComposerStep[];

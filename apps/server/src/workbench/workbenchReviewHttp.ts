@@ -59,6 +59,7 @@ const ERROR_STATUS: Record<WorkbenchReviewErrorCode, 403 | 404 | 409 | 422> = {
   unknown_step: 404,
   review_not_open: 409,
   review_read_only: 409,
+  review_paused: 409,
   idempotency_conflict: 409,
   invalid_step_completion: 409,
   blank_reason: 422,
