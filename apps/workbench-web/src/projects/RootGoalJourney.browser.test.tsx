@@ -1183,7 +1183,11 @@ it("answers project chat as ordinary Q&A and points delegation at New task", asy
   // Delegation guidance is the New task entry itself: nothing is created until it is clicked.
   expect(screen.container.textContent).toContain("如需开始这项工作，请点「新建任务」建立草稿。");
   expect(otherWrites).toEqual([]);
-  expect(screen.container.querySelectorAll(".goal-thread-guidance button")).toHaveLength(1);
+  const guidance = screen
+    .getByRole("listitem")
+    .filter({ hasText: "如需开始这项工作" })
+    .getByRole("button", { name: "新建任务" });
+  await expect.element(guidance).toBeEnabled();
   // @ still routes a question to the named role through the same project queue.
   await userEvent.click(screen.getByRole("button", { name: "@ AI 岗位" }));
   await userEvent.selectOptions(screen.getByRole("combobox", { name: "AI 岗位" }), "analyst");

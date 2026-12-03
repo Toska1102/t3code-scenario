@@ -741,12 +741,12 @@ export function ProjectChat({
                     </p>
                   )}
                   <GoalMarkdown text={message.text} />
-                  {project && "action" in message && message.action?.kind === "new_task" && (
-                    <footer className="goal-thread-guidance">
+                  {"action" in message && message.action?.kind === "new_task" && onNewTask && (
+                    <footer>
                       <button
                         type="button"
                         className="product-button product-primary"
-                        disabled={!onNewTask || newTaskDisabled}
+                        disabled={newTaskDisabled}
                         onClick={onNewTask}
                       >
                         {t("新建任务", "New task")}
