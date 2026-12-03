@@ -600,14 +600,16 @@ export function ProjectChat({
             {t("新建任务", "New task")}
           </button>
         )}
-        <button
-          type="button"
-          className="product-button"
-          aria-expanded={roleComposerOpen}
-          onClick={() => setRoleComposerOpen((open) => !open)}
-        >
-          {t("@ AI 岗位", "@ AI role")}
-        </button>
+        {!task && (
+          <button
+            type="button"
+            className="product-button"
+            aria-expanded={roleComposerOpen}
+            onClick={() => setRoleComposerOpen((open) => !open)}
+          >
+            {t("@ AI 岗位", "@ AI role")}
+          </button>
+        )}
         {project && task && (
           <button
             type="button"
@@ -810,7 +812,7 @@ export function ProjectChat({
           messages && <p className="product-muted">{t("暂无消息。", "No messages yet.")}</p>
         )}
       </div>
-      {roleComposerOpen && (
+      {!task && roleComposerOpen && (
         <RoleChatComposer
           key={`role:${task?.taskId ?? projectId}`}
           projectId={projectId}
@@ -819,7 +821,7 @@ export function ProjectChat({
         />
       )}
       {projectScope ? null : children}
-      {project && (projectScope || !task || routerComposer) && (
+      {project && !(!task && roleComposerOpen) && (projectScope || !task || routerComposer) && (
         <RouterOrdinaryComposer
           key={`router:${projectScope ? project.id : (task?.taskId ?? project.id)}`}
           projectId={project.id}

@@ -64,12 +64,15 @@ export type Trigger = {
 const triggerKinds = { "@": "role", "/": "step", "=": "task" } as const;
 
 /**
- * The open candidate list, if the caret sits inside a trigger word. A trigger
- * only starts a word, so an `@` inside an address stays ordinary text.
+ * Opens at the start of a word or immediately after East Asian text or punctuation.
+ * An `@` inside an ASCII address remains ordinary text.
  */
 export function detectTrigger(text: string, caret: number): Trigger | null {
   const before = text.slice(0, caret);
-  const word = /(^|\s)([@/=])([^\s@/=]*)$/.exec(before);
+  const word =
+    /(^|[\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}、，。！？：；])([@/=])([^\s@/=]*)$/u.exec(
+      before,
+    );
   if (!word) return null;
   const kind = triggerKinds[word[2] as keyof typeof triggerKinds];
   if (!kind) return null;

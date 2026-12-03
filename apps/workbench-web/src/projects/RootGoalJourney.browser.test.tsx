@@ -294,9 +294,17 @@ it("asks a selected role and files task feedback from project chat", async () =>
   const messages: Record<string, unknown>[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const path = String(input);
-    if (path === `${chatPath}/roles`) return Response.json([{ id: "research", name: "研究岗" }]);
-    if (path === `${chatPath}/roles?kind=feedback`)
-      return Response.json([{ id: "offline", name: "离线岗位" }]);
+    if (path.endsWith("/teams/team-a/organization"))
+      return Response.json({
+        organization: {
+          rootNodeId: "root",
+          nodes: [
+            { id: "root", type: "role", name: "根岗位" },
+            { id: "research", type: "role", name: "研究岗", assignee: { kind: "agent" } },
+            { id: "offline", type: "role", name: "离线岗位", assignee: { kind: "agent" } },
+          ],
+        },
+      });
     if (path === chatPath && init?.method === "POST") {
       const body = JSON.parse(String(init.body));
       writes.push(body);
@@ -336,6 +344,7 @@ it("asks a selected role and files task feedback from project chat", async () =>
     if (path.endsWith("/goals/root-task"))
       return Response.json({
         taskId: "root-task",
+        teamId: project.teamId,
         goal: "研究项目目标",
         status: "completed",
         message: "完成",
@@ -346,18 +355,20 @@ it("asks a selected role and files task feedback from project chat", async () =>
   });
   await using screen = await render(<ProductApp />);
   const chat = screen.getByRole("region", { name: "项目群聊" });
-  await userEvent.click(chat.getByRole("button", { name: "@ AI 岗位" }));
-  const roles = chat.getByRole("combobox", { name: "AI 岗位" });
-  await expect.element(roles.getByRole("option", { name: "研究岗" })).toBeInTheDocument();
-  await userEvent.selectOptions(roles, "research");
-  await userEvent.fill(chat.getByRole("textbox", { name: "给岗位的问题" }), "来源核实了吗？");
-  await userEvent.click(chat.getByRole("button", { name: "发送问题" }));
+  const composer = chat.getByRole("textbox", { name: /发给/ });
+  await expect.element(composer).toBeVisible();
+  expect(chat.element().querySelectorAll("textarea")).toHaveLength(1);
+  await expect.element(chat.getByRole("button", { name: "@ AI 岗位" })).not.toBeInTheDocument();
+  await userEvent.fill(composer, "请@研");
+  await userEvent.click(chat.getByRole("listbox").getByRole("option", { name: "研究岗" }));
+  await userEvent.fill(composer, "来源核实了吗？");
+  await userEvent.click(chat.getByRole("button", { name: "发送给研究岗" }));
   await expect.element(chat.getByText("已经核实来源。", { exact: true })).toBeVisible();
+  await userEvent.fill(composer, "请@离线");
+  await userEvent.click(chat.getByRole("listbox").getByRole("option", { name: "离线岗位" }));
   await userEvent.selectOptions(chat.getByRole("combobox", { name: "消息类型" }), "feedback");
-  await expect.element(roles.getByRole("option", { name: "离线岗位" })).toBeInTheDocument();
-  await userEvent.selectOptions(roles, "offline");
-  await userEvent.fill(chat.getByRole("textbox", { name: "给岗位的反馈" }), "下次先核实原始资料。");
-  await userEvent.click(chat.getByRole("button", { name: "保存反馈" }));
+  await userEvent.fill(composer, "下次先核实原始资料。");
+  await userEvent.click(chat.getByRole("button", { name: "发送给离线岗位" }));
   await expect.element(chat.getByText("下次先核实原始资料。", { exact: true })).toBeVisible();
   expect(writes).toEqual([
     {
@@ -517,7 +528,7 @@ it("sends a scoped plan change from project chat and resumes a root clarificatio
   {
     await using screen = await render(<ProductApp />);
     const chat = screen.getByRole("region", { name: "项目群聊", exact: true });
-    await expect.element(chat.getByRole("button", { name: "@ AI 岗位" })).toBeVisible();
+    await expect.element(chat.getByRole("button", { name: "@ AI 岗位" })).not.toBeInTheDocument();
     await userEvent.click(chat.getByRole("button", { name: "调整任务", exact: true }));
     const dialog = screen.getByRole("dialog", { name: "调整任务" });
     await expect.element(dialog.getByText("招聘调研任务", { exact: true })).toBeVisible();
