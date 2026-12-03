@@ -1792,8 +1792,17 @@ const make = Effect.gen(function* () {
               const previous = state.steps.find((step) => step.id === entry.id);
               const delivery = previous?.status === "succeeded" ? { ...previous } : undefined;
               execution = review.beginStep(state, entry.id, policy.gates);
-              if (execution && delivery) store.saveLeafDelivery(taskId, delivery);
               if (!execution) return;
+              // Recorded inside this goal transaction, so the dispatch decision and the exact
+              // attempts it read commit together: a return can no longer land between them and
+              // skip this step as undispatched while it goes on to run on stale inputs.
+              review.recordConsumption(
+                taskId,
+                execution.item.id,
+                execution.item.attempt,
+                execution.dependencies.map((step) => ({ stepId: step.id, attempt: step.attempt })),
+              );
+              if (delivery) store.saveLeafDelivery(taskId, delivery);
               const { item } = execution;
               delete item.handoff;
               delete item.blocks;
@@ -1815,16 +1824,6 @@ const make = Effect.gen(function* () {
               attempt: step.attempt,
               ...(step.handoff ? { handoff: step.handoff } : { output: step.output }),
             }));
-            // These exact attempts are placed in the dispatched context; a return of any of
-            // them must stop this attempt instead of relying on the structural graph (S48).
-            yield* io(() =>
-              review.recordConsumption(
-                taskId,
-                item.id,
-                item.attempt,
-                dependencies.map((step) => ({ stepId: step.id, attempt: step.attempt })),
-              ),
-            );
             const role = context.organization.nodes.find(
               (candidate) => candidate.id === item.nodeId,
             )!;

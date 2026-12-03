@@ -471,3 +471,63 @@ NodeTest.test(
     }
   },
 );
+
+NodeTest.test(
+  "a consumption record commits with the dispatch decision, so a return cannot slip between them",
+  () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-review-tx-"));
+    const file = NodePath.join(dir, "state.sqlite");
+    const dbA = new NodeSqlite.DatabaseSync(file);
+    const dbB = new NodeSqlite.DatabaseSync(file);
+    try {
+      // The goal transaction's connection joins the review write; the other stands in for the
+      // review decision arriving over HTTP while the dispatch transaction is open.
+      const storeA = createWorkbenchReviewSqliteStore(dbA, {
+        joinTransaction: true,
+        busyTimeoutMs: 0,
+      });
+      const storeB = createWorkbenchReviewSqliteStore(dbB, { busyTimeoutMs: 0 });
+      const reviewsA = createWorkbenchReviewService({ store: storeA });
+      reviewsA.createTask({
+        taskId: "task-tx",
+        steps: [
+          { stepId: "producer", dependsOn: [], executor: "OD" },
+          { stepId: "consumer", dependsOn: ["producer"], executor: "Recruiting" },
+          { stepId: "gate", dependsOn: ["producer"], executor: "HR", reviewerId: "user-hr" },
+        ],
+      });
+      reviewsA.completeStep({ taskId: "task-tx", stepId: "producer" });
+
+      // The goal store's transaction is open; the exact consumed attempts are recorded inside it.
+      dbA.exec("BEGIN IMMEDIATE");
+      storeA.mutateTask("task-tx", (state) => {
+        state.consumedOutputs = {
+          consumer: { attempt: 1, consumed: [{ stepId: "producer", attempt: 1 }] },
+        };
+        return state;
+      });
+      // The return cannot commit while the dispatch decision is uncommitted.
+      NodeAssert.throws(() => dbB.exec("BEGIN IMMEDIATE"), /busy|locked/i);
+      dbA.exec("COMMIT");
+
+      // Once it commits, the return sees the exact record and fences the dispatched consumer.
+      const reviewsB = createWorkbenchReviewService({ store: storeB });
+      reviewsB.decideReview(
+        {
+          taskId: "task-tx",
+          stepId: "gate",
+          attempt: 1,
+          decision: "return",
+          reason: "The producer output was wrong",
+          returnToStepId: "producer",
+        },
+        { actorId: "user-hr" },
+      );
+      NodeAssert.equal(reviewsB.getTask("task-tx")?.stepRuns.consumer?.attempt, 2);
+    } finally {
+      dbA.close();
+      dbB.close();
+      NodeFS.rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
