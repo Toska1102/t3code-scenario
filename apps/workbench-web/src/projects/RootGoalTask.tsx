@@ -850,11 +850,11 @@ export function RootGoalTask({
               taskId={taskId}
               stepId={node.id}
               title={node.title}
-              step={
-                node.attempt === step.attempt || node.attempt === undefined
-                  ? { ...step, executor: node.agentName }
-                  : { attempt: node.attempt, executor: node.agentName }
-              }
+              step={{
+                ...step,
+                ...(node.attempt !== undefined && { attempt: node.attempt }),
+                executor: node.agentName,
+              }}
               currentAttempt={currentAttempt}
               snapshot={detail}
               roundId={roundId}

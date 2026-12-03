@@ -123,8 +123,9 @@ it("locks the new plan from the full plan dialog and switches to the new round",
       fixture.requests.some(
         (url) =>
           /\/steps\/[^/]+\/activity\?/.test(url) &&
-          url.includes("expectedAttempt=2") &&
-          url.includes("historicalAttempt=1"),
+          /[?&]round=/.test(url) &&
+          url.includes("historicalAttempt=1") &&
+          !url.includes("expectedAttempt="),
       ),
     )
     .toBe(true);

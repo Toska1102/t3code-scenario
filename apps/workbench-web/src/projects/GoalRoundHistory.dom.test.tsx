@@ -367,7 +367,7 @@ it("reads a historical step's activity with its exact attempt identity", async (
   const step = getByRole(screen.container, "region", { name: /历史步骤 · 第 1 次尝试/ });
   await act(() => getByText(step, "步骤活动").click());
   await vi.waitFor(() => expect(getByText(step, "历史活动")).toBeTruthy());
-  expect(activityReads).toEqual([expect.stringMatching(/expectedAttempt=2&historicalAttempt=1$/)]);
+  expect(activityReads).toEqual([expect.stringMatching(/round=round-1&historicalAttempt=1$/)]);
   expect(queryByText(step, "当前活动")).toBeNull();
   expect(queryByText(step, "历史工具记录")).toBeTruthy();
   window.history.replaceState({}, "", "/");
@@ -443,8 +443,8 @@ it("binds each selected round's activity to its own attempt when switching round
   await act(() => getByText(step, "步骤活动").click());
   await vi.waitFor(() => expect(getByText(step, "活动B")).toBeTruthy());
   expect(activityReads).toEqual([
-    expect.stringMatching(/expectedAttempt=3&historicalAttempt=1$/),
-    expect.stringMatching(/expectedAttempt=3&historicalAttempt=2$/),
+    expect.stringMatching(/round=round-1&historicalAttempt=1$/),
+    expect.stringMatching(/round=round-2&historicalAttempt=2$/),
   ]);
   expect(queryByText(screen.container, "活动live")).toBeNull();
   window.history.replaceState({}, "", "/");
@@ -785,5 +785,111 @@ it("gives a deep-linked older round a matching menu option", async () => {
   expect([...selector.querySelectorAll("option")].map((option) => option.value)).toContain(
     "round-old",
   );
+  window.history.replaceState({}, "", "/");
+});
+
+it("does not leave a stored-evidence step permanently retrying", async () => {
+  window.history.replaceState({}, "", "/workbench#/projects/project-a/goals/goal-1?round=round-1");
+  using _transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const path = String(input);
+    expect(init?.method ?? "GET").toBe("GET");
+    if (path.endsWith("/projects/project-a")) return Response.json(project);
+    if (path.endsWith("/goals/goal-1/rounds/round-1")) {
+      const base = snapshot({
+        title: "历史步骤",
+        status: "completed",
+        message: "已完成",
+        attempt: 1,
+      });
+      return Response.json({
+        ...base,
+        detail: {
+          ...base.detail,
+          attemptEvidence: [
+            {
+              stepId: "research",
+              attempt: 1,
+              agentTrail: { available: false },
+              currentAction: "冻结活动",
+              activities: [
+                {
+                  id: "frozen-1",
+                  kind: "step",
+                  title: "冻结活动",
+                  time: "2026-01-01T00:00:00.000Z",
+                  actor: "T3",
+                  stepId: "research",
+                },
+              ],
+            },
+          ],
+        },
+      });
+    }
+    if (path.endsWith("/goals/goal-1"))
+      return Response.json(
+        snapshot({ title: "当前步骤", status: "waiting_input", message: "待补充信息", attempt: 2 }),
+      );
+    if (path.endsWith("/activity")) return Response.json({ tasks: [], workflows: [] });
+    if (path.endsWith("/teams")) return Response.json({ teams: [] });
+    return Response.json({ error: { message: "not found" } }, { status: 404 });
+  });
+  await using screen = await renderDom(
+    <ProjectChatScope projectId="project-a">
+      <RootGoalTask project={project} taskId="goal-1" roundId="round-1" />
+    </ProjectChatScope>,
+  );
+  await vi.waitFor(() => expect(getByText(screen.container, "历史步骤")).toBeTruthy());
+  await act(() => getByRole(screen.container, "button", { name: "查看历史步骤" }).click());
+  const step = getByRole(screen.container, "region", { name: /历史步骤 · 第 1 次尝试/ });
+  await act(() => getByText(step, "步骤活动").click());
+  await vi.waitFor(() => expect(step.textContent).toContain("冻结活动"));
+  expect(step.textContent).not.toContain("正在重试 AgentTrail");
+  window.history.replaceState({}, "", "/");
+});
+
+it("keeps the frozen step content when a deep link names a different attempt", async () => {
+  window.history.replaceState(
+    {},
+    "",
+    "/workbench#/projects/project-a/goals/goal-1?round=round-1&section=step&step=research&attempt=5",
+  );
+  using _transport = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const path = String(input);
+    expect(init?.method ?? "GET").toBe("GET");
+    if (path.endsWith("/projects/project-a")) return Response.json(project);
+    if (path.endsWith("/goals/goal-1/rounds/round-1"))
+      return Response.json(
+        snapshot({
+          title: "历史步骤",
+          status: "completed",
+          message: "已完成",
+          attempt: 1,
+          result: { id: "historic-result", text: "历史结果" },
+        }),
+      );
+    if (path.includes("/steps/research/messages"))
+      return Response.json({ messages: [], nextCursor: null });
+    if (path.endsWith("/goals/goal-1"))
+      return Response.json(
+        snapshot({ title: "当前步骤", status: "waiting_input", message: "待补充信息", attempt: 2 }),
+      );
+    if (path.endsWith("/activity")) return Response.json({ tasks: [], workflows: [] });
+    if (path.endsWith("/teams")) return Response.json({ teams: [] });
+    return Response.json({ error: { message: "not found" } }, { status: 404 });
+  });
+  await using screen = await renderDom(
+    <ProjectChatScope projectId="project-a">
+      <RootGoalTask
+        project={project}
+        taskId="goal-1"
+        roundId="round-1"
+        destination={{ section: "step", stepId: "research", attempt: 5 }}
+      />
+    </ProjectChatScope>,
+  );
+  await vi.waitFor(() => expect(getByText(screen.container, "历史步骤")).toBeTruthy());
+  const step = getByRole(screen.container, "region", { name: /历史步骤 · 第 5 次尝试/ });
+  expect(getByText(step, "核实来源")).toBeTruthy();
   window.history.replaceState({}, "", "/");
 });

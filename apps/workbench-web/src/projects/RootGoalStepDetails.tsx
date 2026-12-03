@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import type {
@@ -50,7 +50,18 @@ export function RootGoalStepDetails({
   const t = useCopy();
   const attempt = typeof step.attempt === "number" ? step.attempt : 1;
   const expectedAttempt = currentAttempt ?? attempt;
-  const historicalAttempt = expectedAttempt > attempt ? attempt : undefined;
+  // A selected historical round reads the exact archived attempt by round identity, so a
+  // step the new plan dropped is still served from its own record instead of the live step.
+  const archivedRound = useMemo(
+    () => (roundId !== undefined ? { roundId, attempt } : undefined),
+    [roundId, attempt],
+  );
+  const historicalAttempt =
+    archivedRound !== undefined
+      ? archivedRound.attempt
+      : expectedAttempt > attempt
+        ? attempt
+        : undefined;
   const role = String(step.executor || step.nodeId || t("团队岗位", "Team role"));
   const [history, setHistory] = useState<readonly ChatMessage[]>([]);
   const [attemptDetails, setAttemptDetails] =
@@ -77,6 +88,7 @@ export function RootGoalStepDetails({
           setHistory([...historyCache.current.values()]);
         },
         historicalAttempt,
+        archivedRound,
       )
       .then(
         (messages) => {
@@ -95,7 +107,16 @@ export function RootGoalStepDetails({
         },
       );
     return () => controller.abort();
-  }, [projectId, taskId, stepId, expectedAttempt, historicalAttempt, historyRevision, legacy]);
+  }, [
+    projectId,
+    taskId,
+    stepId,
+    expectedAttempt,
+    historicalAttempt,
+    historyRevision,
+    legacy,
+    archivedRound,
+  ]);
   const handoff = historicalAttempt === undefined ? step.handoff : attemptDetails?.handoff;
   return (
     <StepDetails
@@ -129,6 +150,7 @@ export function RootGoalStepDetails({
             attempt={attempt}
             expectedAttempt={expectedAttempt}
             historicalAttempt={historicalAttempt}
+            round={archivedRound}
             running={historicalAttempt === undefined && step.status === "running"}
             snapshot={snapshot}
             onClose={onClose}
@@ -281,6 +303,7 @@ type ReadStepActivity = (
   attempt: number,
   signal: AbortSignal,
   historicalAttempt?: number,
+  round?: { readonly roundId: string; readonly attempt: number },
 ) => Promise<WorkbenchGoalStepActivity>;
 
 function RootGoalStepActivity({
@@ -290,6 +313,7 @@ function RootGoalStepActivity({
   attempt,
   expectedAttempt,
   historicalAttempt,
+  round,
   running,
   snapshot,
   onClose,
@@ -302,6 +326,7 @@ function RootGoalStepActivity({
   attempt: number;
   expectedAttempt: number;
   historicalAttempt: number | undefined;
+  round?: { readonly roundId: string; readonly attempt: number } | undefined;
   running: boolean;
   snapshot: TaskDetailSnapshot | undefined;
   onClose: () => void;
@@ -317,7 +342,8 @@ function RootGoalStepActivity({
   const [activityError, setActivityError] = useState<string>();
   const [activityRevision, setActivityRevision] = useState(0);
   const [settledActivityRevision, setSettledActivityRevision] = useState(-1);
-  const activityLoading = settledActivityRevision !== activityRevision;
+  const activityLoading =
+    storedEvidence === undefined && settledActivityRevision !== activityRevision;
   useEffect(() => {
     if (storedEvidence) return;
     const controller = new AbortController();
@@ -331,6 +357,7 @@ function RootGoalStepActivity({
           expectedAttempt,
           controller.signal,
           historicalAttempt,
+          round,
         );
         if (controller.signal.aborted) return;
         setActivity(value);
@@ -356,6 +383,7 @@ function RootGoalStepActivity({
     running,
     readActivity,
     storedEvidence,
+    round,
   ]);
   const [earlierAttempt, setEarlierAttempt] = useState<number>();
   const loadEarlier = useCallback(
@@ -390,10 +418,14 @@ function RootGoalStepActivity({
       agentTrail={
         activityError
           ? { available: false, reason: activityError }
-          : (currentEvidence?.agentTrail ??
-            (activityLoading
-              ? { available: false, reason: t("正在读取 AgentTrail…", "Loading…") }
-              : undefined))
+          : storedEvidence
+            ? currentEvidence?.agentTrail?.available
+              ? currentEvidence.agentTrail
+              : { available: false }
+            : (currentEvidence?.agentTrail ??
+              (activityLoading
+                ? { available: false, reason: t("正在读取 AgentTrail…", "Loading…") }
+                : undefined))
       }
       attemptDetails={{ ...attemptDetails, current: currentEvidence, history: earlierEvidence }}
       attemptPicker={

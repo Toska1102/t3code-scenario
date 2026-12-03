@@ -2128,6 +2128,63 @@ it.effect("reads a persisted goal's leaf history through authenticated project s
   }),
 );
 
+it.effect("serves a step the live plan dropped by its archived round identity", () =>
+  withServer(
+    Effect.fnUntraced(function* (handler, _calls, awaitIdle, persisted) {
+      const admin = yield* Effect.promise(() => signIn(handler));
+      const submitted = yield* Effect.promise(() =>
+        send(handler, "POST", path, admin, {
+          goal: "Archived dropped step",
+          requestId: "archived-dropped-step",
+        }),
+      );
+      const { taskId } = (yield* Effect.promise(() => submitted.json())) as { taskId: string };
+      yield* awaitIdle(taskId);
+      const store = persisted();
+      const planVersionId = store.get(taskId).execution!.workflowVersionId!;
+      store.mutate(taskId, (state) => {
+        state.rounds = [
+          {
+            roundId: "round-dropped",
+            planVersionId,
+            endedAt: "2026-01-01T00:00:00.000Z",
+            reason: "replanned",
+          },
+        ];
+      });
+      // The step is only in the archived round; the live goal no longer lists it.
+      store.saveActivity(taskId, "leaf/dropped/2/saved", {
+        attempt: 2,
+        output: "Dropped archived output",
+      });
+      const stepPath = `${path}/${taskId}/steps/dropped`;
+      yield* Effect.promise(async () => {
+        // Without the round identity the live step is gone.
+        expect((await send(handler, "GET", `${stepPath}/activity`, admin)).status).toBe(404);
+        const archived = await send(
+          handler,
+          "GET",
+          `${stepPath}/activity?round=round-dropped&historicalAttempt=2`,
+          admin,
+        );
+        expect(archived.status).toBe(200);
+        expect(await archived.json()).toMatchObject({ stepId: "dropped", attempt: 2 });
+        // A round that is not part of the task is refused.
+        expect(
+          (
+            await send(
+              handler,
+              "GET",
+              `${stepPath}/activity?round=round-foreign&historicalAttempt=2`,
+              admin,
+            )
+          ).status,
+        ).toBe(404);
+      });
+    }),
+  ),
+);
+
 it.effect(
   "reads only the pinned leaf attempt and independently reports unavailable AgentTrail",
   () =>

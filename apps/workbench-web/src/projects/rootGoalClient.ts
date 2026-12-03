@@ -225,9 +225,16 @@ export const rootGoalClient = {
     signal: AbortSignal,
     onPage: (messages: readonly ChatMessage[], page: WorkbenchGoalStepHistoryPage) => void,
     historicalAttempt?: number,
+    round?: { readonly roundId: string; readonly attempt: number },
   ) {
-    const query = new URLSearchParams({ expectedAttempt: String(attempt) });
-    if (historicalAttempt !== undefined) query.set("historicalAttempt", String(historicalAttempt));
+    const query = round
+      ? new URLSearchParams({
+          round: round.roundId,
+          historicalAttempt: String(round.attempt),
+        })
+      : new URLSearchParams({ expectedAttempt: String(attempt) });
+    if (!round && historicalAttempt !== undefined)
+      query.set("historicalAttempt", String(historicalAttempt));
     return readTaskHistory<WorkbenchGoalStepHistoryPage>(
       `${taskPath(projectId, taskId)}/steps/${encodeURIComponent(stepId)}/messages?${query}`,
       workbenchFetch,
@@ -242,9 +249,16 @@ export const rootGoalClient = {
     attempt: number,
     signal: AbortSignal,
     historicalAttempt?: number,
+    round?: { readonly roundId: string; readonly attempt: number },
   ) {
-    const query = new URLSearchParams({ expectedAttempt: String(attempt) });
-    if (historicalAttempt !== undefined) query.set("historicalAttempt", String(historicalAttempt));
+    const query = round
+      ? new URLSearchParams({
+          round: round.roundId,
+          historicalAttempt: String(round.attempt),
+        })
+      : new URLSearchParams({ expectedAttempt: String(attempt) });
+    if (!round && historicalAttempt !== undefined)
+      query.set("historicalAttempt", String(historicalAttempt));
     const value = await readResponse<WorkbenchGoalStepActivity>(
       await workbenchFetch(
         `${taskPath(projectId, taskId)}/steps/${encodeURIComponent(stepId)}/activity?${query}`,
@@ -253,7 +267,7 @@ export const rootGoalClient = {
     );
     if (
       value.stepId !== stepId ||
-      value.attempt !== (historicalAttempt ?? attempt) ||
+      value.attempt !== (round?.attempt ?? historicalAttempt ?? attempt) ||
       !Array.isArray(value.activities) ||
       typeof value.agentTrail?.available !== "boolean"
     )
