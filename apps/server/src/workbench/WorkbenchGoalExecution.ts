@@ -5,6 +5,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
+import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import {
   WorkbenchGoalPlan,
@@ -423,6 +424,7 @@ const make = Effect.gen(function* () {
   const stopPrefix = (taskId: string, stepId: string) => `${taskId}\u0000${stepId}\u0000`;
   const inFlightKey = (taskId: string, stepId: string, attempt: number) =>
     `${taskId}\u0000${stepId}\u0000${attempt}`;
+  const scope = yield* Scope.Scope;
   const localReviewerId = yield* LocalWorkbenchUser.LocalWorkbenchUser;
   const { roleMemoryEvents } = yield* GoalDatabase;
   const workspaces = yield* GoalProject;
@@ -440,9 +442,11 @@ const make = Effect.gen(function* () {
         ),
         Effect.ignore,
       );
-  // A result read that fails is not proof the turn stopped: retry, then give up as unproven.
+  // A result read that fails or outlives the request is not proof the turn stopped: retry,
+  // then give up as unproven. The request timeout bounds provider latency, not the guard.
   const readTerminal = (turn: AgentTurn) =>
     agents.result(turn).pipe(
+      Effect.timeout("10 seconds"),
       Effect.as(true),
       Effect.retry({ schedule: Schedule.spaced("50 millis"), times: 40 }),
       Effect.catchCause(() => Effect.succeed(false)),
@@ -3103,20 +3107,26 @@ const make = Effect.gen(function* () {
       });
     }),
     stopAfterReturn: Effect.fn("GoalExecution.stopAfterReturn")(function* (taskId, superseded) {
-      yield* Effect.forEach(
-        superseded,
-        ({ stepId, attempt }) =>
-          Effect.gen(function* () {
-            const key = inFlightKey(taskId, stepId, attempt);
-            const turn = inFlightTurns.get(key);
-            // A settled attempt has nothing to stop and must not leave a guard behind.
-            if (turn === undefined && !launching.has(key)) return;
-            // Queued first, so a launch still in flight is stopped the moment it registers.
-            if (!pendingStops.has(key)) pendingStops.set(key, Deferred.makeUnsafe<void>());
-            if (turn !== undefined) yield* settleStop(key, turn);
+      const pending: Array<{ key: string; turn: AgentTurn }> = [];
+      for (const { stepId, attempt } of superseded) {
+        const key = inFlightKey(taskId, stepId, attempt);
+        const turn = inFlightTurns.get(key);
+        // A settled attempt has nothing to stop and must not leave a guard behind.
+        if (turn === undefined && !launching.has(key)) continue;
+        // Queued synchronously, so a launch still in flight is stopped the moment it registers.
+        if (!pendingStops.has(key)) pendingStops.set(key, Deferred.makeUnsafe<void>());
+        if (turn !== undefined) pending.push({ key, turn });
+      }
+      // The decision must not wait on a provider that may be slow to stop. The stop runs in the
+      // service scope and holds the guard until a terminal read proves the old input stopped.
+      if (pending.length > 0)
+        yield* Effect.forkIn(
+          Effect.forEach(pending, ({ key, turn }) => settleStop(key, turn), {
+            concurrency: 4,
+            discard: true,
           }),
-        { concurrency: 4, discard: true },
-      );
+          scope,
+        );
     }),
   });
 });

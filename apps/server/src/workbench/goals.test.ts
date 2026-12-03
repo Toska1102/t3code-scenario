@@ -4392,11 +4392,11 @@ it.effect(
             expect(afterReturn.steps.find((step) => step.id === "leaf")).toMatchObject({
               attempt: 2,
             });
-            // The consumer is downstream of the returned output, so its attempt is retired
-            // and it waits rather than completing on the superseded output.
+            // The gate held the consumer, so it never ran: it keeps its first attempt and waits
+            // for the new output rather than gaining a fake rework history.
             const consumer = afterReturn.steps.find((step) => step.id === "consumer");
             expect(consumer?.status).not.toBe("succeeded");
-            expect(consumer?.attempt).toBeGreaterThan(1);
+            expect(consumer?.attempt).toBe(1);
             // The parallel branch never read the returned output, so it keeps its result.
             expect(afterReturn.steps.find((step) => step.id === "independent")).toMatchObject({
               attempt: 1,

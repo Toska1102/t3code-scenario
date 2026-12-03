@@ -578,6 +578,7 @@ it.live("stops the live turn that consumed a returned output before replacing it
       );
       const consumerStarted = Deferred.makeUnsafe<void>();
       const releaseConsumer = Deferred.makeUnsafe<void>();
+      const stopInterrupted = Deferred.makeUnsafe<void>();
       const interrupts: Array<Parameters<WorkflowAgents["Service"]["interrupt"]>[0]> = [];
       const inputs = new Map<string, Parameters<WorkflowAgents["Service"]["start"]>[0]>();
       const runIndex = new Map<string, number>();
@@ -632,6 +633,7 @@ it.live("stops the live turn that consumed a returned output before replacing it
           Effect.gen(function* () {
             interrupts.push(target);
             events.push(`interrupt:${target.threadId}`);
+            yield* Deferred.succeed(stopInterrupted, undefined);
             yield* Deferred.succeed(releaseConsumer, undefined);
             return "stopped" as const;
           }),
@@ -674,7 +676,8 @@ it.live("stops the live turn that consumed a returned output before replacing it
             },
             { actorId: "reviewer-1" },
           );
-          // The turn that was actually running is stopped, not merely superseded.
+          // The receipt returns before the stop runs; the running turn is stopped on its own.
+          yield* Deferred.await(stopInterrupted);
           expect(interrupts).toHaveLength(1);
           expect(interrupts[0]!.threadId).toBe("thread-consumer");
 
@@ -873,6 +876,8 @@ it.live("holds a replacement until the superseded turn's terminal read recovers 
       );
       const consumerRunning = Deferred.makeUnsafe<void>();
       const replacementStarted = Deferred.makeUnsafe<void>();
+      const stopReadFailed = Deferred.makeUnsafe<void>();
+      const callReadDone = Deferred.makeUnsafe<void>();
       let consumerStarts = 0;
       const releaseConsumer = Deferred.makeUnsafe<void>();
       const interrupts: Array<Parameters<WorkflowAgents["Service"]["interrupt"]>[0]> = [];
@@ -911,13 +916,18 @@ it.live("holds a replacement until the superseded turn's terminal read recovers 
             if (input.origin.step === "consumer") {
               const reads = (resultReads.get(turn.turnId) ?? 0) + 1;
               resultReads.set(turn.turnId, reads);
-              if (reads === 1) yield* Deferred.succeed(consumerRunning, undefined);
+              if (reads === 1) {
+                yield* Deferred.succeed(consumerRunning, undefined);
+                yield* Deferred.succeed(callReadDone, undefined);
+              }
               yield* Deferred.await(releaseConsumer);
               // The reader the stop opens fails until the test lets it recover.
-              if (reads > 1 && !recovered)
+              if (reads > 1 && !recovered) {
+                yield* Deferred.succeed(stopReadFailed, undefined);
                 return yield* new WorkflowAgentError({
                   reason: "The turn result is not readable yet.",
                 });
+              }
             }
             return {
               ending: "completed" as const,
@@ -971,11 +981,9 @@ it.live("holds a replacement until the superseded turn's terminal read recovers 
             { actorId: "reviewer-1" },
           );
           // The result read fails, so the replacement must not start on the acknowledgement.
-          const early = yield* Deferred.await(replacementStarted).pipe(
-            Effect.timeout("750 millis"),
-            Effect.option,
-          );
-          expect(Option.isNone(early)).toBe(true);
+          yield* Deferred.await(callReadDone);
+          yield* Deferred.await(stopReadFailed);
+          expect(yield* Deferred.isDone(replacementStarted)).toBe(false);
           expect(interrupts.length).toBeGreaterThan(0);
 
           recovered = true;
@@ -989,6 +997,151 @@ it.live("holds a replacement until the superseded turn's terminal read recovers 
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   ),
+);
+
+it.live(
+  "returns the review receipt while the stop is held, and the replacement waits for terminal (S48)",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const db = yield* Effect.acquireRelease(
+          Effect.sync(() => database()),
+          (db) => Effect.sync(() => db.close()),
+        );
+        db.prepare("UPDATE workbench_organization_revisions SET snapshot = ?").run(
+          JSON.stringify({
+            organization: {
+              rootNodeId: "root",
+              nodes: [
+                node("root", []),
+                node("producer", ["root"]),
+                {
+                  ...node("reviewed", ["root"]),
+                  reviewRules: [
+                    { id: "quality", taskType: "*", reviewerNodeId: "reviewer", required: true },
+                  ],
+                },
+                {
+                  ...node("reviewer", ["root"]),
+                  assignee: { kind: "person", personId: "reviewer-1" },
+                },
+                node("middle", ["root"]),
+                node("consumer", ["root"]),
+              ],
+            },
+          }),
+        );
+        const consumerRunning = Deferred.makeUnsafe<void>();
+        const callReadDone = Deferred.makeUnsafe<void>();
+        const stopInterrupted = Deferred.makeUnsafe<void>();
+        const stopReadHeld = Deferred.makeUnsafe<void>();
+        const terminalGate = Deferred.makeUnsafe<void>();
+        const replacementStarted = Deferred.makeUnsafe<void>();
+        const inputs = new Map<string, Parameters<WorkflowAgents["Service"]["start"]>[0]>();
+        const resultReads = new Map<string, number>();
+        let consumerStarts = 0;
+        const agents = WorkflowAgents.of({
+          start: (input) =>
+            Effect.sync(() => {
+              inputs.set(input.key, input);
+              if (input.origin.step === "consumer" && ++consumerStarts > 1)
+                Deferred.doneUnsafe(replacementStarted, Effect.void);
+              return { threadId: input.thread ?? `thread-${input.origin.step}`, turnId: input.key };
+            }),
+          result: (turn) =>
+            Effect.gen(function* () {
+              const input = inputs.get(turn.turnId)!;
+              if (input.origin.step === "plan")
+                return {
+                  ending: "completed" as const,
+                  detail: "",
+                  reply: "",
+                  output: {
+                    message: "Producer, review, middle and consume",
+                    needsInput: false,
+                    steps: [
+                      plannedStep("producer"),
+                      plannedStep("reviewed", ["producer"]),
+                      plannedStep("middle", ["producer"]),
+                      plannedStep("consumer", ["middle"]),
+                    ],
+                  },
+                };
+              if (input.origin.step === "consumer") {
+                const reads = (resultReads.get(turn.turnId) ?? 0) + 1;
+                resultReads.set(turn.turnId, reads);
+                if (reads === 1) yield* Deferred.succeed(callReadDone, undefined);
+                if (reads > 1) {
+                  // The stop's terminal read is held: the guard must not release on the interrupt.
+                  yield* Deferred.succeed(stopReadHeld, undefined);
+                  yield* Deferred.await(terminalGate);
+                }
+              }
+              return {
+                ending: "completed" as const,
+                detail: "",
+                reply: "",
+                output: { needsInput: false, text: `${input.origin.step} output` },
+              };
+            }),
+          interrupt: (target) =>
+            Effect.sync(() => {
+              void target;
+              Deferred.doneUnsafe(stopInterrupted, Effect.void);
+              return "stopped" as const;
+            }),
+        });
+        yield* withGoals(
+          db,
+          agents,
+          Effect.gen(function* () {
+            const goals = yield* WorkbenchGoals;
+            const reviews = makeReviewOperations(
+              createWorkbenchReviewService({ store: createWorkbenchReviewSqliteStore(db) }),
+              {
+                stopAfterReturn: (taskId, superseded) =>
+                  goals.stopAfterReturn(taskId, superseded).pipe(Effect.ignore),
+              },
+            );
+            const { taskId } = yield* goals.submit("project-1", "admin", {
+              goal: "Reviewed goal whose stop is held",
+              requestId: "held-stop",
+              reviewRequirements: {
+                teamId: "team-1",
+                rules: [{ ownerNodeId: "reviewed", ruleId: "quality" }],
+              },
+            });
+            void consumerRunning;
+            yield* Deferred.await(callReadDone);
+            const gate = (yield* reviews.listOpenReviews("reviewer-1"))[0];
+            if (!gate) return yield* Effect.die("The review gate never opened.");
+
+            // The receipt returns while the stop is still held: it must not wait on the stop.
+            yield* reviews.decideReview(
+              {
+                taskId,
+                stepId: gate.stepId,
+                attempt: gate.attempt,
+                decision: "return",
+                reason: "The producer output needs rework",
+                returnToStepId: "producer",
+                requestId: "held-stop-decide",
+              },
+              { actorId: "reviewer-1" },
+            );
+            yield* Deferred.await(stopInterrupted);
+            yield* Deferred.await(stopReadHeld);
+            // Terminal is unproven, so the replacement may not launch yet.
+            expect(yield* Deferred.isDone(replacementStarted)).toBe(false);
+
+            yield* Deferred.succeed(terminalGate, undefined);
+            yield* Deferred.await(replacementStarted).pipe(Effect.timeout("10 seconds"));
+            yield* goals.awaitIdle(taskId);
+          }),
+          undefined,
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
+    ),
 );
 
 const inputIsLeaf = (input: Parameters<WorkflowAgents["Service"]["start"]>[0]) =>

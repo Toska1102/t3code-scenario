@@ -111,6 +111,7 @@ export function affectedDownstream(
       attempts: Object.fromEntries(
         steps.flatMap((step) => (step.attempt === undefined ? [] : [[step.stepId, step.attempt]])),
       ),
+      statuses: Object.fromEntries(steps.map((step) => [step.stepId, step.status])),
       ...(consumedOutputs ? { consumedOutputs } : {}),
     },
     targetStepId,

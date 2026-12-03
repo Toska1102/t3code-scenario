@@ -3,6 +3,7 @@ import type {
   WorkbenchReviewStep,
   WorkbenchReviewTask,
   WorkbenchStepConsumption,
+  WorkbenchStepStatus,
   WorkbenchTaskReviewState,
 } from "../../../contracts/src/workbenchTaskDetail.ts";
 
@@ -59,6 +60,8 @@ export interface ReturnImpactInput {
   readonly steps: readonly WorkbenchReviewStep[];
   /** Current attempt per step. A step missing here has no attempt to match against. */
   readonly attempts: Readonly<Record<string, number>>;
+  /** Current attempt status per step, so a step that never ran is not given fake rework. */
+  readonly statuses?: Readonly<Record<string, WorkbenchStepStatus>> | undefined;
   readonly consumedOutputs?: Readonly<Record<string, WorkbenchStepConsumption>> | undefined;
 }
 
@@ -77,6 +80,14 @@ export function consumptionBasis(input: ReturnImpactInput, stepId: string): Cons
  */
 export function consumingStepIds(input: ReturnImpactInput, returnedStepId: string): string[] {
   const affected = new Set<string>([returnedStepId]);
+  // Provenance decides only where it exists. A task recorded before it does keeps the structural
+  // fallback for every step, so an upgrade never under-invalidates.
+  const hasProvenance = Object.keys(input.consumedOutputs ?? {}).length > 0;
+  // A step that never ran cannot have consumed the returned output and must keep its first
+  // attempt. It is only provably undispatched when the task has provenance and its attempt is
+  // still pending at 1; a legacy task or an attempt already rerun falls back to the edges.
+  const neverDispatched = (stepId: string) =>
+    hasProvenance && input.statuses?.[stepId] === "pending" && (input.attempts[stepId] ?? 1) <= 1;
   // A producer counts only at the attempt being returned; an older output is already history.
   const read = (stepId: string) => {
     const record = input.consumedOutputs?.[stepId];
@@ -93,7 +104,8 @@ export function consumingStepIds(input: ReturnImpactInput, returnedStepId: strin
       const hit =
         record !== undefined
           ? record.length > 0
-          : step.dependsOn.some((upstream) => affected.has(upstream));
+          : !neverDispatched(step.stepId) &&
+            step.dependsOn.some((upstream) => affected.has(upstream));
       if (!hit) continue;
       affected.add(step.stepId);
       changed = true;

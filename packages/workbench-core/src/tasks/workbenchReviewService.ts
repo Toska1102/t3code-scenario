@@ -374,6 +374,9 @@ const impactOf = (state: WorkbenchTaskReviewState): ReturnImpactInput => ({
   attempts: Object.fromEntries(
     Object.values(state.stepRuns).map((run) => [run.stepId, run.attempt]),
   ),
+  statuses: Object.fromEntries(
+    Object.values(state.stepRuns).map((run) => [run.stepId, run.status]),
+  ),
   ...(state.consumedOutputs ? { consumedOutputs: state.consumedOutputs } : {}),
 });
 

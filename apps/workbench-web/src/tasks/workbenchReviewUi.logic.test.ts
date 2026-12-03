@@ -66,13 +66,13 @@ describe("return impact preview", () => {
 
   it("previews the same impact the server writes, following recorded consumption", () => {
     const attempted = steps.map((step) => ({ ...step, attempt: 1 }));
-    // summarize reports it read nothing, so the return leaves that branch alone.
+    // summarize reports it read nothing and secondReview never ran, so both are left alone.
     expect(
       affectedDownstream(attempted, "criteria", {
         firstScreen: { attempt: 1, consumed: [{ stepId: "criteria", attempt: 1 }] },
         summarize: { attempt: 1, consumed: [] },
       }).sort(),
-    ).toEqual(["firstScreen", "secondReview"]);
+    ).toEqual(["firstScreen"]);
   });
 
   it("falls back to the structural graph when a step has no provenance", () => {

@@ -150,6 +150,39 @@ describe("attempt-exact consumption", () => {
     ).toEqual(["consumer"]);
   });
 
+  it("leaves a never-dispatched step on its first attempt but keeps a dispatched one", () => {
+    const chain = buildReviewTask({
+      taskId: "task-undispatched",
+      steps: [
+        { stepId: "producer", dependsOn: [], executor: "OD" },
+        { stepId: "consumer", dependsOn: ["producer"], executor: "Recruiting" },
+        { stepId: "waiting", dependsOn: ["producer"], executor: "Recruiting" },
+        { stepId: "gate", dependsOn: ["producer"], executor: "HR", reviewerId: "user-hr" },
+      ],
+    }).steps;
+    const input = {
+      steps: chain,
+      attempts: { producer: 1, consumer: 1, waiting: 1, gate: 1 },
+      statuses: {
+        producer: "succeeded" as const,
+        consumer: "pending" as const,
+        waiting: "pending" as const,
+        gate: "waitingReview" as const,
+      },
+      consumedOutputs: {
+        consumer: { attempt: 1, consumed: [{ stepId: "producer", attempt: 1 }] },
+      },
+    };
+    // `waiting` never ran and must keep its first attempt; `gate` is dispatched, so it reruns.
+    expect(consumingStepIds(input, "producer").sort()).toEqual(["consumer", "gate"]);
+    // Without provenance the task is legacy: absent records fall back to the structural edges.
+    expect(consumingStepIds({ ...input, consumedOutputs: undefined }, "producer").sort()).toEqual([
+      "consumer",
+      "gate",
+      "waiting",
+    ]);
+  });
+
   it("does not treat a stale record's output as read", () => {
     // A live record on consumer but naming producer attempt 1 while producer returns
     // attempt 2: the exact-attempt filter drops it, so sibling's structural edge decides.

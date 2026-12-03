@@ -573,6 +573,8 @@ describe("consumption provenance is attempt-exact", () => {
   it("distinguishes a recorded read of nothing from absent legacy provenance", () => {
     const { service } = createChain();
     service.completeStep({ taskId: "task-chain", stepId: "producer" });
+    // `consumer` ran before provenance existed: no record, but it was genuinely dispatched.
+    service.completeStep({ taskId: "task-chain", stepId: "consumer" });
     service.recordConsumption({
       taskId: "task-chain",
       stepId: "unrelated",
@@ -593,7 +595,7 @@ describe("consumption provenance is attempt-exact", () => {
     const state = service.getTask("task-chain")!;
     // Reported: dispatched and read nothing, and structurally unrelated, so it is preserved.
     expect(state.stepRuns.unrelated).toMatchObject({ attempt: 1, status: "pending" });
-    // Absent: no provenance at all, so the structural edge decides and it reruns.
+    // Legacy absence on a step that did run: the structural edge decides and it reruns.
     expect(state.stepRuns.consumer).toMatchObject({ attempt: 2, status: "pending" });
   });
 
