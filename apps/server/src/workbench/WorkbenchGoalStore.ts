@@ -198,6 +198,8 @@ export interface GoalActivity {
   startModel?: AgentModel;
   memoryRevision?: number;
   planVersionId?: string | undefined;
+  /** The provider's own start timestamp for this exact attempt, when it actually started. */
+  providerStartedAt?: string;
   sentInput?: string;
   registeredHandoff?: WorkbenchGoalHandoff;
 }

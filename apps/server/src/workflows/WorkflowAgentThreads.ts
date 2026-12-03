@@ -61,6 +61,16 @@ const failed = (reason: string) => (cause: unknown) =>
     reason: `${reason}: ${cause instanceof Error ? cause.message : String(cause)}`,
   });
 
+const providerStartedAtForRun = (
+  run: { readonly rootNodeId: string | null; readonly activeAttemptId: string | null },
+  turns: readonly OrchestrationV2ProviderTurn[],
+) =>
+  run.activeAttemptId === null
+    ? undefined
+    : (turns.findLast(
+        (turn) => turn.runAttemptId === run.activeAttemptId && turn.nodeId === run.rootNodeId,
+      )?.startedAt ?? undefined);
+
 const usageForTurn = (
   run: { readonly rootNodeId: string | null; readonly activeAttemptId: string | null },
   turns: readonly OrchestrationV2ProviderTurn[],
@@ -412,6 +422,7 @@ const make = Effect.gen(function* () {
               })
               .pipe(Effect.orElseSucceed(() => null));
             const usage = usageForTurn(run, records?.providerTurns ?? []);
+            const providerStartedAt = providerStartedAtForRun(run, records?.providerTurns ?? []);
             const validation = records?.turnItems.findLast(
               (item) =>
                 item.runId === run.id &&
@@ -419,15 +430,28 @@ const make = Effect.gen(function* () {
                 item.failure?.class === "validation_error",
             );
             if (validation?.type === "error" && validation.failure?.message) {
-              return { ending, detail: validation.failure.message, reply: "", usage };
+              return {
+                ending,
+                detail: validation.failure.message,
+                reply: "",
+                usage,
+                ...(providerStartedAt === undefined ? {} : { providerStartedAt }),
+              };
             }
-            return { ending, detail: run.status, reply: "", usage };
+            return {
+              ending,
+              detail: run.status,
+              reply: "",
+              usage,
+              ...(providerStartedAt === undefined ? {} : { providerStartedAt }),
+            };
           }
           return { ending, detail: run.status, reply: "", usage: { kind: "unknown" as const } };
         }
         const records = yield* threads
           .getThreadRecords(threadId, ["messages", "turnItems", "providerTurns"])
           .pipe(Effect.mapError(failed("Could not read the turn's reply")));
+        const providerStartedAt = providerStartedAtForRun(run, records.providerTurns);
         const providerTurn = readStructuredReply
           ? latestProviderTurnForAttempt(
               records.providerTurns.filter((turn) => turn.nodeId === run.rootNodeId),
@@ -470,6 +494,7 @@ const make = Effect.gen(function* () {
           detail: "",
           usage: usageForTurn(run, records.providerTurns),
           reply,
+          ...(providerStartedAt === undefined ? {} : { providerStartedAt }),
           ...(output === undefined ? {} : { output }),
         };
       }
