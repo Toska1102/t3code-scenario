@@ -917,9 +917,9 @@ export function ProjectChat({
       </div>
       {!project && !task && roleComposerOpen && (
         <RoleChatComposer
-          key={`role:${task?.taskId ?? projectId}`}
+          key={`role:${projectId}`}
           projectId={projectId}
-          task={task}
+          task={undefined}
           onSent={refresh}
         />
       )}
