@@ -4862,6 +4862,59 @@ it.effect("an anchored router follow-up only edits draft tasks", () => {
   );
 });
 
+it.effect("an anchored root follow-up updates the seeded draft in place", () => {
+  return withServer(
+    (handler, calls, _idle, _store, _before, _token, roleChat) =>
+      Effect.gen(function* () {
+        const admin = yield* Effect.promise(() => signIn(handler));
+        const created = yield* Effect.promise(() =>
+          send(handler, "POST", `${path}/drafts`, admin, {
+            requestId: "anchored-draft",
+            goal: "整理年报要点",
+            deliverable: "管理层要点清单",
+            acceptance: "覆盖全部章节",
+          }),
+        );
+        expect(created.status).toBe(200);
+        const { taskId } = (yield* Effect.promise(() => created.json())) as { taskId: string };
+        yield* Effect.promise(() =>
+          send(handler, "POST", chatPath, admin, {
+            kind: "question",
+            requestId: "anchored-draft-follow-up",
+            roleId: "root",
+            task: { taskId },
+            text: "验收标准改成附数据来源。",
+          }),
+        );
+        yield* roleChat().awaitIdle;
+        const after = yield* Effect.promise(async () =>
+          decodeGoal(await (await send(handler, "GET", `${path}/${taskId}`, admin)).json()),
+        );
+        // The anchored follow-up overlays only the changed constraint onto the
+        // same draft; it never starts execution or rewrites the goal.
+        expect(after.status).toBe("draft");
+        expect(after.draft).toMatchObject({
+          goal: "整理年报要点",
+          acceptance: "覆盖全部章节并附数据来源",
+        });
+        const reply = (yield* Effect.promise(() => readProjectChat(handler, admin))).at(-1)!;
+        expect(reply).toMatchObject({
+          kind: "role_reply",
+          taskId,
+          text: expect.stringContaining("已更新任务草稿"),
+        });
+        expect(calls).toEqual(["role-question"]);
+      }),
+    {
+      roleChat: true,
+      roleAnswer: () => ({
+        answer: "好的，已按要求修改。",
+        action: { kind: "draft", acceptance: "覆盖全部章节并附数据来源" },
+      }),
+    },
+  );
+});
+
 it.effect("keeps project chat free of direct-adjustment candidates", () => {
   return withServer(
     (handler, calls, _idle, _store, _before, _token, roleChat) =>
