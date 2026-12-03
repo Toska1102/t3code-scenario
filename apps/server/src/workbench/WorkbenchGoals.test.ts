@@ -6254,13 +6254,16 @@ it.effect("shows the new round at 0/N before its first step settles", () => {
   const db = database();
   const started = Deferred.makeUnsafe<void>();
   const release = Deferred.makeUnsafe<void>();
-  let researchStarts = 0;
+  let nativeStarted = false;
   let researchResults = 0;
   const base = scriptedAgents((input) => {
     if (input.origin.step === "research") {
       researchResults += 1;
       return researchResults >= 2
-        ? Deferred.await(release).pipe(Effect.andThen(Effect.succeed("Verified research")))
+        ? Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.as("Verified research"),
+          )
         : Effect.succeed("Verified research");
     }
     return Effect.succeed(
@@ -6279,14 +6282,7 @@ it.effect("shows the new round at 0/N before its first step settles", () => {
   });
   const agents = WorkflowAgents.of({
     ...base.service,
-    start: (input) =>
-      Effect.gen(function* () {
-        if (input.origin.step === "research") {
-          researchStarts += 1;
-          if (researchStarts === 2) yield* Deferred.succeed(started, undefined);
-        }
-        return yield* base.service.start(input);
-      }),
+    providerStarted: () => Effect.sync(() => nativeStarted),
   });
   return withGoals(
     db,
@@ -6314,7 +6310,9 @@ it.effect("shows the new round at 0/N before its first step settles", () => {
       expect(before.execution!.workflowVersionId).toBe(versionId);
       // The taskReplan record is gone by now; progress must still be observable.
       expect(before.taskReplan).toBeUndefined();
-      expect(["dispatched", "running"]).toContain(before.replanProgress);
+      expect(before.replanProgress).toBe("dispatched");
+      nativeStarted = true;
+      expect((yield* goals.get("project-1", taskId)).replanProgress).toBe("running");
       expect(before.detail).toMatchObject({
         completedSteps: 0,
         totalSteps: 1,

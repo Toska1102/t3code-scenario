@@ -132,6 +132,7 @@ export class WorkflowAgents extends Context.Service<
       readonly limits?: WorkflowAgentLimits | undefined;
       readonly materials?: WorkbenchTaskMaterials | undefined;
     }) => Effect.Effect<AgentTurn, WorkflowAgentError>;
+    readonly providerStarted?: (turn: AgentTurn) => Effect.Effect<boolean>;
     /**
      * Wait for the turn to end and return what it produced. With `quiet`, a turn that ended
      * without the output it owes is waited past: its agent may be waiting to be woken, and

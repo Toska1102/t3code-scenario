@@ -4,6 +4,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
@@ -2135,7 +2136,12 @@ const make = Effect.gen(function* () {
                 yield* evidence.verify(current, reviewed, dependencies);
                 const recordProviderStart = Effect.suspend(() =>
                   change(taskId, (state) => {
-                    if (!state.roundKey) return;
+                    if (
+                      !current.roundKey ||
+                      state.roundKey !== current.roundKey ||
+                      !state.steps.some((step) => step.id === item.id && step.attempt === attempt)
+                    )
+                      return;
                     const activity = store.leafActivity(taskId, item.id, attempt, round);
                     if (!activity?.activity.providerStartedAt) return;
                     recordGoalMessage(state, {
@@ -2859,16 +2865,24 @@ const make = Effect.gen(function* () {
       const runningSteps = steps.filter((step) => step.status === "running");
       const roundStage = Effect.fn("GoalExecution.roundStage")(function* (
         active: typeof runningSteps,
+        requireProviderStart = false,
       ) {
         if (!active.length) return "started" as const;
-        const working = yield* io(() =>
-          active.some(
-            (step) =>
+        const working = yield* Effect.findFirst(active, (step) =>
+          io(
+            () =>
               store.leafActivity(taskId, step.id, step.attempt, step.clarifications?.length ?? 0)
-                ?.activity.turn,
+                ?.activity,
+          ).pipe(
+            Effect.flatMap((activity) => {
+              if (!activity?.turn) return Effect.succeed(false);
+              if (!requireProviderStart || activity.providerStartedAt !== undefined)
+                return Effect.succeed(true);
+              return agents.providerStarted?.(activity.turn) ?? Effect.succeed(false);
+            }),
           ),
         );
-        return working ? ("running" as const) : ("dispatched" as const);
+        return Option.isSome(working) ? ("running" as const) : ("dispatched" as const);
       });
       const launchProgress =
         !task.draft || !task.startConfirmation
@@ -2896,7 +2910,7 @@ const make = Effect.gen(function* () {
               ? ("stopping" as const)
               : replanLaunch === "starting"
                 ? ("starting" as const)
-                : yield* roundStage(runningSteps);
+                : yield* roundStage(runningSteps, true);
       const firstReplan = task.messages.find(
         (entry) => entry.adjustment?.outcome?.resultingPlanVersionId,
       )?.adjustment;

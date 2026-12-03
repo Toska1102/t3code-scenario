@@ -67,8 +67,11 @@ const providerStartedAtForRun = (
 ) =>
   run.activeAttemptId === null
     ? undefined
-    : (turns.findLast(
-        (turn) => turn.runAttemptId === run.activeAttemptId && turn.nodeId === run.rootNodeId,
+    : (turns.find(
+        (turn) =>
+          turn.runAttemptId === run.activeAttemptId &&
+          turn.nodeId === run.rootNodeId &&
+          turn.startedAt !== null,
       )?.startedAt ?? undefined);
 
 const usageForTurn = (
@@ -350,6 +353,22 @@ const make = Effect.gen(function* () {
       yield* showIssue(input.issue, launched.threadId);
       return { threadId: launched.threadId, turnId: run.id };
     }),
+    providerStarted: Effect.fn("WorkflowAgentThreads.providerStarted")(
+      function* (turn) {
+        if (elsewhere(turn.environment) !== undefined) return false;
+        const threadId = ThreadId.make(turn.threadId);
+        const { runs } = yield* threads.getThreadRecords(threadId, ["runs"], {
+          runIds: [turn.turnId as RunId],
+        });
+        const run = runs[0];
+        if (!run?.activeAttemptId) return false;
+        const { providerTurns } = yield* threads.getThreadRecords(threadId, ["providerTurns"], {
+          providerTurnAttemptIds: [run.activeAttemptId],
+        });
+        return providerStartedAtForRun(run, providerTurns) !== undefined;
+      },
+      Effect.orElseSucceed(() => false),
+    ),
     result: Effect.fn("WorkflowAgentThreads.result")(function* (turn, options) {
       const environment = elsewhere(turn.environment);
       if (environment !== undefined) return yield* linked.result(turn, environment, options);
