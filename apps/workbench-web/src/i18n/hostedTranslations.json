@@ -894,7 +894,8 @@
     "No result yet": "Noch kein Ergebnis",
     "{task} · New full plan": "{task} · Neuer vollständiger Plan",
     "Include {file} in new version": "{file} in die neue Version übernehmen",
-    "Include in new version": "In die neue Version übernehmen"
+    "Include in new version": "In die neue Version übernehmen",
+    "Replanning": "Neuplanung"
   },
   "es": {
     "To start this work, create a draft with New task.": "Para empezar este trabajo, cree un borrador con «Nueva tarea».",
@@ -1791,7 +1792,8 @@
     "No result yet": "Aún no hay resultados",
     "{task} · New full plan": "{task} · Nuevo plan completo",
     "Include {file} in new version": "Incluir {file} en la nueva versión",
-    "Include in new version": "Incluir en la nueva versión"
+    "Include in new version": "Incluir en la nueva versión",
+    "Replanning": "Replanificación"
   },
   "fr": {
     "To start this work, create a draft with New task.": "Pour démarrer ce travail, créez un brouillon avec « Nouvelle tâche ».",
@@ -2688,7 +2690,8 @@
     "No result yet": "Aucun résultat pour le moment",
     "{task} · New full plan": "{task} · Nouveau plan complet",
     "Include {file} in new version": "Inclure {file} dans la nouvelle version",
-    "Include in new version": "Inclure dans la nouvelle version"
+    "Include in new version": "Inclure dans la nouvelle version",
+    "Replanning": "Replanification"
   },
   "ja": {
     "To start this work, create a draft with New task.": "この作業を始めるには、「新しいタスク」で下書きを作成してください。",
@@ -3585,7 +3588,8 @@
     "No result yet": "結果はまだありません",
     "{task} · New full plan": "{task} · 新しい完全版の計画",
     "Include {file} in new version": "{file} を新版に含める",
-    "Include in new version": "新版に含める"
+    "Include in new version": "新版に含める",
+    "Replanning": "再計画中"
   },
   "ko": {
     "To start this work, create a draft with New task.": "이 작업을 시작하려면 '새 작업'에서 초안을 만드세요.",
@@ -4482,7 +4486,8 @@
     "No result yet": "아직 결과가 없습니다",
     "{task} · New full plan": "{task} · 새 전체 계획",
     "Include {file} in new version": "{file}을 새 버전에 포함",
-    "Include in new version": "새 버전에 포함"
+    "Include in new version": "새 버전에 포함",
+    "Replanning": "재계획 중"
   },
   "pt-BR": {
     "To start this work, create a draft with New task.": "Para começar este trabalho, crie um rascunho com «Nova tarefa».",
@@ -5379,7 +5384,8 @@
     "No result yet": "Ainda não há resultado",
     "{task} · New full plan": "{task} · Novo plano completo",
     "Include {file} in new version": "Incluir {file} na nova versão",
-    "Include in new version": "Incluir na nova versão"
+    "Include in new version": "Incluir na nova versão",
+    "Replanning": "Replanejamento"
   },
   "ru": {
     "To start this work, create a draft with New task.": "Чтобы начать эту работу, создайте черновик через «Новая задача».",
@@ -6276,7 +6282,8 @@
     "No result yet": "Результата пока нет",
     "{task} · New full plan": "{task} · Новый полный план",
     "Include {file} in new version": "Включить {file} в новую версию",
-    "Include in new version": "Включить в новую версию"
+    "Include in new version": "Включить в новую версию",
+    "Replanning": "Перепланирование"
   },
   "sv": {
     "To start this work, create a draft with New task.": "För att påbörja arbetet skapar du ett utkast med ”Ny uppgift”.",
@@ -7173,6 +7180,7 @@
     "No result yet": "Inget resultat än",
     "{task} · New full plan": "{task} · Ny fullständig plan",
     "Include {file} in new version": "Inkludera {file} i den nya versionen",
-    "Include in new version": "Inkludera i den nya versionen"
+    "Include in new version": "Inkludera i den nya versionen",
+    "Replanning": "Omplanering"
   }
 }
