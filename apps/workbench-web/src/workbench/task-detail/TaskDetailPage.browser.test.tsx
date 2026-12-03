@@ -655,6 +655,13 @@ describe("TaskDetailPage (04.01)", () => {
       expect(width(".task-sidebar")).toBeGreaterThanOrEqual(40);
       expect(width(".task-followup")).toBeLessThanOrEqual(41);
       expect(width(".task-followup")).toBeGreaterThanOrEqual(40);
+      // The collapsed strips are overlays, so the centre keeps clear of them
+      // instead of having its controls and labels clipped under the edge.
+      const edge = (selector: string) =>
+        screen.container.querySelector(selector)!.getBoundingClientRect();
+      expect(edge(".task-toolbar").left).toBeGreaterThanOrEqual(edge(".task-sidebar").right);
+      expect(edge(".task-main").right - edge(".task-followup").left).toBeGreaterThanOrEqual(0);
+      expect(edge(".task-run-view").right).toBeLessThanOrEqual(edge(".task-followup").left);
       await user.click(screen.getByRole("button", { name: "展开左栏" }));
       await expect.element(screen.getByRole("heading", { name: "团队管理" })).toBeVisible();
       expect(width(".task-sidebar")).toBeGreaterThan(200);

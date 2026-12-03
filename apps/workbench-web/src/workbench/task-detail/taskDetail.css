@@ -659,6 +659,14 @@
   .task-followup.task-rail-collapsed {
     width: 40px;
   }
+  /* The collapsed strips float over the centre, so the centre keeps a gutter as
+     wide as the strip plus its own padding rather than running underneath it. */
+  :has(> .task-sidebar.task-rail-collapsed) > .task-main {
+    padding-inline-start: 52px;
+  }
+  :has(> .task-followup.task-rail-collapsed) > .task-main {
+    padding-inline-end: 52px;
+  }
 }
 
 .task-results-sticky {
