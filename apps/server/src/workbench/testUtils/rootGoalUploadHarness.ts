@@ -193,7 +193,7 @@ export async function createRootGoalUploadHarness(
         });
         received.push({ stage, bytes, threadId });
         const output =
-          stage === "plan" && parkLeaf && ++planCalls > 1
+          stage === "replan" || (stage === "plan" && (parkLeaf || reviewable) && ++planCalls > 1)
             ? yield* decodePlan({
                 message: "Audit the leaf",
                 needsInput: false,
@@ -204,7 +204,8 @@ export async function createRootGoalUploadHarness(
                     input: "Audit the leaf output",
                     dependsOn: [],
                     expectedOutput: "Audit result",
-                    taskType: "audit",
+                    taskType: reviewMeter ? "meter-review" : "audit",
+                    ...(reviewMeter && { reviewRuleIds: ["meter"] }),
                   },
                 ],
               })
@@ -224,49 +225,34 @@ export async function createRootGoalUploadHarness(
                     },
                   ],
                 })
-              : stage === "replan"
-                ? yield* decodePlan({
-                    message: "Audit the leaf",
-                    needsInput: false,
-                    steps: [
-                      {
-                        id: "leaf",
-                        nodeId: "leaf",
-                        input: "Audit the leaf output",
-                        dependsOn: [],
-                        expectedOutput: "Audit result",
-                        taskType: "audit",
-                      },
-                    ],
-                  })
-                : stage === "leaf" && parkLeaf
-                  ? { needsInput: true, text: "预算多少？" }
-                  : stage === "leaf"
-                    ? {
-                        version: 2,
-                        needsInput: false,
-                        blocks: [
-                          { id: "reading", markdown: "Verified leaf evidence" },
-                          {
-                            id: "meter",
-                            markdown: reviewMeter
-                              ? `The meter was overdue for calibration.\n\n${"A calibration entry was recorded. ".repeat(70)}End of log.`
-                              : "The meter was overdue for calibration.",
-                          },
-                        ],
-                        handoff: {
-                          conclusions: ["Review the reading"],
-                          measurements: [],
-                          unresolved: [],
-                          evidence: [
-                            { kind: "paragraph", blockId: "reading", stance: "supports" },
-                            { kind: "paragraph", blockId: "meter", stance: "opposes" },
-                          ],
+              : stage === "leaf" && parkLeaf
+                ? { needsInput: true, text: "预算多少？" }
+                : stage === "leaf"
+                  ? {
+                      version: 2,
+                      needsInput: false,
+                      blocks: [
+                        { id: "reading", markdown: "Verified leaf evidence" },
+                        {
+                          id: "meter",
+                          markdown: reviewMeter
+                            ? `The meter was overdue for calibration.\n\n${"A calibration entry was recorded. ".repeat(70)}End of log.`
+                            : "The meter was overdue for calibration.",
                         },
-                      }
-                    : stage === "message"
-                      ? "Clarification received"
-                      : "Verified team conclusion";
+                      ],
+                      handoff: {
+                        conclusions: ["Review the reading"],
+                        measurements: [],
+                        unresolved: [],
+                        evidence: [
+                          { kind: "paragraph", blockId: "reading", stance: "supports" },
+                          { kind: "paragraph", blockId: "meter", stance: "opposes" },
+                        ],
+                      },
+                    }
+                  : stage === "message"
+                    ? "Clarification received"
+                    : "Verified team conclusion";
         const now = DateTime.makeUnsafe("2026-11-29T00:00:00.000Z");
         const run = yield* decodeRun({
           id: messageId,
