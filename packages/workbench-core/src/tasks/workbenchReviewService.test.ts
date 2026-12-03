@@ -758,7 +758,8 @@ describe("startRound", () => {
       stepRuns: { work: { attempt: 1 }, check: { status: "approved" } },
     });
 
-    service.startRound({ taskId: "fresh-round", steps });
+    const fresh = service.startRound({ taskId: "fresh-round", steps, consumptionRecording: true });
+    expect(fresh.task.consumptionRecording).toBe(true);
     expect(service.getTask("fresh-round")).toMatchObject({
       stepRuns: { work: { attempt: 2, status: "pending" }, check: { status: "pending" } },
       reviews: [{ stepId: "check", attempt: 1, status: "approved" }],

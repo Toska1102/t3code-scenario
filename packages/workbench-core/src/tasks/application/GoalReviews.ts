@@ -62,7 +62,7 @@ export function createGoalReviews(store: WorkbenchReviewStore, localReviewerId?:
         reviews.createTask({ taskId, steps, consumptionRecording: true });
     },
     startRound(taskId: string, steps: readonly WorkbenchReviewStep[]) {
-      return reviews.startRound({ taskId, steps });
+      return reviews.startRound({ taskId, steps, consumptionRecording: true });
     },
     retryFailed(goal: GoalAttempts<GoalAttempt>) {
       const failed = goal.steps.filter((step) => step.status === "failed");

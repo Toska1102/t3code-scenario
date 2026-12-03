@@ -23,8 +23,13 @@ export const reviewerForSeat = (assignedReviewerId: string, localReviewerId?: st
 export function buildReviewTask(input: {
   taskId: string;
   steps: readonly WorkbenchReviewStep[];
+  consumptionRecording?: boolean;
 }): WorkbenchReviewTask {
-  return { taskId: input.taskId, steps: input.steps };
+  return {
+    taskId: input.taskId,
+    steps: input.steps,
+    ...(input.consumptionRecording && { consumptionRecording: true }),
+  };
 }
 
 export function findStep(

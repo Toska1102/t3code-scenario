@@ -3730,7 +3730,13 @@ const make = Effect.gen(function* () {
           }
           const retriedConfirmation =
             decision.confirmation.launch === "failed"
-              ? { ...decision.confirmation, launch: "stopping" as const, failure: undefined }
+              ? {
+                  ...decision.confirmation,
+                  launch: decision.confirmation.roundKey
+                    ? ("starting" as const)
+                    : ("stopping" as const),
+                  failure: undefined,
+                }
               : decision.confirmation;
           state.taskReplan = {
             ...replan,
@@ -3741,7 +3747,10 @@ const make = Effect.gen(function* () {
               }),
             },
           };
-          state.message = "已锁定新版计划，正在结束旧轮。";
+          state.message =
+            retriedConfirmation.launch === "starting"
+              ? "新版计划已锁定，正在启动执行。"
+              : "已锁定新版计划，正在结束旧轮。";
           recordGoalMessage(state, {
             id: `replan-confirm/${input.requestId}`,
             role: "user",

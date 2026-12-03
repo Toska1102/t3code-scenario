@@ -672,7 +672,8 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
             `SELECT g.task_id FROM workbench_goals g
              WHERE NOT EXISTS (SELECT 1 FROM workbench_tombstones d
                WHERE (d.kind = 'goal' AND d.id = g.task_id) OR (d.kind = 'project' AND d.id = g.project_id))
-               AND json_extract(snapshot, '$.taskReplan.pause') = 'pausing'`,
+               AND (json_extract(snapshot, '$.taskReplan.pause') = 'pausing'
+                 OR json_extract(snapshot, '$.taskReplan.confirmation.launch') = 'stopping')`,
           )
           .all() as Array<{ task_id: string }>
       ).map((row) => row.task_id);

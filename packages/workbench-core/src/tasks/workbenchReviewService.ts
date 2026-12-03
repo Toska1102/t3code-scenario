@@ -193,12 +193,7 @@ export function createWorkbenchReviewService(options: CreateWorkbenchReviewServi
       const created = store.createTask(
         settleReadySteps(
           {
-            task: {
-              ...buildReviewTask(input),
-              ...(input.consumptionRecording === true
-                ? { consumptionRecording: true as const }
-                : {}),
-            },
+            task: buildReviewTask(input),
             stepRuns,
             reviews: [],
             version: 0,
@@ -219,6 +214,7 @@ export function createWorkbenchReviewService(options: CreateWorkbenchReviewServi
     startRound(input: {
       taskId: string;
       steps: WorkbenchReviewTask["steps"];
+      consumptionRecording?: boolean;
     }): WorkbenchTaskReviewState {
       const current = requireTask(input.taskId);
       return mutateTask(input.taskId, (state) => {

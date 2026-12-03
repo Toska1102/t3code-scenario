@@ -6790,7 +6790,7 @@ it.live("resumes a persisted stopping confirmation after recreating the layers",
           state.status = "replanning";
           state.taskReplan = {
             ...state.taskReplan!,
-            pause: "pausing",
+            pause: "paused",
             confirmation: {
               requestId: "restart-confirm",
               planVersionId: versionId,
