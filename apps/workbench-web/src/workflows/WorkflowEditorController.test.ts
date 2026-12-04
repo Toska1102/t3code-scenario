@@ -3,13 +3,13 @@ import {
   WorkflowEditorController,
   type WorkflowEditorOperations,
 } from "./WorkflowEditorController.ts";
-import { createWorkflowService } from "../../../../packages/workbench-core/src/workflow/service.ts";
-import { createMemoryWorkflowStore } from "../../../../packages/workbench-core/src/workflow/store.ts";
+import { createWorkflowService } from "@t3tools/workbench-core/workflow/service";
+import { createMemoryWorkflowStore } from "@t3tools/workbench-core/workflow/store";
 import type {
   TeamGraphSnapshot,
   WorkflowDraft,
   WorkflowVersionRecord,
-} from "../../../../packages/workbench-contracts/src/workflow/types.ts";
+} from "@t3tools/workbench-contracts/workflow/types";
 
 const graph: TeamGraphSnapshot = {
   teamId: "team-1",

@@ -11,19 +11,19 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { locateGoalBlocks } from "../../../../packages/workbench-core/src/tasks/domain/GoalEvidence.ts";
-import { currentGoalAttempt } from "../../../../packages/workbench-core/src/tasks/domain/GoalStatus.ts";
-import { isCurrentOpenReview } from "../../../../packages/workbench-core/src/tasks/workbenchReview.ts";
+import { locateGoalBlocks } from "@t3tools/workbench-core/tasks/domain/GoalEvidence";
+import { currentGoalAttempt } from "@t3tools/workbench-core/tasks/domain/GoalStatus";
+import { isCurrentOpenReview } from "@t3tools/workbench-core/review";
 import { GoalProject } from "./goalProjectLocation.ts";
 import {
-  GoalDatabase,
   GoalError,
   goalKey,
   legacyRoundProvenance,
-  openGoalStore,
   type GoalActivity,
   type GoalState,
-} from "./WorkbenchGoalStore.ts";
+} from "@t3tools/workbench-core/goal-persistence";
+import { openGoalStore } from "@t3tools/workbench-adapters/sqlite-goals";
+import { GoalDatabase } from "./workbenchGoalLayers.ts";
 import * as TaskDetailThreads from "./TaskDetailThreads.ts";
 import { WorkbenchRuntimeReviews } from "./WorkbenchRuntimeReviews.ts";
 import { attemptEvidence } from "./attemptEvidence.ts";

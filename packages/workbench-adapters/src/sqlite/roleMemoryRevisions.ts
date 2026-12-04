@@ -1,5 +1,5 @@
 import type * as NodeSqlite from "node:sqlite";
-import type { RoleMemoryRevision } from "../../../workbench-core/src/teams/domain/RoleMemory.ts";
+import type { RoleMemoryRevision } from "@t3tools/workbench-core/teams/domain/RoleMemory";
 
 export type MemoryRow = Omit<RoleMemoryRevision, "source" | "entries"> & {
   source: string;

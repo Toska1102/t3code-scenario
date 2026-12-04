@@ -4,10 +4,10 @@ import type {
   TeamGraphSnapshot,
   WorkflowStep,
   WorkflowVersionRecord,
-} from "../../../workbench-contracts/src/workflow/types.ts";
+} from "@t3tools/workbench-contracts/workflow/types";
 import * as Schema from "effect/Schema";
 import { fieldKeyPattern } from "./validation.ts";
-import type { WorkflowDispatchDefinition } from "../../../workbench-contracts/src/workflow/dispatch.ts";
+import type { WorkflowDispatchDefinition } from "@t3tools/workbench-contracts/workflow/dispatch";
 import { findGraphProblems } from "./graph.ts";
 import { applicableReviewRules, candidatePool } from "./members.ts";
 

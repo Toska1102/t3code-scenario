@@ -5,20 +5,20 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import { createProjectChat } from "../../../../packages/workbench-core/src/projects/application/ProjectChat.ts";
-import { openProjectChatStore } from "../../../../packages/workbench-adapters/src/sqlite/projectChatStore.ts";
-import { createWorkbenchReviewSqliteStore } from "../../../../packages/workbench-adapters/src/sqlite/workbenchReviewSqliteStore.ts";
+import { createProjectChat } from "@t3tools/workbench-core/projects/application/ProjectChat";
+import { openProjectChatStore } from "@t3tools/workbench-adapters/sqlite/projectChatStore";
+import { createWorkbenchReviewSqliteStore } from "@t3tools/workbench-adapters/sqlite/workbenchReviewSqliteStore";
 import {
   createWorkbenchReviewService,
   WorkbenchReviewError,
   type DecideReviewActor,
   type DecideReviewInput,
   type WorkbenchReviewService,
-} from "../../../../packages/workbench-core/src/tasks/workbenchReviewService.ts";
+} from "@t3tools/workbench-core/tasks/workbenchReviewService";
 import type {
   WorkbenchReviewRecord,
   WorkbenchTaskReviewState,
-} from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore.ts";
+} from "@t3tools/workbench-core/tasks/workbenchReviewMemoryStore";
 import { ServerConfig } from "../config.ts";
 import * as Workflows from "../workflows/Workflows.ts";
 import * as LocalWorkbenchUser from "./LocalWorkbenchUser.ts";

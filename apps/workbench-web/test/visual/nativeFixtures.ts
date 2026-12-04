@@ -1,14 +1,14 @@
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import { AgentConnections } from "../../../../packages/workbench-core/src/agents/application/AgentConnections.ts";
-import type { AgentInstance } from "../../../../packages/workbench-core/src/agents/domain/AgentAvailability";
-import { createWorkflowService } from "../../../../packages/workbench-core/src/workflow/service.ts";
-import { createMemoryWorkflowStore } from "../../../../packages/workbench-core/src/workflow/store.ts";
+import { AgentConnections } from "@t3tools/workbench-core/agents/application/AgentConnections";
+import type { AgentInstance } from "@t3tools/workbench-core/agents/domain/AgentAvailability";
+import { createWorkflowService } from "@t3tools/workbench-core/workflow/service";
+import { createMemoryWorkflowStore } from "@t3tools/workbench-core/workflow/store";
 import type {
   TeamGraphSnapshot,
   WorkflowDraft,
   WorkflowVersionRecord,
-} from "../../../../packages/workbench-contracts/src/workflow/types";
-import type { ProjectActivity } from "../../../../packages/workbench-contracts/src/projectActivity";
+} from "@t3tools/workbench-contracts/workflow/types";
+import type { ProjectActivity } from "@t3tools/workbench-contracts/projectActivity";
 import { nativeOrganization } from "./nativeOrganization.ts";
 
 export async function createNativeFixtures() {

@@ -1,8 +1,8 @@
 import type { WorkbenchGoalSnapshot } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import type { WorkbenchTaskReviewState } from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore.ts";
-import type { GoalState } from "./WorkbenchGoalStore.ts";
-import type { recoverGoalEvidence } from "../../../../packages/workbench-core/src/tasks/application/GoalEvidence.ts";
+import type { WorkbenchTaskReviewState } from "@t3tools/workbench-core/tasks/workbenchReviewMemoryStore";
+import type { GoalState } from "@t3tools/workbench-core/goal-persistence";
+import type { recoverGoalEvidence } from "@t3tools/workbench-core/tasks/application/GoalEvidence";
 import { jsonSchemaOf } from "../workflows/workflow.ts";
 
 export const goalOutputSchema = (schema: Schema.Top) => jsonSchemaOf(schema, true);

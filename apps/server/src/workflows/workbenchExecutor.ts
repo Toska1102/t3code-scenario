@@ -1,4 +1,4 @@
-import { layersOf } from "../../../../packages/workbench-core/src/tasks/domain/ExecutionLayers.ts";
+import { layersOf } from "@t3tools/workbench-core/tasks/domain/ExecutionLayers";
 // The workbench's fixed trusted executor. Every workbench task runs as a run of this one
 // workflow, at this exact version, reading a structured snapshot the dispatch transaction pinned:
 // the executor never sees the business workflow's code, only validated data. A change to how

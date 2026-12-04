@@ -14,7 +14,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as ServerHttp from "../http.ts";
 import * as auth from "./auth.ts";
 import { ManualRootConversation } from "./ManualRootConversation.ts";
-import { GoalError } from "./WorkbenchGoalStore.ts";
+import { GoalError } from "@t3tools/workbench-core/goal-persistence";
 
 const path = "/api/workbench/projects/:projectId/tasks/:taskId/root-conversation";
 const json = (value: unknown, status = 200) =>

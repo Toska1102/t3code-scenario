@@ -22,7 +22,7 @@ import * as ServerHttp from "../http.ts";
 import type {
   DecideReviewInput,
   WorkbenchReviewErrorCode,
-} from "../../../../packages/workbench-core/src/tasks/workbenchReviewService.ts";
+} from "@t3tools/workbench-core/tasks/workbenchReviewService";
 import type { makeReviewOperations } from "./WorkbenchRuntimeReviews.ts";
 
 type ReviewOperations = ReturnType<typeof makeReviewOperations>;

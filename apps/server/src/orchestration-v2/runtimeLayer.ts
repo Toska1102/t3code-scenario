@@ -72,7 +72,7 @@ import * as WorkbenchRuntimeReviews from "../workbench/WorkbenchRuntimeReviews.t
 import * as WorkbenchDispatchStore from "../workbench/WorkbenchDispatchStore.ts";
 import { layerKeyValues } from "../workflows/stepServices.ts";
 import * as GoalProject from "../workbench/goalProjectLocation.ts";
-import * as GoalStore from "../workbench/WorkbenchGoalStore.ts";
+import * as GoalStore from "../workbench/workbenchGoalLayers.ts";
 import * as ThreadIssueService from "./ThreadIssueService.ts";
 import * as ThreadLaunchService from "./ThreadLaunchService.ts";
 import * as ThreadForkService from "./ThreadForkService.ts";
@@ -348,6 +348,7 @@ const layerWorkbenchAgentThreads = WorkflowAgentThreads.layer.pipe(
   Layer.provide(PeerMcpClient.layer.pipe(Layer.provideMerge(PeerLinks.layer))),
 );
 const layerWorkbenchGoalExecutionProvided = WorkbenchGoalExecution.layer.pipe(
+  Layer.provide(GoalStore.layerPersistence),
   Layer.provide(WorkbenchFiles.layerService),
   Layer.provide(WorkbenchAgentDeltas.layerConfig),
   Layer.provide(GoalProject.layer.pipe(Layer.provide(layerProjectService))),

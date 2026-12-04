@@ -4,7 +4,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { createFileWorkflowStore } from "./fileStore.ts";
-import type { WorkflowDraft } from "../../../../workbench-contracts/src/workflow/types.ts";
+import type { WorkflowDraft } from "@t3tools/workbench-contracts/workflow/types";
 
 function draft(id: string, revision = 1): WorkflowDraft {
   return {

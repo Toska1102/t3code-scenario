@@ -1,12 +1,12 @@
 import type { ReactNode } from "react";
-import type { AgentConnectionsGateway } from "../../../../packages/workbench-core/src/agents/application/AgentConnectionsGateway";
+import type { AgentConnectionsGateway } from "@t3tools/workbench-core/agents/application/AgentConnectionsGateway";
 import type { OrganizationDialogProps } from "../../features/teams/organization";
 import type { Project } from "./productClient";
 import type { ProductRoute, TaskDestination } from "./productRoutes";
 import type {
   ProjectActivity,
   ProjectActivityTask,
-} from "../../../../packages/workbench-contracts/src/projectActivity";
+} from "@t3tools/workbench-contracts/projectActivity";
 
 import type { ProductIdentity } from "./productIdentity.ts";
 export type { ProductIdentity } from "./productIdentity.ts";

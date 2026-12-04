@@ -10,7 +10,8 @@ import { layerKeyValues } from "../../workflows/stepServices.ts";
 import * as WorkflowStore from "../../workflows/WorkflowStore.ts";
 import * as Files from "./WorkbenchFiles.ts";
 import * as Http from "./http.ts";
-import * as GoalStore from "../WorkbenchGoalStore.ts";
+import * as GoalStore from "../workbenchGoalLayers.ts";
+import { openGoalStore } from "@t3tools/workbench-adapters/sqlite-goals";
 
 const decodeOutcome = Schema.decodeUnknownEffect(Schema.fromJsonString(ExecutorOutcome));
 
@@ -21,7 +22,7 @@ export const layerTasks = Layer.effect(
     const runs = yield* WorkflowStore.WorkflowStore;
     const database = yield* Effect.serviceOption(GoalStore.GoalDatabase);
     const goals = Option.isSome(database)
-      ? yield* Effect.sync(() => GoalStore.openGoalStore(database.value.database))
+      ? yield* Effect.sync(() => openGoalStore(database.value.database))
       : undefined;
     const failed = () =>
       new Files.WorkbenchFilesError({ code: "not_found", message: "任务不存在或尝试已变更。" });

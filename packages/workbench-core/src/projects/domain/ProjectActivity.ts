@@ -1,4 +1,4 @@
-import type { ProjectActivity } from "../../../../workbench-contracts/src/projectActivity.ts";
+import type { ProjectActivity } from "@t3tools/workbench-contracts/projectActivity";
 import { reviewerForSeat } from "../../tasks/workbenchReview.ts";
 
 export interface ActivitySources {

@@ -8,6 +8,9 @@ import ts from "typescript-legacy";
 const core = "packages/workbench-core/src/";
 const domain = `${core}tasks/domain/GoalPlan.ts`;
 const reviewDomain = `${core}tasks/workbenchReview.ts`;
+const goalPersistence = `${core}tasks/application/GoalPersistence.ts`;
+const goalExecution = "apps/server/src/workbench/WorkbenchGoalExecution.ts";
+const goalComposition = "apps/server/src/workbench/workbenchGoalLayers.ts";
 const reviewContract = "packages/contracts/src/workbenchTaskDetail.ts";
 
 function layerOf(file: string) {
@@ -26,8 +29,7 @@ function layerOf(file: string) {
     return "application";
   }
   if (file.startsWith(core)) return "core";
-  if (file === "packages/contracts/src/workbenchGoals.ts" || file === reviewContract)
-    return "contracts";
+  if (file.startsWith("packages/contracts/src/workbench")) return "contracts";
   if (file.startsWith("packages/workbench-contracts/")) return "contracts";
   if (file.startsWith("packages/workbench-adapters/src/http/")) return "inbound";
   if (file.startsWith("packages/workbench-adapters/src/yaml/")) return "yaml";
@@ -39,6 +41,12 @@ function layerOf(file: string) {
 
 function allowsDependency(from: string, target: string, specifier: string): boolean {
   const to = layerOf(target);
+  if (
+    from === goalExecution &&
+    (target === goalComposition || to === "outbound" || specifier === "node:sqlite")
+  ) {
+    return false;
+  }
   switch (layerOf(from)) {
     case "domain":
       return (
@@ -53,12 +61,20 @@ function allowsDependency(from: string, target: string, specifier: string): bool
         to === "application" ||
         (from === `${core}projects/application/Projects.ts` &&
           target === "packages/workbench-contracts/src/projectActivity.ts") ||
+        (from === goalPersistence &&
+          (to === "contracts" ||
+            specifier === "@t3tools/contracts" ||
+            specifier === "@t3tools/shared/telemetryId" ||
+            specifier === "effect/PubSub" ||
+            target === reviewDomain)) ||
         /^effect\/(?:Context|DateTime|Effect|Layer|Schema|crypto\/SecureRandom)$/.test(specifier)
       );
     case "web":
       if (to === "yaml") return specifier === "@t3tools/workbench-adapters/organization-yaml";
       return to !== "server" && to !== "outbound" && to !== "inbound";
     case "core":
+      if (specifier.startsWith("node:")) return false;
+      return to !== "server" && to !== "outbound" && to !== "inbound" && to !== "yaml";
     case "contracts":
       return to !== "server" && to !== "outbound" && to !== "inbound" && to !== "yaml";
     case "inbound":
@@ -129,6 +145,18 @@ function dependencyProblems(
       const resolved = ts.resolveModuleName(specifier, `${root}/${file}`, options, host, cache)
         .resolvedModule?.resolvedFileName;
       const target = resolved?.startsWith(`${root}/`) ? resolved.slice(root.length + 1) : specifier;
+      const sourcePackage = file.split("/", 2).join("/");
+      const targetPackage = target.split("/", 2).join("/");
+      const workbenchPackage =
+        /^(?:packages\/workbench-(?:core|contracts|adapters)|apps\/workbench-web)$/.test(
+          targetPackage,
+        );
+      if (specifier.startsWith(".") && sourcePackage !== targetPackage && workbenchPackage) {
+        problems.push(`Cross-package source import: ${file} -> ${target}`);
+      }
+      if (/^@t3tools\/workbench-(?:core|contracts|adapters)(?:\/|$)/.test(specifier) && !resolved) {
+        problems.push(`Unresolved Workbench package import: ${file} -> ${specifier}`);
+      }
       if (!allowsDependency(file, target, specifier)) {
         problems.push(`Forbidden ${from} dependency: ${file} -> ${target}`);
       }
@@ -176,6 +204,34 @@ it("rejects a dynamically imported concrete Provider from the application", () =
       ]),
     ),
     [`Forbidden application dependency: ${application} -> ${adapter}`],
+  );
+});
+
+it("keeps goal execution independent of its persistence composition", () => {
+  assert.deepEqual(
+    dependencyProblems(
+      new Map([
+        [goalExecution, 'import { layerPersistence } from "./workbenchGoalLayers.ts";'],
+        [goalComposition, "export const layerPersistence = {};"],
+      ]),
+    ),
+    [`Forbidden server dependency: ${goalExecution} -> ${goalComposition}`],
+  );
+});
+
+it("rejects a relative import across Workbench package boundaries", () => {
+  const adapter = "packages/workbench-adapters/src/sqlite/fixture.ts";
+  assert.deepEqual(
+    dependencyProblems(
+      new Map([
+        [
+          adapter,
+          'import type { Plan } from "../../../workbench-core/src/tasks/domain/GoalPlan.ts";',
+        ],
+        [domain, "export type Plan = string;"],
+      ]),
+    ),
+    [`Cross-package source import: ${adapter} -> ${domain}`],
   );
 });
 

@@ -35,9 +35,9 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as LocalWorkbenchUser from "./LocalWorkbenchUser.ts";
 import * as Organization from "./organization.ts";
-import { openSqliteWorkflowStore } from "../../../../packages/workbench-adapters/src/sqlite/workflowStore.ts";
-import type { WorkflowDraft } from "../../../../packages/workbench-contracts/src/workflow/types.ts";
-import type { StoredOrganization } from "../../../../packages/workbench-core/src/teams/organization/SaveOrganization.ts";
+import { openSqliteWorkflowStore } from "@t3tools/workbench-adapters/sqlite/workflowStore";
+import type { WorkflowDraft } from "@t3tools/workbench-contracts/workflow/types";
+import type { StoredOrganization } from "@t3tools/workbench-core/teams/organization/SaveOrganization";
 
 const credential = "organization-integration-test-credential";
 const decodeRevisionDetails = Schema.decodeUnknownSync(OrganizationRevisionDetails);

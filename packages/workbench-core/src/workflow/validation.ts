@@ -4,7 +4,7 @@ import {
   type WorkflowDraft,
   type WorkflowProblem,
   type WorkflowStep,
-} from "../../../workbench-contracts/src/workflow/types.ts";
+} from "@t3tools/workbench-contracts/workflow/types";
 import { findGraphProblems } from "./graph.ts";
 import { applicableReviewRules, candidatePool } from "./members.ts";
 

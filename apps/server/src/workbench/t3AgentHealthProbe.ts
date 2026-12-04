@@ -1,8 +1,8 @@
 import type { ServerProvider } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { AgentConnectionError } from "../../../../packages/workbench-core/src/agents/application/AgentConnections.ts";
-import type { AgentHealthProbe } from "../../../../packages/workbench-core/src/agents/application/AgentInstanceStore.ts";
-import type { ConnectionCheckResult } from "../../../../packages/workbench-core/src/agents/domain/AgentAvailability.ts";
+import { AgentConnectionError } from "@t3tools/workbench-core/agents/application/AgentConnections";
+import type { AgentHealthProbe } from "@t3tools/workbench-core/agents/application/AgentInstanceStore";
+import type { ConnectionCheckResult } from "@t3tools/workbench-core/agents/domain/AgentAvailability";
 
 const DEFAULT_TIMEOUT_MS = 20_000;
 

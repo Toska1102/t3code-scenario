@@ -13,7 +13,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { failEnvironmentScopeRequired } from "../auth/http.ts";
 import * as auth from "./auth.ts";
 import * as GoalStepDetails from "./GoalStepDetails.ts";
-import { GoalError } from "./WorkbenchGoalStore.ts";
+import { GoalError } from "@t3tools/workbench-core/goal-persistence";
 
 const invalid = () =>
   new GoalError({

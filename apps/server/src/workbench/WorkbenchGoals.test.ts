@@ -51,21 +51,17 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as T3AgentDeltaFile from "./t3AgentDeltaFile.ts";
 import { GoalProject } from "./goalProjectLocation.ts";
 import { ProjectOperationError } from "../project/ProjectService.ts";
-import {
-  followupKey,
-  openGoalStore,
-  GoalDatabase,
-  makeGoalDatabase,
-  type GoalState,
-} from "./WorkbenchGoalStore.ts";
+import { followupKey, type GoalState } from "@t3tools/workbench-core/goal-persistence";
+import { openGoalStore } from "@t3tools/workbench-adapters/sqlite-goals";
+import { GoalDatabase, makeGoalDatabase, layerPersistence } from "./workbenchGoalLayers.ts";
 import * as Files from "./files/WorkbenchFiles.ts";
 import * as WorkflowStore from "../workflows/WorkflowStore.ts";
 import { layerTasks } from "./files/bootstrap.ts";
 import { WorkbenchDispatchStore } from "./WorkbenchDispatchStore.ts";
 import { WorkbenchTaskNotFound } from "./WorkbenchSchema.ts";
 import { ProjectRepository } from "@t3tools/workbench-core";
-import { createWorkbenchReviewSqliteStore } from "../../../../packages/workbench-adapters/src/sqlite/workbenchReviewSqliteStore.ts";
-import { createWorkbenchReviewService } from "../../../../packages/workbench-core/src/tasks/workbenchReviewService.ts";
+import { createWorkbenchReviewSqliteStore } from "@t3tools/workbench-adapters/sqlite/workbenchReviewSqliteStore";
+import { createWorkbenchReviewService } from "@t3tools/workbench-core/tasks/workbenchReviewService";
 import { makeReviewOperations } from "./WorkbenchRuntimeReviews.ts";
 import * as LocalWorkbenchUser from "./LocalWorkbenchUser.ts";
 
@@ -1199,6 +1195,7 @@ const withGoals = <Value, Error>(
         ),
       );
       const executionLayer = GoalExecution.layer.pipe(
+        Layer.provide(layerPersistence),
         Layer.provideMerge(fileLayer),
         Layer.provide(
           Layer.succeed(GoalProject, {

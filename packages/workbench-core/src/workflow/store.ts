@@ -3,7 +3,7 @@ import type {
   WorkflowVersionRecord,
   WorkflowResult,
   TeamGraphSnapshot,
-} from "../../../workbench-contracts/src/workflow/types.ts";
+} from "@t3tools/workbench-contracts/workflow/types";
 
 /**
  * Persistence port shared by the production SQLite adapter and the local

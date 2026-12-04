@@ -17,7 +17,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import { currentOpenReviewSteps } from "../../../../packages/workbench-core/src/tasks/workbenchReview.ts";
+import { currentOpenReviewSteps } from "@t3tools/workbench-core/review";
 import * as Workflows from "../workflows/Workflows.ts";
 import * as WorkflowStore from "../workflows/WorkflowStore.ts";
 import * as TaskDetailThreads from "./TaskDetailThreads.ts";

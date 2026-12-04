@@ -1,13 +1,13 @@
 import { ProviderInstanceId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import { isModelDispatchable } from "../../../../packages/workbench-core/src/agents/domain/AgentAvailability.ts";
-import type { OrgNode } from "../../../../packages/workbench-core/src/teams/organization/Organization.ts";
+import { isModelDispatchable } from "@t3tools/workbench-core/agents/domain/AgentAvailability";
+import type { OrgNode } from "@t3tools/workbench-core/teams/organization/Organization";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkflowProviderChecks from "../workflows/WorkflowProviderChecks.ts";
 import * as T3AgentDeltaFile from "./t3AgentDeltaFile.ts";
 import { modelsForInstance } from "./t3AgentInstanceStore.ts";
-import { GoalError, storageFailure } from "./WorkbenchGoalStore.ts";
+import { GoalError, storageFailure } from "@t3tools/workbench-core/goal-persistence";
 
 const invalid = (message: string) =>
   new GoalError({ status: 422, code: "not_executable", message });

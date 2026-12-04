@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type {
   TeamGraphSnapshot,
   WorkflowVersionRecord,
-} from "../../../workbench-contracts/src/workflow/types.ts";
+} from "@t3tools/workbench-contracts/workflow/types";
 import {
   WorkflowDispatchUnsupported,
   workflowDispatchDefinition,

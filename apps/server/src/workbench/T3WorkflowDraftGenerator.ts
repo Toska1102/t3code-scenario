@@ -2,8 +2,8 @@ import type { ModelSelection } from "@t3tools/contracts";
 import type { Runner } from "@t3tools/provider-core/server/textGenerationOperations";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import type { WorkflowProjectContext } from "../../../../packages/workbench-contracts/src/workflow/api.ts";
-import type { WorkflowGenerator } from "../../../../packages/workbench-core/src/workflow/generator.ts";
+import type { WorkflowProjectContext } from "@t3tools/workbench-contracts/workflow/api";
+import type { WorkflowGenerator } from "@t3tools/workbench-core/workflow/generator";
 
 const output = Schema.Struct({
   steps: Schema.Array(

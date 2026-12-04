@@ -115,7 +115,7 @@ if (values["audit-only"]) {
       }),
     );
     const { createOrganizationService } =
-      await import("../../../../packages/workbench-core/src/teams/organization/SaveOrganization.ts");
+      await import("@t3tools/workbench-core/teams/organization/SaveOrganization");
     const teams = [
       { id: "hr", name: "HR 团队", description: "负责组织发展与人力资源运营" },
       { id: "finance", name: "财务团队", description: "负责预算、核算与费用审批" },

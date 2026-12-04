@@ -4,12 +4,12 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { openOrganizationRepository } from "../../../../../packages/workbench-adapters/src/sqlite/organizationRepository.ts";
-import { layerSchema } from "../../../../../packages/workbench-adapters/src/sqlite/schema.ts";
-import { createWorkbenchReviewSqliteStore } from "../../../../../packages/workbench-adapters/src/sqlite/workbenchReviewSqliteStore.ts";
+import { openOrganizationRepository } from "@t3tools/workbench-adapters/sqlite/organizationRepository";
+import { layerSchema } from "@t3tools/workbench-adapters/sqlite/schema";
+import { createWorkbenchReviewSqliteStore } from "@t3tools/workbench-adapters/sqlite/workbenchReviewSqliteStore";
 import { runMigrations } from "../../persistence/Migrations.ts";
 import * as WorkflowStore from "../../workflows/WorkflowStore.ts";
-import { openGoalStore } from "../WorkbenchGoalStore.ts";
+import { openGoalStore } from "@t3tools/workbench-adapters/sqlite-goals";
 import { createWorkbenchDeliveryService } from "../files/workbenchDelivery.ts";
 import { createWorkbenchMaterialStore } from "../files/workbenchMaterials.ts";
 

@@ -1,4 +1,4 @@
-import type { AgentConnectionsGateway } from "../../../../packages/workbench-core/src/agents/application/AgentConnectionsGateway";
+import type { AgentConnectionsGateway } from "@t3tools/workbench-core/agents/application/AgentConnectionsGateway";
 import { readResponse } from "./productClient";
 import { workbenchFetch } from "../http";
 

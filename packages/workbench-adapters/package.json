@@ -7,12 +7,25 @@
     ".": {
       "types": "./src/index.ts",
       "import": "./src/index.ts"
-    }
+    },
+    "./http/agents/AgentConnectionRoutes": "./src/http/agents/AgentConnectionRoutes.ts",
+    "./sqlite-goals": "./src/sqlite/SqliteGoals.ts",
+    "./sqlite/SqliteProjects": "./src/sqlite/SqliteProjects.ts",
+    "./sqlite/configurationImpact": "./src/sqlite/configurationImpact.ts",
+    "./sqlite/organizationRepository": "./src/sqlite/organizationRepository.ts",
+    "./sqlite/projectChatStore": "./src/sqlite/projectChatStore.ts",
+    "./sqlite/projectRoleChatStore": "./src/sqlite/projectRoleChatStore.ts",
+    "./sqlite/roleMemoryLearningStore": "./src/sqlite/roleMemoryLearningStore.ts",
+    "./sqlite/schema": "./src/sqlite/schema.ts",
+    "./sqlite/tombstones": "./src/sqlite/tombstones.ts",
+    "./sqlite/workbenchReviewSqliteStore": "./src/sqlite/workbenchReviewSqliteStore.ts",
+    "./sqlite/workflowStore": "./src/sqlite/workflowStore.ts"
   },
   "scripts": {
     "typecheck": "effect-tsgo tsrs --noEmit"
   },
   "dependencies": {
+    "@t3tools/contracts": "workspace:*",
     "@t3tools/shared": "workspace:*",
     "@t3tools/workbench-contracts": "workspace:*",
     "@t3tools/workbench-core": "workspace:*",

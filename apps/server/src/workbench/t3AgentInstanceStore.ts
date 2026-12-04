@@ -9,7 +9,7 @@ import {
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { AgentConnectionError } from "../../../../packages/workbench-core/src/agents/application/AgentConnections.ts";
+import { AgentConnectionError } from "@t3tools/workbench-core/agents/application/AgentConnections";
 import {
   isInstanceAvailable,
   type AgentEnvVar,
@@ -17,8 +17,8 @@ import {
   type AgentInstanceModel,
   type AgentLaunchConfig,
   type ConnectionCheckResult,
-} from "../../../../packages/workbench-core/src/agents/domain/AgentAvailability.ts";
-import type { AgentInstanceStore } from "../../../../packages/workbench-core/src/agents/application/AgentInstanceStore.ts";
+} from "@t3tools/workbench-core/agents/domain/AgentAvailability";
+import type { AgentInstanceStore } from "@t3tools/workbench-core/agents/application/AgentInstanceStore";
 
 /** ServerProvider drivers that surface as Agent instances in the dialog. */
 const DRIVER_TO_PROVIDER = {

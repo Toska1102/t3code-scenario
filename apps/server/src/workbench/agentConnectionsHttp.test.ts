@@ -8,7 +8,7 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { createT3AgentConnections } from "./t3AgentConnections.ts";
-import { createAgentConnectionRoutes } from "../../../../packages/workbench-adapters/src/http/agents/AgentConnectionRoutes.ts";
+import { createAgentConnectionRoutes } from "@t3tools/workbench-adapters/http/agents/AgentConnectionRoutes";
 import {
   fakeProbe,
   inMemoryStore,

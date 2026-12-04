@@ -6,7 +6,7 @@ import {
   type WorkflowStep,
   type WorkflowStepConfig,
   type WorkflowStepMode,
-} from "../../../workbench-contracts/src/workflow/types.ts";
+} from "@t3tools/workbench-contracts/workflow/types";
 import { stepIdentityProblem } from "./graph.ts";
 import type { CoveragePreview } from "./members.ts";
 

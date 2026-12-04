@@ -56,10 +56,10 @@ import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import type { WorkbenchTaskReviewState } from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore.ts";
+import type { WorkbenchTaskReviewState } from "@t3tools/workbench-core/tasks/workbenchReviewMemoryStore";
 import { WorkflowAgentError, WorkflowAgents } from "../workflows/WorkflowAgents.ts";
 import * as WorkbenchBootstrap from "./bootstrap.ts";
-import { layerSchema } from "../../../../packages/workbench-adapters/src/sqlite/schema.ts";
+import { layerSchema } from "@t3tools/workbench-adapters/sqlite/schema";
 import { GoalProject, goalNativeProjectId } from "./goalProjectLocation.ts";
 import * as GoalStepDetails from "./GoalStepDetails.ts";
 import * as GoalStepRoutes from "./goalStepRoutes.ts";
@@ -73,7 +73,8 @@ import * as WorkflowEngine from "../workflows/WorkflowEngine.ts";
 import * as Workflows from "../workflows/Workflows.ts";
 import * as WorkflowForge from "../workflows/WorkflowForge.ts";
 import { makeWorkbenchGoalExecutor, guardGoalStarts } from "../workflows/workbenchGoalExecutor.ts";
-import * as GoalStore from "./WorkbenchGoalStore.ts";
+import * as GoalStore from "./workbenchGoalLayers.ts";
+import { openGoalStore } from "@t3tools/workbench-adapters/sqlite-goals";
 import * as GoalRoutes from "./goals.ts";
 import * as ReviewRoutes from "./reviewRoutes.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -234,7 +235,7 @@ const withServer = <Value>(
     handler: (request: Request) => Promise<Response>,
     calls: string[],
     awaitIdle: (taskId: string) => Effect.Effect<void>,
-    store: () => ReturnType<typeof GoalStore.openGoalStore>,
+    store: () => ReturnType<typeof openGoalStore>,
     beforeNextActivityRead: (callback: () => void) => void,
     reviewerToken: () => string,
     roleChat: () => RoleChat.WorkbenchRoleChat["Service"],
@@ -280,13 +281,13 @@ const withServer = <Value>(
     historyPages?: boolean;
     foreignHistoryProject?: boolean;
     resolve?: GoalProject["Service"]["resolve"];
-    prepareDatabase?: (database: Parameters<typeof GoalStore.openGoalStore>[0]) => void;
+    prepareDatabase?: (database: Parameters<typeof openGoalStore>[0]) => void;
   } = {},
 ) => {
   const calls: string[] = [];
   let goals: Goals.WorkbenchGoals["Service"];
   let roleChat: RoleChat.WorkbenchRoleChat["Service"];
-  let persisted: ReturnType<typeof GoalStore.openGoalStore>;
+  let persisted: ReturnType<typeof openGoalStore>;
   let reviewerToken: string;
   const requests = options.agentRequests ?? new Map<string, string>();
   const goalOutputs = new Map<string, Schema.Json | undefined>();
@@ -532,6 +533,7 @@ const withServer = <Value>(
     })),
   );
   const executionLayer = GoalExecution.layer.pipe(
+    Layer.provide(GoalStore.layerPersistence),
     Layer.provide(WorkbenchFiles.layerService),
     Layer.provide(goalProjects),
     Layer.provide(GoalStore.layerDatabase),
@@ -566,7 +568,7 @@ const withServer = <Value>(
       Layer.provide(
         Layer.unwrap(
           Effect.map(GoalStore.GoalDatabase, ({ database }) => {
-            persisted = GoalStore.openGoalStore(database);
+            persisted = openGoalStore(database);
             options.prepareDatabase?.(database);
             database.exec("PRAGMA busy_timeout = 0");
             return GoalStepDetails.layer;
@@ -807,7 +809,7 @@ const signIn = async (handler: (request: Request) => Promise<Response>, token = 
   return response.headers.getSetCookie()[0]!.split(";", 1)[0]!;
 };
 async function advanceLeafAttempt(
-  store: ReturnType<typeof GoalStore.openGoalStore>,
+  store: ReturnType<typeof openGoalStore>,
   taskId: string,
   stepId = "leaf",
 ) {
@@ -5121,7 +5123,7 @@ it.effect("keeps project chat free of direct-adjustment candidates", () => {
 
 it.effect("starts a draft only from the confirmed current preview, exactly once", () => {
   const taskPrompts: { stage: string; prompt: string }[] = [];
-  let database: Parameters<typeof GoalStore.openGoalStore>[0] | undefined;
+  let database: Parameters<typeof openGoalStore>[0] | undefined;
   return withServer(
     (handler, calls, awaitIdle) =>
       Effect.gen(function* () {

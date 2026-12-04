@@ -5,7 +5,7 @@ import type {
   WorkflowDraft,
   WorkflowResult,
   WorkflowVersionRecord,
-} from "../../../workbench-contracts/src/workflow/types.ts";
+} from "@t3tools/workbench-contracts/workflow/types";
 import { parseGeneratedSteps, type WorkflowGenerator } from "./generator.ts";
 import { coveragePreview } from "./members.ts";
 import { confirmProblems } from "./validation.ts";

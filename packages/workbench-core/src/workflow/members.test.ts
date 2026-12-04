@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { candidatePool, coveragePreview } from "./members.ts";
-import type {
-  TeamGraphNode,
-  TeamGraphSnapshot,
-} from "../../../workbench-contracts/src/workflow/types.ts";
+import type { TeamGraphNode, TeamGraphSnapshot } from "@t3tools/workbench-contracts/workflow/types";
 
 /** 招聘运营 org: HR 总管 (root) with two parents-capable children OD / 招聘 (story 10). */
 function node(

@@ -5,11 +5,11 @@ import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { isWorkbenchHidden } from "../../../../packages/workbench-adapters/src/sqlite/tombstones.ts";
+import { isWorkbenchHidden } from "@t3tools/workbench-adapters/sqlite/tombstones";
 
 import { OrganizationFailure } from "@t3tools/contracts/workbenchOrganization";
-import { openOrganizationRepository } from "../../../../packages/workbench-adapters/src/sqlite/organizationRepository.ts";
-import { readConfigurationImpact } from "../../../../packages/workbench-adapters/src/sqlite/configurationImpact.ts";
+import { openOrganizationRepository } from "@t3tools/workbench-adapters/sqlite/organizationRepository";
+import { readConfigurationImpact } from "@t3tools/workbench-adapters/sqlite/configurationImpact";
 import type {
   ConfigurationImpact,
   ConfigurationImpactTarget,
@@ -21,18 +21,18 @@ import {
   RevisionConflictError,
   type SaveOrganizationCommand,
   type StoredOrganization,
-} from "../../../../packages/workbench-core/src/teams/organization/SaveOrganization.ts";
+} from "@t3tools/workbench-core/teams/organization/SaveOrganization";
 import {
   saveRolePrompt,
   type SaveRolePromptCommand,
   type SaveRolePromptResult,
-} from "../../../../packages/workbench-core/src/teams/application/SaveRolePrompt.ts";
+} from "@t3tools/workbench-core/teams/application/SaveRolePrompt";
 import {
   loadRoleMemory,
   loadRoleMemoryHistory,
   saveRoleMemory,
   type SaveRoleMemoryCommand,
-} from "../../../../packages/workbench-core/src/teams/application/RoleMemory.ts";
+} from "@t3tools/workbench-core/teams/application/RoleMemory";
 import * as ServerConfig from "../config.ts";
 import { isSqliteBusy } from "./workbenchSqlite.ts";
 

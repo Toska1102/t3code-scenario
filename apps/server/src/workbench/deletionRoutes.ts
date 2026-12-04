@@ -12,7 +12,7 @@ const remove = Effect.fn("WorkbenchDeletionHttp.remove")(
     cancelWaiting?: (
       projectId: string,
       taskId: string,
-    ) => Effect.Effect<boolean, import("./WorkbenchGoalStore.ts").GoalError, R>,
+    ) => Effect.Effect<boolean, import("@t3tools/workbench-core/goal-persistence").GoalError, R>,
   ) {
     const { teamId, projectId, taskId } = yield* HttpRouter.params;
     const service = yield* Deletion.WorkbenchDeletion;

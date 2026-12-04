@@ -7,7 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   createWorkflowService,
   type WorkflowServicePorts,
-} from "../../../workbench-core/src/workflow/service.ts";
+} from "@t3tools/workbench-core/workflow/service";
 import { openSqliteWorkflowStore } from "./workflowStore.ts";
 
 function fixture() {

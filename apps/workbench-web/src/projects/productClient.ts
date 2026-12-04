@@ -125,9 +125,10 @@ export function createProductClient(transport: typeof fetch = workbenchFetch) {
         body: JSON.stringify(input),
       }).then(Schema.decodeUnknownSync(WorkbenchRoleChatReceipt)),
     projectActivity: (id: string, signal?: AbortSignal) =>
-      request<
-        import("../../../../packages/workbench-contracts/src/projectActivity").ProjectActivity
-      >(`/projects/${encodeURIComponent(id)}/activity`, { signal: signal ?? null }),
+      request<import("@t3tools/workbench-contracts/projectActivity").ProjectActivity>(
+        `/projects/${encodeURIComponent(id)}/activity`,
+        { signal: signal ?? null },
+      ),
     summary: (signal?: AbortSignal) =>
       request<ProductSummary>("/summary", { signal: signal ?? null }),
     createProject: (input: Omit<Project, "id"> & { requestId: string }) =>

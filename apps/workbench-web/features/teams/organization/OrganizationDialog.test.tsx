@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { boardOrganization } from "../../../../../packages/workbench-core/src/teams/organization/organization.fixture.ts";
+import { boardOrganization } from "@t3tools/workbench-core/teams/organization/organization.fixture";
 import { OrganizationDialog, type OrganizationDialogProps } from "./OrganizationDialog.tsx";
 
 configure({ testIdAttribute: "data-node-id" });

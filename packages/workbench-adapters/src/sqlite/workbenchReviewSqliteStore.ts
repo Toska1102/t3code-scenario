@@ -1,6 +1,6 @@
 import type * as NodeSqlite from "node:sqlite";
 import { isWorkbenchTaskHidden, tombstoneTable } from "./tombstones.ts";
-import { WorkbenchReviewError } from "../../../workbench-core/src/tasks/workbenchReviewService.ts";
+import { WorkbenchReviewError } from "@t3tools/workbench-core/tasks/workbenchReviewService";
 
 import type {
   WorkbenchReviewTask,
@@ -8,8 +8,8 @@ import type {
   WorkbenchStepConsumption,
   WorkbenchStepRun,
   WorkbenchTaskReviewState,
-} from "../../../workbench-core/src/tasks/workbenchReview.ts";
-import type { WorkbenchReviewStore } from "../../../workbench-core/src/tasks/application/WorkbenchReviewStore.ts";
+} from "@t3tools/workbench-core/review";
+import type { WorkbenchReviewStore } from "@t3tools/workbench-core/tasks/application/WorkbenchReviewStore";
 
 type TaskRow = { definition: string; version: number };
 type JsonRow = { snapshot: string };

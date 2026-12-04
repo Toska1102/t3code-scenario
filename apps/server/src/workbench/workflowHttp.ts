@@ -13,11 +13,7 @@ import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
-import {
-  isObject,
-  isRevision,
-  isWorkflowDraft,
-} from "../../../../packages/workbench-contracts/src/workflow/api.ts";
+import { isObject, isRevision, isWorkflowDraft } from "@t3tools/workbench-contracts/workflow/api";
 import * as WorkbenchWorkflows from "./WorkbenchWorkflows.ts";
 import * as ManualDispatch from "./ManualDispatch.ts";
 

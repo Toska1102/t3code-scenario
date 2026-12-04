@@ -1,10 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { createAssistantGenerator } from "./assistantGenerator.ts";
 import { coveragePreview } from "./members.ts";
-import type {
-  TeamGraphSnapshot,
-  WorkflowDraft,
-} from "../../../workbench-contracts/src/workflow/types.ts";
+import type { TeamGraphSnapshot, WorkflowDraft } from "@t3tools/workbench-contracts/workflow/types";
 
 const graph: TeamGraphSnapshot = {
   teamId: "team-1",

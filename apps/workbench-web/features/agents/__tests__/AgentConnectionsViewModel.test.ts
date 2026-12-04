@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { createAgentConnectionsViewModel } from "../AgentConnectionsViewModel.ts";
-import { AgentConnections } from "../../../../../packages/workbench-core/src/agents/application/AgentConnections.ts";
+import { AgentConnections } from "@t3tools/workbench-core/agents/application/AgentConnections";
 import {
   fakeProbe,
   inMemoryStore,

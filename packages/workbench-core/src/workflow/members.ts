@@ -1,7 +1,4 @@
-import type {
-  TeamGraphNode,
-  TeamGraphSnapshot,
-} from "../../../workbench-contracts/src/workflow/types.ts";
+import type { TeamGraphNode, TeamGraphSnapshot } from "@t3tools/workbench-contracts/workflow/types";
 import { matchesReviewKeyword } from "../redispatch/orgCompatibility.ts";
 
 export interface CandidateEntry {

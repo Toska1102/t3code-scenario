@@ -4,9 +4,9 @@ import {
   RevisionConflictError,
   type OrganizationRepository,
   type StoredOrganization,
-} from "../../../workbench-core/src/teams/organization/SaveOrganization.ts";
-import type { RolePromptRepository } from "../../../workbench-core/src/teams/application/SaveRolePrompt.ts";
-import type { RoleMemoryRepository } from "../../../workbench-core/src/teams/application/RoleMemory.ts";
+} from "@t3tools/workbench-core/teams/organization/SaveOrganization";
+import type { RolePromptRepository } from "@t3tools/workbench-core/teams/application/SaveRolePrompt";
+import type { RoleMemoryRepository } from "@t3tools/workbench-core/teams/application/RoleMemory";
 import {
   decodeMemory,
   memoryColumns,

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { AgentConnections } from "../../../../workbench-core/src/agents/application/AgentConnections.ts";
+import { AgentConnections } from "@t3tools/workbench-core/agents/application/AgentConnections";
 import { fakeProbe, inMemoryStore } from "../../../../workbench-core/test/agents/fixtures.ts";
 import {
   createAgentConnectionRoutes,

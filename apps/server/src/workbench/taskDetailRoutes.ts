@@ -8,7 +8,7 @@ import { layerKeyValues } from "../workflows/stepServices.ts";
 import * as DispatchStore from "./WorkbenchDispatchStore.ts";
 import * as GoalStepDetails from "./GoalStepDetails.ts";
 import * as GoalStepRoutes from "./goalStepRoutes.ts";
-import { layerDatabase } from "./WorkbenchGoalStore.ts";
+import { layerDatabase } from "./workbenchGoalLayers.ts";
 import * as GoalProject from "./goalProjectLocation.ts";
 import * as ManualRootRoutes from "./manualRootRoutes.ts";
 import * as AgentTrail from "./AgentTrailService.ts";

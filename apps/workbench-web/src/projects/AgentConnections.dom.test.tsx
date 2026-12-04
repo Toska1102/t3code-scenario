@@ -1,7 +1,7 @@
 import { act } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { AgentConnectionsDialog } from "../../features/agents/AgentConnectionsDialog";
-import { AgentConnections } from "../../../../packages/workbench-core/src/agents/application/AgentConnections";
+import { AgentConnections } from "@t3tools/workbench-core/agents/application/AgentConnections";
 import {
   boardInstances,
   fakeProbe,

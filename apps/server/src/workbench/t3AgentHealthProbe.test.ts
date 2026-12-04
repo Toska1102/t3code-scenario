@@ -6,7 +6,7 @@ import {
   createAgentConnectionRoutes,
   createAgentConnectionsGateway,
   handleAgentConnectionRequest,
-} from "../../../../packages/workbench-adapters/src/http/agents/AgentConnectionRoutes.ts";
+} from "@t3tools/workbench-adapters/http/agents/AgentConnectionRoutes";
 import {
   availableInstance,
   inMemoryStore,

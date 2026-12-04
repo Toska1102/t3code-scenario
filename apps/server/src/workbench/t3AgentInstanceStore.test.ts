@@ -9,7 +9,7 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { createT3AgentConnections } from "./t3AgentConnections.ts";
-import type { AgentInstance } from "../../../../packages/workbench-core/src/agents/domain/AgentAvailability.ts";
+import type { AgentInstance } from "@t3tools/workbench-core/agents/domain/AgentAvailability";
 import {
   createT3AgentInstanceStore,
   emptyWorkbenchAgentDeltas,

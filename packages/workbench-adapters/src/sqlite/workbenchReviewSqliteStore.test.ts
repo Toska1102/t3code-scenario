@@ -10,8 +10,8 @@ import * as NodeTest from "node:test";
 import * as NodeUtil from "node:util";
 import * as NodeWorkerThreads from "node:worker_threads";
 
-import { createWorkbenchReviewService } from "../../../workbench-core/src/tasks/workbenchReviewService.ts";
-import type { WorkbenchReviewEvent } from "../../../workbench-core/src/tasks/workbenchReviewService.ts";
+import { createWorkbenchReviewService } from "@t3tools/workbench-core/tasks/workbenchReviewService";
+import type { WorkbenchReviewEvent } from "@t3tools/workbench-core/tasks/workbenchReviewService";
 import { createWorkbenchReviewSqliteStore } from "./workbenchReviewSqliteStore.ts";
 
 function openService(path: string) {
@@ -113,7 +113,7 @@ NodeTest.test(
         "--eval",
         `
       import * as NodeSqlite from 'node:sqlite';
-      import { createWorkbenchReviewService } from ${JSON.stringify(new URL("../../../workbench-core/src/tasks/workbenchReviewService.ts", import.meta.url).href)};
+      import { createWorkbenchReviewService } from ${JSON.stringify(import.meta.resolve("@t3tools/workbench-core/tasks/workbenchReviewService"))};
       import { createWorkbenchReviewSqliteStore } from ${JSON.stringify(new URL("./workbenchReviewSqliteStore.ts", import.meta.url).href)};
       const database = new NodeSqlite.DatabaseSync(${JSON.stringify(path)});
       const service = createWorkbenchReviewService({ store: createWorkbenchReviewSqliteStore(database) });

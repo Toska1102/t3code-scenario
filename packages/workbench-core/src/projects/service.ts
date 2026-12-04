@@ -4,11 +4,11 @@ import type {
   WorkflowCatalogEntry,
   WorkflowMaterial,
   WorkbenchProject,
-} from "../../../workbench-contracts/src/project/types.ts";
+} from "@t3tools/workbench-contracts/project/types";
 import type {
   WorkflowDraft,
   WorkflowVersionRecord,
-} from "../../../workbench-contracts/src/workflow/types.ts";
+} from "@t3tools/workbench-contracts/workflow/types";
 import type { ProjectRecord, ProjectStore } from "./store.ts";
 import type { WorkflowStore } from "../workflow/store.ts";
 

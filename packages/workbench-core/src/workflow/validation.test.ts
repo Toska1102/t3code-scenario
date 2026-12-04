@@ -4,7 +4,7 @@ import type {
   TeamGraphSnapshot,
   WorkflowDraft,
   WorkflowStep,
-} from "../../../workbench-contracts/src/workflow/types.ts";
+} from "@t3tools/workbench-contracts/workflow/types";
 
 function node(
   id: string,

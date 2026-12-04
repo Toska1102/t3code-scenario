@@ -28,7 +28,7 @@ import {
   WorkbenchAdminScopes,
 } from "./auth.ts";
 import { failEnvironmentScopeRequired } from "../auth/http.ts";
-import { GoalError } from "./WorkbenchGoalStore.ts";
+import { GoalError } from "@t3tools/workbench-core/goal-persistence";
 import { WorkbenchGoals } from "./WorkbenchGoals.ts";
 import { goalLayer as goalDeletion } from "./deletionRoutes.ts";
 

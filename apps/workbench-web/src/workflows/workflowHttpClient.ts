@@ -3,13 +3,13 @@ import {
   workflowApiPath,
   type CreateWorkflowResponse,
   type WorkflowProjectContext,
-} from "../../../../packages/workbench-contracts/src/workflow/api.ts";
+} from "@t3tools/workbench-contracts/workflow/api";
 import type {
   WorkflowDraft,
   WorkflowResult,
   WorkflowVersionRecord,
-} from "../../../../packages/workbench-contracts/src/workflow/types.ts";
-import type { WorkflowDispatchDefinition } from "../../../../packages/workbench-contracts/src/workflow/dispatch.ts";
+} from "@t3tools/workbench-contracts/workflow/types";
+import type { WorkflowDispatchDefinition } from "@t3tools/workbench-contracts/workflow/dispatch";
 import type { WorkflowEditorOperations } from "./WorkflowEditorController.ts";
 import type { CreateWorkflowPanelOperations } from "./CreateWorkflowPanelController.ts";
 import { workflowReplayHeaders } from "../projects/workflowReplay.ts";

@@ -10,8 +10,8 @@ import {
   AuthSettingsWriteScope,
 } from "@t3tools/contracts";
 
-import { createWorkbenchReviewService } from "../../../../packages/workbench-core/src/tasks/workbenchReviewService.ts";
-import { createWorkbenchReviewMemoryStore } from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore.ts";
+import { createWorkbenchReviewService } from "@t3tools/workbench-core/tasks/workbenchReviewService";
+import { createWorkbenchReviewMemoryStore } from "@t3tools/workbench-core/tasks/workbenchReviewMemoryStore";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { makeReviewOperations } from "./WorkbenchRuntimeReviews.ts";
 import { createWorkbenchReviewHttpLayer } from "./workbenchReviewHttp.ts";

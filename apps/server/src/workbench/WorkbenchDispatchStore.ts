@@ -12,7 +12,7 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
-import { tombstoneTable } from "../../../../packages/workbench-adapters/src/sqlite/tombstones.ts";
+import { tombstoneTable } from "@t3tools/workbench-adapters/sqlite/tombstones";
 
 import { KeyValues } from "../workflows/stepServices.ts";
 

@@ -5,7 +5,7 @@ import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { WorkflowAgentError } from "../workflows/WorkflowAgents.ts";
 import * as DeltaFile from "./t3AgentDeltaFile.ts";
 import { emptyWorkbenchAgentDeltas, modelsForInstance } from "./t3AgentInstanceStore.ts";
-import { isModelDispatchable } from "../../../../packages/workbench-core/src/agents/domain/AgentAvailability.ts";
+import { isModelDispatchable } from "@t3tools/workbench-core/agents/domain/AgentAvailability";
 
 export const make = Effect.gen(function* () {
   const registry = yield* ProviderRegistry;

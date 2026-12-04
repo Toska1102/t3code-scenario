@@ -4,7 +4,7 @@ import * as NodeWorkerThreads from "node:worker_threads";
 import {
   createWorkbenchReviewService,
   WorkbenchReviewError,
-} from "../../../workbench-core/src/tasks/workbenchReviewService.ts";
+} from "@t3tools/workbench-core/tasks/workbenchReviewService";
 import { createWorkbenchReviewSqliteStore } from "./workbenchReviewSqliteStore.ts";
 
 const { path, actorId } = NodeWorkerThreads.workerData as { path: string; actorId: string };

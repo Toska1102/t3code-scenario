@@ -44,7 +44,7 @@ import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import * as WorkflowAgentThreads from "../../workflows/WorkflowAgentThreads.ts";
 import { unavailable, WorkflowForge } from "../../workflows/WorkflowForge.ts";
-import * as GoalStore from "../WorkbenchGoalStore.ts";
+import * as GoalStore from "../workbenchGoalLayers.ts";
 import * as Goals from "../WorkbenchGoals.ts";
 import * as GoalExecution from "../WorkbenchGoalExecution.ts";
 import * as WorkflowEngine from "../../workflows/WorkflowEngine.ts";
@@ -348,6 +348,7 @@ export async function createRootGoalUploadHarness(
     ),
   );
   const executionLayer = GoalExecution.layer.pipe(
+    Layer.provide(GoalStore.layerPersistence),
     Layer.provide(AgentDeltas.layerConfig),
     Layer.provide(
       Layer.mock(ServerSettingsService)({

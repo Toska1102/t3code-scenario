@@ -4,13 +4,13 @@ import * as NodePath from "node:path";
 import type {
   WorkflowDraft,
   WorkflowVersionRecord,
-} from "../../../../workbench-contracts/src/workflow/types.ts";
+} from "@t3tools/workbench-contracts/workflow/types";
 import {
   confirmedDraft,
   revisionConflict,
   sameVersionContent,
   type WorkflowStore,
-} from "../../../../workbench-core/src/workflow/store.ts";
+} from "@t3tools/workbench-core/workflow/store";
 
 interface FileState {
   drafts: WorkflowDraft[];

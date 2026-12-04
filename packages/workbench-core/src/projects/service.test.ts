@@ -3,10 +3,7 @@ import { createProjectService } from "./service.ts";
 import { createMemoryProjectStore } from "./store.ts";
 import { createMemoryWorkflowStore } from "../workflow/store.ts";
 import { createWorkflowService, type WorkflowServicePorts } from "../workflow/service.ts";
-import type {
-  TeamGraphSnapshot,
-  WorkflowDraft,
-} from "../../../workbench-contracts/src/workflow/types.ts";
+import type { TeamGraphSnapshot, WorkflowDraft } from "@t3tools/workbench-contracts/workflow/types";
 
 const graph: TeamGraphSnapshot = {
   teamId: "team-1",

@@ -1,13 +1,13 @@
 import type {
   AgentInstanceDraft,
   ConnectionCheckOutcome,
-} from "../../../../packages/workbench-core/src/agents/application/AgentConnections.ts";
-import type { AgentConnectionsGateway } from "../../../../packages/workbench-core/src/agents/application/AgentConnectionsGateway.ts";
+} from "@t3tools/workbench-core/agents/application/AgentConnections";
+import type { AgentConnectionsGateway } from "@t3tools/workbench-core/agents/application/AgentConnectionsGateway";
 import type {
   AgentDeviceSummary,
   AgentEnvVar,
   AgentLaunchConfig,
-} from "../../../../packages/workbench-core/src/agents/domain/AgentAvailability.ts";
+} from "@t3tools/workbench-core/agents/domain/AgentAvailability";
 
 export interface AgentConnectionsViewModelOptions {
   gateway: AgentConnectionsGateway;

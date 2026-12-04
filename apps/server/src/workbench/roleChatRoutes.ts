@@ -5,7 +5,7 @@ import * as Layer from "effect/Layer";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import type { ProjectRoleChatError } from "../../../../packages/workbench-core/src/projects/application/ProjectRoleChat.ts";
+import type { ProjectRoleChatError } from "@t3tools/workbench-core/projects/application/ProjectRoleChat";
 import { layerAuthenticatedExecutionAdmin, layerAuthenticatedTaskReader } from "./auth.ts";
 import * as WorkbenchRoleChat from "./WorkbenchRoleChat.ts";
 import { decodeWorkbenchBody } from "./workbenchRequest.ts";

@@ -2,8 +2,8 @@ import {
   materialCountCaption,
   type ProjectProblem,
   type WorkflowMaterial,
-} from "../../../../packages/workbench-contracts/src/project/types.ts";
-import type { WorkflowDraft } from "../../../../packages/workbench-contracts/src/workflow/types.ts";
+} from "@t3tools/workbench-contracts/project/types";
+import type { WorkflowDraft } from "@t3tools/workbench-contracts/workflow/types";
 
 export interface CreateWorkflowPanelOperations {
   /** Server-side creation; idempotent on the panel's submit key (story 17). */

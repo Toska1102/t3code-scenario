@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { stringify } from "yaml";
 import { parseOrganizationYaml, serializeOrganizationYaml } from "./organizationYaml.ts";
-import { boardOrganization } from "../../../workbench-core/src/teams/organization/organization.fixture.ts";
+import { boardOrganization } from "@t3tools/workbench-core/teams/organization/organization.fixture";
 
 describe("Organization YAML round trip (story 13)", () => {
   it.each([{ tools: null }, { tools: [] }, { tools: ["read"] }])(

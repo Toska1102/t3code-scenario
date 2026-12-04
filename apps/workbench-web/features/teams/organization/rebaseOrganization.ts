@@ -1,5 +1,5 @@
-import type { OrgNode } from "../../../../../packages/workbench-core/src/teams/organization/Organization.ts";
-import type { StoredOrganization } from "../../../../../packages/workbench-core/src/teams/organization/SaveOrganization.ts";
+import type { OrgNode } from "@t3tools/workbench-core/teams/organization/Organization";
+import type { StoredOrganization } from "@t3tools/workbench-core/teams/organization/SaveOrganization";
 
 const nodeFields = [
   "name",

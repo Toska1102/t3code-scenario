@@ -3,7 +3,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../test/render";
 import { ProductApp } from "./ProductApp";
 import type { ProductMounts } from "./productMounts";
-import type { ProjectActivity } from "../../../../packages/workbench-contracts/src/projectActivity";
+import type { ProjectActivity } from "@t3tools/workbench-contracts/projectActivity";
 
 const activity: ProjectActivity = {
   tasks: [

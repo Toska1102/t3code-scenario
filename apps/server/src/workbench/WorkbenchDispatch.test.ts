@@ -1,4 +1,4 @@
-import { layersOf } from "../../../../packages/workbench-core/src/tasks/domain/ExecutionLayers.ts";
+import { layersOf } from "@t3tools/workbench-core/tasks/domain/ExecutionLayers";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";

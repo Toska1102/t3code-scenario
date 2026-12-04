@@ -5,25 +5,25 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import type { CreateWorkflowRequest } from "../../../../packages/workbench-contracts/src/workflow/api.ts";
-import type { WorkflowDraft } from "../../../../packages/workbench-contracts/src/workflow/types.ts";
-import type { WorkflowGenerator } from "../../../../packages/workbench-core/src/workflow/generator.ts";
-import type { WorkflowProjectContext } from "../../../../packages/workbench-contracts/src/workflow/api.ts";
+import type { CreateWorkflowRequest } from "@t3tools/workbench-contracts/workflow/api";
+import type { WorkflowDraft } from "@t3tools/workbench-contracts/workflow/types";
+import type { WorkflowGenerator } from "@t3tools/workbench-core/workflow/generator";
+import type { WorkflowProjectContext } from "@t3tools/workbench-contracts/workflow/api";
 import {
   createWorkflowService,
   WorkflowRevisionConflict,
-} from "../../../../packages/workbench-core/src/workflow/service.ts";
+} from "@t3tools/workbench-core/workflow/service";
 import {
   workflowDispatchDefinition,
   workflowDispatchForm,
   WorkflowDispatchUnsupported,
-} from "../../../../packages/workbench-core/src/workflow/dispatch.ts";
+} from "@t3tools/workbench-core/workflow/dispatch";
 import {
   openSqliteWorkflowStore,
   WorkflowScopeError,
   WorkflowHistoryTooLarge,
   WorkflowSubmissionConflict,
-} from "../../../../packages/workbench-adapters/src/sqlite/workflowStore.ts";
+} from "@t3tools/workbench-adapters/sqlite/workflowStore";
 
 export class WorkflowRequestError extends Schema.TaggedError<WorkflowRequestError>()(
   "WorkflowRequestError",

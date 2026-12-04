@@ -30,7 +30,7 @@ import {
   type OrganizationIssue,
   type OrgNode,
   type ReviewRule,
-} from "../../../../../packages/workbench-core/src/teams/organization/index.ts";
+} from "@t3tools/workbench-core/teams/organization/index";
 
 export interface PersonRef {
   id: string;

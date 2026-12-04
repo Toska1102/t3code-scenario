@@ -9,8 +9,8 @@ import {
   type RoleChatReceipt,
   type RoleChatStore,
   type RoleQuestion,
-} from "../../../workbench-core/src/projects/application/ProjectRoleChat.ts";
-import type { ProjectRoleFeedback } from "../../../workbench-core/src/projects/domain/ProjectRoleChat.ts";
+} from "@t3tools/workbench-core/projects/application/ProjectRoleChat";
+import type { ProjectRoleFeedback } from "@t3tools/workbench-core/projects/domain/ProjectRoleChat";
 import { openProjectChatStore } from "./projectChatStore.ts";
 import { openRoleMemoryLearningStore } from "./roleMemoryLearningStore.ts";
 import { isWorkbenchHidden } from "./tombstones.ts";

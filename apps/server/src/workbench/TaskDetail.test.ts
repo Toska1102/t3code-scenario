@@ -9,8 +9,8 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
-import { createWorkbenchReviewMemoryStore } from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore.ts";
-import { createWorkbenchReviewService } from "../../../../packages/workbench-core/src/tasks/workbenchReviewService.ts";
+import { createWorkbenchReviewMemoryStore } from "@t3tools/workbench-core/tasks/workbenchReviewMemoryStore";
+import { createWorkbenchReviewService } from "@t3tools/workbench-core/tasks/workbenchReviewService";
 import Migration from "../persistence/Migrations/110_Workflows.ts";
 import SkippedMigration from "../persistence/Migrations/113_WorkflowSkippedRuns.ts";
 import TagsMigration from "../persistence/Migrations/115_WorkflowRunTags.ts";

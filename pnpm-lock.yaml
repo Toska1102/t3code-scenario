@@ -946,6 +946,9 @@ importers:
       '@t3tools/workbench-adapters':
         specifier: workspace:*
         version: link:../../packages/workbench-adapters
+      '@t3tools/workbench-contracts':
+        specifier: workspace:*
+        version: link:../../packages/workbench-contracts
       '@t3tools/workbench-core':
         specifier: workspace:*
         version: link:../../packages/workbench-core
@@ -2676,6 +2679,9 @@ importers:
 
   packages/workbench-adapters:
     dependencies:
+      '@t3tools/contracts':
+        specifier: workspace:*
+        version: link:../contracts
       '@t3tools/shared':
         specifier: workspace:*
         version: link:../shared
@@ -2707,6 +2713,15 @@ importers:
 
   packages/workbench-core:
     dependencies:
+      '@t3tools/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@t3tools/shared':
+        specifier: workspace:*
+        version: link:../shared
+      '@t3tools/workbench-contracts':
+        specifier: workspace:*
+        version: link:../workbench-contracts
       effect:
         specifier: 4.1.5
         version: 4.1.5(patch_hash=14a7acd734809d8dddbf2c19c4ec01fdd2ffae60a612de42b5ed29860216052a)

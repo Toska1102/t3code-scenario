@@ -5,8 +5,8 @@ import type {
   ProjectChatCursor,
   ProjectChatPage,
   ProjectChatStore,
-} from "../../../workbench-core/src/projects/application/ProjectChat.ts";
-import { legacyDeliveryResultId } from "../../../workbench-core/src/projects/domain/ProjectChat.ts";
+} from "@t3tools/workbench-core/projects/application/ProjectChat";
+import { legacyDeliveryResultId } from "@t3tools/workbench-core/projects/domain/ProjectChat";
 
 export function openProjectChatStore(database: NodeSqlite.DatabaseSync): ProjectChatStore {
   database.exec(`

@@ -8,7 +8,7 @@ import {
   type WorkflowStepConfig,
   type WorkflowVersionRecord,
   edgeId,
-} from "../../../../packages/workbench-contracts/src/workflow/types.ts";
+} from "@t3tools/workbench-contracts/workflow/types";
 import {
   autoLayout,
   canAddEdge,
@@ -16,15 +16,9 @@ import {
   type DependencyEdge,
   findGraphProblems,
   removeStep,
-} from "../../../../packages/workbench-core/src/workflow/graph.ts";
-import {
-  candidatePool,
-  coveragePreview,
-} from "../../../../packages/workbench-core/src/workflow/members.ts";
-import {
-  confirmProblems,
-  fieldKeyPattern,
-} from "../../../../packages/workbench-core/src/workflow/validation.ts";
+} from "@t3tools/workbench-core/workflow/graph";
+import { candidatePool, coveragePreview } from "@t3tools/workbench-core/workflow/members";
+import { confirmProblems, fieldKeyPattern } from "@t3tools/workbench-core/workflow/validation";
 import { LocalizedError, nativeCopy, type Translate } from "../i18n/copy.ts";
 
 export interface WorkflowEditorOperations {

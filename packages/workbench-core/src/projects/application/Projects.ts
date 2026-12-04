@@ -6,7 +6,7 @@ import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import type { ProjectChatCursor, ProjectChatPage } from "./ProjectChat.ts";
-import type { ProjectActivity } from "../../../../workbench-contracts/src/projectActivity.ts";
+import type { ProjectActivity } from "@t3tools/workbench-contracts/projectActivity";
 import * as TeamRepository from "../../teams/application/TeamRepository.ts";
 import { readProjectIdentity, type Project } from "../domain/Project.ts";
 import { buildProjectActivity } from "../domain/ProjectActivity.ts";

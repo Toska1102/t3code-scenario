@@ -2,16 +2,16 @@ import * as NodeSqlite from "node:sqlite";
 import { getByRole, within } from "@testing-library/dom";
 import { act } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { AgentConnections } from "../../../../packages/workbench-core/src/agents/application/AgentConnections.ts";
-import type { AgentInstance } from "../../../../packages/workbench-core/src/agents/domain/AgentAvailability.ts";
-import { boardOrganization } from "../../../../packages/workbench-core/src/teams/organization/organization.fixture.ts";
-import { createAgentConnectionRoutes } from "../../../../packages/workbench-adapters/src/http/agents/AgentConnectionRoutes.ts";
-import { readConfigurationImpact } from "../../../../packages/workbench-adapters/src/sqlite/configurationImpact.ts";
-import { openOrganizationRepository } from "../../../../packages/workbench-adapters/src/sqlite/organizationRepository.ts";
-import { openSqliteWorkflowStore } from "../../../../packages/workbench-adapters/src/sqlite/workflowStore.ts";
-import type { WorkflowDraft } from "../../../../packages/workbench-contracts/src/workflow/types.ts";
+import { AgentConnections } from "@t3tools/workbench-core/agents/application/AgentConnections";
+import type { AgentInstance } from "@t3tools/workbench-core/agents/domain/AgentAvailability";
+import { boardOrganization } from "@t3tools/workbench-core/teams/organization/organization.fixture";
+import { createAgentConnectionRoutes } from "@t3tools/workbench-adapters/http/agents/AgentConnectionRoutes";
+import { readConfigurationImpact } from "@t3tools/workbench-adapters/sqlite/configurationImpact";
+import { openOrganizationRepository } from "@t3tools/workbench-adapters/sqlite/organizationRepository";
+import { openSqliteWorkflowStore } from "@t3tools/workbench-adapters/sqlite/workflowStore";
+import type { WorkflowDraft } from "@t3tools/workbench-contracts/workflow/types";
 import { fillInput, renderDom } from "../../test/renderDom";
-import { RevisionConflictError } from "../../../../packages/workbench-core/src/teams/organization/SaveOrganization.ts";
+import { RevisionConflictError } from "@t3tools/workbench-core/teams/organization/SaveOrganization";
 import { ProductApp } from "./ProductApp";
 
 it("shows organization impact before disabling or deleting, without retired workflow references", async () => {

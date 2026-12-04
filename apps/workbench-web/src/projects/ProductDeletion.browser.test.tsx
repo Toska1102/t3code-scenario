@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../test/render";
-import type { ProjectActivity } from "../../../../packages/workbench-contracts/src/projectActivity";
+import type { ProjectActivity } from "@t3tools/workbench-contracts/projectActivity";
 import { ProductApp } from "./ProductApp";
 
 it("deletes from the owning lists, keeps other tasks visible, and retries an active-execution conflict", async () => {

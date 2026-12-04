@@ -8,7 +8,7 @@ import {
   withEdge,
   withoutEdges,
 } from "./graph.ts";
-import type { WorkflowStep } from "../../../workbench-contracts/src/workflow/types.ts";
+import type { WorkflowStep } from "@t3tools/workbench-contracts/workflow/types";
 
 function step(id: string, dependsOn: string[] = [], inputStepRefs: string[] = []): WorkflowStep {
   return {

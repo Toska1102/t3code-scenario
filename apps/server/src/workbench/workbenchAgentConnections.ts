@@ -7,8 +7,8 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerSettingsServiceModule from "../serverSettings.ts";
 import * as SecretResolverCore from "@t3tools/secret-provider-core/server/SecretResolver";
-import { createAgentConnectionRoutes } from "../../../../packages/workbench-adapters/src/http/agents/AgentConnectionRoutes.ts";
-import { AgentConnectionError } from "../../../../packages/workbench-core/src/agents/application/AgentConnections.ts";
+import { createAgentConnectionRoutes } from "@t3tools/workbench-adapters/http/agents/AgentConnectionRoutes";
+import { AgentConnectionError } from "@t3tools/workbench-core/agents/application/AgentConnections";
 import {
   createT3AgentInstanceStore,
   type T3AgentSecretsPort,

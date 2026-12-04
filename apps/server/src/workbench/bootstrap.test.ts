@@ -12,7 +12,7 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as SqlClient from "effect/sql/SqlClient";
-import { layerSchema } from "../../../../packages/workbench-adapters/src/sqlite/schema.ts";
+import { layerSchema } from "@t3tools/workbench-adapters/sqlite/schema";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -303,7 +303,7 @@ it.effect(
       });
       expect(activity.status).toBe(200);
       const body =
-        activity.body as import("../../../../packages/workbench-contracts/src/projectActivity.ts").ProjectActivity;
+        activity.body as import("@t3tools/workbench-contracts/projectActivity").ProjectActivity;
       expect(body.tasks.map((task) => task.id)).toEqual([
         "goal-a",
         "manual-foreign",

@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties } from "re
 import { ProductModal } from "../../src/product-shell/ProductModal";
 import type { ConfigurationImpact } from "@t3tools/contracts/workbenchOrganization";
 import "./agentConnections.css";
-import type { AgentConnectionsGateway } from "../../../../packages/workbench-core/src/agents/application/AgentConnectionsGateway.ts";
+import type { AgentConnectionsGateway } from "@t3tools/workbench-core/agents/application/AgentConnectionsGateway";
 import {
   SECRET_MASK,
   type AgentDeviceSummary,
@@ -13,7 +13,7 @@ import {
   type AgentLaunchConfig,
   type ConnectionCheckResult,
   type AgentInstanceView,
-} from "../../../../packages/workbench-core/src/agents/domain/AgentAvailability.ts";
+} from "@t3tools/workbench-core/agents/domain/AgentAvailability";
 import { AGENT_DIALOG_PALETTE as P, PROVIDER_LAUNCH_DEFAULTS } from "./agentDialogConfig.ts";
 import {
   createAgentConnectionsViewModel,

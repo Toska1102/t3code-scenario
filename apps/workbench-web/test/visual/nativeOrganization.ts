@@ -1,4 +1,4 @@
-import { boardOrganization } from "../../../../packages/workbench-core/src/teams/organization/organization.fixture.ts";
+import { boardOrganization } from "@t3tools/workbench-core/teams/organization/organization.fixture";
 
 export function nativeOrganization() {
   const organization = boardOrganization();

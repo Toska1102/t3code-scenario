@@ -2,13 +2,13 @@ import type * as NodeSqlite from "node:sqlite";
 import type {
   ConfigurationImpact,
   ConfigurationImpactTarget,
-} from "../../../contracts/src/workbenchOrganization.ts";
+} from "@t3tools/contracts/workbenchOrganization";
 import type {
   WorkflowDraft,
   WorkflowVersionRecord,
-} from "../../../workbench-contracts/src/workflow/types.ts";
-import type { StoredOrganization } from "../../../workbench-core/src/teams/organization/SaveOrganization.ts";
-import { applicableReviewRules } from "../../../workbench-core/src/workflow/members.ts";
+} from "@t3tools/workbench-contracts/workflow/types";
+import type { StoredOrganization } from "@t3tools/workbench-core/teams/organization/SaveOrganization";
+import { applicableReviewRules } from "@t3tools/workbench-core/workflow/members";
 
 export function readConfigurationImpact(
   db: NodeSqlite.DatabaseSync,

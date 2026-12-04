@@ -7,7 +7,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import type { WorkflowDispatchDefinition } from "../../../../../packages/workbench-contracts/src/workflow/dispatch";
+import type { WorkflowDispatchDefinition } from "@t3tools/workbench-contracts/workflow/dispatch";
 import { workbenchFetch } from "../../http";
 import { readResponse } from "../../projects/productClient";
 import type { ChatMessage } from "./conversations";

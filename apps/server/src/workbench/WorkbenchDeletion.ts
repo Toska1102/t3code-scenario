@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { layerSchema } from "../../../../packages/workbench-adapters/src/sqlite/schema.ts";
+import { layerSchema } from "@t3tools/workbench-adapters/sqlite/schema";
 
 export class WorkbenchDeletionError extends Schema.TaggedError<WorkbenchDeletionError>()(
   "WorkbenchDeletionError",

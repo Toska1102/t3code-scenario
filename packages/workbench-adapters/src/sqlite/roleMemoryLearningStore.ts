@@ -3,7 +3,7 @@ import type {
   RoleMemoryLearningJob,
   RoleMemoryLearningSettlement,
   RoleMemorySourceEvent,
-} from "../../../workbench-core/src/teams/application/RoleMemoryLearning.ts";
+} from "@t3tools/workbench-core/teams/application/RoleMemoryLearning";
 import { openProjectChatStore } from "./projectChatStore.ts";
 
 export function openRoleMemoryLearningStore(database: NodeSqlite.DatabaseSync) {

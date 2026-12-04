@@ -1,6 +1,6 @@
-import { AgentConnections } from "../../../../packages/workbench-core/src/agents/application/AgentConnections.ts";
-import type { AgentConnectionsGateway } from "../../../../packages/workbench-core/src/agents/application/AgentConnectionsGateway.ts";
-import type { AgentConnectionsOptions } from "../../../../packages/workbench-core/src/agents/application/AgentInstanceStore.ts";
+import { AgentConnections } from "@t3tools/workbench-core/agents/application/AgentConnections";
+import type { AgentConnectionsGateway } from "@t3tools/workbench-core/agents/application/AgentConnectionsGateway";
+import type { AgentConnectionsOptions } from "@t3tools/workbench-core/agents/application/AgentInstanceStore";
 
 export const createT3AgentConnections = (
   options: AgentConnectionsOptions,

@@ -5,7 +5,7 @@ import type {
   WorkbenchStepConsumption,
   WorkbenchStepStatus,
   WorkbenchTaskReviewState,
-} from "../../../contracts/src/workbenchTaskDetail.ts";
+} from "@t3tools/contracts/workbenchTaskDetail";
 
 export type {
   WorkbenchReviewRecord,
@@ -15,7 +15,7 @@ export type {
   WorkbenchStepRun,
   WorkbenchStepStatus,
   WorkbenchTaskReviewState,
-} from "../../../contracts/src/workbenchTaskDetail.ts";
+} from "@t3tools/contracts/workbenchTaskDetail";
 
 export const reviewerForSeat = (assignedReviewerId: string, localReviewerId?: string) =>
   localReviewerId ?? assignedReviewerId;

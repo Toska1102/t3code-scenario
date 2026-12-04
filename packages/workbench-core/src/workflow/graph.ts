@@ -2,7 +2,7 @@ import {
   edgeId,
   type WorkflowProblem,
   type WorkflowStep,
-} from "../../../workbench-contracts/src/workflow/types.ts";
+} from "@t3tools/workbench-contracts/workflow/types";
 
 export interface DependencyEdge {
   from: string;

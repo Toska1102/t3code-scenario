@@ -5,27 +5,28 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import { openOrganizationRepository } from "../../../../packages/workbench-adapters/src/sqlite/organizationRepository.ts";
-import { openRoleMemoryLearningStore } from "../../../../packages/workbench-adapters/src/sqlite/roleMemoryLearningStore.ts";
-import { assembleContext } from "../../../../packages/workbench-core/src/tasks/application/ContextBudget.ts";
-import { outputRanges } from "../../../../packages/workbench-core/src/tasks/application/DeliveryContext.ts";
+import { openOrganizationRepository } from "@t3tools/workbench-adapters/sqlite/organizationRepository";
+import { openRoleMemoryLearningStore } from "@t3tools/workbench-adapters/sqlite/roleMemoryLearningStore";
+import { assembleContext } from "@t3tools/workbench-core/tasks/application/ContextBudget";
+import { outputRanges } from "@t3tools/workbench-core/tasks/application/DeliveryContext";
 import {
   applyLearnedMemory,
   loadLearningBase,
-} from "../../../../packages/workbench-core/src/teams/application/RoleMemory.ts";
+} from "@t3tools/workbench-core/teams/application/RoleMemory";
 import {
   createRoleMemoryLearning,
   RoleMemoryLearningError,
   RoleMemoryOutput,
   roleMemorySource,
   type RoleMemoryLearningJob,
-} from "../../../../packages/workbench-core/src/teams/application/RoleMemoryLearning.ts";
-import type { OrgNode } from "../../../../packages/workbench-core/src/teams/organization/Organization.ts";
+} from "@t3tools/workbench-core/teams/application/RoleMemoryLearning";
+import type { OrgNode } from "@t3tools/workbench-core/teams/organization/Organization";
 import { outputInstructions } from "../orchestration-v2/runOutput.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import { jsonSchemaOf } from "../workflows/workflow.ts";
 import type { AgentModel } from "../workflows/WorkflowAgents.ts";
-import * as GoalStore from "./WorkbenchGoalStore.ts";
+import * as GoalStore from "./workbenchGoalLayers.ts";
+import { type GoalContext, GoalError } from "@t3tools/workbench-core/goal-persistence";
 import { isSqliteBusy } from "./workbenchSqlite.ts";
 
 const failure =
@@ -83,8 +84,8 @@ export const makeRoleMemoryWorker = Effect.fn("WorkbenchRoleMemory.make")(functi
   bind,
   context,
 }: {
-  bind: (role: OrgNode) => Effect.Effect<AgentModel, GoalStore.GoalError>;
-  context: (projectId: string) => GoalStore.GoalContext | undefined;
+  bind: (role: OrgNode) => Effect.Effect<AgentModel, GoalError>;
+  context: (projectId: string) => GoalContext | undefined;
 }) {
   const { database } = yield* GoalStore.GoalDatabase;
   const providers = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;

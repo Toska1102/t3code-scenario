@@ -17,11 +17,11 @@ import type {
   CancelWorkbenchTaskChange,
   ConfirmWorkbenchTaskChange,
 } from "@t3tools/contracts";
-import { GoalError } from "./WorkbenchGoalStore.ts";
+import { GoalError } from "@t3tools/workbench-core/goal-persistence";
 import { GoalExecution, GoalExecutionOutcome } from "./WorkbenchGoalExecution.ts";
 import { Workflows } from "../workflows/Workflows.ts";
 import { END_STEP } from "../workflows/workflow.ts";
-import { taskReplanStopProven } from "../../../../packages/workbench-core/src/tasks/domain/TaskReplan.ts";
+import { taskReplanStopProven } from "@t3tools/workbench-core/tasks/domain/TaskReplan";
 
 export class WorkbenchGoals extends Context.Service<
   WorkbenchGoals,

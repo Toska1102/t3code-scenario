@@ -15,16 +15,16 @@ import {
   openSqliteWorkflowStore,
   WorkflowScopeError,
   writeDispatchConfirmation,
-} from "../../../../packages/workbench-adapters/src/sqlite/workflowStore.ts";
+} from "@t3tools/workbench-adapters/sqlite/workflowStore";
 import {
   workflowDispatchDefinition,
   workflowDispatchForm,
   workflowDispatchStepIds,
   WorkflowDispatchUnsupported,
-} from "../../../../packages/workbench-core/src/workflow/dispatch.ts";
-import type { FirstDispatchPreview } from "../../../../packages/workbench-contracts/src/workflow/dispatch.ts";
-import { workflowVersionContent } from "../../../../packages/workbench-core/src/workflow/service.ts";
-import { confirmProblems } from "../../../../packages/workbench-core/src/workflow/validation.ts";
+} from "@t3tools/workbench-core/workflow/dispatch";
+import type { FirstDispatchPreview } from "@t3tools/workbench-contracts/workflow/dispatch";
+import { workflowVersionContent } from "@t3tools/workbench-core/workflow/service";
+import { confirmProblems } from "@t3tools/workbench-core/workflow/validation";
 import * as ServerSettings from "../serverSettings.ts";
 import { KeyValues } from "../workflows/stepServices.ts";
 import * as WorkbenchDispatch from "./WorkbenchDispatch.ts";

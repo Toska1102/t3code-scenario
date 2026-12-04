@@ -2,7 +2,7 @@ import {
   parseOrganizationYaml,
   serializeOrganizationYaml,
 } from "@t3tools/workbench-adapters/organization-yaml";
-import type { OrganizationDraft } from "../../../../../packages/workbench-core/src/teams/organization/index.ts";
+import type { OrganizationDraft } from "@t3tools/workbench-core/teams/organization/index";
 
 interface LocalImportAgent {
   readonly id: string;

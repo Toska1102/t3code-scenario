@@ -3,11 +3,11 @@ import {
   CreateWorkflowPanelController,
   type CreateWorkflowPanelOperations,
 } from "./CreateWorkflowPanelController.ts";
-import { createProjectService } from "../../../../packages/workbench-core/src/projects/service.ts";
-import { createMemoryProjectStore } from "../../../../packages/workbench-core/src/projects/store.ts";
-import { createWorkflowService } from "../../../../packages/workbench-core/src/workflow/service.ts";
-import { createMemoryWorkflowStore } from "../../../../packages/workbench-core/src/workflow/store.ts";
-import type { TeamGraphSnapshot } from "../../../../packages/workbench-contracts/src/workflow/types.ts";
+import { createProjectService } from "@t3tools/workbench-core/projects/service";
+import { createMemoryProjectStore } from "@t3tools/workbench-core/projects/store";
+import { createWorkflowService } from "@t3tools/workbench-core/workflow/service";
+import { createMemoryWorkflowStore } from "@t3tools/workbench-core/workflow/store";
+import type { TeamGraphSnapshot } from "@t3tools/workbench-contracts/workflow/types";
 
 function operations(
   overrides: Partial<CreateWorkflowPanelOperations> = {},

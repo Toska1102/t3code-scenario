@@ -4,9 +4,9 @@ import * as Schema from "effect/Schema";
 import {
   createGoalEvidence,
   recoverGoalEvidence,
-} from "../../../../packages/workbench-core/src/tasks/application/GoalEvidence.ts";
+} from "@t3tools/workbench-core/tasks/application/GoalEvidence";
 import type { WorkbenchFiles } from "./files/WorkbenchFiles.ts";
-import { GoalError, goalKey } from "./WorkbenchGoalStore.ts";
+import { GoalError, goalKey } from "@t3tools/workbench-core/goal-persistence";
 
 export const invalidEvidence = (reason?: string, cause?: unknown) =>
   new GoalError({

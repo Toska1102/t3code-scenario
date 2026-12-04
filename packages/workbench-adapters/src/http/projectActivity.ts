@@ -1,5 +1,5 @@
-import type { ProjectChatCursor } from "../../../workbench-core/src/projects/application/ProjectChat.ts";
-import { WorkbenchProjectChat } from "../../../contracts/src/workbenchProjectChat.ts";
+import type { ProjectChatCursor } from "@t3tools/workbench-core/projects/application/ProjectChat";
+import { WorkbenchProjectChat } from "@t3tools/contracts/workbenchProjectChat";
 import { WorkbenchProjectActivity } from "@t3tools/workbench-contracts";
 import { Projects } from "@t3tools/workbench-core";
 import * as Effect from "effect/Effect";

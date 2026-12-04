@@ -41,40 +41,40 @@ import {
   type ConfirmWorkbenchTaskChange,
   type WorkbenchGoalPlan as WorkbenchGoalPlanType,
 } from "@t3tools/contracts";
-import { answerSelfContainedCalculation } from "../../../../packages/workbench-core/src/tasks/application/DirectAnswer.ts";
-import { assembleContinuityContext } from "../../../../packages/workbench-core/src/tasks/application/ContinuityContext.ts";
-import { assemblePlanningContext } from "../../../../packages/workbench-core/src/tasks/application/PlanningContext.ts";
+import { answerSelfContainedCalculation } from "@t3tools/workbench-core/tasks/application/DirectAnswer";
+import { assembleContinuityContext } from "@t3tools/workbench-core/tasks/application/ContinuityContext";
+import { assemblePlanningContext } from "@t3tools/workbench-core/tasks/application/PlanningContext";
 import {
   assembleContext,
   includeRoleMemory,
   type OutputCoverage,
   type WorkbenchContextReceipt,
-} from "../../../../packages/workbench-core/src/tasks/application/ContextBudget.ts";
+} from "@t3tools/workbench-core/tasks/application/ContextBudget";
 import {
   deliveryContextVersion,
   outputRanges,
-} from "../../../../packages/workbench-core/src/tasks/application/DeliveryContext.ts";
+} from "@t3tools/workbench-core/tasks/application/DeliveryContext";
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
-import { goalBlockerNotice } from "../../../../packages/workbench-core/src/projects/domain/ProjectChat.ts";
-import { selectRoleMemory } from "../../../../packages/workbench-core/src/teams/application/RoleMemory.ts";
-import type { RoleMemorySourceEvent } from "../../../../packages/workbench-core/src/teams/application/RoleMemoryLearning.ts";
+import { goalBlockerNotice } from "@t3tools/workbench-core/projects/domain/ProjectChat";
+import { selectRoleMemory } from "@t3tools/workbench-core/teams/application/RoleMemory";
+import type { RoleMemorySourceEvent } from "@t3tools/workbench-core/teams/application/RoleMemoryLearning";
 import {
   validateOrganization,
   type OrgNode,
-} from "../../../../packages/workbench-core/src/teams/organization/Organization.ts";
-import { hasReadyGoalStep } from "../../../../packages/workbench-core/src/tasks/application/GoalReviews.ts";
+} from "@t3tools/workbench-core/teams/organization/Organization";
+import { hasReadyGoalStep } from "@t3tools/workbench-core/tasks/application/GoalReviews";
 import {
   createGoalAdjustments,
   GoalAdjustmentRejection,
-} from "../../../../packages/workbench-core/src/tasks/application/GoalAdjustments.ts";
+} from "@t3tools/workbench-core/tasks/application/GoalAdjustments";
 import {
   adjustmentConversation,
   adjustmentProgress,
   confirmedAdjustmentAttempt,
   currentAdjustmentStep,
   goalDeliveryIdentity,
-} from "../../../../packages/workbench-core/src/tasks/domain/GoalAdjustment.ts";
+} from "@t3tools/workbench-core/tasks/domain/GoalAdjustment";
 import {
   acceptTaskReplan,
   cancelTaskReplan,
@@ -84,21 +84,18 @@ import {
   taskReplanChanges,
   taskReplanStopped,
   type TaskReplan,
-} from "../../../../packages/workbench-core/src/tasks/domain/TaskReplan.ts";
-import { layersOf } from "../../../../packages/workbench-core/src/tasks/domain/ExecutionLayers.ts";
-import {
-  goalDraftText,
-  goalStartRefusal,
-} from "../../../../packages/workbench-core/src/tasks/domain/GoalDraft.ts";
+} from "@t3tools/workbench-core/tasks/domain/TaskReplan";
+import { layersOf } from "@t3tools/workbench-core/tasks/domain/ExecutionLayers";
+import { goalDraftText, goalStartRefusal } from "@t3tools/workbench-core/tasks/domain/GoalDraft";
 import {
   gateId,
   goalPlanIssue,
   goalReviewGates,
   reviewRequirementsIssue,
-} from "../../../../packages/workbench-core/src/tasks/domain/GoalPlan.ts";
-import { goalOutputCurrent } from "../../../../packages/workbench-core/src/tasks/domain/GoalOutput.ts";
-import { currentGoalAttempt } from "../../../../packages/workbench-core/src/tasks/domain/GoalStatus.ts";
-import { currentOpenReviewSteps } from "../../../../packages/workbench-core/src/tasks/workbenchReview.ts";
+} from "@t3tools/workbench-core/tasks/domain/GoalPlan";
+import { goalOutputCurrent } from "@t3tools/workbench-core/tasks/domain/GoalOutput";
+import { currentGoalAttempt } from "@t3tools/workbench-core/tasks/domain/GoalStatus";
+import { currentOpenReviewSteps } from "@t3tools/workbench-core/review";
 import { outputInstructions } from "../orchestration-v2/runOutput.ts";
 import { WorkflowAgents, type AgentTurn } from "../workflows/WorkflowAgents.ts";
 import { RunContext, step, text as workflowErrorText, type InRun } from "../workflows/workflow.ts";
@@ -108,7 +105,6 @@ import { GoalProject } from "./goalProjectLocation.ts";
 import { WorkbenchFiles, type WorkbenchFilesError } from "./files/WorkbenchFiles.ts";
 import { agentTrailAvailability } from "./agentTrailAvailability.ts";
 import { attemptEvidence } from "./attemptEvidence.ts";
-import { isSqliteBusy } from "./workbenchSqlite.ts";
 import * as LocalWorkbenchUser from "./LocalWorkbenchUser.ts";
 import {
   goalLeafSections,
@@ -126,10 +122,8 @@ import {
 } from "./goalEvidence.ts";
 import * as PubSub from "effect/PubSub";
 import {
-  GoalDatabase,
   GoalPersistence,
   GoalError,
-  layerPersistence,
   storageFailure,
   followupKey,
   goalKey,
@@ -141,7 +135,7 @@ import {
   type GoalActivity,
   type GoalState,
   type WorkbenchGoalRoundSnapshot,
-} from "./WorkbenchGoalStore.ts";
+} from "@t3tools/workbench-core/goal-persistence";
 
 interface AgentActivityOptions {
   /** The execution step this turn belongs to, so a return of its output can stop it. */
@@ -855,7 +849,7 @@ export function archivedSignOffs(
 }
 
 const make = Effect.gen(function* () {
-  const { store, review } = yield* GoalPersistence;
+  const { store, review, roleMemoryEvents, isRetryableFailure } = yield* GoalPersistence;
   // The live turn of each exact execution attempt, so a return can stop the one it superseded.
   const inFlightTurns = new Map<string, AgentTurn>();
   // Attempts whose provider call is starting or running. A return only queues a stop for one of
@@ -871,7 +865,6 @@ const make = Effect.gen(function* () {
     `${taskId}\u0000${stepId}\u0000${attempt}`;
   const scope = yield* Scope.Scope;
   const localReviewerId = yield* LocalWorkbenchUser.LocalWorkbenchUser;
-  const { roleMemoryEvents } = yield* GoalDatabase;
   const workspaces = yield* GoalProject;
   const agents = yield* WorkflowAgents;
   const stopTurn = (turn: AgentTurn) =>
@@ -935,20 +928,20 @@ const make = Effect.gen(function* () {
   const files = yield* WorkbenchFiles;
   const evidence = makeGoalEvidence(files);
   const { resolveWorkflow: binding } = yield* makeRoleBinding;
-  const sqliteRetry = {
+  const persistenceRetry = {
     while: (error: GoalError | GoalAdjustmentRejection) =>
-      isGoalError(error) && isSqliteBusy(error.cause),
+      isGoalError(error) && isRetryableFailure(error.cause),
     schedule: Schedule.spaced("25 millis"),
     times: 200,
   };
   const io = <Value>(action: () => Value) =>
-    Effect.try({ try: action, catch: storageFailure }).pipe(Effect.retry(sqliteRetry));
+    Effect.try({ try: action, catch: storageFailure }).pipe(Effect.retry(persistenceRetry));
   const adjustments = createGoalAdjustments({
     mutate: (taskId, action) =>
       Effect.try({
         try: () => store.mutate(taskId, action),
         catch: (cause) => (isAdjustmentRejection(cause) ? cause : storageFailure(cause)),
-      }).pipe(Effect.retry(sqliteRetry)),
+      }).pipe(Effect.retry(persistenceRetry)),
     requireOpen,
     authorizeMaterials: (state, actor, allowMaterials) =>
       authorizeMessageMaterials(state, actor, [], allowMaterials),
@@ -4394,4 +4387,4 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(GoalExecution, make).pipe(Layer.provide(layerPersistence));
+export const layer = Layer.effect(GoalExecution, make);

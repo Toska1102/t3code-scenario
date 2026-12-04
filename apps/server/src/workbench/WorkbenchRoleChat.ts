@@ -9,7 +9,7 @@ import * as PubSub from "effect/PubSub";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { openProjectRoleChatStore } from "../../../../packages/workbench-adapters/src/sqlite/projectRoleChatStore.ts";
+import { openProjectRoleChatStore } from "@t3tools/workbench-adapters/sqlite/projectRoleChatStore";
 import {
   createProjectRoleChat,
   ProjectRoleChatError,
@@ -18,19 +18,20 @@ import {
   RoleChatStorageFailed,
   RoleChatUnavailable,
   type RoleQuestion,
-} from "../../../../packages/workbench-core/src/projects/application/ProjectRoleChat.ts";
+} from "@t3tools/workbench-core/projects/application/ProjectRoleChat";
 import type {
   ProjectChatTaskAnchor,
   ProjectRoleChatInput,
   RoleChatMessage,
   RoleChatReplyAction,
-} from "../../../../packages/workbench-core/src/projects/domain/ProjectRoleChat.ts";
-import type { OrgNode } from "../../../../packages/workbench-core/src/teams/organization/Organization.ts";
+} from "@t3tools/workbench-core/projects/domain/ProjectRoleChat";
+import type { OrgNode } from "@t3tools/workbench-core/teams/organization/Organization";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkflowStore from "../workflows/WorkflowStore.ts";
 import * as WorkbenchDispatchStore from "./WorkbenchDispatchStore.ts";
-import * as WorkbenchGoalStore from "./WorkbenchGoalStore.ts";
+import * as WorkbenchGoalStore from "./workbenchGoalLayers.ts";
+import { GoalError, GoalPersistence } from "@t3tools/workbench-core/goal-persistence";
 import * as WorkbenchGoals from "./WorkbenchGoals.ts";
 import { makeRoleBinding } from "./workbenchRoleBinding.ts";
 import { makeRoleMemoryWorker } from "./workbenchRoleMemoryWorker.ts";
@@ -42,7 +43,7 @@ export class WorkbenchRoleChat extends Context.Service<
   Pick<Chat, "roles" | "submit" | "feedback"> & { readonly awaitIdle: Effect.Effect<void> }
 >()("t3/workbench/WorkbenchRoleChat") {}
 
-const isGoalError = Schema.is(WorkbenchGoalStore.GoalError);
+const isGoalError = Schema.is(GoalError);
 const isRoleChatError = Schema.is(ProjectRoleChatError);
 
 const workbenchDraftActions = [
@@ -68,7 +69,7 @@ const unavailable = (cause?: unknown) =>
     cause,
   });
 const goalError = (
-  cause: WorkbenchGoalStore.GoalError,
+  cause: GoalError,
   context: { operation: "context"; projectId: string } | { operation: "bind"; roleId: string },
 ) => {
   if (cause.status === 404)
@@ -90,7 +91,7 @@ const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const goalsService = yield* WorkbenchGoals.WorkbenchGoals;
   const { resolve } = yield* makeRoleBinding;
-  const { store: goals } = yield* WorkbenchGoalStore.GoalPersistence;
+  const { store: goals } = yield* GoalPersistence;
   const context = (projectId: string) => {
     try {
       return goals.context(projectId);

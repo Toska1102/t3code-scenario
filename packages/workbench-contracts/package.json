@@ -11,7 +11,11 @@
     "./paths": {
       "types": "./src/paths.ts",
       "import": "./src/paths.ts"
-    }
+    },
+    "./project/types": "./src/project/types.ts",
+    "./projectActivity": "./src/projectActivity.ts",
+    "./workflow/api": "./src/workflow/api.ts",
+    "./workflow/dispatch": "./src/workflow/dispatch.ts"
   },
   "scripts": {
     "typecheck": "effect-tsgo tsrs --noEmit"

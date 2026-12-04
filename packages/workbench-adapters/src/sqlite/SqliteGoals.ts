@@ -1,220 +1,39 @@
-import { hashTelemetryId } from "@t3tools/shared/telemetryId";
-import * as NodeSqlite from "node:sqlite";
-import * as Context from "effect/Context";
-import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
-import * as PubSub from "effect/PubSub";
-import * as Schema from "effect/Schema";
 import {
-  type WorkbenchGoalBlock,
-  type WorkbenchGoalHandoff,
-  type WorkbenchGoalMessage,
-  type WorkbenchGoalDetail,
-  type WorkbenchGoalSnapshot,
-  type WorkbenchGoalRunPayload,
-  type SubmitWorkbenchGoal,
-  type WorkbenchGoalDraft,
   GOAL_EXECUTOR_NAME,
   GOAL_EXECUTOR_VERSION,
-  type WorkbenchGoalPlan,
-  WorkbenchGoalReviewRequirements,
+  type SubmitWorkbenchGoal,
+  type WorkbenchGoalDraft,
   WorkbenchGoalLeafResult,
+  type WorkbenchGoalPlan,
+  type WorkbenchGoalReviewRequirements,
 } from "@t3tools/contracts";
 import { OrganizationDraft } from "@t3tools/contracts/workbenchOrganization";
-import { openProjectChatStore } from "../../../../packages/workbench-adapters/src/sqlite/projectChatStore.ts";
-import { openRoleMemoryLearningStore } from "../../../../packages/workbench-adapters/src/sqlite/roleMemoryLearningStore.ts";
-import { openRoleMemoryRevisions } from "../../../../packages/workbench-adapters/src/sqlite/roleMemoryRevisions.ts";
-import { createWorkbenchReviewSqliteStore } from "../../../../packages/workbench-adapters/src/sqlite/workbenchReviewSqliteStore.ts";
-import { locateGoalBlocks } from "../../../../packages/workbench-core/src/tasks/domain/GoalEvidence.ts";
-import { createGoalReviews } from "../../../../packages/workbench-core/src/tasks/application/GoalReviews.ts";
-import { createProjectChat } from "../../../../packages/workbench-core/src/projects/application/ProjectChat.ts";
-import type { goalBlockerNotice } from "../../../../packages/workbench-core/src/projects/domain/ProjectChat.ts";
-import { layerSchema } from "../../../../packages/workbench-adapters/src/sqlite/schema.ts";
 import {
-  isWorkbenchHidden,
-  tombstoneTable,
-} from "../../../../packages/workbench-adapters/src/sqlite/tombstones.ts";
-import { ServerConfig } from "../config.ts";
-import * as LocalWorkbenchUser from "./LocalWorkbenchUser.ts";
-import type { AgentModel, AgentTurn } from "../workflows/WorkflowAgents.ts";
-import type { WorkbenchReviewRecord } from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore.ts";
-import type { GoalAdjustment } from "../../../../packages/workbench-core/src/tasks/domain/GoalAdjustment.ts";
-import type { WorkbenchContextReceipt } from "../../../../packages/workbench-core/src/tasks/application/ContextBudget.ts";
-import type { RoleMemorySourceEvent } from "../../../../packages/workbench-core/src/teams/application/RoleMemoryLearning.ts";
-
-export class GoalError extends Schema.TaggedError<GoalError>()("GoalError", {
-  status: Schema.Number,
-  code: Schema.String,
-  message: Schema.String,
-  currentPlanVersionId: Schema.optional(Schema.String),
-  cause: Schema.optional(Schema.Defect()),
-}) {}
+  GoalError,
+  goalKey,
+  goalPlanSnapshot,
+  goalTaskId,
+  pendingFollowup,
+  recordGoalMessage,
+  sameGoalReviewRequirements,
+  type GoalActivity,
+  type GoalContext,
+  type GoalRepository,
+  type GoalState,
+  type WorkbenchGoalRoundSnapshot,
+} from "@t3tools/workbench-core/goal-persistence";
+import type * as NodeSqlite from "node:sqlite";
+import * as Schema from "effect/Schema";
+import { locateGoalBlocks } from "@t3tools/workbench-core/tasks/domain/GoalEvidence";
+import { createProjectChat } from "@t3tools/workbench-core/projects/application/ProjectChat";
+import type { WorkbenchContextReceipt } from "@t3tools/workbench-core/tasks/application/ContextBudget";
+import type { RoleMemorySourceEvent } from "@t3tools/workbench-core/teams/application/RoleMemoryLearning";
+import { openProjectChatStore } from "./projectChatStore.ts";
+import { openRoleMemoryLearningStore } from "./roleMemoryLearningStore.ts";
+import { openRoleMemoryRevisions } from "./roleMemoryRevisions.ts";
+import { isWorkbenchHidden, tombstoneTable } from "./tombstones.ts";
 
 const isGoalError = Schema.is(GoalError);
-export const storageFailure = (cause: unknown) =>
-  isGoalError(cause)
-    ? cause
-    : new GoalError({
-        status: 500,
-        code: "storage_failed",
-        message: "Goal storage failed. Retry in this conversation; saved outputs will be reused.",
-        cause,
-      });
-
-export class GoalDatabase extends Context.Service<
-  GoalDatabase,
-  {
-    readonly database: NodeSqlite.DatabaseSync;
-    readonly roleMemoryEvents: PubSub.PubSub<string>;
-  }
->()("t3/workbench/WorkbenchGoalStore/GoalDatabase") {}
-
-export const makeGoalDatabase = (database: NodeSqlite.DatabaseSync) =>
-  Effect.map(PubSub.unbounded<string>(), (roleMemoryEvents) => ({ database, roleMemoryEvents }));
-
-export const layerDatabase = Layer.effect(
-  GoalDatabase,
-  Effect.gen(function* () {
-    const { dbPath } = yield* ServerConfig;
-    const database = yield* Effect.acquireRelease(
-      Effect.sync(() => new NodeSqlite.DatabaseSync(dbPath)),
-      (db) => Effect.sync(() => db.close()),
-    );
-    return yield* makeGoalDatabase(database);
-  }),
-).pipe(Layer.provide(layerSchema));
-
-export interface GoalContext {
-  readonly teamId: string;
-  readonly revision: number;
-  readonly project: string | null;
-  readonly organization: typeof OrganizationDraft.Type;
-}
-
-type Mutable<T> = { -readonly [K in keyof T]: T[K] };
-
-/**
- * A frozen round plus the internal exact leaf-activity keys per archived step. The keys are
- * stripped from the public read and let a round-addressed step read resolve only that round's
- * own attempt even when a step id or attempt ordinal recurs in another round.
- */
-export type WorkbenchGoalRoundSnapshot = WorkbenchGoalDetail & {
-  readonly leafKeys?: Readonly<Record<string, { readonly attempt: number; readonly key: string }>>;
-};
-
-export interface GoalState extends Omit<Mutable<WorkbenchGoalSnapshot>, "steps"> {
-  steps: Array<
-    Mutable<Omit<WorkbenchGoalSnapshot["steps"][number], "handoff">> & {
-      handoff?: WorkbenchGoalHandoff;
-      blocks?: readonly WorkbenchGoalBlock[];
-    }
-  >;
-  projectId: string;
-  actor: string;
-  round: number;
-  revision: number;
-  rootThread?: string;
-  chatRoot?: { readonly id: string; readonly name: string };
-  executionContext?: GoalContext;
-  rework?: Record<string, { review: WorkbenchReviewRecord; output?: string }>;
-  evidenceRecoveryAttempts?: Record<string, number>;
-  planSaved: boolean;
-  pendingResult?: {
-    text: string;
-    actorId: string;
-    outputVersion?: string;
-    blockerEvent?: readonly [number, "pending_delivery", number];
-  };
-  retryDelivery?: boolean;
-  reviewVersion?: number;
-  runIds?: Record<string, string>;
-  runIntents?: Record<string, typeof WorkbenchGoalRunPayload.Type>;
-  adjustmentRunKey?: string;
-  recoveryRunKey?: string;
-  /** Engine runs cancelled for a replan pause, so the driver does not read them as a task cancel. */
-  replanStoppedRuns?: Record<string, true>;
-  /** The last completed restore, so an exact cancel replay returns the same receipt. */
-  taskRestoreReceipt?: { readonly requestId: string; readonly at: string };
-  failedRun?: { readonly runId: string; readonly messageCount: number };
-  goalBlocker?: {
-    readonly runId: string;
-    readonly cycle: number;
-    notice?: NonNullable<ReturnType<typeof goalBlockerNotice>>;
-  };
-  /** The key of the execution round currently running, when it is not the first one. */
-  roundKey?: string;
-  /** The last locked replan receipt, kept so a lost launch receipt reads back its round. */
-  lastReplanConfirmation?: NonNullable<WorkbenchGoalSnapshot["taskReplan"]>["confirmation"];
-  /** Run keys retired by a locked replan; their late cancels must never cancel the task. */
-  retiredRoundKeys?: readonly string[];
-  /** The latest planning-run key while a paused replan is still generating its preview. */
-  replanPlanRunKey?: string;
-  taskChangeReceipts?: Record<string, { fingerprint: string; pause: "pausing" | "paused" }>;
-  /** Materials a replanned round locked; absent keeps legacy first-plan hashing. */
-  planMaterials?: readonly string[];
-  /** The plan a paused replan would run, kept with the task so a restart can adopt it. */
-  replanPreview?: {
-    readonly planVersionId: string;
-    readonly steps: readonly WorkbenchGoalPlan["steps"][number][];
-    readonly materialIds?: readonly string[];
-  };
-  messages: Array<{
-    requestId: string;
-    text: string;
-    handled: boolean;
-    planningInput?: boolean;
-    followupAttempt?: number;
-    adjustment?: GoalAdjustment;
-    actorId?: string;
-    materialIds?: readonly string[];
-    /** Message-scoped attachments stay out of the task's shared material list. */
-    messageScopedMaterials?: true;
-    allowMaterials?: boolean;
-    reviewRequirements?: WorkbenchGoalReviewRequirements;
-    focus?: { readonly stepId: string; readonly attempt: number } | undefined;
-  }>;
-}
-
-export const sameGoalReviewRequirements = Schema.toEquivalence(
-  Schema.UndefinedOr(WorkbenchGoalReviewRequirements),
-);
-
-export function recordGoalMessage(state: GoalState, entry: WorkbenchGoalMessage) {
-  const conversation = state.conversation ?? [
-    { id: "goal", role: "user", text: state.goal, actorId: state.actor } as const,
-  ];
-  if (!conversation.some((message) => message.id === entry.id))
-    state.conversation = [...conversation, entry];
-}
-
-export const followupKey = (taskId: string, requestId: string, attempt = 1) =>
-  `workbench-goal/${taskId}/message/${goalKey(requestId)}${attempt === 1 ? "" : `/retry/${attempt}`}`;
-
-export function pendingFollowup(state: GoalState, key: string) {
-  return state.messages.find(
-    (message) =>
-      !message.handled &&
-      key === followupKey(state.taskId, message.requestId, message.followupAttempt),
-  );
-}
-
-export interface GoalActivity {
-  turn?: AgentTurn;
-  output?: Schema.Json;
-  failed?: boolean;
-  preProviderFailure?: { readonly message: string; readonly time: string };
-  attempt: number;
-  materialIds?: readonly string[];
-  coldRebuild?: boolean;
-  startModel?: AgentModel;
-  memoryRevision?: number;
-  planVersionId?: string | undefined;
-  /** The provider's own start timestamp for this exact attempt, when it actually started. */
-  providerStartedAt?: string;
-  sentInput?: string;
-  registeredHandoff?: WorkbenchGoalHandoff;
-}
-
 const decodeLeafResult = Schema.decodeUnknownOption(WorkbenchGoalLeafResult);
 function leafOutput(output: unknown) {
   const result = decodeLeafResult(output);
@@ -230,32 +49,11 @@ function leafOutput(output: unknown) {
     : { output: result.value.text };
 }
 
-export function legacyRoundProvenance(
-  task: GoalState,
-  round: NonNullable<GoalState["rounds"]>[number],
-) {
-  if (
-    task.execution?.workflowVersionId === round.planVersionId ||
-    task.rounds?.some(
-      (entry) => entry.roundId !== round.roundId && entry.planVersionId === round.planVersionId,
-    )
-  )
-    return undefined;
-  return task.conversation?.findLast(
-    (entry) =>
-      entry.role === "assistant" && entry.resultProvenance?.planVersionId === round.planVersionId,
-  );
-}
-
-export const goalKey = (value: unknown) => hashTelemetryId(JSON.stringify(value));
-export const goalTaskId = (projectId: string, requestId: string) =>
-  goalKey(["workbench-goal", projectId, requestId]);
-
 const decodeOrganization = Schema.decodeUnknownSync(
   Schema.Struct({ organization: OrganizationDraft }),
 );
 
-export function openGoalStore(database: NodeSqlite.DatabaseSync) {
+export function openGoalStore(database: NodeSqlite.DatabaseSync): GoalRepository {
   database.exec(`PRAGMA busy_timeout = 5000;
     PRAGMA journal_mode = WAL;
     PRAGMA synchronous = FULL;
@@ -365,43 +163,6 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
       )
       .run(taskId, key, JSON.stringify(state));
   }
-  function planSnapshot(
-    state: GoalState,
-    context: GoalContext | undefined,
-    plannedSteps: readonly WorkbenchGoalPlan["steps"][number][] = state.steps,
-    plannedMaterials?: readonly string[] | undefined,
-  ) {
-    const { goal, reviewRequirements } = state;
-    const materials =
-      plannedMaterials === undefined
-        ? state.planMaterials?.length
-          ? state.planMaterials
-          : state.draft && state.materialIds?.length
-            ? state.materialIds
-            : undefined
-        : plannedMaterials.length
-          ? plannedMaterials
-          : undefined;
-    const steps: WorkbenchGoalPlan["steps"] = plannedSteps.map(
-      ({ id, nodeId, input, dependsOn, expectedOutput, taskType, reviewRuleIds, reviewRules }) => ({
-        id,
-        nodeId,
-        input,
-        dependsOn,
-        expectedOutput,
-        taskType,
-        ...(reviewRuleIds !== undefined && { reviewRuleIds }),
-        ...(reviewRules !== undefined && { reviewRules }),
-      }),
-    );
-    return JSON.stringify({
-      goal,
-      context,
-      steps,
-      reviewRequirements,
-      ...(materials && { materials }),
-    });
-  }
   function leafActivity(
     taskId: string,
     stepId: string,
@@ -477,7 +238,7 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
       steps: readonly WorkbenchGoalPlan["steps"][number][],
       materialIds: readonly string[] | undefined,
     ) {
-      const snapshot = planSnapshot(state, context, steps, materialIds);
+      const snapshot = goalPlanSnapshot(state, context, steps, materialIds);
       const versionId = `goal-plan/${goalKey(snapshot)}`;
       database
         .prepare(
@@ -487,7 +248,7 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
       return versionId;
     },
     pinPlan(state: GoalState, context: GoalContext) {
-      const snapshot = planSnapshot(state, context);
+      const snapshot = goalPlanSnapshot(state, context);
       const versionId = `goal-plan/${goalKey(snapshot)}`;
       database
         .prepare(
@@ -544,7 +305,7 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
       if (
         !row ||
         versionId !== `goal-plan/${goalKey(row.snapshot)}` ||
-        row.snapshot !== planSnapshot(state, state.executionContext)
+        row.snapshot !== goalPlanSnapshot(state, state.executionContext)
       )
         throw new GoalError({
           status: 409,
@@ -905,31 +666,3 @@ export function openGoalStore(database: NodeSqlite.DatabaseSync) {
     },
   };
 }
-
-export class GoalPersistence extends Context.Service<
-  GoalPersistence,
-  {
-    readonly store: ReturnType<typeof openGoalStore>;
-    readonly review: ReturnType<typeof createGoalReviews>;
-  }
->()("t3/workbench/WorkbenchGoalStore/GoalPersistence") {}
-
-export const layerPersistence = Layer.effect(
-  GoalPersistence,
-  Effect.gen(function* () {
-    const { database } = yield* GoalDatabase;
-    const localReviewerId = yield* LocalWorkbenchUser.LocalWorkbenchUser;
-    return yield* Effect.try({
-      try: () => {
-        const store = openGoalStore(database);
-        const reviewStore = createWorkbenchReviewSqliteStore(database, {
-          busyTimeoutMs: 0,
-          joinTransaction: true,
-        });
-        const review = createGoalReviews(reviewStore, localReviewerId);
-        return { store, review };
-      },
-      catch: storageFailure,
-    });
-  }),
-);

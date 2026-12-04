@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
-import { createAssistantGenerator } from "../../../../packages/workbench-core/src/workflow/assistantGenerator.ts";
+import { createAssistantGenerator } from "@t3tools/workbench-core/workflow/assistantGenerator";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";

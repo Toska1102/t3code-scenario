@@ -1,7 +1,7 @@
 import type {
   WorkflowDraft,
   WorkflowStepConfig,
-} from "../../../workbench-contracts/src/workflow/types.ts";
+} from "@t3tools/workbench-contracts/workflow/types";
 import { applicableReviewRules } from "./members.ts";
 import type { WorkflowGenerationRequest, WorkflowGenerator } from "./generator.ts";
 

@@ -18,7 +18,7 @@ import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { AgentConnections } from "../../../../packages/workbench-core/src/agents/application/AgentConnections.ts";
+import { AgentConnections } from "@t3tools/workbench-core/agents/application/AgentConnections";
 import { createT3AgentInstanceStore, emptyWorkbenchAgentDeltas } from "./t3AgentInstanceStore.ts";
 import { createT3AgentSettingsPort } from "./workbenchAgentConnections.ts";
 

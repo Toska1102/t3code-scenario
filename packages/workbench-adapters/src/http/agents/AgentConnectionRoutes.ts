@@ -1,8 +1,8 @@
 import {
   AgentConnectionError,
   type AgentInstanceDraft,
-} from "../../../../workbench-core/src/agents/application/AgentConnections.ts";
-import type { AgentConnectionsGateway } from "../../../../workbench-core/src/agents/application/AgentConnectionsGateway.ts";
+} from "@t3tools/workbench-core/agents/application/AgentConnections";
+import type { AgentConnectionsGateway } from "@t3tools/workbench-core/agents/application/AgentConnectionsGateway";
 
 export interface WorkbenchHttpRequest {
   method: string;

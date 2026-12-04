@@ -22,7 +22,9 @@
     "./relay": {
       "types": "./src/relay.ts",
       "import": "./src/relay.ts"
-    }
+    },
+    "./workbenchProjectChat": "./src/workbenchProjectChat.ts",
+    "./workbenchTaskDetail": "./src/workbenchTaskDetail.ts"
   },
   "scripts": {
     "typecheck": "effect-tsgo tsrs --noEmit",

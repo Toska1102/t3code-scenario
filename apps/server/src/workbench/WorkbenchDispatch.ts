@@ -1,4 +1,4 @@
-import { layersOf } from "../../../../packages/workbench-core/src/tasks/domain/ExecutionLayers.ts";
+import { layersOf } from "@t3tools/workbench-core/tasks/domain/ExecutionLayers";
 // The workbench dispatch service: validate a dispatch against the current gates, register it as
 // one business transaction, and only after that transaction commits start the trusted executor.
 // A stable dispatch key makes the external start idempotent, so a lost response, a crash or a

@@ -1,11 +1,11 @@
 import * as NodeAssert from "node:assert/strict";
 import * as NodeTest from "node:test";
 import { boards } from "./boards.mjs";
-import { createWorkflowService } from "../../../../packages/workbench-core/src/workflow/service.ts";
-import { createMemoryWorkflowStore } from "../../../../packages/workbench-core/src/workflow/store.ts";
-import { AgentConnections } from "../../../../packages/workbench-core/src/agents/application/AgentConnections.ts";
-import { boardOrganization } from "../../../../packages/workbench-core/src/teams/organization/organization.fixture.ts";
-import { createOrganizationService } from "../../../../packages/workbench-core/src/teams/organization/SaveOrganization.ts";
+import { createWorkflowService } from "@t3tools/workbench-core/workflow/service";
+import { createMemoryWorkflowStore } from "@t3tools/workbench-core/workflow/store";
+import { AgentConnections } from "@t3tools/workbench-core/agents/application/AgentConnections";
+import { boardOrganization } from "@t3tools/workbench-core/teams/organization/organization.fixture";
+import { createOrganizationService } from "@t3tools/workbench-core/teams/organization/SaveOrganization";
 import { createNativeFixtures } from "./nativeFixtures.ts";
 
 NodeTest.test("manifest covers exactly the ten exports, including three provider states", () => {

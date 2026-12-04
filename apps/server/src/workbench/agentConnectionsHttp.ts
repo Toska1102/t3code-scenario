@@ -22,7 +22,7 @@ import { requestUrl } from "../requestUrl.ts";
 import {
   handleAgentConnectionRequest,
   type WorkbenchRoute,
-} from "../../../../packages/workbench-adapters/src/http/agents/AgentConnectionRoutes.ts";
+} from "@t3tools/workbench-adapters/http/agents/AgentConnectionRoutes";
 
 const authenticateRawRoute = Effect.fn("AgentConnections.authenticateRawRoute")(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;

@@ -1,7 +1,7 @@
 import type {
   AgentInstanceView,
   MaskedAgentEnvVar,
-} from "../../../../packages/workbench-core/src/agents/domain/AgentAvailability.ts";
+} from "@t3tools/workbench-core/agents/domain/AgentAvailability";
 
 export const AGENT_DIALOG_PALETTE = {
   pageBackground: "var(--product-background)",

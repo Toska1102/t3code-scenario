@@ -3,7 +3,7 @@ import {
   organizationLayers,
   type OrganizationDraft,
   type OrgNode,
-} from "../../../../../packages/workbench-core/src/teams/organization/Organization.ts";
+} from "@t3tools/workbench-core/teams/organization/Organization";
 
 export function organizationLayout(organization: OrganizationDraft) {
   const layers = organizationLayers(organization);

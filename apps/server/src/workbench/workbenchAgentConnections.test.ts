@@ -10,7 +10,7 @@ import {
   ServerProvider,
 } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
-import { SECRET_MASK } from "../../../../packages/workbench-core/src/agents/domain/AgentAvailability.ts";
+import { SECRET_MASK } from "@t3tools/workbench-core/agents/domain/AgentAvailability";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Context from "effect/Context";

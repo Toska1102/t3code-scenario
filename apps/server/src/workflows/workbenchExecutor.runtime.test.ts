@@ -38,8 +38,8 @@ import {
   makeWorkbenchExecutor,
 } from "./workbenchExecutor.ts";
 import * as RuntimeReviews from "../workbench/WorkbenchRuntimeReviews.ts";
-import { createWorkbenchReviewService } from "../../../../packages/workbench-core/src/tasks/workbenchReviewService.ts";
-import { createWorkbenchReviewMemoryStore } from "../../../../packages/workbench-core/src/tasks/workbenchReviewMemoryStore.ts";
+import { createWorkbenchReviewService } from "@t3tools/workbench-core/tasks/workbenchReviewService";
+import { createWorkbenchReviewMemoryStore } from "@t3tools/workbench-core/tasks/workbenchReviewMemoryStore";
 import { WorkbenchFiles, WorkbenchFilesError } from "../workbench/files/WorkbenchFiles.ts";
 
 const snapshot = (overrides: Partial<ExecutionSnapshot> = {}) =>

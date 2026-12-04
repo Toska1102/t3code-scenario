@@ -7,14 +7,14 @@ import type {
   TeamGraphSnapshot,
   WorkflowDraft,
   WorkflowVersionRecord,
-} from "../../../workbench-contracts/src/workflow/types.ts";
-import type { StoredOrganization } from "../../../workbench-core/src/teams/organization/SaveOrganization.ts";
+} from "@t3tools/workbench-contracts/workflow/types";
+import type { StoredOrganization } from "@t3tools/workbench-core/teams/organization/SaveOrganization";
 import {
   confirmedDraft,
   revisionConflict,
   sameVersionContent,
   type WorkflowStore,
-} from "../../../workbench-core/src/workflow/store.ts";
+} from "@t3tools/workbench-core/workflow/store";
 
 type JsonRow = { snapshot: string };
 

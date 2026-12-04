@@ -64,11 +64,19 @@ provider cannot roll back its conversation, reject the revert before touching th
 Thread settlement is server-owned. Clients render persisted settlement state rather than deriving it
 from local clocks or PR caches.
 
+## Workbench package boundaries
+
+Workbench packages expose workspace entry points through `package.json` exports. Core owns the
+business rules and the goal persistence port. The SQLite adapter implements that port and owns
+atomic writes to goals, attempts, results, and archived rounds. The server composes the repository
+with reviews and the role-memory wake channel in
+[`workbenchGoalLayers.ts`](../../apps/server/src/workbench/workbenchGoalLayers.ts). The same SQLite
+connection backs goal and review writes that share a transaction.
+
 ## Workbench activity storage ownership
 
-The project activity reader does not initialize another module's storage. The root runtime owns
-`workbench_goals`, the workflow adapter owns draft and immutable version storage, and the review
-store owns its review tables. The T3 migration runner owns `workflow_store`.
+The project activity reader queries the tables owned by the SQLite goal adapter, the workflow
+adapter, the review store, and the T3 migration runner.
 An optional owner may not have started when the project page first loads. The reader checks which
 sources exist on each read, so a missing owner contributes an empty source and later initialization
 becomes visible without restarting. Errors in an installed source still fail the read; they must
