@@ -190,43 +190,6 @@ export function GoalDraftPanel({
           "Until you confirm, only discussion and planning happen. No role is dispatched.",
         )}
       </p>
-      {(Object.keys(labels) as (keyof typeof labels)[]).map((field) => (
-        <label key={field} className="goal-draft-field">
-          <span>{labels[field]}</span>
-          <textarea
-            value={fields[field]}
-            rows={field === "goal" ? 3 : 1}
-            {...(field === "goal" && { ref: goalField })}
-            disabled={busy}
-            onChange={(event) => setFields({ ...fields, [field]: event.target.value })}
-          />
-        </label>
-      ))}
-      <MaterialsPanel
-        controller={materialsController}
-        label={t("目标附件", "Goal attachments")}
-        emptyText={t("可上传文件作为任务材料。", "Upload files as task materials.")}
-        onUpload={upload}
-        onRemoveUploaded={removeMaterial}
-        disabled={busy}
-      />
-      {selected
-        .filter((id) => !materialsState.items.some((item) => item.materialId === id))
-        .map((id) => (
-          <div key={id} className="product-title-row">
-            <span>{id}</span>
-            <span>{t("已附上", "Attached")}</span>
-            <button
-              type="button"
-              className="product-button"
-              aria-label={t("移除附件", "Remove attachment")}
-              disabled={busy}
-              onClick={() => removeMaterial(id)}
-            >
-              {t("移除", "Remove")}
-            </button>
-          </div>
-        ))}
       <div className="goal-result-actions">
         {dirty && !unsettledMaterials && (
           <button
@@ -272,6 +235,43 @@ export function GoalDraftPanel({
         </div>
       ) : null}
       {error && <p role="alert">{error}</p>}
+      {(Object.keys(labels) as (keyof typeof labels)[]).map((field) => (
+        <label key={field} className="goal-draft-field">
+          <span>{labels[field]}</span>
+          <textarea
+            value={fields[field]}
+            rows={field === "goal" ? 3 : 1}
+            {...(field === "goal" && { ref: goalField })}
+            disabled={busy}
+            onChange={(event) => setFields({ ...fields, [field]: event.target.value })}
+          />
+        </label>
+      ))}
+      <MaterialsPanel
+        controller={materialsController}
+        label={t("目标附件", "Goal attachments")}
+        emptyText={t("可上传文件作为任务材料。", "Upload files as task materials.")}
+        onUpload={upload}
+        onRemoveUploaded={removeMaterial}
+        disabled={busy}
+      />
+      {selected
+        .filter((id) => !materialsState.items.some((item) => item.materialId === id))
+        .map((id) => (
+          <div key={id} className="product-title-row">
+            <span>{id}</span>
+            <span>{t("已附上", "Attached")}</span>
+            <button
+              type="button"
+              className="product-button"
+              aria-label={t("移除附件", "Remove attachment")}
+              disabled={busy}
+              onClick={() => removeMaterial(id)}
+            >
+              {t("移除", "Remove")}
+            </button>
+          </div>
+        ))}
       {openPlan && planVersionId && !dirty && (
         <GoalPlanDialog
           title={t("{task} · 完整计划", "{task} · Full plan", {

@@ -4,10 +4,46 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../test/render";
 import { rootGoalUploadBrowser } from "../../test/rootGoalUploadBrowser";
 import { GoalDraftPanel } from "./GoalDraftPanel";
+import { GoalPlanDialog } from "./GoalPlanDialog";
+import "../product-shell/productShell.css";
 import { ProjectChatScope } from "./ProjectChat";
 import { ProjectDetail } from "./ProjectDetail";
 import { RootGoalTask } from "./RootGoalTask";
 import { parseProductRoute } from "./productRoutes";
+
+it("keeps confirmation within the viewport while a long plan scrolls", async () => {
+  for (const width of [1440, 390]) {
+    await page.viewport(width, 700);
+    const onConfirm = vi.fn(async () => {});
+    await using screen = await render(
+      <GoalPlanDialog
+        title="预算 · 完整计划"
+        versionId="goal-plan/fixture"
+        steps={Array.from({ length: 10 }, (_, index) => ({
+          id: `step-${index}`,
+          taskType: `核实预算 ${index + 1}`,
+          role: "项目负责人",
+          input: "核实预算表、发票和审批记录，列出每一处差异。".repeat(24),
+          expectedOutput: "核对结果",
+          dependsOn: [],
+          reviews: [],
+        }))}
+        materials={[]}
+        confirmLabel="确认并开始执行"
+        onConfirm={onConfirm}
+        onClose={() => {}}
+      />,
+    );
+    const dialog = screen.getByRole("dialog", { name: /完整计划/ });
+    const confirm = dialog.getByRole("button", { name: "确认并开始执行" });
+    const element = dialog.element() as HTMLDialogElement;
+    expect(element.scrollHeight).toBeGreaterThan(element.clientHeight);
+    await expect.element(confirm).toBeInViewport();
+    element.scrollTop = 300;
+    await expect.element(confirm).toBeInViewport();
+    expect(onConfirm).not.toHaveBeenCalled();
+  }
+});
 
 it("creates a draft from the project, previews its split, and starts it only on confirmation", async () => {
   await page.viewport(1440, 900);
@@ -65,6 +101,13 @@ it("creates a draft from the project, previews its split, and starts it only on 
 
   // Back to editing and Esc close the full plan without dispatching anything.
   const viewPlan = draft.getByRole("button", { name: "查看完整计划" });
+  expect(
+    viewPlan
+      .element()
+      .compareDocumentPosition(
+        draft.getByRole("textbox", { name: "目标", exact: true }).element(),
+      ) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
   await userEvent.click(viewPlan);
   const dialog = screen.getByRole("dialog", { name: /完整计划/ });
   await expect.element(dialog.getByText("Evidence", { exact: true })).toBeVisible();

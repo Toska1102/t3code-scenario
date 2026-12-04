@@ -465,6 +465,13 @@
   width: 1280px;
   font-size: 15px;
 }
+.original-plan-modal > .goal-plan-confirmation {
+  position: sticky;
+  bottom: 0;
+  padding-block: 12px;
+  border-block-start: 1px solid var(--product-border);
+  background: var(--product-card);
+}
 .product-modal::backdrop {
   background: var(--product-backdrop);
 }

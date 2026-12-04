@@ -155,7 +155,7 @@ export function GoalPlanDialog({
         </p>
       )}
       {error && <p role="alert">{error}</p>}
-      <footer className="goal-result-actions">
+      <footer className="goal-result-actions goal-plan-confirmation">
         <button
           type="button"
           className="product-button"
