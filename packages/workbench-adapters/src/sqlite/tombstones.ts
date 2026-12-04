@@ -1,4 +1,4 @@
-import type { DatabaseSync } from "node:sqlite";
+import type * as NodeSqlite from "node:sqlite";
 
 export const tombstoneTable = `CREATE TABLE IF NOT EXISTS workbench_tombstones (
   kind TEXT NOT NULL CHECK (kind IN ('team', 'project', 'goal', 'manual')),
@@ -7,7 +7,7 @@ export const tombstoneTable = `CREATE TABLE IF NOT EXISTS workbench_tombstones (
 ) WITHOUT ROWID`;
 
 export function isWorkbenchHidden(
-  db: DatabaseSync,
+  db: NodeSqlite.DatabaseSync,
   kind: "team" | "project" | "goal" | "manual",
   id: string,
 ) {
@@ -17,7 +17,7 @@ export function isWorkbenchHidden(
   );
 }
 
-export function isWorkbenchTaskHidden(db: DatabaseSync, taskId: string) {
+export function isWorkbenchTaskHidden(db: NodeSqlite.DatabaseSync, taskId: string) {
   if (
     db
       .prepare("SELECT 1 FROM workbench_tombstones WHERE kind IN ('goal', 'manual') AND id = ?")

@@ -22,6 +22,8 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as AuthHttp from "../auth/http.ts";
 import * as Workbench from "./bootstrap.ts";
+import { goalLayer } from "./deletionRoutes.ts";
+import { WorkbenchGoals } from "./WorkbenchGoals.ts";
 import * as WorkbenchFiles from "./files/bootstrap.ts";
 
 const DEV_TOKEN = "workbench-api-test-dev-token";
@@ -55,6 +57,7 @@ const layerRoutes = Layer.mergeAll(
   ),
   Workbench.layer,
   WorkbenchFiles.layer,
+  goalLayer.pipe(HttpRouter.provideRequest(Layer.mock(WorkbenchGoals)({}))),
 ).pipe(
   Layer.provideMerge(layerEnvironmentAuth),
   Layer.provide(SqlitePersistence.layerMemory),

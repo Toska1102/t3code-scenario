@@ -71,19 +71,26 @@ describe("product HTTP boundary", () => {
     }
   });
 
-  it.each([403, 404])("propagates a delete HTTP %s through the standard error parser", async (status) => {
-    const error = { code: "delete_rejected", message: "Cannot delete project" };
-    const transport = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ error }, { status }));
-    await expect(createProductClient(transport).deleteProject("project/a")).rejects.toMatchObject({
-      ...error,
-      status,
-    });
-    expect(transport).toHaveBeenCalledExactlyOnceWith("/api/workbench/projects/project%2Fa", {
-      method: "DELETE",
-      credentials: "same-origin",
-      cache: "no-store",
-    });
-  });
+  it.each([403, 404])(
+    "propagates a delete HTTP %s through the standard error parser",
+    async (status) => {
+      const error = { code: "delete_rejected", message: "Cannot delete project" };
+      const transport = vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(Response.json({ error }, { status }));
+      await expect(createProductClient(transport).deleteProject("project/a")).rejects.toMatchObject(
+        {
+          ...error,
+          status,
+        },
+      );
+      expect(transport).toHaveBeenCalledExactlyOnceWith("/api/workbench/projects/project%2Fa", {
+        method: "DELETE",
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+    },
+  );
 
   it("creates with a stable request ID and edits nullable team and directory without an actor payload", async () => {
     const transport = vi
